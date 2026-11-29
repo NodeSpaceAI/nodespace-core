@@ -28,7 +28,7 @@ There is **no migration ladder and no schema version**: `create_schema` defines 
 
 NodeSpace is an AI-native knowledge management system: Rust backend, Svelte 5 frontend, Tauri 2.0 desktop. Stack: libsql/SQLite (local store — `packages/core/src/db/`), async/await trait-based Rust, $state/$derived/$effect runes. UI-first approach — build interfaces with mock data before storage integration.
 
-**Design lives in NodeSpace, not in this repository.** The design documents, the decision records and the process skills are nodes in the NodeSpace workspace; the skills are attached to the `nodespace-core` project node (`54751b77-462a-44e9-af89-409245df92d9`). Reach them by title with the CLI: `nodespace search "<title>"`, then `nodespace node get <id>`. Before starting any task, read the skills "Working an Issue in nodespace-core" and "Setting Up nodespace-core and Finding Its Commands", and "Testing a Change in nodespace-core" before testing.
+**Design lives in NodeSpace, not in this repository.** The design documents, the decision records and the process skills are nodes in the NodeSpace workspace, where this repository is the `nodespace-core` project (`54751b77-462a-44e9-af89-409245df92d9`). Reach them by title with the CLI: `nodespace search "<title>"`, then `nodespace node get <id>`. Before starting any task, read the skills "Working an Issue in nodespace-core" and "Setting Up nodespace-core and Finding Its Commands", and the page "Testing a Change in nodespace-core" before testing.
 
 ## Mandatory Startup Sequence
 
@@ -148,7 +148,7 @@ The procedure is the skill "Working an Issue in nodespace-core" (steps from impl
 
 ## Development Standards
 
-Linting, logging, runtime (Bun only), the test command rules and documentation rules are the skills "Code Quality Standards", "Testing a Change in nodespace-core" and "Writing Documentation and Code Comments"; read them by title (`nodespace search "<title>"`). What they do not hold:
+Linting, logging, runtime (Bun only) and the test command rules are in the pages "Code Quality Standards" and "Testing a Change in nodespace-core", and the documentation rules in the skill "Writing Documentation and Code Comments"; read them by title (`nodespace search "<title>"`). What they do not hold:
 
 **Rust toolchain:** `rust-toolchain.toml` at the repository root pins one exact Rust release for every machine, the merge gate and the release workflow (ADR-047); rustup installs it on the first cargo command. Never run `rustup override`, pass `cargo +<toolchain>`, or set `RUSTUP_TOOLCHAIN` to build or lint with another. The bump procedure, the release-workflow install and the rule for code that spawns cargo are in the skill "Setting Up nodespace-core and Finding Its Commands". The same skill holds the `bun.lock` `configVersion` rule.
 
