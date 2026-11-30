@@ -494,7 +494,29 @@ struct FoundMarker {
 /// pipe, has none), so the socket's directory is tried first and then the state
 /// directory the CLI itself resolves.
 fn read_incompatible_marker(sock: &std::path::Path) -> Option<FoundMarker> {
-    read_incompatible_marker_in(sock, nodespace_daemon::nodespace_dir().ok().as_deref())
+    let state_dir = STATE_DIR
+        .try_with(|dir| Some(dir.clone()))
+        .unwrap_or_else(|_| nodespace_daemon::nodespace_dir().ok());
+    read_incompatible_marker_in(sock, state_dir.as_deref())
+}
+
+tokio::task_local! {
+    /// The state directory a failed dial looks in for the daemon's refusal
+    /// marker, when a caller names one instead of the ambient home.
+    static STATE_DIR: std::path::PathBuf;
+}
+
+/// Run `fut` with failed dials looking for the daemon's refusal marker in
+/// `state_dir` rather than the state directory resolved from the environment.
+/// Scoped to `fut` alone (a task-local, not the process environment), so
+/// concurrent callers do not affect each other. For tests; nothing in the
+/// binary calls it, so production lookups are unchanged. A task spawned inside
+/// `fut` does not inherit it: wrap the spawned future instead.
+pub async fn with_state_dir<F: std::future::Future>(
+    state_dir: &std::path::Path,
+    fut: F,
+) -> F::Output {
+    STATE_DIR.scope(state_dir.to_path_buf(), fut).await
 }
 
 /// [`read_incompatible_marker`] with the state directory given, so tests do not

@@ -458,30 +458,55 @@ async fn a_filter_the_daemon_rejects_fails_the_command() {
 
 #[tokio::test]
 async fn a_daemon_that_is_not_running_is_its_own_outcome_and_exit_status() {
-    crate::isolate_state_dir();
     let tempdir = TempDir::new().expect("tempdir");
     let sock = tempdir.path().join("absent.sock");
+    // An empty state directory, handed to the lookups, so a refusal marker in
+    // the developer's own home cannot change the message.
+    let state = TempDir::new().expect("tempdir");
 
-    let waiting = Waiting::start(
-        &sock,
-        node_target("some-id", &left_review(), None),
-        patient(),
-    );
+    // The wait is spawned, and a task-local does not follow a spawned task.
+    let (tx, lines) = mpsc::unbounded_channel();
+    let mut target = node_target("some-id", &left_review(), None);
+    let timing = patient();
+    let watched = {
+        let (sock, state) = (sock.clone(), state.path().to_path_buf());
+        tokio::spawn(async move {
+            let mut status = Lines(tx);
+            nodespace_cli::with_state_dir(
+                &state,
+                wait::watch(
+                    &sock,
+                    &DatabaseIdInterceptor::none(),
+                    &mut target,
+                    &timing,
+                    &mut status,
+                ),
+            )
+            .await
+        })
+    };
+    let waiting = Waiting {
+        outcome: watched,
+        lines,
+    };
     assert!(matches!(
         waiting.outcome().await,
         Outcome::DaemonUnavailable(_)
     ));
 
-    let error = wait::run(
-        &sock,
-        None,
-        WaitAction::Node(NodeWaitArgs {
-            id: "some-id".into(),
-            until: left_review(),
-            unless: None,
-            timing: timing_args(),
-        }),
-        false,
+    let error = nodespace_cli::with_state_dir(
+        state.path(),
+        wait::run(
+            &sock,
+            None,
+            WaitAction::Node(NodeWaitArgs {
+                id: "some-id".into(),
+                until: left_review(),
+                unless: None,
+                timing: timing_args(),
+            }),
+            false,
+        ),
     )
     .await
     .expect_err("no daemon");

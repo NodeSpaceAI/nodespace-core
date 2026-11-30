@@ -1408,10 +1408,15 @@ async fn diagnostics_collect_reports_counts_and_recency() {
 
 #[tokio::test]
 async fn connect_refused_returns_friendly_error() {
-    crate::isolate_state_dir();
-    let err = connect(
-        std::path::Path::new("/tmp/nodespace-no-such-daemon.sock"),
-        DatabaseIdInterceptor::none(),
+    // An empty state directory, handed to the lookup, so a refusal marker in
+    // the developer's own home cannot change the message.
+    let state = TempDir::new().expect("tempdir");
+    let err = nodespace_cli::with_state_dir(
+        state.path(),
+        connect(
+            std::path::Path::new("/tmp/nodespace-no-such-daemon.sock"),
+            DatabaseIdInterceptor::none(),
+        ),
     )
     .await
     .expect_err("expected refusal");
@@ -1424,6 +1429,40 @@ async fn connect_refused_returns_friendly_error() {
     assert!(
         msg.contains("Is the daemon running?"),
         "expected remediation hint, got: {msg}"
+    );
+}
+
+#[tokio::test]
+async fn connect_refused_reports_the_refusal_marker_in_the_given_state_dir() {
+    let state = TempDir::new().expect("tempdir");
+    let db = state.path().join("nodespace.db");
+    std::fs::write(&db, b"").unwrap();
+    std::fs::write(
+        state.path().join("incompatible-database.json"),
+        serde_json::json!({
+            "kind": "schema",
+            "databasePath": db.display().to_string(),
+            "detail": "made by another version",
+            "detectedAt": "2026-11-30T00:00:00Z",
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let err = nodespace_cli::with_state_dir(
+        state.path(),
+        connect(
+            std::path::Path::new("/tmp/nodespace-no-such-daemon.sock"),
+            DatabaseIdInterceptor::none(),
+        ),
+    )
+    .await
+    .expect_err("expected refusal");
+
+    let msg = format!("{err}");
+    assert!(
+        msg.contains("made by another version") && !msg.contains("Is the daemon running?"),
+        "expected the recorded refusal, got: {msg}"
     );
 }
 

@@ -44,7 +44,16 @@ struct Daemon {
     /// The id of the second, non-default database.
     second_id: String,
     _shutdown: oneshot::Sender<()>,
+    /// Held while the daemon lives (declared last, so it drops last): the
+    /// daemon reads its home from the process environment, which one daemon at
+    /// a time may own.
+    _env: tokio::sync::MutexGuard<'static, ()>,
 }
+
+/// Serializes the daemons of this file, which each point the process's
+/// `NODESPACE_HOME` at their own home. Without it, tests run as threads of one
+/// process (plain `cargo test`) overwrite each other's home mid-test.
+static ENV_OWNER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Daemon {
     async fn node(&self) -> NodeClient {
@@ -100,10 +109,11 @@ read _end
 /// The multi-database stack with `AgentSessionService` beside it, a second
 /// database registered, and agents found only in the test's own folder.
 async fn spawn_daemon() -> Daemon {
+    let env = ENV_OWNER.lock().await;
     let home = TempDir::new().expect("tempdir");
     // The daemon's own files (its capture settings among them) are read from
-    // here, not from the home of whoever runs the test. Each test is a process
-    // of its own under nextest, so the variable is this test's alone.
+    // here, not from the home of whoever runs the test. `ENV_OWNER` makes the
+    // variable this test's alone for as long as its daemon lives.
     std::env::set_var("NODESPACE_HOME", home.path().join("nodespace-home"));
     // The daemon's own environment names another socket. A session is told the
     // one this daemon serves, whatever its environment held.
@@ -176,6 +186,7 @@ async fn spawn_daemon() -> Daemon {
         home,
         second_id,
         _shutdown: shutdown,
+        _env: env,
     }
 }
 
