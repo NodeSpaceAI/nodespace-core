@@ -458,6 +458,7 @@ async fn a_filter_the_daemon_rejects_fails_the_command() {
 
 #[tokio::test]
 async fn a_daemon_that_is_not_running_is_its_own_outcome_and_exit_status() {
+    crate::isolate_state_dir();
     let tempdir = TempDir::new().expect("tempdir");
     let sock = tempdir.path().join("absent.sock");
 

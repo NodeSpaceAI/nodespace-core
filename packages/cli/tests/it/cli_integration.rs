@@ -1408,6 +1408,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
 
 #[tokio::test]
 async fn connect_refused_returns_friendly_error() {
+    crate::isolate_state_dir();
     let err = connect(
         std::path::Path::new("/tmp/nodespace-no-such-daemon.sock"),
         DatabaseIdInterceptor::none(),
