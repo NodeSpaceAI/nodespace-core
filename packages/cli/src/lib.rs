@@ -441,11 +441,26 @@ fn connect_error_context(sock: &std::path::Path, failure: ConnectFailure) -> Str
              Try again in a moment.",
             sock.display()
         ),
-        ConnectFailure::NotRunning => not_running_message(
+        ConnectFailure::NotRunning => not_running_for(
             sock,
-            read_incompatible_marker(sock).as_ref(),
+            read_incompatible_marker(sock),
             service_restart_hint_here(socket_is_dev(sock)).as_deref(),
         ),
+    }
+}
+
+/// [`not_running_message`] for a marker found by [`read_incompatible_marker`],
+/// adding [`REDIRECTED_SOCKET_NOTE`] when the marker may not be the dialled
+/// daemon's.
+fn not_running_for(
+    sock: &std::path::Path,
+    found: Option<FoundMarker>,
+    restart: Option<&str>,
+) -> String {
+    let msg = not_running_message(sock, found.as_ref().map(|f| &f.marker), restart);
+    match found {
+        Some(f) if !f.belongs_to_socket => format!("{msg}{REDIRECTED_SOCKET_NOTE}"),
+        _ => msg,
     }
 }
 
@@ -455,30 +470,67 @@ fn socket_is_dev(sock: &std::path::Path) -> bool {
         == Some(nodespace_proto::socket::DAEMON_SOCKET_NAMES[1])
 }
 
-/// The incompatible-database marker the daemon left in the state directory the
-/// socket lives in, if any. The socket's own flavour (release or dev) is tried
-/// first. An unreadable or malformed marker, or one naming a database that no
-/// longer exists (moved aside since), counts as absent: the generic
-/// advice is the honest fallback.
-fn read_incompatible_marker(
+/// Appended when the marker came from the CLI's own state directory but the
+/// dialled socket is elsewhere: the marker records no socket, so it may belong
+/// to the default daemon rather than the one that was dialled.
+const REDIRECTED_SOCKET_NOTE: &str = "\nNote: this socket is not in this machine's NodeSpace \
+     state directory, where that refusal may have been recorded. If you started a different daemon \
+     (NODESPACED_SOCKET), check that daemon's own state directory instead.";
+
+/// A marker found for a failed dial, and whether it was found beside the
+/// dialled socket (or the socket is the Windows pipe) rather than only in the
+/// CLI's own state directory.
+#[derive(Debug, PartialEq, Eq)]
+struct FoundMarker {
+    marker: nodespace_types::IncompatibleDatabase,
+    /// False when the socket is somewhere else than the state directory the
+    /// marker was found in, so the marker may belong to a different daemon.
+    belongs_to_socket: bool,
+}
+
+/// The incompatible-database marker the daemon left behind, if any. The daemon
+/// writes it into its state directory, which is not always the directory the
+/// socket lives in (a socket redirected with `NODESPACED_SOCKET`, or the Windows
+/// pipe, has none), so the socket's directory is tried first and then the state
+/// directory the CLI itself resolves.
+fn read_incompatible_marker(sock: &std::path::Path) -> Option<FoundMarker> {
+    read_incompatible_marker_in(sock, nodespace_daemon::nodespace_dir().ok().as_deref())
+}
+
+/// [`read_incompatible_marker`] with the state directory given, so tests do not
+/// depend on the ambient home. The socket's own flavour (release or dev) is
+/// tried first within each directory. An unreadable or malformed marker, or one
+/// naming a database that no longer exists (moved aside since), counts as
+/// absent: the generic advice is the honest fallback.
+fn read_incompatible_marker_in(
     sock: &std::path::Path,
-) -> Option<nodespace_types::IncompatibleDatabase> {
+    state_dir: Option<&std::path::Path>,
+) -> Option<FoundMarker> {
     use nodespace_proto::socket::{incompatible_database_name, INCOMPATIBLE_DATABASE_NAMES};
-    let dir = sock.parent()?;
-    let dev_first = socket_is_dev(sock);
-    let first = incompatible_database_name(dev_first);
+    let first = incompatible_database_name(socket_is_dev(sock));
     let second = INCOMPATIBLE_DATABASE_NAMES
         .iter()
         .copied()
         .find(|n| *n != first)?;
-    [first, second].into_iter().find_map(|name| {
-        let bytes = std::fs::read(dir.join(name)).ok()?;
-        let marker: nodespace_types::IncompatibleDatabase = serde_json::from_slice(&bytes).ok()?;
-        // A database that has since been moved aside is no longer the problem.
-        std::path::Path::new(&marker.database_path)
-            .exists()
-            .then_some(marker)
-    })
+    let is_pipe = sock == std::path::Path::new(nodespace_proto::socket::DAEMON_PIPE_NAME);
+    let beside = sock.parent().map(|d| (d, true));
+    let state = state_dir.map(|d| (d, is_pipe || sock.parent() == Some(d)));
+    beside
+        .into_iter()
+        .chain(state)
+        .flat_map(|(dir, own)| [first, second].map(|name| (dir.join(name), own)))
+        .find_map(|(path, belongs_to_socket)| {
+            let bytes = std::fs::read(path).ok()?;
+            let marker: nodespace_types::IncompatibleDatabase =
+                serde_json::from_slice(&bytes).ok()?;
+            // A database that has since been moved aside is no longer the problem.
+            std::path::Path::new(&marker.database_path)
+                .exists()
+                .then_some(FoundMarker {
+                    marker,
+                    belongs_to_socket,
+                })
+        })
 }
 
 /// The command that restarts the installed background service, when one is
@@ -1180,6 +1232,106 @@ mod connect_failure_tests {
         }
     }
 
+    /// A state dir holding a live marker, for the fallback tests.
+    fn state_dir_with_marker() -> (tempfile::TempDir, nodespace_types::IncompatibleDatabase) {
+        let state = tempfile::tempdir().unwrap();
+        let db = state.path().join("nodespace.db");
+        std::fs::write(&db, b"").unwrap();
+        let m = nodespace_types::IncompatibleDatabase {
+            database_path: db.display().to_string(),
+            ..marker()
+        };
+        std::fs::write(
+            state.path().join("incompatible-database.json"),
+            serde_json::to_vec(&m).unwrap(),
+        )
+        .unwrap();
+        (state, m)
+    }
+
+    #[test]
+    fn marker_for_a_redirected_socket_is_found_but_flagged_as_not_the_sockets_own() {
+        let (state, m) = state_dir_with_marker();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let sock = elsewhere.path().join("custom.sock");
+
+        let found = read_incompatible_marker_in(&sock, Some(state.path())).unwrap();
+        assert_eq!(found.marker, m);
+        assert!(!found.belongs_to_socket);
+        // No marker anywhere: unchanged, the caller falls back to the generic message.
+        assert_eq!(read_incompatible_marker_in(&sock, None), None);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(read_incompatible_marker_in(&sock, Some(empty.path())), None);
+    }
+
+    #[test]
+    fn marker_for_the_default_socket_is_the_sockets_own() {
+        let (state, m) = state_dir_with_marker();
+        let sock = state.path().join("daemon.sock");
+        let found = read_incompatible_marker_in(&sock, Some(state.path())).unwrap();
+        assert_eq!(found.marker, m);
+        assert!(found.belongs_to_socket);
+    }
+
+    #[test]
+    fn redirected_socket_message_carries_the_caveat_and_default_socket_message_does_not() {
+        let (state, m) = state_dir_with_marker();
+        let elsewhere = tempfile::tempdir().unwrap();
+
+        let redirected = elsewhere.path().join("custom.sock");
+        let found = read_incompatible_marker_in(&redirected, Some(state.path()));
+        let msg = not_running_for(&redirected, found, None);
+        assert!(msg.contains(&m.database_path), "{msg}");
+        assert!(
+            msg.contains("check that daemon's own state directory"),
+            "{msg}"
+        );
+
+        let default = state.path().join("daemon.sock");
+        let found = read_incompatible_marker_in(&default, Some(state.path()));
+        let msg = not_running_for(&default, found, None);
+        assert!(msg.contains(&m.database_path), "{msg}");
+        assert!(!msg.contains("NODESPACED_SOCKET"), "{msg}");
+
+        // No marker: the generic message, unchanged.
+        let msg = not_running_for(&redirected, None, None);
+        assert!(
+            msg.contains("Is the daemon running?") && !msg.contains("Note:"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn marker_beside_a_dev_socket_is_found_and_is_the_sockets_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("nodespace.db");
+        std::fs::write(&db, b"").unwrap();
+        let m = nodespace_types::IncompatibleDatabase {
+            database_path: db.display().to_string(),
+            ..marker()
+        };
+        std::fs::write(
+            dir.path().join("incompatible-database-dev.json"),
+            serde_json::to_vec(&m).unwrap(),
+        )
+        .unwrap();
+        let found = read_incompatible_marker_in(&dir.path().join("daemon.sock"), None).unwrap();
+        assert_eq!(found.marker, m);
+        assert!(found.belongs_to_socket);
+    }
+
+    #[test]
+    fn lookups_with_no_state_dir_never_read_the_ambient_home() {
+        // A live marker in some state dir must not leak into a lookup that
+        // was given none: the hermetic form the other tests rely on.
+        let (_state, _) = state_dir_with_marker();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_incompatible_marker_in(&dir.path().join("daemon.sock"), None),
+            None
+        );
+    }
+
     #[test]
     fn help_says_sync_is_managed_in_the_app_and_does_not_push_a_bare_daemon() {
         use clap::CommandFactory;
@@ -1263,11 +1415,14 @@ mod connect_failure_tests {
         m.database_path = db.display().to_string();
         let sock = dir.path().join("daemon.sock");
         let file = dir.path().join("incompatible-database.json");
-        assert!(read_incompatible_marker(&sock).is_none());
+        assert!(read_incompatible_marker_in(&sock, None).is_none());
         std::fs::write(&file, b"not json").unwrap();
-        assert!(read_incompatible_marker(&sock).is_none());
+        assert!(read_incompatible_marker_in(&sock, None).is_none());
         std::fs::write(&file, serde_json::to_vec(&m).unwrap()).unwrap();
-        assert_eq!(read_incompatible_marker(&sock), Some(m.clone()));
+        assert_eq!(
+            read_incompatible_marker_in(&sock, None).map(|f| f.marker),
+            Some(m.clone())
+        );
         // A dev socket finds the dev marker first.
         let mut dev = m.clone();
         dev.detail = "dev".into();
@@ -1277,10 +1432,16 @@ mod connect_failure_tests {
         )
         .unwrap();
         let dev_sock = dir.path().join("daemon-dev.sock");
-        assert_eq!(read_incompatible_marker(&dev_sock).unwrap().detail, "dev");
+        assert_eq!(
+            read_incompatible_marker_in(&dev_sock, None)
+                .unwrap()
+                .marker
+                .detail,
+            "dev"
+        );
         // Once the database is moved aside the marker is stale.
         std::fs::remove_file(&db).unwrap();
-        assert!(read_incompatible_marker(&sock).is_none());
+        assert!(read_incompatible_marker_in(&sock, None).is_none());
     }
 
     #[test]
@@ -1338,8 +1499,11 @@ mod connect_failure_tests {
         let msg = format!("{busy}");
         assert!(msg.contains("busy") && !msg.contains("Is the daemon running"));
 
-        let gone = connect_failure(sock, anyhow::anyhow!("nope"));
-        assert!(format!("{gone}").contains("Is the daemon running"));
+        // The not-running text is built without the ambient state directory (a
+        // developer's own refusal marker must not change this test).
+        let gone = anyhow::anyhow!("nope");
+        assert_eq!(classify_connect_error(&gone), ConnectFailure::NotRunning);
+        assert!(not_running_for(sock, None, None).contains("Is the daemon running"));
     }
 
     #[tokio::test(start_paused = true)]
