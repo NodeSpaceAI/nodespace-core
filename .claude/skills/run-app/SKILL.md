@@ -107,7 +107,7 @@ and the app's own launch and its webview (WebKitGTK) were **not** run. Observed:
 | Unit with neither (a registration made by an older build) | The daemon created `~/.nodespace/databases.toml`, `database/nodespace.db` (with `-wal` and `-shm`) and `models/` under the **real** home. Only the socket, lock and logs, which the unit names outright, were scratch |
 | `~/.config`, `~/.local/share`, `~/.cache` | In the runs above, the only change under them was the `systemd/user` entries named above; the headless daemon wrote nothing to `~/.local/share` or `~/.cache` |
 | `.model-verify-key` | Not created: nothing verified a model, and no model was loaded |
-| The `--tray` unit, as the app writes it, on a host with no display | The daemon panics with "Failed to initialize gtk backend" and `Restart=on-failure` restarts it until the journal reads "Start request repeated too quickly" and the unit is `failed`. A headless host needs a display (a virtual one) or a unit without `--tray` |
+| The `--tray` unit, as the app writes it, on a host with no display | The daemon panics with "Failed to initialize gtk backend" and `Restart=on-failure` restarts it until the journal reads "Start request repeated too quickly" and the unit is `failed`. The app now writes the unit without `--tray` when neither `DISPLAY` nor `WAYLAND_DISPLAY` is set in its environment (unit tests only; not run on a Linux host), and logs which it chose. A unit written by an older build still has `--tray` |
 | Linking against GTK | The daemon needs `libgtk-3`, `libxdo` and `libgomp` even to print `--version`; on a minimal image install `libgtk-3-0t64 libxdo3 libgomp1` |
 | Secret store | `keyring` is a dependency on macOS and Windows only (`packages/core/Cargo.toml`); no run was made against a Linux secret service |
 
@@ -143,7 +143,7 @@ diff them: `~/.nodespace` must not appear.
 
 On Linux a scratch launch still shares the `enable` symlink in the real config
 directory and the user's own `nodespace.service` name when the unit file is used;
-the transient unit avoids both, and the app's own launch on Linux stays unverified.
+the transient unit avoids both. What a scratch launch on Linux shares with the real home is exactly: the `enable` symlink under the real `~/.config/systemd/user/default.target.wants/` and the name `nodespace.service`; avoid both by using the transient unit above instead of the app's unit. The app's own launch on Linux is unverified: no Linux desktop build exists yet, so that check is still to do.
 
 Still unchecked on Linux: the app's launch, the webview's storage (WebKitGTK keeps
 it under `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`, which a scratch `HOME` moves only

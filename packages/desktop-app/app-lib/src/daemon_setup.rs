@@ -2631,7 +2631,21 @@ fn systemd_escape_word(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "%%")
 }
 
-/// Build the text of the systemd user unit for nodespaced.
+/// Whether the unit should start the daemon with the tray: only when the
+/// environment names an X11 or Wayland display. The tray needs GTK, which
+/// panics ("Failed to initialize gtk backend") without one, and
+/// `Restart=on-failure` would then crash-loop the unit.
+#[cfg(any(target_os = "linux", test))]
+fn systemd_wants_tray(
+    display: Option<std::ffi::OsString>,
+    wayland_display: Option<std::ffi::OsString>,
+) -> bool {
+    let set = |v: Option<std::ffi::OsString>| v.is_some_and(|v| !v.is_empty());
+    set(display) || set(wayland_display)
+}
+
+/// Build the text of the systemd user unit for nodespaced. `tray` appends the
+/// launcher arguments (`--tray`); without it the daemon runs headless.
 ///
 /// `ExecStart=` is split on whitespace, so the executable is written as a
 /// double-quoted word. `Environment=` values are single-quoted words. The
@@ -2647,6 +2661,7 @@ fn systemd_unit_text(
     log_out: &str,
     log_err: &str,
     redirect_env: &[(&'static str, String)],
+    tray: bool,
 ) -> String {
     let dq_escape = |s: &str| systemd_escape_word(s).replace('"', "\\\"");
     let sq_escape = |s: &str| systemd_escape_word(s).replace('\'', r"'\''");
@@ -2662,7 +2677,7 @@ fn systemd_unit_text(
          \n\
          [Service]\n\
          Type=simple\n\
-         ExecStart=\"{bin}\" {launcher_args}\n\
+         ExecStart=\"{bin}\"{launcher_args}\n\
          Environment=NODESPACED_SOCKET='{socket}'\n\
          Environment=NODESPACE_UI_BINARY='{ui_binary}'\n\
          {redirect_lines}\
@@ -2673,7 +2688,11 @@ fn systemd_unit_text(
          [Install]\n\
          WantedBy=default.target\n",
         bin = dq_escape(bin),
-        launcher_args = nodespace_proto::socket::LAUNCHER_ARGS.join(" "),
+        launcher_args = if tray {
+            format!(" {}", nodespace_proto::socket::LAUNCHER_ARGS.join(" "))
+        } else {
+            String::new()
+        },
         socket = sq_escape(socket),
         ui_binary = sq_escape(ui_binary),
         redirect_lines = redirect_lines,
@@ -2704,6 +2723,18 @@ fn write_systemd_service(home: &Path, service_path: &Path, daemon_bin: &Path) ->
         account_home_dir().as_deref(),
         std::env::var_os("NODESPACE_HOME"),
     );
+    let tray = systemd_wants_tray(
+        std::env::var_os("DISPLAY"),
+        std::env::var_os("WAYLAND_DISPLAY"),
+    );
+    tracing::info!(
+        "registering the daemon unit {}",
+        if tray {
+            "with --tray (a display is available)"
+        } else {
+            "headless, without --tray (no DISPLAY or WAYLAND_DISPLAY)"
+        }
+    );
     let unit = systemd_unit_text(
         &bin_str,
         &socket_path,
@@ -2711,6 +2742,7 @@ fn write_systemd_service(home: &Path, service_path: &Path, daemon_bin: &Path) ->
         &log_out,
         &log_err,
         &redirect_env,
+        tray,
     );
 
     std::fs::write(service_path, unit)
@@ -6104,7 +6136,7 @@ mod bundle_marker_tests {
 
 #[cfg(test)]
 mod systemd_enable_tests {
-    use super::{run_systemd_commands, systemd_enable_args, systemd_unit_text};
+    use super::{run_systemd_commands, systemd_enable_args, systemd_unit_text, systemd_wants_tray};
 
     #[test]
     fn a_failing_enable_still_runs_the_restart() {
@@ -6138,6 +6170,7 @@ mod systemd_enable_tests {
             "/home/Mary Ann/100%/log",
             "/home/Mary Ann/100%/err",
             &[],
+            true,
         );
         assert!(unit.contains("ExecStart=\"/home/Mary Ann/100%%/.nodespace/bin/nodespaced\" "));
         assert!(unit.contains("NODESPACED_SOCKET='/home/Mary Ann/it'\\''s/sock'"));
@@ -6152,17 +6185,45 @@ mod systemd_enable_tests {
             ("HOME", "/tmp/Mary Ann/nsh".to_string()),
             ("NODESPACE_HOME", "/tmp/it's 100%/.nodespace".to_string()),
         ];
-        let unit = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &redirect);
+        let unit = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &redirect, true);
         assert!(unit.contains("Environment=HOME='/tmp/Mary Ann/nsh'\n"));
         assert!(unit.contains("Environment=NODESPACE_HOME='/tmp/it'\\''s 100%%/.nodespace'\n"));
-        let plain = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &[]);
+        let plain = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &[], true);
         assert!(!plain.contains("Environment=HOME="));
         assert!(!plain.contains("Environment=NODESPACE_HOME="));
     }
 
+    fn exec_start_line(unit: &str) -> &str {
+        unit.lines()
+            .find(|l| l.starts_with("ExecStart="))
+            .expect("unit has an ExecStart line")
+    }
+
+    #[test]
+    fn unit_for_a_desktop_host_starts_the_daemon_with_the_tray() {
+        let unit = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &[], true);
+        assert!(exec_start_line(&unit).ends_with("--tray"), "{unit}");
+    }
+
+    #[test]
+    fn unit_for_a_host_without_a_display_starts_the_daemon_headless() {
+        let unit = systemd_unit_text("/b", "/s", "/u", "/o", "/e", &[], false);
+        assert_eq!(exec_start_line(&unit), "ExecStart=\"/b\"", "{unit}");
+        assert!(!unit.contains("--tray"));
+    }
+
+    #[test]
+    fn tray_is_chosen_only_when_a_display_is_present() {
+        let some = |v: &str| Some(std::ffi::OsString::from(v));
+        assert!(systemd_wants_tray(some(":0"), None));
+        assert!(systemd_wants_tray(None, some("wayland-0")));
+        assert!(!systemd_wants_tray(None, None));
+        assert!(!systemd_wants_tray(some(""), some("")));
+    }
+
     #[test]
     fn unit_escapes_quotes_in_the_executable() {
-        let unit = systemd_unit_text("/a\"b/nodespaced", "/s", "/u", "/o", "/e", &[]);
+        let unit = systemd_unit_text("/a\"b/nodespaced", "/s", "/u", "/o", "/e", &[], true);
         assert!(unit.contains("ExecStart=\"/a\\\"b/nodespaced\" "));
     }
 
