@@ -21,15 +21,3 @@ mod secret_cli;
 mod skill_md_generation;
 mod tool_cli;
 mod wait;
-
-/// Points this test process's `NODESPACE_HOME` at an empty temporary directory
-/// (once), so an in-process dial of a missing daemon cannot find a refusal
-/// marker in the developer's own state directory and change its message.
-pub fn isolate_state_dir() {
-    static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    HOME.get_or_init(|| {
-        let dir = tempfile::tempdir().expect("tempdir");
-        std::env::set_var("NODESPACE_HOME", dir.path());
-        dir
-    });
-}
