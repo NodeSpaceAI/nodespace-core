@@ -6136,9 +6136,7 @@ mod bundle_marker_tests {
 
 #[cfg(test)]
 mod systemd_enable_tests {
-    use super::{
-        run_systemd_commands, systemd_enable_args, systemd_unit_text, systemd_wants_tray,
-    };
+    use super::{run_systemd_commands, systemd_enable_args, systemd_unit_text, systemd_wants_tray};
 
     #[test]
     fn a_failing_enable_still_runs_the_restart() {

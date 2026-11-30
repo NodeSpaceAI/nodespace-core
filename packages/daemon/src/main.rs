@@ -549,7 +549,8 @@ fn main() -> Result<()> {
         .build()
         .context("build tokio runtime")?;
 
-    if !tray_mode(&args) {
+    let tray = effective_tray_mode(tray_mode(&args));
+    if !tray {
         let result = incompatible_database::stop_cleanly_on_unusable_registry(
             incompatible_database::stop_cleanly_on_incompatible_database(
                 runtime.block_on(async { serve_headless().await }),
@@ -1320,6 +1321,71 @@ fn first_unrecognized_arg(args: &[String]) -> Option<&str> {
 /// tray icon.
 fn tray_mode(args: &[String]) -> bool {
     args.iter().any(|a| a == TRAY_FLAG)
+}
+
+/// Whether the tray runs, given whether it was requested and the display
+/// variables of this process. The tray needs GTK, which panics without a
+/// display, so a requested tray falls back to headless when neither value is
+/// set and non-empty.
+#[cfg(any(target_os = "linux", test))]
+fn tray_or_headless(
+    requested: bool,
+    display: Option<&std::ffi::OsStr>,
+    wayland_display: Option<&std::ffi::OsStr>,
+) -> bool {
+    let set = |v: Option<&std::ffi::OsStr>| v.is_some_and(|v| !v.is_empty());
+    requested && (set(display) || set(wayland_display))
+}
+
+/// Linux: a `--tray` launch without a display in the daemon's own environment
+/// (the user manager's environment can lack the app's `DISPLAY`) runs headless
+/// instead of crash-looping on the GTK panic. Other platforms are unchanged.
+#[cfg(target_os = "linux")]
+fn effective_tray_mode(requested: bool) -> bool {
+    let tray = tray_or_headless(
+        requested,
+        std::env::var_os("DISPLAY").as_deref(),
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+    );
+    if requested && !tray {
+        tracing::warn!(
+            "{TRAY_FLAG} requested but neither DISPLAY nor WAYLAND_DISPLAY is set; \
+             running headless without the tray"
+        );
+    }
+    tray
+}
+
+#[cfg(not(target_os = "linux"))]
+fn effective_tray_mode(requested: bool) -> bool {
+    requested
+}
+
+#[cfg(test)]
+mod tray_fallback_tests {
+    use super::tray_or_headless;
+    use std::ffi::OsStr;
+
+    fn v(s: &str) -> Option<&OsStr> {
+        Some(OsStr::new(s))
+    }
+
+    #[test]
+    fn requested_tray_with_a_display_runs_the_tray() {
+        assert!(tray_or_headless(true, v(":0"), None));
+        assert!(tray_or_headless(true, None, v("wayland-0")));
+    }
+
+    #[test]
+    fn requested_tray_without_a_display_runs_headless() {
+        assert!(!tray_or_headless(true, None, None));
+        assert!(!tray_or_headless(true, v(""), v("")));
+    }
+
+    #[test]
+    fn an_unrequested_tray_stays_headless_even_with_a_display() {
+        assert!(!tray_or_headless(false, v(":0"), v("wayland-0")));
+    }
 }
 
 #[cfg(test)]
