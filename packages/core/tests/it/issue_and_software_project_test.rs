@@ -56,9 +56,18 @@ fn assert_refused<T: std::fmt::Debug>(result: Result<T, NodeServiceError>, needl
     assert!(error.contains(needle), "{needle}: {error}");
 }
 
-/// An open issue in a software project: starting one needs the link.
+/// An open issue in a software project, with its pull request recorded:
+/// starting one needs the project link, and review needs the pull request.
 async fn issue(h: &Harness) -> Result<String> {
-    let issue = unlinked_issue(h).await?;
+    let issue = h
+        .create(
+            "issue",
+            json!({
+                "status": "open",
+                "pull_request": { "title": "PR 7", "url": "https://example.com/pull/7" }
+            }),
+        )
+        .await?;
     let project = h.create("software-project", json!({})).await?;
     h.link(&project, "tasks", &issue).await?;
     Ok(issue)
@@ -1059,12 +1068,12 @@ async fn a_task_retyped_into_an_issue_keeps_its_fields() -> Result<()> {
     assert_eq!(wire["status"], "in_review");
     assert_eq!(wire["priority"], "high");
     // It now takes an issue's own status and fields.
-    h.set_status(&id, "ready_to_merge").await?;
     h.set(
         &id,
         json!({ "pull_request": { "title": "PR 7", "url": "https://example.com/pull/7" } }),
     )
     .await?;
+    h.set_status(&id, "ready_to_merge").await?;
     h.stop().await;
     Ok(())
 }

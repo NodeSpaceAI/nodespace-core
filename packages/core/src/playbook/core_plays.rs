@@ -55,6 +55,9 @@ pub const DECISION_IN_EFFECT_PLAY_ID: &str = "1da5e58f-64e4-414e-ab36-029da3931b
 /// Node id of the issue project Play.
 pub const ISSUE_PROJECT_PLAY_ID: &str = "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35";
 
+/// Node id of the issue pull request Play.
+pub const ISSUE_PULL_REQUEST_PLAY_ID: &str = "68127907-e726-4e81-81bb-446c6565e03c";
+
 /// The id of every Play that ships with the product: the core play table, in
 /// the order the plays are seeded.
 pub const CORE_PLAY_IDS: &[&str] = &[
@@ -70,6 +73,7 @@ pub const CORE_PLAY_IDS: &[&str] = &[
     DECISION_ACCEPTANCE_PLAY_ID,
     DECISION_IN_EFFECT_PLAY_ID,
     ISSUE_PROJECT_PLAY_ID,
+    ISSUE_PULL_REQUEST_PLAY_ID,
 ];
 
 /// When a task's parent is finished by its sub-tasks (ADR-079 §8). Two
@@ -431,6 +435,39 @@ pub fn issue_project_rules() -> serde_json::Value {
          through its direct parent). Nothing was changed, so do not retry the same change. \
          Link the issue to a software project (add it to the project's `tasks`) or link its \
          parent task to one, then start it again. The link syncs to your other devices.",
+    )])
+}
+
+/// Refuse to send an issue to review or merge before its pull request is
+/// recorded.
+///
+/// An issue is delivered by one pull request, and its `pull_request` field
+/// records which. The rule refuses a move to `in_review` or `ready_to_merge`
+/// while the field is empty (never set, or cleared). It is registered against
+/// `issue`, so a plain task is never checked. It fires on a status change, not
+/// on creation: an issue created already `in_review` with no pull request is
+/// not refused; moving it away and back is.
+pub fn issue_pull_request_rules() -> serde_json::Value {
+    json!([reject_change(
+        "reject-reviewing-an-issue-without-a-pull-request",
+        "Refuse to put an issue in review or ready to merge while no pull request is recorded",
+        "issue",
+        "status",
+        json!([
+            {
+                "expr": "node.status == 'in_review' || node.status == 'ready_to_merge'",
+                "description": "The issue is going to review or to merge",
+            },
+            {
+                "expr": "!has(node.pull_request)",
+                "description": "The issue's pull_request field is empty",
+            },
+        ]),
+        "Refuse the change and say to record the pull request first",
+        "This issue has no pull request recorded, so it cannot go to review or to merge. \
+         Record the pull request on the issue first (set its `pull_request` field to the \
+         pull request's title and URL), then move the issue again. Nothing was changed, so \
+         do not retry the same change.",
     )])
 }
 
@@ -915,6 +952,13 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
              never checked.",
             issue_project_rules(),
         ),
+        seeded_play(
+            ISSUE_PULL_REQUEST_PLAY_ID,
+            "Require a pull request before an issue is reviewed",
+            "Rejects moving an issue to in_review or ready_to_merge while its pull_request \
+             field is empty. A plain task is never checked.",
+            issue_pull_request_rules(),
+        ),
     ]
 }
 
@@ -952,6 +996,7 @@ mod tests {
             (decision_acceptance_rules(), 1),
             (decision_in_effect_rules(), 1),
             (issue_project_rules(), 1),
+            (issue_pull_request_rules(), 1),
             (task_lineage_rules(), 1),
             (task_blockers_rules(), 1),
             (task_criteria_rules(), 2),
@@ -1145,6 +1190,7 @@ mod tests {
                 "9fa3608f-d872-4dff-b721-0c984c00d29c",
                 "1da5e58f-64e4-414e-ab36-029da3931b09",
                 "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35",
+                "68127907-e726-4e81-81bb-446c6565e03c",
             ]
         );
         let unique: std::collections::HashSet<_> = CORE_PLAY_IDS.iter().collect();
