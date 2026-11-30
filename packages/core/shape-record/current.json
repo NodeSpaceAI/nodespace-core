@@ -3248,6 +3248,13 @@
       "key": "Ready to merge",
       "nodeType": "query",
       "tier": "system"
+    },
+    "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35": {
+      "configVersion": "7bc158cc79c04048572e7f85db6bbbce7549740fd156a2d9e456ba31d08fe22c",
+      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "key": "Require a repository before an issue is started",
+      "nodeType": "play",
+      "tier": "system"
     }
   },
   "tables": {
