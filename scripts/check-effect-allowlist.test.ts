@@ -147,6 +147,22 @@ describe("the allowlist's own rules", () => {
     expect(allowlistProblems([{ file: FILE, effects: Array.from({ length: MAX_STATE_WRITING_EFFECTS }, () => writing) }])).toEqual([]);
   });
 
+  test("the cap counts an effect flagged through a same-file helper", () => {
+    const helper = { drives: "none", writesState: "writes reactive state through closeAdd; removal tracked in c6cb44c4" };
+    const full = Array.from({ length: MAX_STATE_WRITING_EFFECTS }, () => helper);
+    expect(allowlistProblems([{ file: FILE, effects: full }])).toEqual([]);
+    expect(allowlistProblems([{ file: FILE, effects: [...full, helper] }])).toHaveLength(1);
+  });
+
+  test("the committed allowlist flags the state written through same-file helpers", () => {
+    const flagged = (file: string) =>
+      EFFECT_ALLOWLIST.find((e) => e.file.endsWith(file))?.effects.filter((x) => x.writesState?.includes("through")).length;
+    expect(flagged("relationship-viewer-modal.svelte")).toBe(2);
+    expect(flagged("import-options-modal.svelte")).toBe(1);
+    expect(flagged("pane-content.svelte")).toBe(1);
+    expect(MAX_STATE_WRITING_EFFECTS).toBe(EFFECT_ALLOWLIST.flatMap((e) => e.effects).filter((x) => x.writesState !== undefined).length);
+  });
+
   test("the committed allowlist is well formed", () => {
     expect(allowlistProblems()).toEqual([]);
     expect(EFFECT_ALLOWLIST.every((e) => e.file.startsWith("packages/desktop-app/src/") && isScanned(e.file))).toBe(true);
