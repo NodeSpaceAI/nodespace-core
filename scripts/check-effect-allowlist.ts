@@ -16,10 +16,13 @@
 //   - an entry whose file holds fewer effects than it lists: a stale entry
 //     would otherwise leave room for a new effect to hide in
 //
-// An effect that writes reactive state in its own body is allowlisted only
-// with a `writesState` reason, so those stay visible, and their number is
-// capped by MAX_STATE_WRITING_EFFECTS: the cap can go down as they are removed
-// and cannot go up.
+// An effect that writes reactive state is allowlisted only with a `writesState`
+// reason, so those stay visible, and their number is capped by
+// MAX_STATE_WRITING_EFFECTS: the cap can go down as they are removed and cannot
+// go up. The flag covers an assignment in the effect body AND an assignment made
+// through a same-file helper function the effect calls. State written through
+// an imported module (a store or state class method) or a callback prop is not
+// detected: the flag is a hand-kept entry, so that case relies on review.
 //
 // Scope: the files git lists under `packages/desktop-app/src/` with a scanned
 // extension. Test files are out of scope. Comments (line, block and HTML) and
@@ -50,10 +53,11 @@ export interface AllowlistEntry {
 }
 
 /** The ceiling on effects that write reactive state. Lower it as they are removed; never raise it. */
-export const MAX_STATE_WRITING_EFFECTS = 11;
+export const MAX_STATE_WRITING_EFFECTS = 15;
 
 const REMOVAL = "removal tracked in c6cb44c4";
 const writes = (what: string): string => `writes reactive state (${what}); ${REMOVAL}`;
+const writesVia = (helper: string, what: string): string => `writes reactive state through ${helper} (${what}); ${REMOVAL}`;
 const PIN = "the shared node store's reachability pin registry (plain maps and eviction timers), released on cleanup";
 
 const L = "packages/desktop-app/src/lib/";
@@ -100,7 +104,8 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     effects: [
       {
         drives:
-          "plugin registry dynamic import and daemon node fetch (loadViewerForNodeType, hydrateNode); both write the pane's viewer maps when they settle",
+          "plugin registry dynamic import and daemon node fetch (loadViewerForNodeType, hydrateNode); the import writes the pane's viewer maps when it settles",
+        writesState: writesVia("loadViewerForNodeType", "viewerLoading, set before its first await; viewerComponents and viewerLoadErrors when it settles"),
       },
     ],
   },
@@ -133,8 +138,14 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     effects: [
       { drives: "none (reactive state only)", writesState: writes("selectedKey") },
       { drives: "none (reactive state only)", writesState: writes("expandedRows") },
-      { drives: "none (calls closeAdd, which resets the add form's state)" },
-      { drives: "daemon fetch of the relationships view (load); the call also resets the modal's transient state" },
+      {
+        drives: "none (calls closeAdd, which resets the add form's state)",
+        writesState: writesVia("closeAdd", "addGroupKey, addQuery, addResults, addSearching, addAllLinked, addStaged, addEdgeDraft"),
+      },
+      {
+        drives: "daemon fetch of the relationships view (load); the call also resets the modal's transient state",
+        writesState: writesVia("resetTransient and load", "edgeDrafts, selectedKey, expandedRows, add* fields, mutationError, phase, view, errorMessage"),
+      },
     ],
   },
   {
@@ -147,7 +158,12 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   },
   {
     file: `${L}components/settings/import-options-modal.svelte`,
-    effects: [{ drives: "import progress listener, unsubscribed when the modal closes; opening it also resets the modal's state (resetToDefaults)" }],
+    effects: [
+      {
+        drives: "import progress listener, unsubscribed when the modal closes; opening it also resets the modal's state (resetToDefaults)",
+        writesState: writesVia("resetToDefaults", "modalState, phase, progress, result, errorMessage"),
+      },
+    ],
   },
   { file: `${L}components/settings/sections/identity-card.svelte`, effects: [{ drives: PIN }] },
   {
