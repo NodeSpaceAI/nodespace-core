@@ -146,6 +146,9 @@ export function classify(files: string[]): GateScope {
   // written by the agent's golden tests). They take seconds, so any Rust
   // change runs them rather than tracking each coupling by hand.
   if (scope.rust) scope.scripts = true;
+  // The effect allowlist scan (scripts/check-effect-allowlist.ts) is a scripts
+  // test over the desktop app's source, so a frontend change reaches it.
+  if (scope.frontend) scope.scripts = true;
   return scope;
 }
 

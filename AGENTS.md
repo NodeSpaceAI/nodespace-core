@@ -65,7 +65,7 @@ Core is the complete free product, with no sync, collaboration or access-control
 - **`scripts/check-sync-boundary.ts` is a hard ban** (ADR-081 §8). It scans `packages/`, `scripts/` and `README.md` for Sync-boundary markers and fails on any hit: no baselines, no raise classes, no exemptions. It runs in the push check, in the merge gate's lint section before it takes the machine slot, and in `bun run test:scripts` (every merge gate). A false positive gets a narrow, tested fix to the marker's pattern in the checker.
 - **Its `ALLOWLIST` holds at most one file** (ADR-081 §8): the module of core's display names for known extension ids, which maps `sync` to "NodeSpace Sync" for the Sync-database refusal and is added with it. An entry exempts only its exact string; every other marker in that file still counts, and "NodeSpace Pro" stays banned there too. Installer and CLI coexistence checks compare the installed product with `community` and name no other product, so they need no entry.
 - **A test that asserts Sync code is absent builds its needle from fragments** (`["pro", "tier"].join("_")`, `["bound_ten", "ant"].join("")`, `concat!("--edi", "tion")`), so it does not contain the marker it looks for. Fragments belong only in absence tests; in product code they hide Sync code, and review rejects them.
-- `bun run test:changed` skips the scripts tier for frontend-only and `.md`-only diffs, so the push check runs the ban.
+- `bun run test:changed` skips the scripts tier for `.md`-only diffs, so the push check runs the ban.
 
 ## Node Type System & Schema Architecture (CRITICAL)
 
@@ -119,6 +119,8 @@ Naming conventions (follow exactly):
 - `DateNodeViewer` — date page viewer
 
 **Do NOT create:** `TextNodeViewer`, `DatePageViewer`, or direct BaseNode usage in app code.
+
+**Effects only push out (CRITICAL):** `$effect`, `$effect.pre` and `$effect.root` push state out to a system that is not reactive (the DOM, a timer, a platform or document listener, a non-reactive registry). They never write reactive state: derive it with `$derived`, or set it from the event handler or method that causes the change. `scripts/check-effect-allowlist.ts` scans non-test source under `packages/desktop-app/src/` and fails the push check and `bun run test:scripts` (a frontend change runs them in `test:changed`) on an effect call its `EFFECT_ALLOWLIST` does not cover, naming file and line. An entry names the file and one element per effect it may hold with the external system it drives, counted per file so unrelated edits do not break it. It also fails on an entry whose file holds fewer effects than listed, so delete or lower an entry when you remove an effect. Comments and strings naming an effect are not counted. An effect that writes reactive state is listed only with a `writesState` reason, and `MAX_STATE_WRITING_EFFECTS` caps those: lower it as they go, never raise it.
 
 Full docs: "Base node components", "Frontend architecture" and "Writing Reactive State in the Frontend".
 
