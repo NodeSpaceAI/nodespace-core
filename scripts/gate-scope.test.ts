@@ -11,11 +11,12 @@ import { classify, describeScope } from "./gate-scope";
 const NONE = { frontend: false, rust: false, skill: false, scripts: false };
 
 describe("classify", () => {
-  test("a Svelte component change runs only the frontend tiers", () => {
+  test("a Svelte component change runs the frontend tiers and the scripts tests (the effect allowlist scan)", () => {
     expect(classify(["packages/desktop-app/src/lib/design/components/base-node.svelte"])).toEqual({
       fullReason: null,
       ...NONE,
       frontend: true,
+      scripts: true,
     });
   });
 
@@ -135,7 +136,7 @@ describe("classify", () => {
 
 test("describeScope names what runs, what is skipped, and the override", () => {
   const text = describeScope(classify(["packages/desktop-app/src/app.css"]));
-  expect(text).toContain("running: frontend");
-  expect(text).toContain("skipping: rust, skill, scripts");
+  expect(text).toContain("running: frontend, scripts");
+  expect(text).toContain("skipping: rust, skill");
   expect(text).toContain("NODESPACE_TEST_ALL=1");
 });

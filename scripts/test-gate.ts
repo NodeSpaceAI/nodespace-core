@@ -6,7 +6,8 @@
  *
  * - `push` (the default, run by the Husky pre-push hook): lint, the
  *   app-version drift check and the
- *   source-scan checks (code boundary, node-type literals, lifecycle reads)
+ *   source-scan checks (code boundary, node-type literals, lifecycle reads,
+ *   effect allowlist)
  *   only. Seconds, and it takes no lock. A push only publishes a branch; the merge is what
  *   changes main, and the merge gate tests it. Test the tiers a change
  *   reaches while developing, with `bun run test:changed`.
@@ -196,8 +197,8 @@ await run({
   nice: !merge,
 });
 // The code-boundary hard ban (ADR-081 section 8): fails on any marker hit outside
-// the allowlist. test:changed skips the scripts tier for frontend-only and .md-only
-// diffs, which is where most out-of-place code lands, so a push is the first
+// the allowlist. test:changed skips the scripts tier for .md-only diffs, which is
+// where most out-of-place prose lands, so a push is the first
 // automated check such a change gets. In merge mode this runs before the machine
 // slot, so a hit fails in seconds instead of minutes into a gate run.
 await run({
@@ -235,6 +236,15 @@ await run({
 await run({
   label: "check-key-prefixes (ADR-112 custom_fields, no key prefixes)",
   command: "bun run scripts/check-key-prefixes.ts",
+  timeoutMs: 5 * MINUTE,
+  nice: !merge,
+});
+
+// Effects outside the reviewed allowlist: an effect only pushes state out to a
+// non-reactive system. Run on the push for the same reason as the checks above.
+await run({
+  label: "check-effect-allowlist (effects only drive external systems)",
+  command: "bun run scripts/check-effect-allowlist.ts",
   timeoutMs: 5 * MINUTE,
   nice: !merge,
 });
