@@ -337,10 +337,6 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
           return;
         }
 
-        // No longer need viewedNodeCache workaround
-        // sharedNodeStore.nodes is now $state, so currentViewedNode $derived updates automatically
-        // Header content derived from currentViewedNode - no manual assignment needed
-
         // Check if node exists after loading
         const node = sharedNodeStore.getNode(currentNodeId);
         if (!node) {
@@ -492,7 +488,6 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         // DON'T call initializeNodes() - keep placeholder completely viewer-local!
       } else {
         // Real children exist - initialize with ALL nodes
-        // Removed lastSavedContent tracking - no longer needed without content watcher effect
         nodeManager.initializeNodes(allNodes, {
           expanded: true,
           autoFocus: false,
@@ -510,27 +505,11 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     }
   }
 
-  // Focus handling function with proper cursor positioning using tree walker
+  // Focus a node with the cursor at `position`
   function requestNodeFocus(nodeId: string, position: number) {
-    // Use FocusManager as single source of truth for focus management
-    // This replaces the old DOM-based focus approach
+    // FocusManager is the single source of truth for focus; the textarea controller
+    // syncs the merged content into the DOM through its content effect.
     focusManager.focusNodeAtPosition(nodeId, position, paneId);
-
-    // Force textarea update to ensure merged content is visible immediately
-    // Especially important for Safari which doesn't always reactive-update properly
-    setTimeout(() => {
-      const node = nodeManager.nodes.get(nodeId);
-      if (node) {
-        const textarea = document.querySelector(
-          `textarea[id="textarea-${nodeId}"]`
-        ) as HTMLTextAreaElement;
-        if (textarea && textarea.value !== node.content) {
-          textarea.value = node.content;
-          textarea.selectionStart = position;
-          textarea.selectionEnd = position;
-        }
-      }
-    }, 10);
   }
 
   /**
@@ -855,7 +834,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       // Use setTimeout to ensure DOM has updated after the merge operation
       // This ensures:
       // 1. Cursor is positioned at the merge point (not at beginning)
-      // 2. Textarea updates to show merged content immediately (via forced update)
+      // 2. Textarea shows the merged content (the controller's content effect syncs it)
       // 3. Consistent behavior for both empty and non-empty node merges
       setTimeout(() => {
         requestNodeFocus(previousNode.id, cursorPositionAfterMerge);
