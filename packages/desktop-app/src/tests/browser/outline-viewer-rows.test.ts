@@ -13,7 +13,6 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import '../../app.css';
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
@@ -103,7 +102,7 @@ function type(ta: HTMLTextAreaElement, value: string, caret = value.length): voi
   ta.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function press(ta: HTMLTextAreaElement, key: string, init: KeyboardEventInit = {}): void {
+function press(ta: HTMLTextAreaElement, key: string, init: { shiftKey?: boolean } = {}): void {
   ta.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
 }
 
@@ -275,7 +274,7 @@ describe('BaseNodeViewer rows (browser mode)', () => {
     host = await mountViewer();
 
     await waitFor(() => expect(renderedRowIds(host as HTMLElement)).toEqual([A, C, B]));
-    const chevron = (host as HTMLElement).querySelector<HTMLButtonElement>('.chevron-icon');
+    const chevron = (host as HTMLElement).querySelector<HTMLElement>('.chevron-icon');
     expect(chevron?.getAttribute('aria-expanded')).toBe('true');
 
     chevron?.click();
@@ -316,6 +315,9 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       expect(el).toBeTruthy();
       return el as HTMLTextAreaElement;
     });
+    // an unsaved placeholder row reads as an empty text node
+    expect(ta.value).toBe('');
+    expect((host as HTMLElement).querySelector('.checkbox-node-wrapper')).toBeNull();
     ta.focus();
     type(ta, 'first words');
 
