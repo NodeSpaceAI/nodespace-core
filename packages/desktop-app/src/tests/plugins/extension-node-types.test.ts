@@ -11,6 +11,7 @@ import { NodeComponentLoader } from '$lib/design/components/node-component-loade
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import { uiExtensionRegistry } from '$lib/plugins/ui-extensions';
 import type { NodeComponentProps } from '$lib/types/node-viewers';
+import { seedStoredNode } from '../helpers/test-helpers';
 import {
   TEST_EXTENSION_ID,
   TEST_NODE_TYPE,
@@ -27,7 +28,7 @@ describe('node-type contributions', () => {
     resetTestExtension();
   });
 
-  it("resolves the extension's lazy node component for its type, which renders with the node's props", async () => {
+  it("resolves the extension's lazy node component for its type, which renders the node it reads from the store by id", async () => {
     uiExtensionRegistry.register(createTestExtension());
     const loader = new NodeComponentLoader();
 
@@ -35,8 +36,9 @@ describe('node-type contributions', () => {
 
     const NodeView = loader.get(TEST_NODE_TYPE) as Component<NodeComponentProps> | undefined;
     expect(NodeView).toBeTypeOf('function');
+    seedStoredNode('node-7', 'Quarterly plan', TEST_NODE_TYPE);
     const { findByTestId } = render(NodeView as Component<NodeComponentProps>, {
-      props: { nodeId: 'node-7', content: 'Quarterly plan', nodeType: TEST_NODE_TYPE }
+      props: { nodeId: 'node-7' }
     });
     const el = await findByTestId('test-node');
     expect(el.getAttribute('data-node-id')).toBe('node-7');

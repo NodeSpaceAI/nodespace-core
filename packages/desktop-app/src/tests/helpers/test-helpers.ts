@@ -18,6 +18,7 @@
 import { tick } from 'svelte';
 import { vi, type MockInstance } from 'vitest';
 import type { Node, NodeUIState } from '$lib/types/node';
+import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 
 // ============================================================================
 // Node Creation Utilities
@@ -197,13 +198,12 @@ export function createTestNodeTree(depth: number, breadth: number): Node[] {
  *
  * @example
  * ```typescript
- * const uiState = createTestUIState('node-1', { expanded: true, depth: 2 });
+ * const uiState = createTestUIState('node-1', { expanded: true, autoFocus: true });
  * ```
  */
 export function createTestUIState(nodeId: string, overrides?: Partial<NodeUIState>): NodeUIState {
   return {
     nodeId,
-    depth: 0,
     expanded: false,
     autoFocus: false,
     inheritHeaderLevel: 0,
@@ -484,4 +484,45 @@ export function getAriaAttributes(element: HTMLElement) {
     live: element.getAttribute('aria-live'),
     activedescendant: element.getAttribute('aria-activedescendant')
   };
+}
+
+/**
+ * Put a node in the store the way a node component finds it: components are given a
+ * node id and read the node from the store by it. Calling again with the same id
+ * changes the node, as an edit or a remote update would.
+ */
+export function seedStoredNode(
+  id: string,
+  content: string,
+  nodeType = 'text',
+  properties: Record<string, unknown> = {}
+): void {
+  const now = new Date().toISOString();
+  sharedNodeStore.setNode(
+    {
+      id,
+      nodeType,
+      content,
+      version: 1,
+      createdAt: now,
+      modifiedAt: now,
+      properties,
+      lifecycleStatus: 'active',
+      mentions: []
+    },
+    { type: 'database', reason: 'test-seed' }
+  );
+}
+
+/**
+ * Change a node already in the store (a remote update, or an edit made elsewhere), which a
+ * component reading that node by id must show.
+ */
+export function changeStoredNode(id: string, changes: Partial<Node>): void {
+  sharedNodeStore.updateNode(
+    id,
+    changes,
+    { type: 'viewer', viewerId: 'test-change' },
+    { skipPersistence: true }
+  );
 }

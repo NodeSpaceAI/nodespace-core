@@ -69,10 +69,8 @@ const REACHABLE_WITHOUT_PIN: Record<string, string> = {
     'Caches the node it just created; its id becomes the root of the tab base-node.svelte opens for it immediately after, which is the open-tab root the eviction design carves out.',
   'lib/design/components/base-node-viewer.svelte':
     'Reads the viewer\'s own nodeId and its structureTree children/descendants — the document tree it renders.',
-  'lib/design/components/person-node.svelte':
-    "Reads its own nodeId prop — the *Node wrapper's own node, a structureTree member of whatever document rendered it.",
-  'lib/design/components/checkbox-node.svelte':
-    "Reads its own nodeId prop, same as person-node.svelte.",
+  'lib/design/components/row-node-read.ts':
+    "Reads a row's own node by id (readRowNode) and the types of its children (outlineChildIds) — a structureTree member of the document the row is rendered in, or the viewer's blank placeholder, which is not stored.",
   'lib/design/components/schema-field-update.ts':
     'Writes a field on the node the calling property-form is already displaying (itself structureTree-reachable or the open tab root).',
   'lib/components/schema/generic-schema-form.svelte':

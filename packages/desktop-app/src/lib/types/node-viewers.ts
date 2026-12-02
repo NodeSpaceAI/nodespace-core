@@ -3,6 +3,7 @@
  */
 
 import type { Component, Snippet } from 'svelte';
+import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
 /**
  * Unified interface for page-level node viewers
@@ -23,42 +24,15 @@ export interface NodeViewerProps {
 
 /**
  * Props interface for individual node components (TaskNode, TextNode, etc.)
- * These wrap BaseNode and are used WITHIN BaseNodeViewer
+ * These wrap BaseNode and are used WITHIN BaseNodeViewer.
+ *
+ * A node component is given its node's id and reads the node from the store by id;
+ * it is never handed a copy of the node's data. What the user does to it goes out
+ * through the callback props.
  */
-export interface NodeComponentProps {
+export interface NodeComponentProps extends NodeCallbackProps {
   nodeId: string;
   autoFocus?: boolean;
-  content?: string;
-  nodeType?: string;
-  inheritHeaderLevel?: number;
-  children?: string[];
-}
-
-export interface NodeViewerEventDetails {
-  createNewNode: {
-    afterNodeId: string;
-    nodeType: string;
-    currentContent?: string;
-    newContent?: string;
-    originalContent?: string;
-    inheritHeaderLevel?: number;
-    cursorAtBeginning?: boolean;
-    insertAtBeginning?: boolean;
-    focusOriginalNode?: boolean; // When true, focus original node instead of new node
-  };
-  contentChanged: { content: string };
-  indentNode: { nodeId: string };
-  outdentNode: { nodeId: string };
-  navigateArrow: {
-    nodeId: string;
-    direction: 'up' | 'down';
-    columnHint: number;
-  };
-  combineWithPrevious: {
-    nodeId: string;
-    currentContent: string;
-  };
-  deleteNode: { nodeId: string };
 }
 
 export type NodeViewerComponent = Component<NodeViewerProps>;

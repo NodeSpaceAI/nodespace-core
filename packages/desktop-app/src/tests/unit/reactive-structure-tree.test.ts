@@ -111,6 +111,38 @@ describe('ReactiveStructureTree', () => {
     });
   });
 
+  describe('getDepth', () => {
+    it('is 0 for a node with no parent and for an unknown node', () => {
+      structureTree.addChild({ parentId: 'root', childId: 'a', order: 1 });
+      expect(structureTree.getDepth('root')).toBe(0);
+      expect(structureTree.getDepth('unknown')).toBe(0);
+    });
+
+    it('counts the parents above a node', () => {
+      structureTree.addChild({ parentId: 'root', childId: 'a', order: 1 });
+      structureTree.addChild({ parentId: 'a', childId: 'b', order: 1 });
+      structureTree.addChild({ parentId: 'b', childId: 'c', order: 1 });
+      expect(structureTree.getDepth('a')).toBe(1);
+      expect(structureTree.getDepth('b')).toBe(2);
+      expect(structureTree.getDepth('c')).toBe(3);
+    });
+
+    it('follows a move: indenting adds one level to the node and its subtree', () => {
+      structureTree.addChild({ parentId: 'root', childId: 'a', order: 1 });
+      structureTree.addChild({ parentId: 'root', childId: 'b', order: 2 });
+      structureTree.addChild({ parentId: 'b', childId: 'b1', order: 1 });
+      structureTree.moveInMemoryRelationship('root', 'a', 'b');
+      expect(structureTree.getDepth('b')).toBe(2);
+      expect(structureTree.getDepth('b1')).toBe(3);
+    });
+
+    it('terminates on a cycle in the parent chain', () => {
+      structureTree.addChild({ parentId: 'x', childId: 'y', order: 1 });
+      structureTree.addChild({ parentId: 'y', childId: 'x', order: 1 });
+      expect(structureTree.getDepth('x')).toBeLessThan(3);
+    });
+  });
+
   describe('getChildrenWithOrder', () => {
     it('should return child info with order values', () => {
       structureTree.children.set('parent1', [

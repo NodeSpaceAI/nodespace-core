@@ -24,7 +24,7 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher, onMount, onDestroy, untrack, tick, getContext } from 'svelte';
+  import { onMount, onDestroy, untrack, tick, getContext } from 'svelte';
   // import { type NodeType } from '$lib/design/icons'; // Unused but preserved for future use
 
   import {
@@ -61,6 +61,7 @@
   import { mapViewPositionToEditPosition } from '$lib/utils/view-edit-mapper';
   import { extractRenderedText as extractTextWithLineBreaks } from '$lib/utils/rendered-text-offset';
   import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
   // Logger instance for BaseNode component
   const log = createLogger('BaseNode');
@@ -77,8 +78,18 @@
     metadata = {},
     customViewContent,
     readonly = false,
-    displayContentIsPlaceholder = false
-  }: {
+    displayContentIsPlaceholder = false,
+    onCreateNewNode,
+    onIndentNode,
+    onOutdentNode,
+    onNavigateArrow,
+    onContentChanged,
+    onNodeTypeChanged,
+    onSlashCommandSelected,
+    onIconClick,
+    onCombineWithPrevious,
+    onDeleteNode
+  }: NodeCallbackProps & {
     nodeId: string;
     nodeType?: string;
     autoFocus?: boolean;
@@ -376,11 +387,6 @@
     currentQuery = '';
     autocompleteResults = [];
 
-    // Emit event for parent components to handle if needed
-    dispatch('nodeReferenceSelected', {
-      nodeId: result.id,
-      nodeTitle: result.title
-    });
   }
 
   /**
@@ -443,12 +449,6 @@
     showAutocomplete = false;
     currentQuery = '';
     autocompleteResults = [];
-
-    // Emit event
-    dispatch('nodeReferenceSelected', {
-      nodeId: dateStr,
-      nodeTitle: dateTitle
-    });
   }
 
   // Slash command event handlers
@@ -492,7 +492,7 @@
 
     // Emit event for parent components to handle node type changes
     // This will trigger the component switch, so we don't focus here - let autoFocus handle it
-    dispatch('slashCommandSelected', {
+    onSlashCommandSelected?.({
       command: command.id,
       nodeType: command.nodeType,
       cursorPosition: finalCursorPosition // Use plugin's desired position or fallback to calculated
@@ -504,7 +504,7 @@
     const currentState = resolveNodeState(nodeType as NodeType, undefined, metadata);
     event.stopPropagation(); // Prevent triggering content editable focus
 
-    dispatch('iconClick', {
+    onIconClick?.({
       nodeId: nodeId,
       nodeType: nodeType,
       currentState: currentState
@@ -518,31 +518,6 @@
   // Conflicts view rather than resolving in a popover. Renders nothing
   // unless this node is named by an open conflict record.
   import ConflictIndicatorBadge from '$lib/components/conflict-indicator-badge.svelte';
-  // Event dispatcher - aligned with NodeViewerEventDetails interface
-  const dispatch = createEventDispatcher<{
-    contentChanged: { content: string; cursorPosition?: number };
-    focus: void;
-    blur: void;
-    createNewNode: {
-      afterNodeId: string;
-      nodeType: string;
-      currentContent?: string;
-      newContent?: string;
-      originalContent?: string;
-      inheritHeaderLevel?: number;
-      cursorAtBeginning?: boolean;
-    };
-    indentNode: { nodeId: string };
-    outdentNode: { nodeId: string };
-    navigateArrow: { nodeId: string; direction: 'up' | 'down'; pixelOffset: number };
-    combineWithPrevious: { nodeId: string; currentContent: string };
-    deleteNode: { nodeId: string };
-    nodeReferenceSelected: { nodeId: string; nodeTitle: string };
-    slashCommandSelected: { command: string; nodeType: string; cursorPosition?: number };
-    iconClick: { nodeId: string; nodeType: string; currentState?: string };
-    nodeTypeChanged: { nodeType: string; cleanedContent?: string; cursorPosition?: number };
-  }>();
-
   // Controller event handlers
   const controllerEvents: TextareaControllerEvents = {
     contentChanged: (content: string, cursorPosition: number) => {
@@ -563,7 +538,7 @@
       ) {
         focusManager.clearCursorPosition();
       }
-      dispatch('contentChanged', { content, cursorPosition });
+      onContentChanged?.({ content, cursorPosition });
     },
     focus: () => {
       // Use FocusManager as single source of truth
@@ -577,8 +552,6 @@
       // The flag must remain active until ALL old component blur events have fired
       // Otherwise, the old placeholder's blur event will clear editing state
       // The flag will be cleared after the first content change (typing continues)
-
-      dispatch('focus');
     },
     blur: () => {
       // Use FocusManager as single source of truth
@@ -599,14 +572,13 @@
           showAutocomplete = false;
         }
       }, 50);
-      dispatch('blur');
     },
-    createNewNode: (data) => dispatch('createNewNode', data),
-    indentNode: (data) => dispatch('indentNode', data),
-    outdentNode: (data) => dispatch('outdentNode', data),
-    navigateArrow: (data) => dispatch('navigateArrow', data),
-    combineWithPrevious: (data) => dispatch('combineWithPrevious', data),
-    deleteNode: (data) => dispatch('deleteNode', data),
+    createNewNode: (data) => onCreateNewNode?.(data),
+    indentNode: (data) => onIndentNode?.(data),
+    outdentNode: (data) => onOutdentNode?.(data),
+    navigateArrow: (data) => onNavigateArrow?.(data),
+    combineWithPrevious: (data) => onCombineWithPrevious?.(data),
+    deleteNode: (data) => onDeleteNode?.(data),
     // @ Trigger System Events
     triggerDetected: (data: {
       triggerContext: TriggerContext;
@@ -639,10 +611,8 @@
         controller.setAutocompleteDropdownActive(false);
       }
     },
-    nodeReferenceSelected: (data: { nodeId: string; nodeTitle: string }) => {
-      // Forward the event for potential parent component handling
-      dispatch('nodeReferenceSelected', data);
-    },
+    // Node references are inserted by the controller; no parent consumes the selection
+    nodeReferenceSelected: () => {},
     // / Slash Command System Events
     slashCommandDetected: (data: {
       commandContext: SlashCommandContext;
@@ -688,7 +658,7 @@
       // Handle direct slash command typing by simulating dropdown selection
 
       // Emit the same event that dropdown selection emits, including cursor position
-      dispatch('slashCommandSelected', {
+      onSlashCommandSelected?.({
         command: data.command,
         nodeType: data.nodeType,
         cursorPosition: data.cursorPosition
@@ -703,7 +673,7 @@
     }) => {
       // Don't dispatch contentChanged here - it causes Svelte 5 state_unsafe_mutation error
       // The cleaned content is passed in nodeTypeChanged event and handled by parent
-      dispatch('nodeTypeChanged', {
+      onNodeTypeChanged?.({
         nodeType: data.newNodeType,
         cleanedContent: data.cleanedContent,
         cursorPosition: data.cursorPosition
@@ -906,7 +876,7 @@
             // text node below this one so the user can keep typing, and open the
             // entity in the other pane so they can fill in its properties.
             e.preventDefault();
-            dispatch('createNewNode', {
+            onCreateNewNode?.({
               afterNodeId: nodeId,
               nodeType: 'text',
               currentContent: content,

@@ -330,7 +330,6 @@ describe('createDefaultUIState', () => {
 
       expect(uiState).toEqual({
         nodeId: 'node-1',
-        depth: 0,
         expanded: false,
         autoFocus: false,
         inheritHeaderLevel: 0,
@@ -362,17 +361,11 @@ describe('createDefaultUIState', () => {
   });
 
   describe('overrides', () => {
-    it('overrides depth', () => {
-      const uiState = createDefaultUIState('node-2', { depth: 3 });
-      expect(uiState.depth).toBe(3);
-      expect(uiState.nodeId).toBe('node-2');
-      expect(uiState.expanded).toBe(false); // Other defaults unchanged
-    });
 
     it('overrides expanded', () => {
       const uiState = createDefaultUIState('node-3', { expanded: true });
       expect(uiState.expanded).toBe(true);
-      expect(uiState.depth).toBe(0); // Other defaults unchanged
+      expect(uiState.autoFocus).toBe(false); // Other defaults unchanged
     });
 
     it('overrides autoFocus', () => {
@@ -392,14 +385,12 @@ describe('createDefaultUIState', () => {
 
     it('overrides multiple fields', () => {
       const uiState = createDefaultUIState('node-7', {
-        depth: 2,
         expanded: true,
         autoFocus: true
       });
 
       expect(uiState).toEqual({
         nodeId: 'node-7',
-        depth: 2,
         expanded: true,
         autoFocus: true,
         inheritHeaderLevel: 0,
@@ -409,7 +400,6 @@ describe('createDefaultUIState', () => {
 
     it('overrides all fields', () => {
       const uiState = createDefaultUIState('node-8', {
-        depth: 5,
         expanded: true,
         autoFocus: true,
         inheritHeaderLevel: 3,
@@ -418,7 +408,6 @@ describe('createDefaultUIState', () => {
 
       expect(uiState).toEqual({
         nodeId: 'node-8',
-        depth: 5,
         expanded: true,
         autoFocus: true,
         inheritHeaderLevel: 3,
@@ -447,7 +436,6 @@ describe('createDefaultUIState', () => {
       const uiState = createDefaultUIState('node-10', {});
       expect(uiState).toEqual({
         nodeId: 'node-10',
-        depth: 0,
         expanded: false,
         autoFocus: false,
         inheritHeaderLevel: 0,
@@ -458,10 +446,10 @@ describe('createDefaultUIState', () => {
     it('handles partial overrides with some false values', () => {
       const uiState = createDefaultUIState('node-11', {
         expanded: false, // Explicitly false (same as default)
-        depth: 1 // Different from default
+        autoFocus: true // Different from default
       });
 
-      expect(uiState.depth).toBe(1);
+      expect(uiState.autoFocus).toBe(true);
       expect(uiState.expanded).toBe(false);
     });
   });
@@ -471,14 +459,12 @@ describe('createDefaultUIState', () => {
       const uiState = createDefaultUIState('node-12');
 
       expect(uiState).toHaveProperty('nodeId');
-      expect(uiState).toHaveProperty('depth');
       expect(uiState).toHaveProperty('expanded');
       expect(uiState).toHaveProperty('autoFocus');
       expect(uiState).toHaveProperty('inheritHeaderLevel');
       expect(uiState).toHaveProperty('isPlaceholder');
 
       expect(typeof uiState.nodeId).toBe('string');
-      expect(typeof uiState.depth).toBe('number');
       expect(typeof uiState.expanded).toBe('boolean');
       expect(typeof uiState.autoFocus).toBe('boolean');
       expect(typeof uiState.inheritHeaderLevel).toBe('number');
@@ -494,7 +480,7 @@ describe('createDefaultUIState', () => {
     });
 
     it('does not mutate overrides object', () => {
-      const overrides = { depth: 2, expanded: true };
+      const overrides = { inheritHeaderLevel: 2, expanded: true };
       const overridesCopy = { ...overrides };
 
       createDefaultUIState('node-14', overrides);
@@ -504,15 +490,6 @@ describe('createDefaultUIState', () => {
   });
 
   describe('edge cases', () => {
-    it('handles negative depth', () => {
-      const uiState = createDefaultUIState('node-15', { depth: -1 });
-      expect(uiState.depth).toBe(-1); // Function doesn't validate, just spreads
-    });
-
-    it('handles large depth values', () => {
-      const uiState = createDefaultUIState('node-16', { depth: 1000 });
-      expect(uiState.depth).toBe(1000);
-    });
 
     it('handles negative inheritHeaderLevel', () => {
       const uiState = createDefaultUIState('node-17', { inheritHeaderLevel: -1 });
@@ -571,12 +548,10 @@ describe('integration tests', () => {
     expect(isNode(rootNode)).toBe(true);
     expect(isNode(childNode)).toBe(true);
 
-    const rootUIState = createDefaultUIState(rootNode.id, { depth: 0, expanded: true });
-    const childUIState = createDefaultUIState(childNode.id, { depth: 1 });
+    const rootUIState = createDefaultUIState(rootNode.id, { expanded: true });
+    const childUIState = createDefaultUIState(childNode.id);
 
-    expect(rootUIState.depth).toBe(0);
     expect(rootUIState.expanded).toBe(true);
-    expect(childUIState.depth).toBe(1);
     expect(childUIState.expanded).toBe(false);
   });
 
@@ -608,11 +583,9 @@ describe('integration tests', () => {
 
     // Create UI state for nested view
     const nestedUIState = createDefaultUIState(nodeData.id, {
-      depth: 2,
       inheritHeaderLevel: 1
     });
 
-    expect(nestedUIState.depth).toBe(2);
     expect(nestedUIState.inheritHeaderLevel).toBe(1);
   });
 });

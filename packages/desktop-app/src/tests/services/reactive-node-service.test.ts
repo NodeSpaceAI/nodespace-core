@@ -81,6 +81,7 @@ vi.mock('$lib/stores/reactive-structure-tree.svelte', () => ({
     getChildren: vi.fn(() => []),
     getChildrenWithOrder: vi.fn(() => []),
     getParent: vi.fn(() => null),
+    getDepth: vi.fn(() => 0),
     onChange: vi.fn(() => () => {})
   }
 }));
@@ -301,15 +302,12 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
     // Check UI state exists for all nodes
     const node1UIState = service.getUIState('node-1');
     expect(node1UIState).toBeDefined();
-    expect(node1UIState?.depth).toBe(0);
 
     const node2UIState = service.getUIState('node-2');
     expect(node2UIState).toBeDefined();
-    expect(node2UIState?.depth).toBe(0);
 
     const node3UIState = service.getUIState('node-3');
     expect(node3UIState).toBeDefined();
-    expect(node3UIState?.depth).toBe(0);
   });
 
   it('initializes with custom options', () => {
@@ -339,7 +337,7 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
     expect(uiState?.isPlaceholder).toBe(true);
   });
 
-  it('initializes nodes and allows custom depth via options', () => {
+  it('initializes nodes with the expanded and header-level options', () => {
     const nodes: Node[] = [
       {
         lifecycleStatus: 'active',
@@ -361,7 +359,6 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
     const uiState = service.getUIState('test-node');
     expect(uiState?.expanded).toBe(false);
     expect(uiState?.inheritHeaderLevel).toBe(2);
-    expect(uiState?.depth).toBe(0); // Computed as root node
   });
 });
 
@@ -961,142 +958,6 @@ describe('ReactiveNodeService - Delete Node', () => {
   });
 });
 
-describe('ReactiveNodeService - Visible Nodes', () => {
-  let service: ReactiveNodeService;
-  let events: NodeManagerEvents;
-  let _sharedNodeStore: SharedNodeStore;
-
-  beforeEach(() => {
-    SharedNodeStore.resetInstance();
-    _sharedNodeStore = SharedNodeStore.getInstance();
-
-    events = {
-      focusRequested: vi.fn(),
-      hierarchyChanged: vi.fn(),
-      nodeCreated: vi.fn(),
-      nodeDeleted: vi.fn()
-    };
-
-    service = createReactiveNodeService(events);
-  });
-
-  afterEach(() => {
-    service.destroy();
-  });
-
-  it('returns empty array when no nodes', () => {
-    const visible = service.visibleNodes(null);
-    expect(visible).toEqual([]);
-  });
-
-  it('returns root nodes when parentId is null', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'root-1',
-        nodeType: 'text',
-        content: 'Root 1',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'root-2',
-        nodeType: 'text',
-        content: 'Root 2',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes);
-
-    const visible = service.visibleNodes(null);
-    expect(visible.length).toBe(2);
-    expect(visible.map((n) => n.id)).toEqual(['root-1', 'root-2']);
-  });
-
-  it('includes expanded node children', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'parent',
-        nodeType: 'text',
-        content: 'Parent',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'child',
-        nodeType: 'text',
-        content: 'Child',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes, { expanded: true });
-
-    const visible = service.visibleNodes(null);
-    expect(visible.length).toBe(2);
-    expect(visible.map((n) => n.id)).toEqual(['parent', 'child']);
-  });
-
-  it('excludes collapsed node children', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'parent',
-        nodeType: 'text',
-        content: 'Parent',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes, { expanded: true });
-    service.setExpanded('parent', false);
-
-    // With no children, visible nodes should just be the parent
-    const visible = service.visibleNodes(null);
-    expect(visible.length).toBe(1);
-    expect(visible[0].id).toBe('parent');
-    expect(visible[0].expanded).toBe(false);
-  });
-
-  it('includes depth in visible node data', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'root-node',
-        nodeType: 'text',
-        content: 'Root',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes, { expanded: true });
-
-    const visible = service.visibleNodes(null);
-    expect(visible[0].depth).toBe(0);
-    expect(visible[0].id).toBe('root-node');
-  });
-});
-
 describe('ReactiveNodeService - Header Level', () => {
   let service: ReactiveNodeService;
   let events: NodeManagerEvents;
@@ -1199,7 +1060,6 @@ describe('ReactiveNodeService - Reactive Updates', () => {
     // UI state should be automatically initialized
     const uiState = service.getUIState('new-reactive-node');
     expect(uiState).toBeDefined();
-    expect(uiState?.depth).toBe(0);
   });
 
   it('initializes UI state for new nodes added to SharedNodeStore', () => {
@@ -1219,7 +1079,6 @@ describe('ReactiveNodeService - Reactive Updates', () => {
     // UI state should be automatically initialized by subscription
     const uiState = service.getUIState('new-reactive-node');
     expect(uiState).toBeDefined();
-    expect(uiState?.depth).toBe(0);
   });
 });
 
@@ -1559,8 +1418,9 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
     const { backendAdapter } = await import('$lib/services/backend-adapter');
     const moveNodeMock = vi.mocked(backendAdapter.moveNode);
 
-    // Capture depth before indent
-    const depthBefore = service.getUIState('sibling')?.depth ?? 0;
+    const { structureTree } = await import('$lib/stores/reactive-structure-tree.svelte');
+    const moveInMemory = vi.mocked(structureTree.moveInMemoryRelationship);
+    moveInMemory.mockClear();
 
     // Simulate the daemon refusing the move
     moveNodeMock.mockRejectedValueOnce(
@@ -1569,12 +1429,16 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
 
     // indentNode fires optimistic update then returns; the move runs as a background promise
     await service.indentNode('sibling');
+    // The optimistic move goes into the tree straight away
+    expect(moveInMemory).toHaveBeenCalledTimes(1);
+    const [fromParent, toParent, movedId] = moveInMemory.mock.calls[0];
+    expect(movedId).toBe('sibling');
     // Drain the background move operation so the rollback branch executes
     await waitForPendingMoveOperations();
 
-    // Rollback must restore the original depth
-    const depthAfter = service.getUIState('sibling')?.depth ?? 0;
-    expect(depthAfter).toBe(depthBefore);
+    // Rollback moves the node back to where it was in the tree
+    expect(moveInMemory).toHaveBeenCalledTimes(2);
+    expect(moveInMemory.mock.calls[1]).toEqual([toParent, fromParent, 'sibling']);
     // hierarchyChanged must have fired at least twice (optimistic + rollback)
     expect(events.hierarchyChanged).toHaveBeenCalled();
   });
@@ -1599,7 +1463,6 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
 
     // No rollback ran: it would re-announce the hierarchy for a node that is gone
     expect(vi.mocked(events.hierarchyChanged).mock.calls.length).toBe(hierarchyCalls);
-    expect(service.getUIState('sibling')?.depth).toBe(1);
   });
 
   it('outdentNode returns the siblings to their old parent when the node is deleted remotely mid-move', async () => {
@@ -2064,6 +1927,50 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
       );
     });
 
+    describe('where promoted children land follows the depth the structure tree reports', () => {
+      async function depthsFromTree(depths: Record<string, number>) {
+        const { structureTree } = await import('$lib/stores/reactive-structure-tree.svelte');
+        const spy = vi
+          .spyOn(structureTree, 'getDepth')
+          .mockImplementation((id) => depths[id] ?? 0);
+        spies.push(spy);
+      }
+
+      it('nests a child under the merge target when the target sits one level above it', async () => {
+        const { backendAdapter } = await import('$lib/services/backend-adapter');
+        await setupMerge(['kid']);
+        // target and current are siblings under holder; kid is one level below current
+        await depthsFromTree({ holder: 0, target: 1, current: 1, kid: 2 });
+        vi.mocked(backendAdapter.moveNode).mockClear();
+        vi.mocked(backendAdapter.moveNode).mockResolvedValueOnce(moveReply('kid'));
+
+        service.combineNodes('current', 'target');
+        await waitForPendingMoveOperations();
+
+        const [movedId, , newParentId, position] = vi.mocked(backendAdapter.moveNode).mock.calls[0];
+        expect(movedId).toBe('kid');
+        expect(newParentId).toBe('target');
+        expect(position).toEqual({ type: 'end' });
+      });
+
+      it('keeps a child beside the ancestor of the target that is at the child depth', async () => {
+        const { backendAdapter } = await import('$lib/services/backend-adapter');
+        await setupMerge(['kid']);
+        // target is two levels deep under holder; kid sits one level deep: it lands beside holder
+        await depthsFromTree({ holder: 1, target: 2, current: 1, kid: 1 });
+        vi.mocked(backendAdapter.moveNode).mockClear();
+        vi.mocked(backendAdapter.moveNode).mockResolvedValueOnce(moveReply('kid'));
+
+        service.combineNodes('current', 'target');
+        await waitForPendingMoveOperations();
+
+        const [movedId, , newParentId, position] = vi.mocked(backendAdapter.moveNode).mock.calls[0];
+        expect(movedId).toBe('kid');
+        expect(newParentId).toBeNull();
+        expect(position).toEqual({ type: 'after', siblingId: 'holder' });
+      });
+    });
+
     it('does not dispatch the delete before the child moves have resolved', async () => {
       const { backendAdapter } = await import('$lib/services/backend-adapter');
       const { deleteSpy } = await setupMerge(['kid']);
@@ -2370,141 +2277,6 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
   });
 });
 
-describe('ReactiveNodeService - VisibleNodes Recursive', () => {
-  let service: ReactiveNodeService;
-  let events: NodeManagerEvents;
-  let _sharedNodeStore: SharedNodeStore;
-
-  beforeEach(() => {
-    SharedNodeStore.resetInstance();
-    _sharedNodeStore = SharedNodeStore.getInstance();
-
-    events = {
-      focusRequested: vi.fn(),
-      hierarchyChanged: vi.fn(),
-      nodeCreated: vi.fn(),
-      nodeDeleted: vi.fn()
-    };
-
-    service = createReactiveNodeService(events);
-  });
-
-  afterEach(() => {
-    service.destroy();
-  });
-
-  it('visibleNodes returns deeply nested hierarchy when expanded', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'root',
-        nodeType: 'text',
-        content: 'Root',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'child1',
-        nodeType: 'text',
-        content: 'Child 1',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'child2',
-        nodeType: 'text',
-        content: 'Child 2',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes, { expanded: true });
-
-    const visible = service.visibleNodes(null);
-    expect(visible.length).toBe(3);
-    expect(visible.map((n) => n.id)).toEqual(['root', 'child1', 'child2']);
-  });
-
-  it('visibleNodes for specific parentId returns children from SharedNodeStore', () => {
-    // visibleNodes(parentId) uses SharedNodeStore.getNodesForParent()
-    // which returns children based on backend queries, not cached state
-    // This test verifies the method works even with a virtual/non-root parent
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'parent',
-        nodeType: 'text',
-        content: 'Parent',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'child1',
-        nodeType: 'text',
-        content: 'Child 1',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'child2',
-        nodeType: 'text',
-        content: 'Child 2',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes, { expanded: true });
-
-    // visibleNodes(parentId) queries SharedNodeStore for children
-    // Since we initialized with parentId set, children should be found
-    const visible = service.visibleNodes('parent');
-
-    // Note: The actual behavior depends on SharedNodeStore's getNodesForParent()
-    // In test environment without backend, this may return empty array
-    // The code path is still exercised
-    expect(Array.isArray(visible)).toBe(true);
-  });
-
-  it('visibleNodes includes autoFocus derived from FocusManager', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'test',
-        nodeType: 'text',
-        content: 'Test',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes);
-
-    const visible = service.visibleNodes(null);
-    expect(visible[0]).toHaveProperty('autoFocus');
-    expect(typeof visible[0].autoFocus).toBe('boolean');
-  });
-});
-
 describe('ReactiveNodeService - InitializeNodes Edge Cases', () => {
   let service: ReactiveNodeService;
   let events: NodeManagerEvents;
@@ -2596,55 +2368,6 @@ describe('ReactiveNodeService - InitializeNodes Edge Cases', () => {
 
     const realUIState = service.getUIState('real');
     expect(realUIState?.isPlaceholder).toBe(false);
-  });
-
-  it('initializeNodes computes depth based on parent queries', () => {
-    const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'level0',
-        nodeType: 'text',
-        content: 'Level 0',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'level1',
-        nodeType: 'text',
-        content: 'Level 1',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
-        id: 'level2',
-        nodeType: 'text',
-        content: 'Level 2',
-        version: 1,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
-    ];
-
-    service.initializeNodes(nodes);
-
-    // Depth is computed using SharedNodeStore.getParentsForNode()
-    // In test environment without backend edges, all nodes may appear as roots (depth 0)
-    // The code path for depth computation is still exercised
-    const level0Depth = service.getUIState('level0')?.depth;
-    const level1Depth = service.getUIState('level1')?.depth;
-    const level2Depth = service.getUIState('level2')?.depth;
-
-    // Verify depth is assigned (even if all 0 in test mode)
-    expect(typeof level0Depth).toBe('number');
-    expect(typeof level1Depth).toBe('number');
-    expect(typeof level2Depth).toBe('number');
   });
 });
 

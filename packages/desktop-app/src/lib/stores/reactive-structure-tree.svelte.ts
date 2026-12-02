@@ -136,6 +136,22 @@ export class ReactiveStructureTree {
   }
 
   /**
+   * Depth of a node in the hierarchy (reactive): 0 for a node with no parent, otherwise one
+   * more than its parent's. The tree is the only place depth comes from; nothing stores it.
+   */
+  getDepth(nodeId: string): number {
+    let depth = 0;
+    const seen = new Set<string>([nodeId]);
+    let parentId = this.getParent(nodeId);
+    while (parentId !== null && !seen.has(parentId)) {
+      seen.add(parentId);
+      depth++;
+      parentId = this.getParent(parentId);
+    }
+    return depth;
+  }
+
+  /**
    * Add a child with binary search insertion to maintain sort by order
    *
    */

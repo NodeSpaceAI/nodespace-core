@@ -15,30 +15,26 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from './base-node.svelte';
   import { pluginRegistry } from '$lib/plugins/plugin-registry';
-  import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import { HAS_RESOLVED_CHARACTER_RE } from '$lib/utils/node-display-title';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType = 'person',
     autoFocus = false,
-    content = '',
-    children = []
+    ...callbacks
   }: NodeComponentProps = $props();
 
-  const dispatch = createEventDispatcher();
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   const editableConfig = { allowMultiline: false };
 
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
-  }
-
-  const title = $derived(sharedNodeStore.getNode(nodeId)?.title);
+  const title = $derived(row.node.title);
   const titleResolved = $derived(!!title && HAS_RESOLVED_CHARACTER_RE.test(title));
   const displayContent = $derived(
     titleResolved ? (title as string) : (pluginRegistry.getTitleTemplate(nodeType) ?? '')
@@ -55,17 +51,5 @@
   readonly
   displayContentIsPlaceholder={!titleResolved}
   {displayContent}
-  on:createNewNode={forwardEvent('createNewNode')}
-  on:contentChanged={forwardEvent('contentChanged')}
-  on:indentNode={forwardEvent('indentNode')}
-  on:outdentNode={forwardEvent('outdentNode')}
-  on:navigateArrow={forwardEvent('navigateArrow')}
-  on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-  on:deleteNode={forwardEvent('deleteNode')}
-  on:focus={forwardEvent('focus')}
-  on:blur={forwardEvent('blur')}
-  on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-  on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-  on:nodeTypeChanged={forwardEvent('nodeTypeChanged')}
-  on:iconClick={forwardEvent('iconClick')}
+  {...callbacks}
 />

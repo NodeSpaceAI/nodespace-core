@@ -7,7 +7,7 @@
 -->
 
 <script lang="ts">
-import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-types';
+import { canHaveChild, isA } from '$lib/types/core-node-types';
   import { onMount, onDestroy, getContext, tick } from 'svelte';
   import { htmlToMarkdown } from '$lib/utils/markdown.js';
   import BacklinksPanel from '$lib/design/components/backlinks-panel.svelte';
@@ -40,8 +40,8 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
   } from '$lib/design/components/node-type-predicates';
   import { updateSchemaField } from '$lib/design/components/schema-field-update';
   import { normalizeCodeBlockContent } from '$lib/design/components/fallback-node-render';
+  import { blankRowNode, outlineChildIds } from '$lib/design/components/row-node-read';
   import type {
-    ViewerRenderNode,
     ContentChangedDetail,
     NodeTypeChangedDetail,
     SlashCommandSelectedDetail,
@@ -122,27 +122,13 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     cachedPlaceholderId = null;
   }
 
-  // Viewer-local placeholder (not in sharedNodeStore until it gets content)
-  // This placeholder is only visible to this viewer instance
-  // Now uses lazy ID generation instead of $effect-managed state
-  const viewerPlaceholder = $derived.by<Node | null>(() => {
-    // Note: shouldShowPlaceholder is defined later in the file (forward reference is safe in Svelte 5)
-    if (shouldShowPlaceholder) {
-      return {
-        id: getOrCreatePlaceholderId(),
-        lifecycleStatus: 'active',
-        nodeType: 'text',
-        content: '',
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
-    }
-
-    return null;
-  });
+  // The id of the viewer-local placeholder row, or null when the page has rows of its own.
+  // The placeholder is not in sharedNodeStore until it gets content; rows read it through
+  // readRowNode (row-node-read.ts), which is the one place that says what a placeholder is.
+  // The id is created lazily instead of in an $effect.
+  const placeholderId = $derived.by<string | null>(() =>
+    shouldShowPlaceholder ? getOrCreatePlaceholderId() : null
+  );
 
   // Track the viewed node reactively for schema form display
   // sharedNodeStore.nodes is a SvelteMap, so getNode() tracks at per-node granularity.
@@ -163,73 +149,38 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
   // Track if the viewer header input is being edited (for view/edit mode display)
   let isHeaderBeingEdited = $state(false);
 
-  /**
-   * The children of an outline row that are themselves outline rows. A child
-   * whose type is owned by its parent's viewer (a chat's `ai-chat-message`s,
-   * shown by the chat viewer) is never listed: a chat row in a page neither
-   * unfolds its messages nor shows an expand control for them.
-   */
-  function outlineChildIds(childIds: string[]): string[] {
-    return childIds.filter((id) => {
-      const child = sharedNodeStore.getNode(id);
-      return !child || !isOwnedByParentViewer(child.nodeType);
-    });
-  }
+  /** A visible row: only its id and how deep it sits. The node itself is read by id. */
+  type OutlineRow = { id: string; depth: number };
+
+  // The last rows derived, kept so an unchanged list is returned as the same array: a content
+  // edit changes no id or depth, and the rows below keep their props instead of re-rendering.
+  let previousRows: OutlineRow[] = [];
 
   /**
-   * Visible nodes derived from ReactiveStructureTree + SharedNodeStore
+   * Visible rows (id and depth) from the structure tree and each child's expanded state.
+   * Depth is the tree depth below the viewed node.
    */
-  const visibleNodesFromStores = $derived.by<ViewerRenderNode[]>(() => {
+  const visibleRows = $derived.by<OutlineRow[]>(() => {
     if (!nodeId) return [];
-    // Reactive dependency on structure tree is automatic with $state.raw()
-    // Svelte will re-run this derived when reactiveStructureTree.children changes.
-    // Node content/property reads below go through sharedNodeStore's SvelteMap,
-    // which tracks per-node so this also re-runs on relevant node changes.
 
-    // Helper function to recursively flatten visible nodes with depth
-    function flattenNodes(
-      parentId: string,
-      depth: number,
-      result: ViewerRenderNode[] = []
-    ): ViewerRenderNode[] {
-      let childIds = reactiveStructureTree.getChildren(parentId);
-      childIds = outlineChildIds(childIds);
-
-      for (const id of childIds) {
-        // sharedNodeStore is now single source of truth (consolidated from nodeData)
-        const node = sharedNodeStore.getNode(id);
-        if (!node) continue;
-
-        // Get children IDs for this node
-        let children = reactiveStructureTree.getChildren(node.id);
-        children = outlineChildIds(children);
-
-        // Build node with UI state
-        // Get UI state from ReactiveNodeService (has expanded: true by default)
-        const uiState = nodeManager.getUIState(node.id);
-        const nodeWithUI: ViewerRenderNode = {
-          ...node,
-          depth,
-          children,
-          expanded: uiState?.expanded ?? true, // Default to true (expanded by default)
-          autoFocus: false,
-          inheritHeaderLevel: uiState?.inheritHeaderLevel ?? 0,
-          isPlaceholder: false
-        };
-
-        result.push(nodeWithUI);
-
-        // Recursively add children if this node is expanded
-        if (nodeWithUI.expanded && children.length > 0) {
-          flattenNodes(node.id, depth + 1, result);
+    function flatten(parentId: string, depth: number, result: OutlineRow[]): OutlineRow[] {
+      for (const id of outlineChildIds(parentId)) {
+        if (!sharedNodeStore.hasNode(id)) continue;
+        result.push({ id, depth });
+        // Children are shown while the row is expanded (expanded by default)
+        if (nodeManager.getUIState(id)?.expanded ?? true) {
+          flatten(id, depth + 1, result);
         }
       }
-
       return result;
     }
 
-    // Start flattening from the root nodeId at depth 0
-    return flattenNodes(nodeId, 0);
+    const rows = flatten(nodeId, 0, []);
+    const unchanged =
+      rows.length === previousRows.length &&
+      rows.every((row, i) => row.id === previousRows[i].id && row.depth === previousRows[i].depth);
+    if (!unchanged) previousRows = rows;
+    return previousRows;
   });
 
   // ============================================================================
@@ -273,7 +224,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       // that holds the selection.
       const container = scrollContainer;
       const handleCopy = (event: ClipboardEvent) => {
-        const depths = new Map(visibleNodesFromStores.map((n) => [n.id, n.depth]));
+        const depths = new Map(visibleRows.map((row) => [row.id, row.depth]));
         const markdown = buildCrossNodeCopy({
           selection: typeof window !== 'undefined' ? window.getSelection() : null,
           root: container,
@@ -397,16 +348,16 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
   //    → nodeManager.combineNodes() → sharedNodeStore.deleteNode()
 
   /**
-   * Helper function to promote a viewer-local placeholder to a real node
-   * Extracts core Node properties without UI state (depth, children, expanded)
+   * Helper function to promote the viewer-local placeholder to a real node: the blank
+   * placeholder node (row-node-read.ts) with the content and/or type the user gave it.
    *
-   * @param placeholder - The viewer-local placeholder node
+   * @param placeholderRowId - The placeholder row's id
    * @param parentNodeId - The parent node ID
-   * @param overrides - Content and/or nodeType to override from placeholder
+   * @param overrides - Content and/or nodeType to override from the blank node
    * @returns Promoted node with core properties only
    */
   function promotePlaceholderToNode(
-    placeholder: Node,
+    placeholderRowId: string,
     parentNodeId: string,
     overrides: { content?: string; nodeType?: string }
   ): Node {
@@ -414,18 +365,13 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     // IMPORTANT: Caller MUST call reactiveStructureTree.addChild({ parentId: parentNodeId, ... })
     // BEFORE the setNode persistence debounce fires so getParentId returns the correct parent.
     log.debug(
-      `[promotePlaceholder] promoting ${placeholder.id.substring(0, 8)} under parent ${parentNodeId.substring(0, 8)}`
+      `[promotePlaceholder] promoting ${placeholderRowId.substring(0, 8)} under parent ${parentNodeId.substring(0, 8)}`
     );
+    const blank = blankRowNode(placeholderRowId);
     return {
-      lifecycleStatus: 'active',
-      id: placeholder.id,
-      nodeType: overrides.nodeType ?? placeholder.nodeType,
-      content: overrides.content ?? placeholder.content,
-      version: placeholder.version,
-      createdAt: placeholder.createdAt,
-      modifiedAt: new Date().toISOString(),
-      properties: placeholder.properties,
-      mentions: placeholder.mentions || []
+      ...blank,
+      nodeType: overrides.nodeType ?? blank.nodeType,
+      content: overrides.content ?? blank.content
     };
   }
 
@@ -466,7 +412,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       if (allNodes.length === 0) {
         // No persisted children - create initial placeholder if needed
         // Note: We already checked cache/DB above, so if allNodes is empty, no persisted children exist
-        // No children at all - placeholder will be created automatically by viewerPlaceholder derived
+        // No children at all - placeholder will be created automatically by the placeholderId derived
         // Removed manual ID creation - getOrCreatePlaceholderId() handles it lazily
         // Focus is handled by BaseNode's onMount when autoFocus=true
         // DON'T call initializeNodes() - keep placeholder completely viewer-local!
@@ -603,15 +549,15 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     // CRITICAL FIX: Handle Enter key on viewer-local placeholder
     // The placeholder is not in nodeManager.nodes until promoted
     // If afterNodeId matches the placeholder, promote it first
-    const currentPlaceholder = viewerPlaceholder;
-    if (currentPlaceholder && afterNodeId === currentPlaceholder.id && nodeId) {
+    const currentPlaceholderId = placeholderId;
+    if (currentPlaceholderId && afterNodeId === currentPlaceholderId && nodeId) {
       log.debug('Promoting placeholder before creating new node:', afterNodeId);
 
       // Set promotion flag to prevent duplicate placeholder creation
       isPromoting = true;
 
       // Promote placeholder to real node (blank content is fine)
-      const promotedNode = promotePlaceholderToNode(currentPlaceholder, nodeId, {
+      const promotedNode = promotePlaceholderToNode(currentPlaceholderId, nodeId, {
         content: currentContent ?? ''
       });
       const promotionParentId = nodeId;
@@ -726,8 +672,8 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
   function handleArrowNavigation(detail: NavigateArrowDetail) {
     const { nodeId: eventNodeId, direction, pixelOffset } = detail;
 
-    // Get visible nodes from reactive stores
-    const currentVisibleNodes = visibleNodesFromStores;
+    // Get the visible rows
+    const currentVisibleNodes = visibleRows;
     const currentIndex = currentVisibleNodes.findIndex((n) => n.id === eventNodeId);
 
     if (currentIndex === -1) return;
@@ -742,7 +688,8 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       // Entity rows (no inline node component, rendered read-only via the BaseNode
       // fallback) have nothing to put a caret into — skip them so arrow navigation
       // passes through to the next editable node.
-      const acceptsNavigation = !rendersAsEntityRow(candidateNode.nodeType);
+      const candidateType = sharedNodeStore.getNode(candidateNode.id)?.nodeType;
+      const acceptsNavigation = candidateType === undefined || !rendersAsEntityRow(candidateType);
 
       if (acceptsNavigation) {
         // Navigate using reactive approach (FocusManager)
@@ -775,17 +722,18 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         return;
       }
 
-      const currentVisibleNodes = visibleNodesFromStores;
+      const currentVisibleNodes = visibleRows;
       const currentIndex = currentVisibleNodes.findIndex((n) => n.id === eventNodeId);
 
       if (currentIndex <= 0) {
         return; // No previous node to combine with
       }
 
-      const previousNode = currentVisibleNodes[currentIndex - 1];
+      const previousRow = currentVisibleNodes[currentIndex - 1];
+      const previousNode = previousRow && sharedNodeStore.getNode(previousRow.id);
 
       if (!previousNode || !nodeManager.nodes.has(previousNode.id)) {
-        log.error('Previous node not found or invalid:', previousNode?.id);
+        log.error('Previous node not found or invalid:', previousRow?.id);
         return;
       }
 
@@ -834,15 +782,16 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         return;
       }
 
-      const currentVisibleNodes = visibleNodesFromStores;
+      const currentVisibleNodes = visibleRows;
       const currentIndex = currentVisibleNodes.findIndex((n) => n.id === eventNodeId);
 
       if (currentIndex <= 0) return; // No previous node to focus
 
-      const previousNode = currentVisibleNodes[currentIndex - 1];
+      const previousRow = currentVisibleNodes[currentIndex - 1];
+      const previousNode = previousRow && sharedNodeStore.getNode(previousRow.id);
 
       if (!previousNode || !nodeManager.nodes.has(previousNode.id)) {
-        log.error('Previous node not found for focus after deletion:', previousNode?.id);
+        log.error('Previous node not found for focus after deletion:', previousRow?.id);
         // Can't combine without previous node - this shouldn't happen in normal usage
         return;
       }
@@ -864,8 +813,10 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
   }
 
   // Handle task state changes (checkbox toggles) — route through schema field update
-  function handleTaskStateChanged(node: ViewerRenderNode, detail: TaskStateChangedDetail) {
+  function handleTaskStateChanged(rowId: string, detail: TaskStateChangedDetail) {
     const { nodeId: eventNodeId, state } = detail;
+    const node = sharedNodeStore.getNode(rowId);
+    if (!node) return;
     updateSchemaField(
       viewerId,
       eventNodeId,
@@ -880,17 +831,17 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
    * deferring store mutations to the next tick (mutating $state during template render
    * throws state_unsafe_mutation). Otherwise routes through nodeManager.
    */
-  function handleContentChanged(node: ViewerRenderNode, detail: ContentChangedDetail) {
+  function handleContentChanged(rowId: string, detail: ContentChangedDetail) {
     const content = detail.content;
     const cursorPosition = detail.cursorPosition ?? content.length;
 
     // Capture $derived values immediately to prevent race condition
-    const currentPlaceholder = viewerPlaceholder;
-    const nodeExistsInStore = sharedNodeStore.hasNode(node.id);
+    const currentPlaceholderId = placeholderId;
+    const nodeExistsInStore = sharedNodeStore.hasNode(rowId);
 
     if (
-      currentPlaceholder &&
-      node.id === currentPlaceholder.id &&
+      currentPlaceholderId &&
+      rowId === currentPlaceholderId &&
       content.trim() !== '' &&
       nodeId &&
       !nodeExistsInStore &&
@@ -900,7 +851,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       isPromoting = true;
 
       // Prepare promoted node data synchronously
-      const promotedNode = promotePlaceholderToNode(currentPlaceholder, nodeId, { content });
+      const promotedNode = promotePlaceholderToNode(currentPlaceholderId, nodeId, { content });
 
       // Clear placeholder ID synchronously to prevent re-entry
       resetPlaceholderId();
@@ -929,7 +880,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       });
     } else {
       // Regular node content update (placeholder flag is handled automatically)
-      nodeManager.updateNodeContent(node.id, content);
+      nodeManager.updateNodeContent(rowId, content);
     }
   }
 
@@ -938,17 +889,17 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
    * over its children for a stored node, under the viewed node for the placeholder. The
    * database refuses a type change that breaks them, so the node is left as it is instead.
    */
-  function typeChangeAllowed(node: ViewerRenderNode, newNodeType: string): boolean {
+  function typeChangeAllowed(rowId: string, newNodeType: string): boolean {
     let allowed: boolean;
-    if (sharedNodeStore.hasNode(node.id)) {
-      allowed = nodeManager.canTakeType(node.id, newNodeType);
+    if (sharedNodeStore.hasNode(rowId)) {
+      allowed = nodeManager.canTakeType(rowId, newNodeType);
     } else {
       const viewed = nodeId ? sharedNodeStore.getNode(nodeId) : undefined;
       allowed = !viewed || canHaveChild(viewed.nodeType, newNodeType);
     }
     if (!allowed) {
       log.debug('Type change refused by the structural rules:', {
-        nodeId: node.id,
+        nodeId: rowId,
         newType: newNodeType
       });
     }
@@ -961,13 +912,13 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
    * new type using the same tick-deferred, isPromoting-guarded path as contentChanged /
    * slashCommandSelected. Otherwise updates the existing node's content + type.
    */
-  async function handleNodeTypeChanged(node: ViewerRenderNode, detail: NodeTypeChangedDetail) {
+  async function handleNodeTypeChanged(rowId: string, detail: NodeTypeChangedDetail) {
     const newNodeType = detail.nodeType;
     let cleanedContent = detail.cleanedContent;
     // Use cursor position from event (captured by TextareaController)
     const cursorPosition = detail.cursorPosition ?? 0;
 
-    if (!typeChangeAllowed(node, newNodeType)) return;
+    if (!typeChangeAllowed(rowId, newNodeType)) return;
 
     // Load component BEFORE updating node type (only if plugin has one)
     if (!nodeLoader.has(newNodeType) && pluginRegistry.hasNodeComponent(newNodeType)) {
@@ -980,13 +931,12 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     }
 
     // Handle placeholder nodes - promote them to real nodes with the new type
-    const currentPlaceholder = viewerPlaceholder;
-    const nodeExistsInStore = sharedNodeStore.hasNode(node.id);
+    const currentPlaceholderId = placeholderId;
+    const nodeExistsInStore = sharedNodeStore.hasNode(rowId);
     if (
-      node.isPlaceholder &&
       nodeId &&
-      currentPlaceholder &&
-      node.id === currentPlaceholder.id &&
+      currentPlaceholderId &&
+      rowId === currentPlaceholderId &&
       !nodeExistsInStore &&
       !isPromoting
     ) {
@@ -994,8 +944,8 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       isPromoting = true;
 
       // Promote placeholder to real node with the new type
-      const promotedNode = promotePlaceholderToNode(currentPlaceholder, nodeId, {
-        content: cleanedContent ?? node.content ?? '',
+      const promotedNode = promotePlaceholderToNode(currentPlaceholderId, nodeId, {
+        content: cleanedContent ?? '',
         nodeType: newNodeType
       });
 
@@ -1014,7 +964,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
 
         // CRITICAL: Add parent-child edge to reactiveStructureTree immediately
-        // This makes the promoted node visible in visibleNodesFromStores, which causes
+        // This makes the promoted node visible in visibleRows, which causes
         // shouldShowPlaceholder to become false, switching from placeholder to real child.
         reactiveStructureTree.addChild({
           parentId: promotionParentId,
@@ -1032,15 +982,15 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       // through nodeManager.updateNodeContent/updateNodeType, which internally
       // `if (!node) return` when node.id was promoted/removed since the event fired.
       tick().then(() => {
-        focusManager.focusNodeFromTypeConversion(node.id, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(rowId, cursorPosition, paneId);
 
         // Update content if cleanedContent is provided (e.g., from contentTemplate)
         if (cleanedContent !== undefined) {
-          nodeManager.updateNodeContent(node.id, cleanedContent);
+          nodeManager.updateNodeContent(rowId, cleanedContent);
         }
 
         // Update node type through proper API (triggers component re-render)
-        nodeManager.updateNodeType(node.id, newNodeType);
+        nodeManager.updateNodeType(rowId, newNodeType);
       });
     }
   }
@@ -1050,15 +1000,12 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
    * Placeholder promotion uses the tick-deferred, isPromoting-guarded path; existing
    * nodes get contentTemplate + nodeType applied atomically in one store update.
    */
-  async function handleSlashCommandSelected(
-    node: ViewerRenderNode,
-    detail: SlashCommandSelectedDetail
-  ) {
+  async function handleSlashCommandSelected(rowId: string, detail: SlashCommandSelectedDetail) {
     // Use cursor position from event (captured by TextareaController)
     const cursorPosition = detail.cursorPosition ?? 0;
     const newNodeType = detail.nodeType;
 
-    if (!typeChangeAllowed(node, newNodeType)) return;
+    if (!typeChangeAllowed(rowId, newNodeType)) return;
 
     // Load component BEFORE updating node type (only if plugin has one)
     if (!nodeLoader.has(newNodeType) && pluginRegistry.hasNodeComponent(newNodeType)) {
@@ -1066,10 +1013,9 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     }
 
     log.debug('slashCommandSelected:', {
-      nodeId: node.id,
+      nodeId: rowId,
       newType: detail.nodeType,
-      isPlaceholder: node.isPlaceholder,
-      hasViewerPlaceholder: !!viewerPlaceholder
+      hasViewerPlaceholder: !!placeholderId
     });
 
     // CRITICAL FIX: Treat slash commands on placeholders as real node type changes
@@ -1077,13 +1023,12 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     // Use same batching logic as real nodes to ensure atomic persistence
     // Also check if node doesn't already exist in store (prevents duplicate promotion)
     const cmdDef = pluginRegistry.findSlashCommand(detail.command);
-    const currentPlaceholder = viewerPlaceholder;
-    const nodeExistsInStore = sharedNodeStore.hasNode(node.id);
+    const currentPlaceholderId = placeholderId;
+    const nodeExistsInStore = sharedNodeStore.hasNode(rowId);
     if (
-      node.isPlaceholder &&
       nodeId &&
-      currentPlaceholder &&
-      node.id === currentPlaceholder.id &&
+      currentPlaceholderId &&
+      rowId === currentPlaceholderId &&
       !nodeExistsInStore &&
       !isPromoting
     ) {
@@ -1092,8 +1037,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
 
       log.debug('Promoting placeholder to real node with type:', detail.nodeType);
       // Promote placeholder to real node with the new type
-      const promotedNode = promotePlaceholderToNode(currentPlaceholder, nodeId, {
-        content: node.content || '',
+      const promotedNode = promotePlaceholderToNode(currentPlaceholderId, nodeId, {
         nodeType: detail.nodeType
       });
 
@@ -1116,7 +1060,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
 
         // CRITICAL: Add parent-child edge to reactiveStructureTree immediately
-        // This makes the promoted node visible in visibleNodesFromStores, which causes
+        // This makes the promoted node visible in visibleRows, which causes
         // shouldShowPlaceholder to become false, switching the binding from placeholder to real child.
         // Backend will also create the edge when persisting, and the daemon event will confirm (no-op since already added).
         reactiveStructureTree.addChild({
@@ -1143,40 +1087,17 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       // the event fired, there is nothing left to convert: skip focus, the update
       // (which would log "Cannot update non-existent node"), and the custom-entity flow.
       tick().then(() => {
-        if (!sharedNodeStore.hasNode(node.id)) return;
-        focusManager.focusNodeFromTypeConversion(node.id, cursorPosition, paneId);
-        sharedNodeStore.updateNode(node.id, updatePayload, { type: 'viewer', viewerId });
+        if (!sharedNodeStore.hasNode(rowId)) return;
+        focusManager.focusNodeFromTypeConversion(rowId, cursorPosition, paneId);
+        sharedNodeStore.updateNode(rowId, updatePayload, { type: 'viewer', viewerId });
       });
     }
   }
 
-  // Derive the list of nodes to render - either viewer placeholder or real children
-  const nodesToRender = $derived<() => ViewerRenderNode[]>(() => {
-    const realChildren = visibleNodesFromStores;
-
-    // If we have real children, render those
-    if (realChildren.length > 0) {
-      return realChildren;
-    }
-
-    // If we have a viewer placeholder, render it (with no parent, viewer-local only)
-    if (viewerPlaceholder) {
-      // Convert placeholder to renderable format with UI state
-      return [
-        {
-          ...viewerPlaceholder,
-          depth: 0,
-          children: [],
-          expanded: false,
-          autoFocus: true,
-          inheritHeaderLevel: 0,
-          isPlaceholder: true
-        }
-      ];
-    }
-
-    // No children and no placeholder
-    return [];
+  // The rows to render: the visible rows, or the one placeholder row of an empty page
+  const rowsToRender = $derived.by<OutlineRow[]>(() => {
+    if (visibleRows.length > 0) return visibleRows;
+    return placeholderId ? [{ id: placeholderId, depth: 0 }] : [];
   });
 
   // CLEAN REACTIVE PATTERN: Compute placeholder state instead of coordinating it
@@ -1186,19 +1107,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
     if (isPromoting) return false; // Block during promotion to prevent race
     // A child could not be saved under a parent the backend does not have yet.
     if (sharedNodeStore.isUnsavedPlaceholder(nodeId)) return false;
-    const realChildren = visibleNodesFromStores;
-    return realChildren.length === 0;
-  });
-
-  // Placeholder creation is handled automatically by viewerPlaceholder $derived
-  // No explicit effect needed - the derived value handles everything reactively
-
-  // Calculate minimum depth for relative positioning
-  // Children of a container node should start at depth 0 in the viewer
-  const minDepth = $derived(() => {
-    const nodes = nodesToRender();
-    if (nodes.length === 0) return 0;
-    return Math.min(...nodes.map((n) => n.depth || 0));
+    return visibleRows.length === 0;
   });
 
   // Scroll position management now consolidated into main onMount above
@@ -1285,16 +1194,11 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
 
   <!-- Scrollable Node Content Area (children structure) -->
   <div class="node-content-area" bind:this={scrollContainer}>
-    {#each nodesToRender() as node (node.id)}
-      {@const relativeDepth = (node.depth || 0) - minDepth()}
-      <div
-        class="node-container"
-        data-has-children={node.children?.length > 0}
-        style="margin-left: {relativeDepth * 2.5}rem"
-      >
+    {#each rowsToRender as row (row.id)}
+      <div class="node-container" style="margin-left: {row.depth * 2.5}rem">
         <NodeRow
-          {node}
-          loadedNodeComponent={nodeLoader.get(node.nodeType)}
+          id={row.id}
+          components={nodeLoader}
           {paneId}
           onCreateNewNode={handleCreateNewNode}
           onIndentNode={handleIndentNode}

@@ -5,39 +5,33 @@
   component or a plain BaseNode fallback (used while the plugin component loads, and
   for entity types that have no dedicated node component registered).
 
-  The underlying node components dispatch legacy `on:` events; NodeRow consumes those
-  here and re-exposes them to the viewer as callback props (see node-row-types.ts).
-  This keeps the ~11 event handlers defined once in the viewer instead of duplicated
-  across the plugin and fallback branches.
+  The row is given an id and reads its node from the store by id. It holds no copy of the
+  node, so editing another node does not re-evaluate this row.
+
+  The node components report through typed callback props (NodeCallbackProps in
+  node-row-types.ts). NodeRow binds them to the viewer's handlers, so the handlers are
+  defined once in the viewer instead of duplicated across the plugin and fallback
+  branches.
 -->
 
 <script lang="ts">
   import BaseNode from '$lib/design/components/base-node.svelte';
   import { pluginRegistry } from '$lib/plugins/plugin-registry';
-  import { extractNodeMetadata } from '$lib/design/components/schema-field-update';
   import { rendersAsEntityRow } from '$lib/design/components/node-type-predicates';
   import { HAS_RESOLVED_CHARACTER_RE } from '$lib/utils/node-display-title';
   import {
     extractFallbackDisplayContent,
     extractFallbackMetadata
   } from '$lib/design/components/fallback-node-render';
-  import type {
-    ViewerRenderNode,
-    NodeRowCallbacks,
-    ContentChangedDetail,
-    NodeTypeChangedDetail,
-    SlashCommandSelectedDetail,
-    CreateNewNodeDetail,
-    NavigateArrowDetail,
-    IconClickDetail,
-    TaskStateChangedDetail,
-    CombineWithPreviousDetail,
-    DeleteNodeDetail
-  } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import type { NodeComponentLoader } from '$lib/design/components/node-component-loader.svelte';
+  import type { NodeRowCallbacks } from '$lib/design/components/node-row-types';
+  import { getNodeServices } from '$lib/contexts/node-service-context.svelte';
+  import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 
   let {
-    node,
-    loadedNodeComponent,
+    id,
+    components,
     paneId,
     onCreateNewNode,
     onIndentNode,
@@ -46,16 +40,30 @@
     onContentChanged,
     onNodeTypeChanged,
     onSlashCommandSelected,
-    onIconClick,
     onTaskStateChanged,
     onCombineWithPrevious,
     onDeleteNode,
     onToggleExpanded
   }: {
-    node: ViewerRenderNode;
-    loadedNodeComponent: unknown;
+    /** The row's node id; everything else about the node is read from the store by it. */
+    id: string;
+    components: NodeComponentLoader;
     paneId: string;
   } & NodeRowCallbacks = $props();
+
+  const nodeManager = getNodeServices()?.nodeManager;
+
+  // The node, read from the store by id (a blank text node for an unsaved placeholder row,
+  // see row-node-read.ts).
+  const row = new RowNode(() => id);
+  const node = $derived(row.node);
+
+  // The viewer's blank row for an empty page has no stored node until the first keystroke.
+  const isPlaceholder = $derived(!sharedNodeStore.hasNode(id));
+  const hasChildren = $derived(row.children.length > 0);
+  // Expanded by default; a placeholder row has no children to show
+  const expanded = $derived(isPlaceholder ? false : (nodeManager?.getUIState(id)?.expanded ?? true));
+  const loadedNodeComponent = $derived(components.get(row.nodeType));
 
   /** Open a custom schema entity node in the other pane (or a new tab with modifier). */
   async function openEntity(event: MouseEvent) {
@@ -63,29 +71,29 @@
     event.stopPropagation();
     const { getNavigationService } = await import('$lib/services/navigation-service');
     if (event.metaKey || event.ctrlKey) {
-      getNavigationService().navigateToNode(node.id, true, paneId);
+      getNavigationService().navigateToNode(id, true, paneId);
     } else {
-      getNavigationService().navigateToNodeInOtherPane(node.id, paneId);
+      getNavigationService().navigateToNodeInOtherPane(id, paneId);
     }
   }
 </script>
 
 <div class="node-content-wrapper">
   <!-- Chevron for parent nodes using design system approach -->
-  {#if node.children && node.children.length > 0}
+  {#if hasChildren}
     <button
       class="chevron-icon"
       tabindex="-1"
-      class:expanded={node.expanded}
-      onclick={() => onToggleExpanded(node.id)}
+      class:expanded
+      onclick={() => onToggleExpanded(id)}
       onkeydown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onToggleExpanded(node.id);
+          onToggleExpanded(id);
         }
       }}
-      aria-label={node.expanded ? 'Collapse node' : 'Expand node'}
-      aria-expanded={node.expanded}
+      aria-label={expanded ? 'Collapse node' : 'Expand node'}
+      aria-expanded={expanded}
     >
       <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
         <path d="M6 3l5 5-5 5-1-1 4-4-4-4 1-1z" />
@@ -95,71 +103,56 @@
 
   <!-- Node viewer with stable component references - all nodes use plugin registry -->
   {#if loadedNodeComponent}
-    {#key `${node.id}-${node.nodeType}`}
+    {#key `${id}-${row.nodeType}`}
       {@const NodeComponent = loadedNodeComponent as typeof BaseNode}
-      {@const nodeMetadata = extractNodeMetadata(node)}
       <NodeComponent
-        nodeId={node.id}
-        nodeType={node.nodeType}
-        autoFocus={node.autoFocus}
-        content={node.content}
-        children={node.children}
-        metadata={nodeMetadata}
-        editableConfig={{ allowMultiline: true }}
-        on:createNewNode={(e: CustomEvent<CreateNewNodeDetail>) => onCreateNewNode(e.detail)}
-        on:indentNode={(e: CustomEvent<{ nodeId: string }>) => onIndentNode(e.detail)}
-        on:outdentNode={(e: CustomEvent<{ nodeId: string }>) => onOutdentNode(e.detail)}
-        on:navigateArrow={(e: CustomEvent<NavigateArrowDetail>) => onNavigateArrow(e.detail)}
-        on:contentChanged={(e: CustomEvent<ContentChangedDetail>) => onContentChanged(node, e.detail)}
-        on:nodeTypeChanged={(e: CustomEvent<NodeTypeChangedDetail>) => onNodeTypeChanged(node, e.detail)}
-        on:slashCommandSelected={(e: CustomEvent<SlashCommandSelectedDetail>) =>
-          onSlashCommandSelected(node, e.detail)}
-        on:iconClick={(e: CustomEvent<IconClickDetail>) => onIconClick?.(e.detail)}
-        on:taskStateChanged={(e: CustomEvent<TaskStateChangedDetail>) => onTaskStateChanged(node, e.detail)}
-        on:combineWithPrevious={(e: CustomEvent<CombineWithPreviousDetail>) =>
-          onCombineWithPrevious(e.detail)}
-        on:deleteNode={(e: CustomEvent<DeleteNodeDetail>) => onDeleteNode(e.detail)}
+        nodeId={id}
+        autoFocus={isPlaceholder}
+        {onCreateNewNode}
+        {onIndentNode}
+        {onOutdentNode}
+        {onNavigateArrow}
+        onContentChanged={(detail) => onContentChanged(id, detail)}
+        onNodeTypeChanged={(detail) => onNodeTypeChanged(id, detail)}
+        onSlashCommandSelected={(detail) => onSlashCommandSelected(id, detail)}
+        onTaskStateChanged={(detail) => onTaskStateChanged(id, detail)}
+        {onCombineWithPrevious}
+        {onDeleteNode}
       />
     {/key}
   {:else}
     <!-- Final fallback to BaseNode with key for re-rendering -->
     <!-- Fallback applies syntax stripping for known types (code-block, header, quote-block) -->
     <!-- Custom schema entities also render here (no lazy-loaded node component) -->
-    <!-- Note: on:taskStateChanged below is inert on plain BaseNode (only task-node dispatches
-         it); it fires only via the plugin-component branch above. Kept for branch symmetry. -->
     {@const nodeHasTitleTemplate = pluginRegistry.hasTitleTemplate(node.nodeType)}
     {@const nodeTitleDisplay = nodeHasTitleTemplate
       ? node.title && HAS_RESOLVED_CHARACTER_RE.test(node.title)
         ? node.title
         : (pluginRegistry.getTitleTemplate(node.nodeType) ?? '')
       : undefined}
-    {#key `${node.id}-${node.nodeType}`}
+    {#key `${id}-${node.nodeType}`}
       <BaseNode
-        nodeId={node.id}
+        nodeId={id}
         nodeType={node.nodeType}
-        autoFocus={node.autoFocus}
+        autoFocus={isPlaceholder}
         content={node.content}
         readonly={nodeHasTitleTemplate}
         displayContentIsPlaceholder={nodeHasTitleTemplate && !(node.title && HAS_RESOLVED_CHARACTER_RE.test(node.title))}
         displayContent={nodeTitleDisplay !== undefined
           ? nodeTitleDisplay
           : extractFallbackDisplayContent(node.content, node.nodeType)}
-        children={node.children}
+        children={row.children}
         metadata={extractFallbackMetadata(node.nodeType, node.properties)}
         editableConfig={{ allowMultiline: true }}
-        on:createNewNode={(e: CustomEvent<CreateNewNodeDetail>) => onCreateNewNode(e.detail)}
-        on:indentNode={(e: CustomEvent<{ nodeId: string }>) => onIndentNode(e.detail)}
-        on:outdentNode={(e: CustomEvent<{ nodeId: string }>) => onOutdentNode(e.detail)}
-        on:navigateArrow={(e: CustomEvent<NavigateArrowDetail>) => onNavigateArrow(e.detail)}
-        on:contentChanged={(e: CustomEvent<ContentChangedDetail>) => onContentChanged(node, e.detail)}
-        on:nodeTypeChanged={(e: CustomEvent<NodeTypeChangedDetail>) => onNodeTypeChanged(node, e.detail)}
-        on:slashCommandSelected={(e: CustomEvent<SlashCommandSelectedDetail>) =>
-          onSlashCommandSelected(node, e.detail)}
-        on:iconClick={(e: CustomEvent<IconClickDetail>) => onIconClick?.(e.detail)}
-        on:taskStateChanged={(e: CustomEvent<TaskStateChangedDetail>) => onTaskStateChanged(node, e.detail)}
-        on:combineWithPrevious={(e: CustomEvent<CombineWithPreviousDetail>) =>
-          onCombineWithPrevious(e.detail)}
-        on:deleteNode={(e: CustomEvent<DeleteNodeDetail>) => onDeleteNode(e.detail)}
+        {onCreateNewNode}
+        {onIndentNode}
+        {onOutdentNode}
+        {onNavigateArrow}
+        onContentChanged={(detail) => onContentChanged(id, detail)}
+        onNodeTypeChanged={(detail) => onNodeTypeChanged(id, detail)}
+        onSlashCommandSelected={(detail) => onSlashCommandSelected(id, detail)}
+        {onCombineWithPrevious}
+        {onDeleteNode}
       />
     {/key}
     {#if rendersAsEntityRow(node.nodeType)}

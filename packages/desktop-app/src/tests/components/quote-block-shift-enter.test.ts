@@ -12,14 +12,17 @@ vi.mock('$lib/design/components/base-node.svelte', async () => {
 
 import QuoteBlockNode from '$lib/design/components/quote-block-node.svelte';
 import { insertQuoteLineBreak } from '$lib/types/quote-block-node';
+import { seedStoredNode } from '../helpers/test-helpers';
 
 async function shiftEnter(content: string, start: number, end = start) {
   const changes: string[] = [];
-  const { getByTestId, component } = render(QuoteBlockNode, {
-    props: { nodeId: 'q1', content },
-    events: { contentChanged: (e: CustomEvent<{ content: string }>) => changes.push(e.detail.content) }
-  } as never);
-  void component;
+  seedStoredNode('q1', content, 'quote-block');
+  const { getByTestId } = render(QuoteBlockNode, {
+    props: {
+      nodeId: 'q1',
+      onContentChanged: (detail: { content: string }) => changes.push(detail.content)
+    }
+  });
   const ta = getByTestId('fake-textarea') as HTMLTextAreaElement;
   ta.value = content;
   ta.setSelectionRange(start, end);
@@ -53,7 +56,8 @@ describe('QuoteBlockNode Shift+Enter', () => {
   });
 
   it('ignores plain Enter', async () => {
-    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1', content: '> a' } });
+    seedStoredNode('q1', '> a', 'quote-block');
+    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1' } });
     const ta = getByTestId('fake-textarea') as HTMLTextAreaElement;
     const notCancelled = await fireEvent.keyDown(ta, { key: 'Enter' });
     expect(notCancelled).toBe(true);
@@ -65,7 +69,8 @@ describe('QuoteBlockNode Shift+Enter guards', () => {
   afterEach(() => cleanup());
 
   it('ignores Shift+Enter during IME composition', async () => {
-    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1', content: '> a' } });
+    seedStoredNode('q1', '> a', 'quote-block');
+    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1' } });
     const ta = getByTestId('fake-textarea') as HTMLTextAreaElement;
     ta.setSelectionRange(3, 3);
     const notCancelled = await fireEvent.keyDown(ta, { key: 'Enter', shiftKey: true, isComposing: true });
@@ -74,7 +79,8 @@ describe('QuoteBlockNode Shift+Enter guards', () => {
   });
 
   it('ignores Shift+Enter already handled (defaultPrevented) upstream', async () => {
-    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1', content: '> a' } });
+    seedStoredNode('q1', '> a', 'quote-block');
+    const { getByTestId } = render(QuoteBlockNode, { props: { nodeId: 'q1' } });
     const ta = getByTestId('fake-textarea') as HTMLTextAreaElement;
     ta.setSelectionRange(3, 3);
     ta.addEventListener('keydown', (e) => e.preventDefault());

@@ -18,13 +18,19 @@
 
 <script lang="ts">
 import { isA } from '$lib/types/core-node-types';
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { onDestroy } from 'svelte';
   import BaseNode from './base-node.svelte';
   import { focusManager } from '$lib/services/focus-manager.svelte';
 
   import ViewModeRenderer from './view-mode-renderer.svelte';
   import { CodeBlockRenderer } from './code-block-renderer.svelte';
   import { currentTheme } from '$lib/design/theme';
+  import type {
+    ContentChangedDetail,
+    CreateNewNodeDetail,
+    NodeCallbackProps
+  } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Supported languages for code blocks
   // Alphabetically sorted with 'plaintext' as default first option
@@ -60,23 +66,20 @@ import { isA } from '$lib/types/core-node-types';
    */
   const EMPTY_CODE_BLOCK_TEMPLATE = '```\n\n```';
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent as contentChanged events
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'code-block',
     autoFocus = false,
-    content = '',
-    children = []
+    ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-  } = $props();
+  } & NodeCallbackProps = $props();
 
-  const dispatch = createEventDispatcher();
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Parse language from opening fence (```language or just ```)
   // $derived so it reacts to any content change (local edit, remote update, undo, conflict
@@ -91,10 +94,6 @@ import { isA } from '$lib/types/core-node-types';
 
   // Check if this node is being edited (from FocusManager)
   let isEditing = $derived(focusManager.editingNodeId === nodeId);
-
-  // Track if user is actively typing (hide buttons during typing)
-  let isTyping = $state(false);
-  let typingTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Syntax highlighting and Mermaid state
   // Render results live on the renderer store (ADR-049); the component reads them
@@ -142,16 +141,6 @@ import { isA } from '$lib/types/core-node-types';
   });
 
   onDestroy(() => renderer.destroy());
-
-  function handleTypingStart() {
-    isTyping = true;
-    // Clear existing timer
-    if (typingTimer) clearTimeout(typingTimer);
-    // Hide buttons for 1 second after last keypress
-    typingTimer = setTimeout(() => {
-      isTyping = false;
-    }, 1000);
-  }
 
   // Dropdown state
   let showLanguageDropdown = $state(false);
@@ -229,7 +218,7 @@ import { isA } from '$lib/types/core-node-types';
     // Just replace the language in the existing content
     const newContent = content.replace(/^```\w*/, `\`\`\`${newLanguage}`);
 
-    dispatch('contentChanged', { content: newContent });
+    callbacks.onContentChanged?.({ content: newContent });
   }
 
   /**
@@ -237,13 +226,13 @@ import { isA } from '$lib/types/core-node-types';
    * User edits: ```\ncode\n```
    * We inject language: ```{language}\ncode\n```
    */
-  function handleContentChange(event: CustomEvent<{ content: string }>) {
-    const userContent = event.detail.content;
+  function handleContentChange(detail: ContentChangedDetail) {
+    const userContent = detail.content;
 
     // Inject language into opening fence
     const withLanguage = userContent.replace(/^```/, `\`\`\`${language}`);
 
-    dispatch('contentChanged', { content: withLanguage });
+    callbacks.onContentChanged?.({ content: withLanguage });
   }
 
   /**
@@ -293,10 +282,9 @@ import { isA } from '$lib/types/core-node-types';
   });
 
   /**
-   * Handle createNewNode event - disable splitting, create blank code-block below
+   * Handle createNewNode - disable splitting, create blank code-block below
    */
-  function handleCreateNewNode(event: CustomEvent) {
-    const detail = event.detail;
+  function handleCreateNewNode(detail: CreateNewNodeDetail) {
 
     // For code-blocks: no splitting, create blank code-block below with cursor ready
     if (isA(detail.nodeType, 'code-block')) {
@@ -306,21 +294,7 @@ import { isA } from '$lib/types/core-node-types';
       detail.newNodeCursorPosition = 4; // After ```\n, on the empty line
     }
 
-    dispatch('createNewNode', detail);
-  }
-
-  /**
-   * Forward node type change events to parent
-   */
-  function handleNodeTypeChanged(event: CustomEvent) {
-    dispatch('nodeTypeChanged', event.detail);
-  }
-
-  /**
-   * Forward all other events to parent components
-   */
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
+    callbacks.onCreateNewNode?.(detail);
   }
 </script>
 
@@ -357,7 +331,6 @@ import { isA } from '$lib/types/core-node-types';
 <!-- Wrap BaseNode with code-block-specific styling -->
 <div
   class="code-block-node-wrapper"
-  class:typing={isTyping}
   class:mermaid-split={isEditing && language === 'mermaid'}
   bind:this={wrapperElement}
 >
@@ -371,20 +344,9 @@ import { isA } from '$lib/types/core-node-types';
     {editableConfig}
     metadata={codeMetadata}
     customViewContent={codeViewContent}
-    on:createNewNode={handleCreateNewNode}
-    on:contentChanged={handleContentChange}
-    on:keydown={handleTypingStart}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={handleNodeTypeChanged}
-    on:iconClick={forwardEvent('iconClick')}
+    {...callbacks}
+    onCreateNewNode={handleCreateNewNode}
+    onContentChanged={handleContentChange}
   />
 
   <!-- Mermaid split-panel live preview (edit mode only) -->
@@ -504,8 +466,8 @@ import { isA } from '$lib/types/core-node-types';
     text-align: left;
   }
 
-  /* Show language button on hover, but hide while actively typing */
-  :global(.code-block-node-wrapper:hover:not(.typing) .code-language-button) {
+  /* Show language button on hover */
+  :global(.code-block-node-wrapper:hover .code-language-button) {
     opacity: 1;
   }
 
@@ -569,8 +531,8 @@ import { isA } from '$lib/types/core-node-types';
     text-transform: lowercase;
   }
 
-  /* Show copy button on hover, but hide while actively typing */
-  :global(.code-block-node-wrapper:hover:not(.typing) .code-copy-button) {
+  /* Show copy button on hover */
+  :global(.code-block-node-wrapper:hover .code-copy-button) {
     opacity: 1;
   }
 

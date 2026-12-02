@@ -8,34 +8,29 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from '$lib/design/components/base-node.svelte';
-
-  const dispatch = createEventDispatcher();
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Props
   let {
     nodeId,
     autoFocus = false,
-    content = '',
-    nodeType = 'text',
-    children = []
+    ...callbacks
   }: {
     nodeId: string;
     autoFocus?: boolean;
-    content?: string;
-    nodeType?: string;
-    children?: string[];
-  } = $props();
+  } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Text nodes always allow multiline editing
   const editableConfig = {
     allowMultiline: true
   };
-
-  function handleNodeTypeChanged(e: CustomEvent) {
-    dispatch('nodeTypeChanged', e.detail);
-  }
 </script>
 
 <BaseNode
@@ -45,15 +40,5 @@
   {content}
   {children}
   {editableConfig}
-  on:createNewNode
-  on:contentChanged
-  on:indentNode
-  on:outdentNode
-  on:navigateArrow
-  on:combineWithPrevious
-  on:slashCommandSelected
-  on:nodeTypeChanged={handleNodeTypeChanged}
-  on:deleteNode
-  on:focus
-  on:blur
+  {...callbacks}
 />

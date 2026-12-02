@@ -9,25 +9,24 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from './base-node.svelte';
   import { focusManager } from '$lib/services/focus-manager.svelte';
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType = 'horizontal-line',
     autoFocus = false,
-    content = '',
-    children = []
+    ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-  } = $props();
+  } & NodeCallbackProps = $props();
 
-  const dispatch = createEventDispatcher();
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // HR nodes are single-line, merges into them are refused by the plugin's acceptsContentMerge: false
   const editableConfig = { allowMultiline: false };
@@ -43,22 +42,6 @@
   // Display content: empty in view mode (we render the <hr> via CSS)
   // In edit mode BaseNode shows the raw content
   let displayContent = $derived(isEditing ? content : '');
-
-  function handleContentChange(event: CustomEvent<{ content: string }>) {
-    dispatch('contentChanged', event.detail);
-  }
-
-  function handleCreateNewNode(event: CustomEvent) {
-    dispatch('createNewNode', event.detail);
-  }
-
-  function handleNodeTypeChanged(event: CustomEvent) {
-    dispatch('nodeTypeChanged', event.detail);
-  }
-
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
-  }
 </script>
 
 <div class="horizontal-line-node-wrapper" class:viewing={!isEditing}>
@@ -71,19 +54,7 @@
     {children}
     {editableConfig}
     metadata={hrMetadata}
-    on:createNewNode={handleCreateNewNode}
-    on:contentChanged={handleContentChange}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={handleNodeTypeChanged}
-    on:iconClick={forwardEvent('iconClick')}
+    {...callbacks}
   />
 </div>
 

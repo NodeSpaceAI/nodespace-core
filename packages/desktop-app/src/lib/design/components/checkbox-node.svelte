@@ -13,35 +13,24 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from '$lib/design/components/base-node.svelte';
-  import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
-  import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType: propsNodeType = 'checkbox',
     autoFocus = false,
-    content: propsContent = '',
-    children: propsChildren = [],
-    metadata = {}
+    ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-    metadata?: Record<string, unknown>;
-  } = $props();
+  } & NodeCallbackProps = $props();
 
-  const dispatch = createEventDispatcher();
-
-  let sharedNode = $derived(sharedNodeStore.getNode(nodeId));
-  let childIds = $derived(structureTree.getChildren(nodeId));
-
-  let content = $derived(sharedNode?.content ?? propsContent);
-  let nodeType = $derived(sharedNode?.nodeType ?? propsNodeType);
-  let children = $derived(childIds ?? propsChildren);
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
+  const metadata = $derived(row.metadata);
 
   // Derive checked state purely from content — no separate property needed
   let isChecked = $derived(content.startsWith('- [x] ') || content.startsWith('- [X] '));
@@ -67,11 +56,7 @@
     } else {
       newContent = '- [x] ' + content.replace(/^- \[ \] /, '');
     }
-    dispatch('contentChanged', { content: newContent });
-  }
-
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
+    callbacks.onContentChanged?.({ content: newContent });
   }
 </script>
 
@@ -89,19 +74,8 @@
     {displayContent}
     {children}
     metadata={checkboxMetadata}
-    on:iconClick={handleIconClick}
-    on:createNewNode={forwardEvent('createNewNode')}
-    on:contentChanged={forwardEvent('contentChanged')}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={forwardEvent('nodeTypeChanged')}
+    {...callbacks}
+    onIconClick={handleIconClick}
   />
 </div>
 

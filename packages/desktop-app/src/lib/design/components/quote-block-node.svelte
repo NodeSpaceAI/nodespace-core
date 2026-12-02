@@ -16,27 +16,29 @@
 
 <script lang="ts">
 import { isA } from '$lib/types/core-node-types';
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from './base-node.svelte';
   import { insertQuoteLineBreak } from '$lib/types/quote-block-node';
+  import type {
+    ContentChangedDetail,
+    CreateNewNodeDetail,
+    NodeCallbackProps
+  } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent as contentChanged events
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'quote-block',
     autoFocus = false,
-    content = '',
-    children = []
+    ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-  } = $props();
+  } & NodeCallbackProps = $props();
 
-  const dispatch = createEventDispatcher();
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Quote blocks use multiline editing (Shift+Enter inserts a newline and the "> " prefix)
   // Merging into quote-blocks is refused by the plugin's acceptsContentMerge: false
@@ -77,8 +79,8 @@ import { isA } from '$lib/types/core-node-types';
    * handleCreateNewNode and from Shift+Enter (handleKeyDown).
    *
    */
-  function handleContentChange(event: CustomEvent<{ content: string }>) {
-    const userContent = event.detail.content;
+  function handleContentChange(detail: ContentChangedDetail) {
+    const userContent = detail.content;
 
     // Pass through content as-is - don't transform!
     // This allows TextareaController to detect when the pattern no longer matches
@@ -88,7 +90,7 @@ import { isA } from '$lib/types/core-node-types';
     // 1. Initial conversion: User types "> " which triggers pattern detection
     // 2. The "/quote" slash command's content template
     // 3. Enter key: Creates new quote-block node with "> " content (via handleCreateNewNode)
-    dispatch('contentChanged', { content: userContent });
+    callbacks.onContentChanged?.({ content: userContent });
   }
 
   /**
@@ -113,10 +115,9 @@ import { isA } from '$lib/types/core-node-types';
   }
 
   /**
-   * Handle createNewNode event - check if we should convert back to text
+   * Handle createNewNode - check if we should convert back to text
    */
-  function handleCreateNewNode(event: CustomEvent) {
-    const detail = event.detail;
+  function handleCreateNewNode(detail: CreateNewNodeDetail) {
 
     // If the content no longer starts with >, convert to text node
     if (detail.currentContent && !detail.currentContent.trim().startsWith('>')) {
@@ -128,13 +129,6 @@ import { isA } from '$lib/types/core-node-types';
 
       detail.currentContent = cleanedContent;
       detail.nodeType = 'text'; // Convert to text node
-
-      // Dispatch node type change
-      dispatch('nodeTypeChanged', {
-        nodeId,
-        newNodeType: 'text',
-        cleanedContent
-      });
     }
 
     // For quote blocks: Enter creates new quote-block below with "> " prefix
@@ -144,26 +138,7 @@ import { isA } from '$lib/types/core-node-types';
       detail.newNodeCursorPosition = 2; // Cursor after "> "
     }
 
-    dispatch('createNewNode', detail);
-  }
-
-  /**
-   * Handle node type conversion to quote-block
-   */
-  function handleNodeTypeChanged(event: CustomEvent) {
-    const detail = event.detail;
-
-    // Just dispatch the event as-is
-    // Pattern detection already handles keeping the "> " prefix (cleanContent: false)
-    // So we don't need to add it here - it's already in the content
-    dispatch('nodeTypeChanged', detail);
-  }
-
-  /**
-   * Forward all other events to parent components
-   */
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
+    callbacks.onCreateNewNode?.(detail);
   }
 </script>
 
@@ -183,19 +158,9 @@ import { isA } from '$lib/types/core-node-types';
     {children}
     {editableConfig}
     metadata={quoteMetadata}
-    on:createNewNode={handleCreateNewNode}
-    on:contentChanged={handleContentChange}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={handleNodeTypeChanged}
-    on:iconClick={forwardEvent('iconClick')}
+    {...callbacks}
+    onCreateNewNode={handleCreateNewNode}
+    onContentChanged={handleContentChange}
   />
 </div>
 
