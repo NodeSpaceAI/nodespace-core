@@ -23,23 +23,22 @@ import { isA } from '$lib/types/core-node-types';
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent through onContentChanged
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'quote-block',
     autoFocus = false,
-    content = '',
-    children = [],
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Quote blocks use multiline editing (Shift+Enter inserts a newline and the "> " prefix)
   // Merging into quote-blocks is refused by the plugin's acceptsContentMerge: false

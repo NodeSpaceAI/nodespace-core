@@ -16,21 +16,21 @@
   import { focusManager } from '$lib/services/focus-manager.svelte';
   import { parseTable } from './table-markdown';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType = 'table',
     autoFocus = false,
-    content = '',
-    children = [],
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Table nodes are multiline, merges into them are refused by the plugin's acceptsContentMerge: false
   const editableConfig = { allowMultiline: true };

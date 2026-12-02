@@ -12,31 +12,15 @@
   import TaskNode from './task-node.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
-  // Props using Svelte 5 runes mode - same interface as TaskNode
+  // TaskNode reads the node (an issue) from the store by id
   let {
     nodeId,
-    nodeType = 'issue',
     autoFocus = false,
-    content = '',
-    children = [],
-    metadata = {},
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-    metadata?: Record<string, unknown>;
   } & NodeCallbackProps = $props();
 </script>
 
-<TaskNode
-  {nodeId}
-  {nodeType}
-  {autoFocus}
-  {content}
-  {children}
-  {metadata}
-  {...callbacks}
-/>
+<TaskNode {nodeId} {autoFocus} {...callbacks} />

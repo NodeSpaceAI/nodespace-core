@@ -30,6 +30,7 @@ import { isA } from '$lib/types/core-node-types';
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Supported languages for code blocks
   // Alphabetically sorted with 'plaintext' as default first option
@@ -65,22 +66,20 @@ import { isA } from '$lib/types/core-node-types';
    */
   const EMPTY_CODE_BLOCK_TEMPLATE = '```\n\n```';
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent through onContentChanged
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'code-block',
     autoFocus = false,
-    content = '',
-    children = [],
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Parse language from opening fence (```language or just ```)
   // $derived so it reacts to any content change (local edit, remote update, undo, conflict

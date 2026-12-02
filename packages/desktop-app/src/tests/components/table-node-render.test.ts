@@ -11,6 +11,7 @@ import { render, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import TableNode from '$lib/design/components/table-node.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
+import { changeStoredNode, seedStoredNode } from '../helpers/test-helpers';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import {
   isMarkdownTable,
@@ -106,7 +107,8 @@ describe('TableNode display / edit switch', () => {
   });
 
   it('renders a table with inline formatting on blur (display mode)', async () => {
-    const { container } = render(TableNode, { props: { nodeId: 'tbl-view', content: TABLE } });
+    seedStoredNode('tbl-view', TABLE, 'table');
+    const { container } = render(TableNode, { props: { nodeId: 'tbl-view' } });
     await settle();
 
     expect(container.querySelector('textarea')).toBeNull();
@@ -124,7 +126,8 @@ describe('TableNode display / edit switch', () => {
   });
 
   it('shows the markdown source on focus and the table again on blur, content unchanged', async () => {
-    const { container } = render(TableNode, { props: { nodeId: 'tbl-switch', content: TABLE } });
+    seedStoredNode('tbl-switch', TABLE, 'table');
+    const { container } = render(TableNode, { props: { nodeId: 'tbl-switch' } });
     await settle();
     expect(container.querySelector('table')).not.toBeNull();
 
@@ -144,11 +147,10 @@ describe('TableNode display / edit switch', () => {
 
   it('re-renders from edited source', async () => {
     const edited = TABLE.replace('| Bob |', '| Eve |');
-    const { container, rerender } = render(TableNode, {
-      props: { nodeId: 'tbl-edit', content: TABLE }
-    });
+    seedStoredNode('tbl-edit', TABLE, 'table');
+    const { container } = render(TableNode, { props: { nodeId: 'tbl-edit' } });
     await settle();
-    await rerender({ nodeId: 'tbl-edit', content: edited });
+    changeStoredNode('tbl-edit', { content: edited });
     await settle();
 
     const cells = Array.from(container.querySelectorAll('tbody tr:last-child td')).map(
@@ -158,7 +160,8 @@ describe('TableNode display / edit switch', () => {
   });
 
   it('shows the source as plain text when the content is not yet a complete table', async () => {
-    const { container } = render(TableNode, { props: { nodeId: 'tbl-partial', content: '| ' } });
+    seedStoredNode('tbl-partial', '| ', 'table');
+    const { container } = render(TableNode, { props: { nodeId: 'tbl-partial' } });
     await settle();
     expect(container.querySelector('table')).toBeNull();
     expect(container.querySelector('.node__content--view')?.textContent).toContain('|');

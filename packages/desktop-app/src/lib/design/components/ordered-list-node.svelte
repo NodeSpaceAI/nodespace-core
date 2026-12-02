@@ -22,26 +22,25 @@
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Get paneId from context (set by PaneContent)
   const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent through onContentChanged
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'ordered-list',
     autoFocus = false,
-    content = '',
-    children = [],
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Cursor positioning constants for Shift+Enter behavior
   const NEWLINE_LENGTH = 1; // \n character

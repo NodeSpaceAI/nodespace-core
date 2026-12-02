@@ -2,7 +2,7 @@
  * Mounts the real code-block-node.svelte and drives the language-resync bug directly.
  *
  * `language` used to be a one-time `$state<string>(parseLanguage(content))` — it never
- * re-derived when `content` (a `$bindable` prop) changed for a reason other than the
+ * re-derived when the stored `content` changed for a reason other than the
  * local language dropdown, most importantly a remote/database-sourced update applied
  * while this window wasn't the active editor (see remote-update-policy.ts). Worse,
  * `handleContentChange` re-injects that stale `language` into the fence on every local
@@ -38,6 +38,7 @@ vi.mock('$lib/services/mermaid-render', () => ({
 
 import CodeBlockNode from '$lib/design/components/code-block-node.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
+import { changeStoredNode, seedStoredNode } from '../helpers/test-helpers';
 
 const NODE_ID = 'code-block-under-test';
 
@@ -59,16 +60,15 @@ describe('CodeBlockNode language resync', () => {
     // isEditing must be true for the language button to render at all.
     focusManager.focusNode(NODE_ID, 'default');
 
-    const { getByText, rerender } = render(CodeBlockNode, {
-      props: { nodeId: NODE_ID, content: '```python\nprint(1)\n```' }
-    });
+    seedStoredNode(NODE_ID, '```python\nprint(1)\n```', 'code-block');
+    const { getByText } = render(CodeBlockNode, { props: { nodeId: NODE_ID } });
     await settle();
     expect(getByText('python')).toBeTruthy();
 
     // A remote, database-sourced update landing on the bindable `content` prop —
     // exactly how sharedNodeStore/remote-update-policy pushes a change into an
     // unfocused node, not through handleContentChange.
-    await rerender({ nodeId: NODE_ID, content: '```rust\nfn main() {}\n```' });
+    changeStoredNode(NODE_ID, { content: '```rust\nfn main() {}\n```' });
     await settle();
 
     expect(getByText('rust')).toBeTruthy();
@@ -78,17 +78,17 @@ describe('CodeBlockNode language resync', () => {
     focusManager.focusNode(NODE_ID, 'default');
 
     const reported: string[] = [];
-    const { getByText, getByTestId, rerender } = render(CodeBlockNode, {
+    seedStoredNode(NODE_ID, '```python\nprint(1)\n```', 'code-block');
+    const { getByText, getByTestId } = render(CodeBlockNode, {
       props: {
         nodeId: NODE_ID,
-        content: '```python\nprint(1)\n```',
         onContentChanged: (detail: { content: string }) => reported.push(detail.content)
       }
     });
     await settle();
 
     // Collaborator changes the language while this window is desynced.
-    await rerender({ nodeId: NODE_ID, content: '```rust\nfn main() {}\n```' });
+    changeStoredNode(NODE_ID, { content: '```rust\nfn main() {}\n```' });
     await settle();
     expect(getByText('rust')).toBeTruthy();
 

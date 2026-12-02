@@ -11,15 +11,12 @@
   import BaseNode from '$lib/design/components/base-node.svelte';
   import Icon from '$lib/design/icons/icon.svelte';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
-  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Props following the NodeComponentProps interface (for individual node components)
   let {
     nodeId,
-    content = '',
     autoFocus = false,
-    nodeType = 'date',
-    children = [],
     onCreateNewNode,
     onContentChanged,
     onIndentNode,
@@ -27,7 +24,12 @@
     onNavigateArrow,
     onCombineWithPrevious,
     onDeleteNode
-  }: NodeComponentProps & NodeCallbackProps = $props();
+  }: NodeComponentProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Parse date from content - expects YYYY-MM-DD format or similar
   function parseDate(content: string): Date | null {

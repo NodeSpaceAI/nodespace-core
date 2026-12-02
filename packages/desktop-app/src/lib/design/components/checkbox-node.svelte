@@ -14,33 +14,23 @@
 
 <script lang="ts">
   import BaseNode from '$lib/design/components/base-node.svelte';
-  import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
-  import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType: propsNodeType = 'checkbox',
     autoFocus = false,
-    content: propsContent = '',
-    children: propsChildren = [],
-    metadata = {},
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-    metadata?: Record<string, unknown>;
   } & NodeCallbackProps = $props();
 
-  let sharedNode = $derived(sharedNodeStore.getNode(nodeId));
-  let childIds = $derived(structureTree.getChildren(nodeId));
-
-  let content = $derived(sharedNode?.content ?? propsContent);
-  let nodeType = $derived(sharedNode?.nodeType ?? propsNodeType);
-  let children = $derived(childIds ?? propsChildren);
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
+  const metadata = $derived(row.metadata);
 
   // Derive checked state purely from content — no separate property needed
   let isChecked = $derived(content.startsWith('- [x] ') || content.startsWith('- [X] '));

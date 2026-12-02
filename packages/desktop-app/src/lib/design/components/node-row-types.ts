@@ -6,18 +6,6 @@
  * NodeRow binds them to the viewer's handlers.
  */
 
-import type { Node } from '$lib/types';
-
-/** A node augmented with viewer-local render state for a single row. */
-export interface ViewerRenderNode extends Node {
-  depth: number;
-  children: string[];
-  expanded: boolean;
-  autoFocus: boolean;
-  inheritHeaderLevel: number;
-  isPlaceholder: boolean;
-}
-
 export interface CreateNewNodeDetail {
   afterNodeId: string;
   nodeType: string;
@@ -96,16 +84,16 @@ export interface NodeCallbackProps {
   onDeleteNode?: (_detail: DeleteNodeDetail) => void;
 }
 
-/** Callback props NodeRow forwards node events to. */
+/** Callback props NodeRow forwards node callbacks to, each told which node it came from. */
 export interface NodeRowCallbacks {
   onCreateNewNode: (_detail: CreateNewNodeDetail) => void;
   onIndentNode: (_detail: NodeIdDetail) => void;
   onOutdentNode: (_detail: NodeIdDetail) => void;
   onNavigateArrow: (_detail: NavigateArrowDetail) => void;
-  onContentChanged: (_node: ViewerRenderNode, _detail: ContentChangedDetail) => void;
-  onNodeTypeChanged: (_node: ViewerRenderNode, _detail: NodeTypeChangedDetail) => void;
-  onSlashCommandSelected: (_node: ViewerRenderNode, _detail: SlashCommandSelectedDetail) => void;
-  onTaskStateChanged: (_node: ViewerRenderNode, _detail: TaskStateChangedDetail) => void;
+  onContentChanged: (_nodeId: string, _detail: ContentChangedDetail) => void;
+  onNodeTypeChanged: (_nodeId: string, _detail: NodeTypeChangedDetail) => void;
+  onSlashCommandSelected: (_nodeId: string, _detail: SlashCommandSelectedDetail) => void;
+  onTaskStateChanged: (_nodeId: string, _detail: TaskStateChangedDetail) => void;
   onCombineWithPrevious: (_detail: CombineWithPreviousDetail) => void;
   onDeleteNode: (_detail: DeleteNodeDetail) => void;
   onToggleExpanded: (_nodeId: string) => void;

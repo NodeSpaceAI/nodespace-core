@@ -14,27 +14,26 @@
 	import { getNavigationService } from '$lib/services/navigation-service';
 	import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
 	import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+	import { RowNode } from '$lib/design/components/row-node.svelte';
 
 	// Get paneId from context (set by PaneContent) - identifies which pane this node is in
 	const sourcePaneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
 
-	// Props using Svelte 5 runes mode - same interface as BaseNode
+	// The node is read from the store by id
 	let {
 		nodeId,
-		nodeType = 'query',
 		autoFocus = false,
-		content = '',
-		children = [],
-		metadata = {},
 		...callbacks
 	}: {
 		nodeId: string;
-		nodeType?: string;
 		autoFocus?: boolean;
-		content?: string;
-		children?: string[];
-		metadata?: Record<string, unknown>;
 	} & NodeCallbackProps = $props();
+
+	const row = new RowNode(() => nodeId);
+	const content = $derived(row.content);
+	const nodeType = $derived(row.nodeType);
+	const children = $derived(row.children);
+	const metadata = $derived(row.metadata);
 
 	// Track if user is actively typing (hide button during typing)
 	let isTyping = $state(false);

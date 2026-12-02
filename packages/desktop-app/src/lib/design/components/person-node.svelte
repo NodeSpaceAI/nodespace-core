@@ -17,23 +17,24 @@
 <script lang="ts">
   import BaseNode from './base-node.svelte';
   import { pluginRegistry } from '$lib/plugins/plugin-registry';
-  import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import { HAS_RESOLVED_CHARACTER_RE } from '$lib/utils/node-display-title';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
-  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
-    nodeType = 'person',
     autoFocus = false,
-    content = '',
-    children = [],
     ...callbacks
-  }: NodeComponentProps & NodeCallbackProps = $props();
+  }: NodeComponentProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   const editableConfig = { allowMultiline: false };
 
-  const title = $derived(sharedNodeStore.getNode(nodeId)?.title);
+  const title = $derived(row.node.title);
   const titleResolved = $derived(!!title && HAS_RESOLVED_CHARACTER_RE.test(title));
   const displayContent = $derived(
     titleResolved ? (title as string) : (pluginRegistry.getTitleTemplate(nodeType) ?? '')

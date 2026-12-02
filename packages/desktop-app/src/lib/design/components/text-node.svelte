@@ -10,22 +10,22 @@
 <script lang="ts">
   import BaseNode from '$lib/design/components/base-node.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
   // Props
   let {
     nodeId,
     autoFocus = false,
-    content = '',
-    nodeType = 'text',
-    children = [],
     ...callbacks
   }: {
     nodeId: string;
     autoFocus?: boolean;
-    content?: string;
-    nodeType?: string;
-    children?: string[];
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Text nodes always allow multiline editing
   const editableConfig = {

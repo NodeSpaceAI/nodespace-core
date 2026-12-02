@@ -28,25 +28,22 @@
 <script lang="ts">
   import BaseNode from './base-node.svelte';
   import type { ContentChangedDetail, NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { RowNode } from '$lib/design/components/row-node.svelte';
 
-  // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent through onContentChanged
+  // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
     nodeId,
-    nodeType = 'header',
     autoFocus = false,
-    content = '',
-    children = [],
-    // metadata = {} // Not yet used but reserved for future header-specific metadata
     ...callbacks
   }: {
     nodeId: string;
-    nodeType?: string;
     autoFocus?: boolean;
-    content?: string;
-    children?: string[];
-    // metadata?: Record<string, unknown>;
   } & NodeCallbackProps = $props();
+
+  const row = new RowNode(() => nodeId);
+  const content = $derived(row.content);
+  const nodeType = $derived(row.nodeType);
+  const children = $derived(row.children);
 
   // Header level - derived from markdown syntax (#, ##, ###, etc.)
   // Replaced $effect with $derived for pure reactive computation

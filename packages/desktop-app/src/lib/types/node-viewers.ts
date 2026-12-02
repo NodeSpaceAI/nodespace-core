@@ -3,6 +3,7 @@
  */
 
 import type { Component, Snippet } from 'svelte';
+import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
 /**
  * Unified interface for page-level node viewers
@@ -23,15 +24,15 @@ export interface NodeViewerProps {
 
 /**
  * Props interface for individual node components (TaskNode, TextNode, etc.)
- * These wrap BaseNode and are used WITHIN BaseNodeViewer
+ * These wrap BaseNode and are used WITHIN BaseNodeViewer.
+ *
+ * A node component is given its node's id and reads the node from the store by id;
+ * it is never handed a copy of the node's data. What the user does to it goes out
+ * through the callback props.
  */
-export interface NodeComponentProps {
+export interface NodeComponentProps extends NodeCallbackProps {
   nodeId: string;
   autoFocus?: boolean;
-  content?: string;
-  nodeType?: string;
-  inheritHeaderLevel?: number;
-  children?: string[];
 }
 
 export type NodeViewerComponent = Component<NodeViewerProps>;
