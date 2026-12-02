@@ -1,6 +1,6 @@
 /**
  * A node wrapper does not keep its own copy of the content it was given: an edit
- * leaves the wrapper as a contentChanged event, and the displayed content changes
+ * leaves the wrapper through onContentChanged, and the displayed content changes
  * only when the parent passes the new value back.
  */
 
@@ -17,14 +17,17 @@ describe('header node content ownership', () => {
     document.body.innerHTML = '';
   });
 
-  it('reports an edit as an event and keeps the passed content until the parent changes it', async () => {
+  it('reports an edit through the callback and keeps the passed content until the parent changes it', async () => {
     const nodeId = 'header-ownership-node';
     focusManager.focusNode(nodeId, DEFAULT_PANE_ID);
     const events: string[] = [];
     const { container, rerender } = render(HeaderNode, {
-      props: { nodeId, content: '# Title' },
-      events: { contentChanged: (e: CustomEvent<{ content: string }>) => events.push(e.detail.content) }
-    } as never);
+      props: {
+        nodeId,
+        content: '# Title',
+        onContentChanged: (detail: { content: string }) => events.push(detail.content)
+      }
+    });
     await tick();
 
     const textarea = document.getElementById(

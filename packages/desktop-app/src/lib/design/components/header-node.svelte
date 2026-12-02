@@ -26,18 +26,19 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from './base-node.svelte';
+  import type { ContentChangedDetail, NodeCallbackProps } from '$lib/design/components/node-row-types';
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent as contentChanged events
+  // The store owns content; edits go to the parent through onContentChanged
   let {
     nodeId,
     nodeType = 'header',
     autoFocus = false,
     content = '',
-    children = []
+    children = [],
     // metadata = {} // Not yet used but reserved for future header-specific metadata
+    ...callbacks
   }: {
     nodeId: string;
     nodeType?: string;
@@ -45,9 +46,7 @@
     content?: string;
     children?: string[];
     // metadata?: Record<string, unknown>;
-  } = $props();
-
-  const dispatch = createEventDispatcher();
+  } & NodeCallbackProps = $props();
 
   // Header level - derived from markdown syntax (#, ##, ###, etc.)
   // Replaced $effect with $derived for pure reactive computation
@@ -91,12 +90,11 @@
 
   /**
    * Handle content changes and sync with parent
-   * Moved newline stripping from $effect to event handler
-   * This makes side effects explicit and event-driven instead of reactive
-   * The sanitized content goes to the parent in the event; the store owns the value.
+   * Newline stripping happens in the handler, not in an effect, so the side effect is
+   * explicit. The sanitized content goes to the parent; the store owns the value.
    */
-  function handleContentChange(event: CustomEvent<{ content: string }>) {
-    let newContent = event.detail.content;
+  function handleContentChange(detail: ContentChangedDetail) {
+    let newContent = detail.content;
 
     // Headers are single-line - strip newlines when they're entered
     // This happens when converting from multiline text nodes or pasting multiline content
@@ -104,14 +102,7 @@
       newContent = newContent.replace(/\n+/g, ' '); // Replace newlines with spaces
     }
 
-    dispatch('contentChanged', { content: newContent });
-  }
-
-  /**
-   * Forward all other events to parent components
-   */
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
+    callbacks.onContentChanged?.({ content: newContent });
   }
 </script>
 
@@ -126,19 +117,8 @@
     {children}
     {editableConfig}
     metadata={headerMetadata}
-    on:createNewNode={forwardEvent('createNewNode')}
-    on:contentChanged={handleContentChange}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={forwardEvent('nodeTypeChanged')}
-    on:iconClick={forwardEvent('iconClick')}
+    {...callbacks}
+    onContentChanged={handleContentChange}
   />
 </div>
 

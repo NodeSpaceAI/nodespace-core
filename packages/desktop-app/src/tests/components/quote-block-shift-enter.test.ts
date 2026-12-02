@@ -15,11 +15,13 @@ import { insertQuoteLineBreak } from '$lib/types/quote-block-node';
 
 async function shiftEnter(content: string, start: number, end = start) {
   const changes: string[] = [];
-  const { getByTestId, component } = render(QuoteBlockNode, {
-    props: { nodeId: 'q1', content },
-    events: { contentChanged: (e: CustomEvent<{ content: string }>) => changes.push(e.detail.content) }
-  } as never);
-  void component;
+  const { getByTestId } = render(QuoteBlockNode, {
+    props: {
+      nodeId: 'q1',
+      content,
+      onContentChanged: (detail: { content: string }) => changes.push(detail.content)
+    }
+  });
   const ta = getByTestId('fake-textarea') as HTMLTextAreaElement;
   ta.value = content;
   ta.setSelectionRange(start, end);

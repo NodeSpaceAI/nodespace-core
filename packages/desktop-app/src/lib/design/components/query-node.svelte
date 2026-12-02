@@ -9,10 +9,11 @@
 -->
 
 <script lang="ts">
-	import { createEventDispatcher, getContext } from 'svelte';
+	import { getContext } from 'svelte';
 	import BaseNode from '$lib/design/components/base-node.svelte';
 	import { getNavigationService } from '$lib/services/navigation-service';
 	import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
+	import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
 	// Get paneId from context (set by PaneContent) - identifies which pane this node is in
 	const sourcePaneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
@@ -24,7 +25,8 @@
 		autoFocus = false,
 		content = '',
 		children = [],
-		metadata = {}
+		metadata = {},
+		...callbacks
 	}: {
 		nodeId: string;
 		nodeType?: string;
@@ -32,9 +34,7 @@
 		content?: string;
 		children?: string[];
 		metadata?: Record<string, unknown>;
-	} = $props();
-
-	const dispatch = createEventDispatcher();
+	} & NodeCallbackProps = $props();
 
 	// Track if user is actively typing (hide button during typing)
 	let isTyping = $state(false);
@@ -78,13 +78,6 @@
 			await navigationService.navigateToNodeInOtherPane(nodeId, sourcePaneId);
 		}
 	}
-
-	/**
-	 * Forward all events to parent components
-	 */
-	function forwardEvent<T>(eventName: string) {
-		return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
-	}
 </script>
 
 <!-- Wrap BaseNode with query-specific styling -->
@@ -102,21 +95,11 @@
 		{content}
 		{children}
 		{metadata}
-		on:createNewNode={forwardEvent('createNewNode')}
-		on:contentChanged={(e) => {
+		{...callbacks}
+		onContentChanged={(detail) => {
 			handleTypingStart(); // Track typing to hide Open button
-			dispatch('contentChanged', e.detail);
+			callbacks.onContentChanged?.(detail);
 		}}
-		on:indentNode={forwardEvent('indentNode')}
-		on:outdentNode={forwardEvent('outdentNode')}
-		on:navigateArrow={forwardEvent('navigateArrow')}
-		on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-		on:deleteNode={forwardEvent('deleteNode')}
-		on:focus={forwardEvent('focus')}
-		on:blur={forwardEvent('blur')}
-		on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-		on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-		on:nodeTypeChanged={forwardEvent('nodeTypeChanged')}
 	/>
 
 	<!-- Open button (appears on hover) -->

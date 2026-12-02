@@ -14,30 +14,34 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher, getContext } from 'svelte';
+  import { getContext } from 'svelte';
   import BaseNode from './base-node.svelte';
   import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
+  import type {
+    ContentChangedDetail,
+    CreateNewNodeDetail,
+    NodeCallbackProps
+  } from '$lib/design/components/node-row-types';
 
   // Get paneId from context (set by PaneContent)
   const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // The store owns content; edits go to the parent as contentChanged events
+  // The store owns content; edits go to the parent through onContentChanged
   let {
     nodeId,
     nodeType = 'ordered-list',
     autoFocus = false,
     content = '',
-    children = []
+    children = [],
+    ...callbacks
   }: {
     nodeId: string;
     nodeType?: string;
     autoFocus?: boolean;
     content?: string;
     children?: string[];
-  } = $props();
-
-  const dispatch = createEventDispatcher();
+  } & NodeCallbackProps = $props();
 
   // Cursor positioning constants for Shift+Enter behavior
   const NEWLINE_LENGTH = 1; // \n character
@@ -81,8 +85,8 @@
    * Handle content changes from BaseNode
    * Add "1. " prefix to all lines before saving (users only type it on first line)
    */
-  function handleContentChange(event: CustomEvent<{ content: string }>) {
-    const userContent = event.detail.content;
+  function handleContentChange(detail: ContentChangedDetail) {
+    const userContent = detail.content;
 
     // Add "1. " prefix to every line that doesn't have it
     const lines = userContent.split('\n');
@@ -116,7 +120,7 @@
     });
     const prefixedContent = prefixedLines.join('\n');
 
-    dispatch('contentChanged', { content: prefixedContent });
+    callbacks.onContentChanged?.({ content: prefixedContent });
 
     // If we have a pending cursor adjustment (from Shift+Enter), apply it
     if (pendingCursorAdjustment !== null) {
@@ -144,10 +148,9 @@
   }
 
   /**
-   * Handle createNewNode event - check if we should convert back to text
+   * Handle createNewNode - check if we should convert back to text
    */
-  function handleCreateNewNode(event: CustomEvent) {
-    const detail = event.detail;
+  function handleCreateNewNode(detail: CreateNewNodeDetail) {
 
     // If the content no longer starts with "1.", convert to text node
     if (detail.currentContent && !detail.currentContent.trim().startsWith('1.')) {
@@ -159,33 +162,9 @@
 
       detail.currentContent = cleanedContent;
       detail.nodeType = 'text'; // Convert to text node
-
-      // Dispatch node type change
-      dispatch('nodeTypeChanged', {
-        nodeId,
-        newNodeType: 'text',
-        cleanedContent
-      });
     }
 
-    dispatch('createNewNode', detail);
-  }
-
-  /**
-   * Handle node type conversion to ordered-list
-   */
-  function handleNodeTypeChanged(event: CustomEvent) {
-    // Just dispatch the event as-is
-    // Pattern detection already handles keeping the "1. " prefix (cleanContent: false)
-    // So we don't need to add it here - it's already in the content
-    dispatch('nodeTypeChanged', event.detail);
-  }
-
-  /**
-   * Forward all other events to parent components
-   */
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
+    callbacks.onCreateNewNode?.(detail);
   }
 </script>
 
@@ -210,19 +189,9 @@
     {children}
     {editableConfig}
     metadata={listMetadata}
-    on:createNewNode={handleCreateNewNode}
-    on:contentChanged={handleContentChange}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={handleNodeTypeChanged}
-    on:iconClick={forwardEvent('iconClick')}
+    {...callbacks}
+    onCreateNewNode={handleCreateNewNode}
+    onContentChanged={handleContentChange}
   />
 </div>
 

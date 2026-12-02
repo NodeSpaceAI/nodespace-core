@@ -34,33 +34,6 @@ export interface NodeComponentProps {
   children?: string[];
 }
 
-export interface NodeViewerEventDetails {
-  createNewNode: {
-    afterNodeId: string;
-    nodeType: string;
-    currentContent?: string;
-    newContent?: string;
-    originalContent?: string;
-    inheritHeaderLevel?: number;
-    cursorAtBeginning?: boolean;
-    insertAtBeginning?: boolean;
-    focusOriginalNode?: boolean; // When true, focus original node instead of new node
-  };
-  contentChanged: { content: string };
-  indentNode: { nodeId: string };
-  outdentNode: { nodeId: string };
-  navigateArrow: {
-    nodeId: string;
-    direction: 'up' | 'down';
-    columnHint: number;
-  };
-  combineWithPrevious: {
-    nodeId: string;
-    currentContent: string;
-  };
-  deleteNode: { nodeId: string };
-}
-
 export type NodeViewerComponent = Component<NodeViewerProps>;
 
 export interface ViewerRegistration {

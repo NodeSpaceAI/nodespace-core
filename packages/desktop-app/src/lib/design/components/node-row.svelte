@@ -5,10 +5,10 @@
   component or a plain BaseNode fallback (used while the plugin component loads, and
   for entity types that have no dedicated node component registered).
 
-  The underlying node components dispatch legacy `on:` events; NodeRow consumes those
-  here and re-exposes them to the viewer as callback props (see node-row-types.ts).
-  This keeps the ~11 event handlers defined once in the viewer instead of duplicated
-  across the plugin and fallback branches.
+  The node components report through typed callback props (NodeCallbackProps in
+  node-row-types.ts). NodeRow binds them to the viewer's handlers, so the handlers are
+  defined once in the viewer instead of duplicated across the plugin and fallback
+  branches.
 -->
 
 <script lang="ts">
@@ -23,16 +23,7 @@
   } from '$lib/design/components/fallback-node-render';
   import type {
     ViewerRenderNode,
-    NodeRowCallbacks,
-    ContentChangedDetail,
-    NodeTypeChangedDetail,
-    SlashCommandSelectedDetail,
-    CreateNewNodeDetail,
-    NavigateArrowDetail,
-    IconClickDetail,
-    TaskStateChangedDetail,
-    CombineWithPreviousDetail,
-    DeleteNodeDetail
+    NodeRowCallbacks
   } from '$lib/design/components/node-row-types';
 
   let {
@@ -46,7 +37,6 @@
     onContentChanged,
     onNodeTypeChanged,
     onSlashCommandSelected,
-    onIconClick,
     onTaskStateChanged,
     onCombineWithPrevious,
     onDeleteNode,
@@ -106,27 +96,24 @@
         children={node.children}
         metadata={nodeMetadata}
         editableConfig={{ allowMultiline: true }}
-        on:createNewNode={(e: CustomEvent<CreateNewNodeDetail>) => onCreateNewNode(e.detail)}
-        on:indentNode={(e: CustomEvent<{ nodeId: string }>) => onIndentNode(e.detail)}
-        on:outdentNode={(e: CustomEvent<{ nodeId: string }>) => onOutdentNode(e.detail)}
-        on:navigateArrow={(e: CustomEvent<NavigateArrowDetail>) => onNavigateArrow(e.detail)}
-        on:contentChanged={(e: CustomEvent<ContentChangedDetail>) => onContentChanged(node, e.detail)}
-        on:nodeTypeChanged={(e: CustomEvent<NodeTypeChangedDetail>) => onNodeTypeChanged(node, e.detail)}
-        on:slashCommandSelected={(e: CustomEvent<SlashCommandSelectedDetail>) =>
-          onSlashCommandSelected(node, e.detail)}
-        on:iconClick={(e: CustomEvent<IconClickDetail>) => onIconClick?.(e.detail)}
-        on:taskStateChanged={(e: CustomEvent<TaskStateChangedDetail>) => onTaskStateChanged(node, e.detail)}
-        on:combineWithPrevious={(e: CustomEvent<CombineWithPreviousDetail>) =>
-          onCombineWithPrevious(e.detail)}
-        on:deleteNode={(e: CustomEvent<DeleteNodeDetail>) => onDeleteNode(e.detail)}
+        {onCreateNewNode}
+        {onIndentNode}
+        {onOutdentNode}
+        {onNavigateArrow}
+        onContentChanged={(detail) => onContentChanged(node, detail)}
+        onNodeTypeChanged={(detail) => onNodeTypeChanged(node, detail)}
+        onSlashCommandSelected={(detail) => onSlashCommandSelected(node, detail)}
+        onTaskStateChanged={(detail) => onTaskStateChanged(node, detail)}
+        {onCombineWithPrevious}
+        {onDeleteNode}
       />
     {/key}
   {:else}
     <!-- Final fallback to BaseNode with key for re-rendering -->
     <!-- Fallback applies syntax stripping for known types (code-block, header, quote-block) -->
     <!-- Custom schema entities also render here (no lazy-loaded node component) -->
-    <!-- Note: on:taskStateChanged below is inert on plain BaseNode (only task-node dispatches
-         it); it fires only via the plugin-component branch above. Kept for branch symmetry. -->
+    <!-- Note: onTaskStateChanged below is inert on plain BaseNode (only task-node reports it);
+         it fires only via the plugin-component branch above. Kept for branch symmetry. -->
     {@const nodeHasTitleTemplate = pluginRegistry.hasTitleTemplate(node.nodeType)}
     {@const nodeTitleDisplay = nodeHasTitleTemplate
       ? node.title && HAS_RESOLVED_CHARACTER_RE.test(node.title)
@@ -147,19 +134,16 @@
         children={node.children}
         metadata={extractFallbackMetadata(node.nodeType, node.properties)}
         editableConfig={{ allowMultiline: true }}
-        on:createNewNode={(e: CustomEvent<CreateNewNodeDetail>) => onCreateNewNode(e.detail)}
-        on:indentNode={(e: CustomEvent<{ nodeId: string }>) => onIndentNode(e.detail)}
-        on:outdentNode={(e: CustomEvent<{ nodeId: string }>) => onOutdentNode(e.detail)}
-        on:navigateArrow={(e: CustomEvent<NavigateArrowDetail>) => onNavigateArrow(e.detail)}
-        on:contentChanged={(e: CustomEvent<ContentChangedDetail>) => onContentChanged(node, e.detail)}
-        on:nodeTypeChanged={(e: CustomEvent<NodeTypeChangedDetail>) => onNodeTypeChanged(node, e.detail)}
-        on:slashCommandSelected={(e: CustomEvent<SlashCommandSelectedDetail>) =>
-          onSlashCommandSelected(node, e.detail)}
-        on:iconClick={(e: CustomEvent<IconClickDetail>) => onIconClick?.(e.detail)}
-        on:taskStateChanged={(e: CustomEvent<TaskStateChangedDetail>) => onTaskStateChanged(node, e.detail)}
-        on:combineWithPrevious={(e: CustomEvent<CombineWithPreviousDetail>) =>
-          onCombineWithPrevious(e.detail)}
-        on:deleteNode={(e: CustomEvent<DeleteNodeDetail>) => onDeleteNode(e.detail)}
+        {onCreateNewNode}
+        {onIndentNode}
+        {onOutdentNode}
+        {onNavigateArrow}
+        onContentChanged={(detail) => onContentChanged(node, detail)}
+        onNodeTypeChanged={(detail) => onNodeTypeChanged(node, detail)}
+        onSlashCommandSelected={(detail) => onSlashCommandSelected(node, detail)}
+        onTaskStateChanged={(detail) => onTaskStateChanged(node, detail)}
+        {onCombineWithPrevious}
+        {onDeleteNode}
       />
     {/key}
     {#if rendersAsEntityRow(node.nodeType)}

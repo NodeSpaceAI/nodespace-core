@@ -8,10 +8,10 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
   import BaseNode from '$lib/design/components/base-node.svelte';
   import Icon from '$lib/design/icons/icon.svelte';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
   // Props following the NodeComponentProps interface (for individual node components)
   let {
@@ -19,10 +19,15 @@
     content = '',
     autoFocus = false,
     nodeType = 'date',
-    children = []
-  }: NodeComponentProps = $props();
-
-  const dispatch = createEventDispatcher();
+    children = [],
+    onCreateNewNode,
+    onContentChanged,
+    onIndentNode,
+    onOutdentNode,
+    onNavigateArrow,
+    onCombineWithPrevious,
+    onDeleteNode
+  }: NodeComponentProps & NodeCallbackProps = $props();
 
   // Parse date from content - expects YYYY-MM-DD format or similar
   function parseDate(content: string): Date | null {
@@ -64,19 +69,17 @@
     {autoFocus}
     {nodeType}
     {children}
-    on:createNewNode
-    on:contentChanged={(e) => {
+    {onCreateNewNode}
+    onContentChanged={(detail) => {
       // Strip formatting when content changes
-      const rawContent = e.detail.content.replace(/^📅\s*/, '');
-      dispatch('contentChanged', { content: rawContent });
+      const rawContent = detail.content.replace(/^📅\s*/, '');
+      onContentChanged?.({ content: rawContent });
     }}
-    on:indentNode
-    on:outdentNode
-    on:navigateArrow
-    on:combineWithPrevious
-    on:deleteNode
-    on:focus
-    on:blur
+    {onIndentNode}
+    {onOutdentNode}
+    {onNavigateArrow}
+    {onCombineWithPrevious}
+    {onDeleteNode}
   />
 </div>
 

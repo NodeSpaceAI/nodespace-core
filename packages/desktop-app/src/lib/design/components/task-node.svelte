@@ -14,12 +14,13 @@
 -->
 
 <script lang="ts">
-  import { createEventDispatcher, getContext } from 'svelte';
+  import { getContext } from 'svelte';
   import BaseNode from './base-node.svelte';
   import type { NodeState } from '$lib/design/icons/registry';
   import { deriveTaskState, stripTaskMarker } from './task-state-syntax';
   import { getNavigationService } from '$lib/services/navigation-service';
   import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
+  import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 
   // Get paneId from context (set by PaneContent) - identifies which pane this node is in
   const sourcePaneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
@@ -31,7 +32,9 @@
     autoFocus = false,
     content = '',
     children = [],
-    metadata = {}
+    metadata = {},
+    onTaskStateChanged,
+    ...callbacks
   }: {
     nodeId: string;
     nodeType?: string;
@@ -39,9 +42,7 @@
     content?: string;
     children?: string[];
     metadata?: Record<string, unknown>;
-  } = $props();
-
-  const dispatch = createEventDispatcher();
+  } & NodeCallbackProps = $props();
 
   // Track if user is actively typing (hide button during typing)
   let isTyping = $state(false);
@@ -82,7 +83,7 @@
    * Even though taskState is now a derived value (computed automatically from content/metadata),
    * we still need this function to:
    * 1. Handle icon click events (user cycling through states)
-   * 2. Dispatch events to parent components (contentChanged, taskStateChanged)
+   * 2. Report to the parent through callbacks (onContentChanged, onTaskStateChanged)
    * 3. Clean content when converting from other node types
    *
    * The function doesn't SET taskState directly anymore - instead it updates the underlying
@@ -95,26 +96,22 @@
     // Clean the content if it has any shortcut syntax from node conversion
     const cleanedContent = stripTaskMarker(content);
     if (cleanedContent !== content) {
-      // Only dispatch contentChanged if content actually changed (prevents
+      // Only report a content change if content actually changed (prevents
       // a redundant updateNode that races updateTaskNode → VERSION_CONFLICT)
-      dispatch('contentChanged', { content: cleanedContent });
+      callbacks.onContentChanged?.({ content: cleanedContent });
     }
 
-    // Dispatch specialized taskStateChanged event with the new state
-    dispatch('taskStateChanged', {
+    // Report the new task state
+    onTaskStateChanged?.({
       nodeId,
-      state: newState,
-      content: cleanedContent
+      state: newState
     });
   }
 
   /**
    * Handle icon click to cycle through task states
    */
-  function handleIconClick(event: CustomEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-
+  function handleIconClick() {
     // Cycle through states: pending -> inProgress -> completed -> pending
     let nextState: NodeState;
     switch (taskState) {
@@ -154,13 +151,6 @@
       await navigationService.navigateToNodeInOtherPane(nodeId, sourcePaneId);
     }
   }
-
-  /**
-   * Forward all other events to parent components
-   */
-  function forwardEvent<T>(eventName: string) {
-    return (event: CustomEvent<T>) => dispatch(eventName, event.detail);
-  }
 </script>
 
 <!-- Wrap BaseNode with task-specific styling -->
@@ -180,22 +170,12 @@
     {children}
     {editableConfig}
     metadata={taskMetadata}
-    on:iconClick={handleIconClick}
-    on:createNewNode={forwardEvent('createNewNode')}
-    on:contentChanged={(e) => {
+    {...callbacks}
+    onIconClick={handleIconClick}
+    onContentChanged={(detail) => {
       handleTypingStart(); // Track typing to hide Open button
-      dispatch('contentChanged', e.detail);
+      callbacks.onContentChanged?.(detail);
     }}
-    on:indentNode={forwardEvent('indentNode')}
-    on:outdentNode={forwardEvent('outdentNode')}
-    on:navigateArrow={forwardEvent('navigateArrow')}
-    on:combineWithPrevious={forwardEvent('combineWithPrevious')}
-    on:deleteNode={forwardEvent('deleteNode')}
-    on:focus={forwardEvent('focus')}
-    on:blur={forwardEvent('blur')}
-    on:nodeReferenceSelected={forwardEvent('nodeReferenceSelected')}
-    on:slashCommandSelected={forwardEvent('slashCommandSelected')}
-    on:nodeTypeChanged={forwardEvent('nodeTypeChanged')}
   />
 
   <!-- Open button (appears on hover) -->

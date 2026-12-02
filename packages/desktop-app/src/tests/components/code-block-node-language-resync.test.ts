@@ -15,7 +15,7 @@
  *
  * The real BaseNode is too heavy to mount under Happy-DOM (Tauri-backed services,
  * autocomplete, slash commands, calendar) — it's stubbed with a fixture that still
- * dispatches `contentChanged`, so `handleContentChange` itself runs for real.
+ * calls `onContentChanged`, so `handleContentChange` itself runs for real.
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -77,8 +77,13 @@ describe('CodeBlockNode language resync', () => {
   it('does not revert a collaborator\'s language change on a subsequent local edit', async () => {
     focusManager.focusNode(NODE_ID, 'default');
 
+    const reported: string[] = [];
     const { getByText, getByTestId, rerender } = render(CodeBlockNode, {
-      props: { nodeId: NODE_ID, content: '```python\nprint(1)\n```' }
+      props: {
+        nodeId: NODE_ID,
+        content: '```python\nprint(1)\n```',
+        onContentChanged: (detail: { content: string }) => reported.push(detail.content)
+      }
     });
     await settle();
 
@@ -87,12 +92,14 @@ describe('CodeBlockNode language resync', () => {
     await settle();
     expect(getByText('rust')).toBeTruthy();
 
-    // Local user now edits the block body (fires the same `contentChanged` event
+    // Local user now edits the block body (calls the same `onContentChanged` callback
     // BaseNode dispatches on every keystroke-driven edit).
     await fireEvent.click(getByTestId('simulate-local-edit'));
     await settle();
 
     // The edit must not have reverted the language back to the stale 'python'.
     expect(getByText('rust')).toBeTruthy();
+    expect(reported).toHaveLength(1);
+    expect(reported[0].startsWith('```rust')).toBe(true);
   });
 });
