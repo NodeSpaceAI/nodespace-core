@@ -145,7 +145,7 @@
   // Which relationship the detail pane is showing, held as a KEY rather than the
   // group object: every mutation reloads `view` into a wholly new object graph,
   // so a captured group would leave the pane rendering a pre-reload snapshot.
-  let selectedKey = $state<string | null>(null);
+  let chosenKey = $state<string | null>(null);
 
   // Which rows are expanded to their edge properties, as a set of
   // `${group.key}::${rowId}` keys. Independent toggles, NOT an accordion: most
@@ -158,7 +158,7 @@
   let addChooserOpen = $state(false);
 
   // Target picker (one group open at a time), keyed for the same reason as
-  // `selectedKey`.
+  // `chosenKey`.
   let addGroupKey = $state<string | null>(null);
   let addQuery = $state('');
   let addResults = $state<Node[]>([]);
@@ -189,38 +189,20 @@
     populatedGroups.filter((group) => !groupAcceptsEdgesHere(group))
   );
 
+  // Keep a relationship selected whenever the rail has one: the choice made by the
+  // user if the rail still offers it, otherwise the first rail entry (nothing chosen
+  // yet, or the chosen relationship lost its last edge and left the rail). The check
+  // is against `populatedGroups`, not whether the key still resolves in `view.groups`:
+  // removing the last edge leaves a declared-but-empty group that `+ Add` offers.
+  const selectedKey = $derived(
+    populatedGroups.some((group) => group.key === chosenKey)
+      ? chosenKey
+      : (populatedGroups[0]?.key ?? null)
+  );
   // Resolves against the CURRENT view every render, so the detail pane always
-  // reflects the latest reload rather than a pre-mutation snapshot. Whether the
-  // selection is still one the RAIL offers is a separate question, handled by the
-  // effect below — a group can resolve here while having no rows left.
+  // reflects the latest reload rather than a pre-mutation snapshot.
   const selectedGroup = $derived(findGroupByKey(view?.groups ?? [], selectedKey));
   const addGroup = $derived(findGroupByKey(view?.groups ?? [], addGroupKey));
-
-  /**
-   * Keep a relationship selected whenever the rail has one to select.
-   *
-   * Two cases land on the same fallback: nothing is selected yet (the panel just
-   * loaded), or the selection has left the RAIL — its last edge was removed, or a
-   * schema change dropped the relationship. An empty right pane beside a
-   * populated rail reads as a bug, so fall back to the first rail entry.
-   *
-   * The check is against `populatedGroups`, NOT against whether the key still
-   * resolves in `view.groups`. Removing a relationship's last edge does not
-   * remove the group — it stays as a declared-but-empty group, which is exactly
-   * what `+ Add` offers — so the key goes on resolving while the rail entry it
-   * pointed at is gone, leaving the pane showing a header with no rows.
-   *
-   * Terminates: it only assigns when the current selection is absent from the
-   * rail, and the value assigned is taken from the rail, which is present in it.
-   */
-  $effect(() => {
-    if (populatedGroups.length === 0) {
-      if (selectedKey !== null) selectedKey = null;
-      return;
-    }
-    const stillInRail = populatedGroups.some((group) => group.key === selectedKey);
-    if (!stillInRail) selectedKey = populatedGroups[0].key;
-  });
 
   /**
    * Drop expansion state for rows that no longer resolve against the current
@@ -268,7 +250,7 @@
 
   function resetTransient() {
     edgeDrafts = {};
-    selectedKey = null;
+    chosenKey = null;
     expandedRows = {};
     addChooserOpen = false;
     addGroupKey = null;
@@ -337,7 +319,7 @@
   // --- Rail -----------------------------------------------------------------
 
   function selectGroup(group: RelationshipGroupView) {
-    selectedKey = group.key;
+    chosenKey = group.key;
     mutationError = null;
   }
 
@@ -608,7 +590,7 @@
     // Select the relationship the edge just landed in, so the new row is visible
     // rather than hidden behind whatever was selected before.
     if (ok) {
-      selectedKey = group.key;
+      chosenKey = group.key;
       closeAdd();
     }
   }

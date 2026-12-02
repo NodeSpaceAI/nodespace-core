@@ -16,7 +16,7 @@
     const initial = settingsStore.initialCategory;
     settingsStore.initialCategory = null;
 
-    let activeCategory = $state(initial ?? 'database');
+    let requestedCategory = $state(initial ?? 'database');
 
     onMount(() => {
         loadSettings();
@@ -27,21 +27,19 @@
     // whose `when()` turned false while open, or an id nothing registered
     // (a `settingsStore.initialCategory` caller, or `navigate()` from a section).
     // No hidden surface may render, tab-click or not.
-    $effect(() => {
-        if (!isSettingsCategoryVisible(activeCategory)) {
-            activeCategory = 'database';
-        }
-    });
+    const activeCategory = $derived(
+        isSettingsCategoryVisible(requestedCategory) ? requestedCategory : 'database'
+    );
 
     const activeSection = $derived(findSettingsSection(activeCategory));
 
     function navigate(category: string) {
-        activeCategory = category;
+        requestedCategory = category;
     }
 </script>
 
 <div class="settings-container">
-    <SettingsSidebar {activeCategory} onCategoryChange={(cat) => activeCategory = cat} />
+    <SettingsSidebar {activeCategory} onCategoryChange={(cat) => requestedCategory = cat} />
     <div class="settings-content">
         {#if activeCategory === 'database'}
             <DatabaseSettings />

@@ -71,4 +71,19 @@ describe('SettingsPane — Labs routing guard', () => {
     await waitFor(() => expect(getByText('Databases')).toBeTruthy());
     expect(queryByText('AI Models')).toBeNull();
   });
+
+  it('returns to the requested "ai-models" when AI Chat flips back on after the fall back', async () => {
+    labsFlags.aiChatEnabled = true;
+    settingsStore.initialCategory = 'ai-models';
+    const { getByText, getAllByText, queryByText } = render(SettingsPane);
+    await waitFor(() => expect(getAllByText('AI Models').length).toBeGreaterThan(0));
+
+    labsFlags.aiChatEnabled = false;
+    await waitFor(() => expect(getByText('Databases')).toBeTruthy());
+
+    // The effective category is derived from the request, not overwritten by it.
+    labsFlags.aiChatEnabled = true;
+    await waitFor(() => expect(getAllByText('AI Models').length).toBeGreaterThan(0));
+    expect(queryByText('Databases')).toBeNull();
+  });
 });

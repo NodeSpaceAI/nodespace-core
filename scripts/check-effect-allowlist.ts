@@ -53,7 +53,7 @@ export interface AllowlistEntry {
 }
 
 /** The ceiling on effects that write reactive state. Lower it as they are removed; never raise it. */
-export const MAX_STATE_WRITING_EFFECTS = 15;
+export const MAX_STATE_WRITING_EFFECTS = 13;
 
 const REMOVAL = "removal tracked in c6cb44c4";
 const writes = (what: string): string => `writes reactive state (${what}); ${REMOVAL}`;
@@ -93,7 +93,7 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   },
   {
     file: `${L}components/layout/database-name-dialog.svelte`,
-    effects: [{ drives: "timer: selects the name input after the dialog mounts", writesState: writes("name") }],
+    effects: [{ drives: "timer: selects the name input after the dialog mounts", writesState: writes("name, seeded when the dialog opens") }],
   },
   {
     file: `${L}components/layout/navigation-sidebar.svelte`,
@@ -136,7 +136,6 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     file: `${L}components/relationships/relationship-viewer-modal.svelte`,
     effects: [
-      { drives: "none (reactive state only)", writesState: writes("selectedKey") },
       { drives: "none (reactive state only)", writesState: writes("expandedRows") },
       {
         drives: "none (calls closeAdd, which resets the add form's state)",
@@ -166,10 +165,6 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     ],
   },
   { file: `${L}components/settings/sections/identity-card.svelte`, effects: [{ drives: PIN }] },
-  {
-    file: `${L}components/settings/settings-pane.svelte`,
-    effects: [{ drives: "none (reactive state only)", writesState: writes("activeCategory") }],
-  },
   {
     file: `${L}components/viewers/ai-chat-acp-node-viewer.svelte`,
     effects: [
