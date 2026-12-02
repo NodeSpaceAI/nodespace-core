@@ -20,7 +20,6 @@
   const MARGIN = 8;
 
   let cardEl = $state<HTMLElement | null>(null);
-  let coords = $state<{ top: number; left: number } | null>(null);
 
   $effect(() => {
     // Register the resolved-content fields as dependencies so the effect re-runs
@@ -35,8 +34,13 @@
     void preview.title;
     void preview.snippet;
 
-    if (!preview.visible || !preview.anchor || !cardEl) {
-      coords = null;
+    // Placement is pushed straight to the card element (position and the
+    // `placed` class that reveals it), not kept as reactive state.
+    if (!cardEl) return;
+    if (!preview.visible || !preview.anchor) {
+      cardEl.classList.remove('node-ref-preview--placed');
+      cardEl.style.removeProperty('top');
+      cardEl.style.removeProperty('left');
       return;
     }
 
@@ -57,7 +61,9 @@
     if (left + cardRect.width + MARGIN > vw) left = vw - cardRect.width - MARGIN;
     if (left < MARGIN) left = MARGIN;
 
-    coords = { top, left };
+    cardEl.style.top = `${top}px`;
+    cardEl.style.left = `${left}px`;
+    cardEl.classList.add('node-ref-preview--placed');
   });
 </script>
 
@@ -66,9 +72,7 @@
     bind:this={cardEl}
     id={PREVIEW_CARD_ID}
     class="node-ref-preview"
-    class:node-ref-preview--placed={coords !== null}
     role="tooltip"
-    style={coords ? `top: ${coords.top}px; left: ${coords.left}px;` : ''}
   >
     {#if preview.loading}
       <div class="node-ref-preview__status">Loading…</div>
@@ -104,7 +108,7 @@
     pointer-events: none;
   }
 
-  .node-ref-preview--placed {
+  .node-ref-preview:global(.node-ref-preview--placed) {
     visibility: visible;
     opacity: 1;
   }

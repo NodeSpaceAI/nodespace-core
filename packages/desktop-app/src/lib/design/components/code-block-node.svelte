@@ -124,8 +124,8 @@ import { isA } from '$lib/types/core-node-types';
   let isDark = $derived($currentTheme === 'dark');
 
   // Trigger a re-render whenever language, content, or dark mode changes (skip during
-  // editing). The effect body only pushes into the renderer subsystem — it writes no
-  // reactive state itself; the results land on the renderer store (ADR-049).
+  // editing). The effect body only calls into the renderer subsystem; the results land
+  // on the renderer's own state (ADR-049), which render() also resets synchronously.
   $effect(() => {
     if (isEditing) return;
     renderer.render(displayContent.trim(), language, nodeId, isDark);

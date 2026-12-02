@@ -251,3 +251,39 @@ describe('RelationshipViewerModal: rail selection', () => {
     await waitFor(() => expect(active()[0]).toMatch(/Blocks/i));
   });
 });
+
+describe('RelationshipViewerModal: a reload closes rows whose edge is gone', () => {
+  it('a row that leaves the view and comes back is collapsed', async () => {
+    const person = (id: string, title: string) => ({
+      ...related(id, title),
+      nodeType: 'person',
+      edgeProperties: { access: 'read' }
+    });
+    const access = (rows: ReturnType<typeof person>[]) =>
+      group({
+        relationshipName: 'has_access_to',
+        targetType: 'person',
+        reverseName: 'members',
+        edgeFields: [{ name: 'access', type: 'text' }],
+        related: rows,
+        count: rows.length
+      });
+    getNodeRelationships.mockResolvedValueOnce(
+      payload([access([person('p-sam', 'Sam Lee'), person('p-kim', 'Kim Wu')])])
+    );
+    render(RelationshipViewerModal, { props: { open: true, nodeId: 'task-a' } });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Expand Sam Lee' }));
+    expect(screen.getByRole('button', { name: 'Collapse Sam Lee' })).toBeTruthy();
+
+    // Sam is gone from the next view, and back in the one after it.
+    getNodeRelationships.mockResolvedValueOnce(payload([access([person('p-pat', 'Pat Roe')])]));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Kim Wu' }));
+    await screen.findByText('Pat Roe');
+    expect(screen.queryByText('Sam Lee')).toBeNull();
+
+    getNodeRelationships.mockResolvedValueOnce(payload([access([person('p-sam', 'Sam Lee')])]));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Pat Roe' }));
+    expect(await screen.findByRole('button', { name: 'Expand Sam Lee' })).toBeTruthy();
+  });
+});

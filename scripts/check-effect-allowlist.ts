@@ -53,11 +53,12 @@ export interface AllowlistEntry {
 }
 
 /** The ceiling on effects that write reactive state. Lower it as they are removed; never raise it. */
-export const MAX_STATE_WRITING_EFFECTS = 13;
+export const MAX_STATE_WRITING_EFFECTS = 6;
 
-const REMOVAL = "removal tracked in c6cb44c4";
-const writes = (what: string): string => `writes reactive state (${what}); ${REMOVAL}`;
-const writesVia = (helper: string, what: string): string => `writes reactive state through ${helper} (${what}); ${REMOVAL}`;
+/** Every state-writing effect that stays says why it needs a design decision rather than a derived value or a handler. */
+const writes = (what: string, why: string): string => `writes reactive state (${what}); stays: ${why}`;
+const writesVia = (helper: string, what: string, why: string): string =>
+  `writes reactive state through ${helper} (${what}); stays: ${why}`;
 const PIN = "the shared node store's reachability pin registry (plain maps and eviction timers), released on cleanup";
 
 const L = "packages/desktop-app/src/lib/";
@@ -74,8 +75,8 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     file: `${L}components/chat/remote-tool-confirmation-card.svelte`,
     effects: [
-      { drives: "Web Crypto digest of the confirmation text, awaited before it is trusted", writesState: writes("intact") },
-      { drives: "timer: enables the choices after a delay, cleared on cleanup", writesState: writes("armed") },
+      { drives: "Web Crypto digest of the confirmation text, awaited before it is trusted", writesState: writes("intact", "the async digest result has no handler to hang off; deriving it needs a decision on a derived promise or an await block") },
+      { drives: "timer: enables the choices after a delay, cleared on cleanup", writesState: writes("armed", "the arming delay is a timer whose firing is the state change; replacing it needs a decision on how the card is armed") },
       { drives: "DOM: focuses the deny button once the choices are enabled" },
     ],
   },
@@ -88,14 +89,6 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     effects: [{ drives: "Tauri backend IPC: loads the conflict journal and the seed updates once the database is active" }],
   },
   {
-    file: `${L}components/layout/collection-move-dialog.svelte`,
-    effects: [{ drives: "none (reactive state only)", writesState: writes("selectedId") }],
-  },
-  {
-    file: `${L}components/layout/database-name-dialog.svelte`,
-    effects: [{ drives: "timer: selects the name input after the dialog mounts", writesState: writes("name, seeded when the dialog opens") }],
-  },
-  {
     file: `${L}components/layout/navigation-sidebar.svelte`,
     effects: [{ drives: "document listener: a capture-phase click handler that closes the sub-panel, removed on cleanup" }],
   },
@@ -105,7 +98,7 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
       {
         drives:
           "plugin registry dynamic import and daemon node fetch (loadViewerForNodeType, hydrateNode); the import writes the pane's viewer maps when it settles",
-        writesState: writesVia("loadViewerForNodeType", "viewerLoading, set before its first await; viewerComponents and viewerLoadErrors when it settles"),
+        writesState: writesVia("loadViewerForNodeType", "viewerLoading, set before its first await; viewerComponents and viewerLoadErrors when it settles", "the load follows the pane's node type, which a parent changes with no handler to hang it off; needs a decision on where viewers load"),
       },
     ],
   },
@@ -114,20 +107,13 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     effects: [{ drives: "DOM: moves focus to the wizard's primary button when the step changes" }],
   },
   {
-    file: `${L}components/property-forms/person-schema-form.svelte`,
-    effects: [
-      { drives: "none (reactive state only)", writesState: writes("firstNameDraft") },
-      { drives: "none (reactive state only)", writesState: writes("lastNameDraft") },
-    ],
-  },
-  {
     file: `${L}components/query/kanban-view.svelte`,
-    effects: [{ drives: "none (reactive state only)", writesState: writes("moveMenuFor, revealedIds") }],
+    effects: [{ drives: "none (reactive state only)", writesState: writes("moveMenuFor, revealedIds", "reseeded per grouping choice and result set; needs a decision on keying that state to them") }],
   },
   { file: `${L}components/query/table-row.svelte`, effects: [{ drives: PIN }] },
   {
     file: `${L}components/references/node-ref-preview.svelte`,
-    effects: [{ drives: "DOM measurement: anchor and card rectangles and the viewport size", writesState: writes("coords") }],
+    effects: [{ drives: "DOM: measures the anchor, card and viewport, and writes the card element's position and placed class" }],
   },
   {
     file: `${L}components/relationships/relationship-field.svelte`,
@@ -136,14 +122,9 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     file: `${L}components/relationships/relationship-viewer-modal.svelte`,
     effects: [
-      { drives: "none (reactive state only)", writesState: writes("expandedRows") },
-      {
-        drives: "none (calls closeAdd, which resets the add form's state)",
-        writesState: writesVia("closeAdd", "addGroupKey, addQuery, addResults, addSearching, addAllLinked, addStaged, addEdgeDraft"),
-      },
       {
         drives: "daemon fetch of the relationships view (load); the call also resets the modal's transient state",
-        writesState: writesVia("resetTransient and load", "edgeDrafts, selectedKey, expandedRows, add* fields, mutationError, phase, view, errorMessage"),
+        writesState: writesVia("resetTransient and load", "edgeDrafts, chosenKey, expandedRows, add* fields, mutationError, phase, view, errorMessage", "load and reset follow the bound open prop, which a parent can set with no handler to hang them off; needs a decision on how the modal is opened"),
       },
     ],
   },
@@ -160,7 +141,7 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     effects: [
       {
         drives: "import progress listener, unsubscribed when the modal closes; opening it also resets the modal's state (resetToDefaults)",
-        writesState: writesVia("resetToDefaults", "modalState, phase, progress, result, errorMessage"),
+        writesState: writesVia("resetToDefaults", "modalState, phase, progress, result, errorMessage", "reset and listener follow the bound open prop, which a parent can set with no handler to hang them off; needs a decision on how the modal is opened"),
       },
     ],
   },
@@ -208,9 +189,8 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     file: `${L}design/components/textarea-controller.svelte.ts`,
     effects: [
-      { drives: "DOM: creates and destroys the textarea controller (a plain, non-reactive variable) as the element comes and goes" },
+      { drives: "DOM: creates the textarea controller (a plain, non-reactive variable) when the element appears and destroys it when the element goes away or the component unmounts" },
       { drives: "DOM: pushes content changes into the textarea controller" },
-      { drives: "DOM: destroys the textarea controller on unmount (a pre-effect, so it runs before the element is removed)" },
     ],
   },
 ];

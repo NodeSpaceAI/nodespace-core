@@ -111,16 +111,10 @@ import { isExactly } from '$lib/types/core-node-types';
   // user can tab from one name field into the other and keep typing before
   // either blurs; pairing one field's keystroke with the other's stale
   // committed value would drop the first field's edit from the preview.
-  // Resynced whenever the committed values change (a different node, this
-  // form's own commit landing, or a remote update).
-  let firstNameDraft = $state('');
-  let lastNameDraft = $state('');
-  $effect(() => {
-    firstNameDraft = firstName;
-  });
-  $effect(() => {
-    lastNameDraft = lastName;
-  });
+  // Reset to the committed value whenever it changes (a different node, this
+  // form's own commit landing, or a remote update); typing overrides it until then.
+  let firstNameDraft = $derived(firstName);
+  let lastNameDraft = $derived(lastName);
 
   /**
    * Per ADR-077: the editing client computes its own title instantly from
