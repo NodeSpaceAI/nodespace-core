@@ -133,6 +133,25 @@ describe('RemoteToolConfirmationCard (real browser)', () => {
     expect(document.activeElement).not.toBe(choice(container, 'deny'));
   });
 
+  it('a message update that leaves the confirmation fields unchanged does not reset the check or the buttons', async () => {
+    const message = await cardMessage();
+    const { container, rerender } = mount(message, async () => true);
+    await vi.waitUntil(() => !choice(container, 'allow').disabled, { timeout: 3000 });
+    // The message object is replaced (a new version, a rebuilt credentials list)
+    // but summary, arguments, digest and credentials are the same.
+    await rerender({
+      message: {
+        ...message,
+        version: 2,
+        confirmationCredentials: [...(message.confirmationCredentials ?? [])]
+      },
+      onAnswer: async () => true
+    });
+    await tick();
+    expect(choice(container, 'allow').disabled).toBe(false);
+    expect(choice(container, 'deny').disabled).toBe(false);
+  });
+
   it('a card that cannot be answered does not take focus', async () => {
     const outside = document.createElement('button');
     document.body.appendChild(outside);

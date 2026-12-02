@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -29,10 +30,11 @@
   let inputRef = $state<HTMLInputElement | null>(null);
 
   // Seed the field from initialValue each time the dialog opens (rename reuses
-  // the same instance for different databases).
+  // the same instance for different databases). Only `open` is tracked: a change
+  // of initialValue while the dialog is open must not overwrite typed text.
   $effect(() => {
     if (open) {
-      name = initialValue;
+      name = untrack(() => initialValue);
       // Focus after the dialog mounts its content.
       setTimeout(() => inputRef?.select(), 0);
     }

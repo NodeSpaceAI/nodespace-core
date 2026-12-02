@@ -220,3 +220,34 @@ describe('RelationshipViewerModal: cardinality-one reassignment', () => {
     expect(getNodeRelationships).not.toHaveBeenCalledWith('task-b');
   });
 });
+
+describe('RelationshipViewerModal: rail selection', () => {
+  it('selects the first populated relationship, keeps the user choice, and falls back when it leaves the rail', async () => {
+    const blocks = group({ related: [related('task-b', 'Ship API')], count: 1 });
+    const dependsOn = group({
+      relationshipName: 'depends_on',
+      reverseName: 'dependency_of',
+      related: [related('task-c', 'Write docs')],
+      count: 1
+    });
+    getNodeRelationships.mockResolvedValue(payload([blocks, dependsOn]));
+    render(RelationshipViewerModal, { props: { open: true, nodeId: 'task-a' } });
+
+    await screen.findByText('Ship API');
+    const active = () =>
+      Array.from(document.querySelectorAll('[aria-current="true"]')).map((el) => el.textContent);
+    expect(active()).toHaveLength(1);
+    expect(active()[0]).toMatch(/Blocks/i);
+
+    const railItems = Array.from(document.querySelectorAll('.rail-item'));
+    const second = railItems.find((el) => /Depends/i.test(el.textContent ?? '')) as HTMLElement;
+    await fireEvent.click(second);
+    await screen.findByText('Write docs');
+    expect(active()[0]).toMatch(/Depends/i);
+
+    // Its last edge goes away: the selection falls back to the remaining entry.
+    getNodeRelationships.mockResolvedValue(payload([blocks, { ...dependsOn, related: [], count: 0 }]));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Write docs' }));
+    await waitFor(() => expect(active()[0]).toMatch(/Blocks/i));
+  });
+});

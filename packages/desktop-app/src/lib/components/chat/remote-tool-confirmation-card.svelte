@@ -66,21 +66,34 @@
   const preview = $derived(argumentPreview(argumentsJson));
   const argumentBytes = $derived(utf8Length(argumentsJson));
 
+  /**
+   * The credentials as one value, so a message update that rebuilds the list with
+   * the same entries does not count as a change and restart the check.
+   */
+  const credentialsKey = $derived(JSON.stringify(credentials));
+
   /** Whether the text shown is what the daemon asked; null while being checked. */
   let intact = $state<boolean | null>(null);
   $effect(() => {
     const summaryNow = summary;
     const argumentsNow = argumentsJson;
     const expected = digest;
-    const creds = credentials;
+    const credentialsNow = credentialsKey;
     if (!expected) {
       intact = null;
       return;
     }
     intact = null;
     void confirmationDigest(summaryNow, argumentsNow).then((actual) => {
-      if (summaryNow === summary && argumentsNow === argumentsJson) {
-        intact = actual === expected && credentialsMatchSummary(summaryNow, creds);
+      // A result only counts for the confirmation it was computed for: every
+      // field the check reads must still be the one it started with.
+      if (
+        summaryNow === summary &&
+        argumentsNow === argumentsJson &&
+        expected === digest &&
+        credentialsNow === credentialsKey
+      ) {
+        intact = actual === expected && credentialsMatchSummary(summaryNow, JSON.parse(credentialsNow));
       }
     });
   });
