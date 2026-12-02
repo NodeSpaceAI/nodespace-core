@@ -36,6 +36,7 @@ const TASK_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
 const TASK_NEEDS_CRITERIA: &str = "cannot be marked done without acceptance criteria";
 const IS_LOCKED: &str = "is locked as the record of what was agreed";
 const ISSUE_NEEDS_PROJECT: &str = "not linked to a software project";
+const ISSUE_NEEDS_PULL_REQUEST: &str = "has no pull request recorded";
 const CANNOT_BE_REINSTATED: &str = "cannot be reinstated";
 
 /// Retry `attempt` every 25ms until it returns `Ok`, or panic after 5s with
@@ -1574,12 +1575,83 @@ async fn an_issue_created_in_progress_without_a_project_is_not_refused() -> Resu
         Some(json!("in_progress"))
     );
 
+    h.set(&created, pull_request()).await?;
     h.set_status(&created, "in_review").await?;
     assert_rejected(
         h.set_status(&created, "in_progress").await,
         ISSUE_NEEDS_PROJECT,
         "starting it again without a project",
     );
+    h.stop().await;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// An issue goes to review only once its pull request is recorded
+// ---------------------------------------------------------------------------
+
+fn pull_request() -> Value {
+    json!({ "pull_request": { "title": "PR 7", "url": "https://example.com/pull/7" } })
+}
+
+/// An issue with no pull_request is refused `in_review` and
+/// `ready_to_merge`, and the refusal says to record the pull request first.
+#[tokio::test]
+async fn an_issue_without_a_pull_request_cannot_go_to_review_or_merge() -> Result<()> {
+    let h = Harness::start().await?;
+    let issue = h.issue().await?;
+    h.set_status(&issue, "in_progress").await.ok();
+
+    for status in ["in_review", "ready_to_merge"] {
+        let refused = h.set_status(&issue, status).await;
+        assert_rejected(
+            refused,
+            ISSUE_NEEDS_PULL_REQUEST,
+            &format!("moving an issue with no pull request to {status}"),
+        );
+    }
+    let refused = h.set_status(&issue, "in_review").await;
+    assert!(
+        refused.as_ref().err().is_some_and(|e| e
+            .to_string()
+            .contains("Record the pull request on the issue first")),
+        "the refusal says to record the pull request first: {refused:?}"
+    );
+
+    // Moves that are not into review are free.
+    h.set_status(&issue, "cancelled").await?;
+    h.stop().await;
+    Ok(())
+}
+
+/// An issue that records its pull request moves to `in_review` and
+/// `ready_to_merge`; clearing the field takes the permission away again.
+#[tokio::test]
+async fn an_issue_with_a_pull_request_goes_to_review_and_merge() -> Result<()> {
+    let h = Harness::start().await?;
+    let issue = h.issue().await?;
+    h.set(&issue, pull_request()).await?;
+    h.set_status(&issue, "in_review").await?;
+    h.set_status(&issue, "ready_to_merge").await?;
+
+    let cleared = h.issue().await?;
+    h.set(&cleared, pull_request()).await?;
+    h.set(&cleared, json!({ "pull_request": null })).await?;
+    assert_rejected(
+        h.set_status(&cleared, "in_review").await,
+        ISSUE_NEEDS_PULL_REQUEST,
+        "an issue whose pull request was cleared",
+    );
+    h.stop().await;
+    Ok(())
+}
+
+/// A plain task is not checked: the rule is registered against `issue`.
+#[tokio::test]
+async fn a_plain_task_goes_to_review_without_a_pull_request() -> Result<()> {
+    let h = Harness::start().await?;
+    let task = h.task().await?;
+    h.set_status(&task, "in_review").await?;
     h.stop().await;
     Ok(())
 }

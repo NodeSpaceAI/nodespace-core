@@ -3172,6 +3172,13 @@
       "nodeType": "play",
       "tier": "system"
     },
+    "68127907-e726-4e81-81bb-446c6565e03c": {
+      "configVersion": "3b749100b4d6905cbdc28501c729039cde0e7d9a56b775b111edfcf52f35d637",
+      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "key": "Require a pull request before an issue is reviewed",
+      "nodeType": "play",
+      "tier": "system"
+    },
     "6a1f0c52-8b47-4d3e-9a15-c2e07d4b8f13": {
       "configVersion": "df0613d558aa697f9fe366b4eb922d5d72d5aa5f53d150cec5226ee3fe7d7095",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

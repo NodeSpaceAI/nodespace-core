@@ -106,7 +106,12 @@ impl Harness {
         }
     }
 
-    async fn create(&self, node_type: &str, content: &str, props: Value) -> String {
+    async fn create(&self, node_type: &str, content: &str, mut props: Value) -> String {
+        // An issue goes to review only with its pull request recorded (a core
+        // Play), so each one made here records one unless the test sets it.
+        if node_type == "issue" && props.get("pull_request").is_none() {
+            props["pull_request"] = json!({ "title": "PR 7", "url": "https://example.com/pull/7" });
+        }
         self.ns
             .create_node(Node::new(node_type.to_string(), content.to_string(), props))
             .await
