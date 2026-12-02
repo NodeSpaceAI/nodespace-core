@@ -2,7 +2,7 @@
  * ReactiveNodeService - Svelte 5 Runes Adapter for SharedNodeStore
  *
  * - Delegates node data storage to SharedNodeStore (single source of truth)
- * - Maintains per-viewer UI state (expand/collapse, focus, depth)
+ * - Maintains per-viewer UI state (expand/collapse, focus)
  * - Provides Svelte 5 reactivity via $state and $derived
  *
  * Architecture:
@@ -69,103 +69,16 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
   let _rootNodeIds = $state.raw<readonly string[]>([]);
   const _activeNodeId = $state<string | undefined>(undefined);
 
-  // Compute a node's depth by walking its parent chain via backend hierarchy queries.
-  function computeDepth(nodeId: string, visited = new Set<string>()): number {
-    if (visited.has(nodeId)) return 0; // Prevent infinite recursion
-    visited.add(nodeId);
-
-    const parents = sharedNodeStore.getParentsForNode(nodeId);
-    if (parents.length === 0) return 0;
-    return 1 + computeDepth(parents[0].id, visited);
-  }
-
   // Pure read of a node's UI state for the render/derived path. Returns the persisted
   // entry if present, otherwise a freshly-computed default WITHOUT writing $state.
   //
   // UI state is seeded for real by the genuine mutation/lifecycle paths (node load,
   // create, expand/collapse, structure changes). A lazy write during a read is an
-  // ADR-049 violation: getVisibleNodes/getUIState run inside the visibleNodesFromStores
-  // $derived (via flattenNodes), so persisting here throws state_unsafe_mutation and
+  // ADR-049 violation: getUIState runs inside the viewer's visibleRows
+  // $derived, so persisting here throws state_unsafe_mutation and
   // wedges the flush — which stalls slash/type-conversion and Task creation in the UI.
   function peekUIState(nodeId: string): NodeUIState {
-    return _uiState[nodeId] ?? createDefaultUIState(nodeId, { depth: computeDepth(nodeId) });
-  }
-
-  // NOTE: Backend now returns children pre-sorted via fractional ordering (ORDER BY order ASC)
-  // No frontend sorting needed - we trust the backend's ordering
-
-  function getVisibleNodesRecursive(nodeIds: readonly string[]): (Node & {
-    depth: number;
-    children: string[];
-    expanded: boolean;
-    autoFocus: boolean;
-    inheritHeaderLevel: number;
-    isPlaceholder: boolean;
-  })[] {
-    const result: (Node & {
-      depth: number;
-      children: string[];
-      expanded: boolean;
-      autoFocus: boolean;
-      inheritHeaderLevel: number;
-      isPlaceholder: boolean;
-    })[] = [];
-
-    for (const nodeId of nodeIds) {
-      const node = sharedNodeStore.getNode(nodeId);
-      // Pure read: getVisibleNodesRecursive feeds $derived render paths, so it must not
-      // persist UI state (would throw state_unsafe_mutation). See peekUIState.
-      const uiState = node ? peekUIState(nodeId) : _uiState[nodeId];
-      if (node) {
-        // Get children from SharedNodeStore (already sorted by backend via fractional ordering)
-        const children = sharedNodeStore.getNodesForParent(nodeId).map((n) => n.id);
-
-        // Derive autoFocus from FocusManager (single source of truth)
-        const autoFocus = focusManager.editingNodeId === nodeId;
-
-        // Merge Node with UI state for components
-        result.push({
-          ...node,
-          depth: uiState?.depth || 0,
-          children,
-          expanded: uiState?.expanded || false,
-          autoFocus,
-          inheritHeaderLevel: uiState?.inheritHeaderLevel || 0,
-          isPlaceholder: uiState?.isPlaceholder || false
-        });
-
-        if (uiState?.expanded && children.length > 0) {
-          result.push(...getVisibleNodesRecursive(children));
-        }
-      }
-    }
-
-    return result;
-  }
-
-  /**
-   * Computes visible nodes for a specific parent ID
-   * @param viewParentId - The parent node ID to get children for (null = root nodes)
-   * @returns Sorted, hierarchical array of visible nodes
-   */
-  function getVisibleNodesForParent(viewParentId: string | null): (Node & {
-    depth: number;
-    children: string[];
-    expanded: boolean;
-    autoFocus: boolean;
-    inheritHeaderLevel: number;
-    isPlaceholder: boolean;
-  })[] {
-    let viewRoots: readonly string[];
-    if (viewParentId !== null) {
-      // Get children from SharedNodeStore (already sorted by backend via fractional ordering)
-      // NOTE: Parent may not exist yet (e.g., virtual date nodes) - this is OK
-      viewRoots = sharedNodeStore.getNodesForParent(viewParentId).map((n) => n.id);
-    } else {
-      viewRoots = _rootNodeIds;
-    }
-
-    return getVisibleNodesRecursive(viewRoots);
+    return _uiState[nodeId] ?? createDefaultUIState(nodeId);
   }
 
   function findNode(nodeId: string): Node | null {
@@ -194,7 +107,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     // Focus management now handled by FocusManager (single source of truth)
     // No need to clear autoFocus flags - derived from focusManager.editingNodeId
     const afterUIState = _uiState[afterNodeId] || createDefaultUIState(afterNodeId);
-    const newDepth = afterUIState.depth;
 
     // Determine parent from explicit parameter or structureTree (single source of truth)
     let newParentId: string | null;
@@ -251,7 +163,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     };
 
     const newUIState = createDefaultUIState(nodeId, {
-      depth: newDepth,
       expanded: true,
       inheritHeaderLevel: headerLevel !== undefined ? headerLevel : afterUIState.inheritHeaderLevel,
       isPlaceholder
@@ -576,7 +487,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     childId: string;
     newParentId: string | null;
     insertPosition: InsertPosition;
-    originalUIState: NodeUIState | undefined;
     addedToRoot: boolean;
   };
 
@@ -819,7 +729,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     oldParentId: string;
     newParentId: string | null;
     siblingsBelow: string[];
-    newDepth: number;
   };
 
   /**
@@ -836,7 +745,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
    * - oldParentId: Current parent to move away from
    * - newParentId: Grandparent to move to (null if becoming root)
    * - siblingsBelow: Siblings after this node that will become children
-   * - newDepth: The depth the node will have after outdenting
    */
   function validateOutdent(nodeId: string): OutdentValidationResult | null {
     const node = sharedNodeStore.getNode(nodeId);
@@ -868,13 +776,10 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       return null;
     }
 
-    const newDepth = newParentId ? (_uiState[newParentId]?.depth || 0) + 1 : 0;
-
     return {
       oldParentId,
       newParentId,
-      siblingsBelow,
-      newDepth
+      siblingsBelow
     };
   }
 
@@ -882,15 +787,13 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
    * Rolls back optimistic UI changes made during a failed outdent operation.
    *
    * @param nodeId - The node that was being outdented
-   * @param originalUIState - The UI state before outdent was attempted
    * @param originalRootNodeIds - The root node IDs before outdent was attempted
-   * @param siblingsBelow - The siblings that were transferred (need depth rollback)
-   * @param oldParentId - The original parent ID (for depth calculation)
+   * @param siblingsBelow - The siblings that were transferred
+   * @param oldParentId - The original parent ID
    * @param newParentId - The target parent ID (for structure tree rollback)
    */
   function rollbackOutdentChanges(
     nodeId: string,
-    originalUIState: NodeUIState,
     originalRootNodeIds: string[],
     siblingsBelow: string[],
     oldParentId: string,
@@ -900,10 +803,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     // siblings restored below land back after it, in their original order
     structureTree.moveInMemoryRelationship(newParentId, oldParentId, nodeId);
 
-    // Restore main node UI state
-    _uiState[nodeId] = originalUIState;
     _rootNodeIds = originalRootNodeIds;
-    updateDescendantDepths(nodeId);
 
     rollbackSiblingTransfer(nodeId, siblingsBelow, oldParentId);
 
@@ -912,7 +812,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
   /**
    * Returns the siblings outdentNode optimistically moved under `nodeId` back under the
-   * old parent, in order, at their old depth. Leaves `nodeId` itself where it is — used on
+   * old parent, in order. Leaves `nodeId` itself where it is — used on
    * its own when the node's CREATE/MOVE committed but the sibling transfer did not.
    */
   function rollbackSiblingTransfer(
@@ -926,11 +826,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         if (structureTree.getParent(siblingId) === nodeId) {
           structureTree.moveInMemoryRelationship(nodeId, oldParentId, siblingId);
         }
-        _uiState[siblingId] = {
-          ..._uiState[siblingId],
-          depth: (_uiState[oldParentId]?.depth || 0) + 1
-        };
-        updateDescendantDepths(siblingId);
       }
     }
   }
@@ -1022,21 +917,17 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
    * `rollbackOutdentChanges` for the indent direction.
    *
    * @param nodeId - The node that was being indented
-   * @param originalUIState - The UI state before indent was attempted
    * @param originalRootNodeIds - The root node IDs before indent was attempted
    * @param currentParentId - The original parent ID (null if nodeId was a root node)
    * @param targetParentId - The parent indentNode attempted to move nodeId under
    */
   function rollbackIndentChanges(
     nodeId: string,
-    originalUIState: NodeUIState,
     originalRootNodeIds: string[],
     currentParentId: string | null,
     targetParentId: string
   ): void {
-    _uiState[nodeId] = originalUIState;
     _rootNodeIds = originalRootNodeIds;
-    updateDescendantDepths(nodeId);
     structureTree.moveInMemoryRelationship(targetParentId, currentParentId, nodeId);
     events.hierarchyChanged();
   }
@@ -1100,15 +991,9 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     if (isA(prevSibling.nodeType, 'ai-chat')) return false;
 
     const targetParentId = prevSiblingId;
-    const targetParentUIState = _uiState[targetParentId];
 
     // Save current state for rollback
-    const originalUIState = { ..._uiState[nodeId] };
     const originalRootNodeIds = [..._rootNodeIds];
-
-    // Optimistic UI update: Show the move immediately
-    _uiState[nodeId] = { ..._uiState[nodeId], depth: (targetParentUIState?.depth || 0) + 1 };
-    updateDescendantDepths(nodeId);
 
     if (!currentParentId) {
       _rootNodeIds = _rootNodeIds.filter((id) => id !== nodeId);
@@ -1158,7 +1043,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       log.error(
         `[indentNode] Re-triggered CREATE for ${nodeId.substring(0, 8)} was not applied; rolling back`
       );
-      rollbackIndentChanges(nodeId, originalUIState, originalRootNodeIds, currentParentId, targetParentId);
+      rollbackIndentChanges(nodeId, originalRootNodeIds, currentParentId, targetParentId);
       return false;
     }
 
@@ -1215,7 +1100,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
         if (!isIgnorableError) {
           // Non-ignorable error: rollback optimistic update
-          rollbackIndentChanges(nodeId, originalUIState, originalRootNodeIds, currentParentId, targetParentId);
+          rollbackIndentChanges(nodeId, originalRootNodeIds, currentParentId, targetParentId);
           log.error('[indentNode] Failed to move node, rolled back:', error);
         }
         // Ignorable error: keep UI updates (for unit tests without server)
@@ -1230,16 +1115,12 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     const validation = validateOutdent(nodeId);
     if (!validation) return false;
 
-    const { oldParentId, newParentId, siblingsBelow, newDepth } = validation;
+    const { oldParentId, newParentId, siblingsBelow } = validation;
 
     // Save current state for rollback
-    const originalUIState = { ..._uiState[nodeId] };
     const originalRootNodeIds = [..._rootNodeIds];
 
     // Optimistic UI updates for main node
-    _uiState[nodeId] = { ..._uiState[nodeId], depth: newDepth };
-    updateDescendantDepths(nodeId);
-
     if (!newParentId) {
       const parentIndex = _rootNodeIds.indexOf(oldParentId);
       _rootNodeIds = [
@@ -1277,7 +1158,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         );
         rollbackOutdentChanges(
           nodeId,
-          originalUIState,
           originalRootNodeIds,
           siblingsBelow,
           oldParentId,
@@ -1308,11 +1188,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         const siblingId = siblingsBelow[i];
         const sibling = sharedNodeStore.getNode(siblingId);
         if (sibling) {
-          // Optimistic UI update
-          const siblingDepth = newDepth + 1;
-          _uiState[siblingId] = { ..._uiState[siblingId], depth: siblingDepth };
-          updateDescendantDepths(siblingId);
-
           // Update structure tree: move sibling from oldParent to nodeId (the outdented node)
           // Order: sequential integers to maintain original sibling order (AC=1, AD=2, AE=3, etc.)
           structureTree.moveInMemoryRelationship(oldParentId, nodeId, siblingId, i + 1);
@@ -1377,7 +1252,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
           // under. Undo the whole optimistic outdent.
           rollbackOutdentChanges(
             nodeId,
-            originalUIState,
             originalRootNodeIds,
             siblingsBelow,
             oldParentId,
@@ -1423,7 +1297,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
           // The node's own CREATE/MOVE did not commit: rollback all changes
           rollbackOutdentChanges(
             nodeId,
-            originalUIState,
             originalRootNodeIds,
             siblingsBelow,
             oldParentId,
@@ -1471,7 +1344,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
     // Process each child - find parent and insertion point by walking up from merged-into node
     for (const child of children) {
-      const childDepth = _uiState[child.id]?.depth ?? 0;
+      const childDepth = structureTree.getDepth(child.id);
 
       // Walk up from merged-into node to find a node at the child's depth
       // That node becomes the insertion anchor; its parent becomes the new parent for the child
@@ -1480,7 +1353,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       let currentNode: string | null = previousNodeId;
 
       while (currentNode !== null) {
-        const currentDepth = _uiState[currentNode]?.depth ?? 0;
+        const currentDepth = structureTree.getDepth(currentNode);
 
         if (currentDepth === childDepth) {
           insertAfterSiblingId = currentNode;
@@ -1498,21 +1371,15 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         currentNode = parents.length > 0 ? parents[0].id : null;
       }
 
-      // Calculate the depth this child should have
-      const newChildDepth =
-        newParentForChild !== null ? (_uiState[newParentForChild]?.depth ?? 0) + 1 : 0;
-
       const insertPosition: InsertPosition = insertAfterSiblingId
         ? { type: 'after', siblingId: insertAfterSiblingId }
         : { type: 'end' };
 
-      const originalUIState = _uiState[child.id];
       const addedToRoot = newParentForChild === null && !_rootNodeIds.includes(child.id);
       promotions.push({
         childId: child.id,
         newParentId: newParentForChild,
         insertPosition,
-        originalUIState,
         addedToRoot
       });
 
@@ -1524,15 +1391,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       if (newParentForChild === null && !_rootNodeIds.includes(child.id)) {
         _rootNodeIds = [..._rootNodeIds, child.id];
       }
-
-      // Update depth - children maintain their visual position
-      _uiState[child.id] = {
-        ..._uiState[child.id],
-        depth: newChildDepth
-      };
-
-      // Update all descendants' depths to maintain relative structure
-      updateDescendantDepths(child.id);
     }
     return promotions;
   }
@@ -1548,12 +1406,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       if (promotion.addedToRoot) {
         _rootNodeIds = _rootNodeIds.filter((id) => id !== promotion.childId);
       }
-      if (promotion.originalUIState) {
-        _uiState[promotion.childId] = promotion.originalUIState;
-      } else {
-        delete _uiState[promotion.childId];
-      }
-      updateDescendantDepths(promotion.childId);
     }
   }
 
@@ -1639,19 +1491,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       // Initialize UIState if it doesn't exist (e.g., when indenting creates new parent-child relationship)
       let uiState = _uiState[nodeId];
       if (!uiState) {
-        // Compute depth by walking parent chain using backend queries
-        let depth = 0;
-        let currentNodeId = nodeId;
-        const visited = new Set<string>();
-        while (!visited.has(currentNodeId)) {
-          visited.add(currentNodeId);
-          const parents = sharedNodeStore.getParentsForNode(currentNodeId);
-          if (parents.length === 0) break;
-          depth++;
-          currentNodeId = parents[0].id;
-        }
-
-        uiState = createDefaultUIState(nodeId, { depth, expanded });
+        uiState = createDefaultUIState(nodeId, { expanded });
         _uiState[nodeId] = uiState;
         events.hierarchyChanged();
         return true;
@@ -1734,23 +1574,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     }
   }
 
-  // Helper methods
-  function updateDescendantDepths(nodeId: string): void {
-    const node = sharedNodeStore.getNode(nodeId);
-    const uiState = _uiState[nodeId];
-    if (!node || !uiState) return;
-
-    const children = sharedNodeStore.getNodesForParent(nodeId);
-
-    for (const child of children) {
-      _uiState[child.id] = {
-        ..._uiState[child.id],
-        depth: uiState.depth + 1
-      };
-      updateDescendantDepths(child.id);
-    }
-  }
-
   return {
     // Reactive getters
     get nodes() {
@@ -1761,21 +1584,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     },
     get activeNodeId() {
       return _activeNodeId;
-    },
-    /**
-     * Get visible nodes for a specific parent
-     * @param parentId - Parent node ID (null for root-level nodes)
-     * @returns Array of visible nodes sorted by visual hierarchy
-     */
-    visibleNodes(parentId: string | null): (Node & {
-      depth: number;
-      children: string[];
-      expanded: boolean;
-      autoFocus: boolean;
-      inheritHeaderLevel: number;
-      isPlaceholder: boolean;
-    })[] {
-      return getVisibleNodesForParent(parentId);
     },
     // Direct pure read of a node's UI state for computed properties — safe to call from
     // $derived/template render paths. For a node not yet seen by this viewer it returns a
@@ -1846,16 +1654,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         isInitialPlaceholder: options?.isInitialPlaceholder ?? false
       };
 
-      // Compute depth for a node based on parent chain using backend queries
-      const computeDepth = (nodeId: string, visited = new Set<string>()): number => {
-        if (visited.has(nodeId)) return 0; // Prevent infinite recursion
-        visited.add(nodeId);
-
-        const parents = sharedNodeStore.getParentsForNode(nodeId);
-        if (parents.length === 0) return 0;
-        return 1 + computeDepth(parents[0].id, visited);
-      };
-
       // First pass: Add all nodes to SharedNodeStore
       // For initial placeholder: skip persistence (ephemeral until content added)
       // For database nodes: mark as persisted (already in database)
@@ -1877,7 +1675,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
         sharedNodeStore.setNode(node, source, skipPersistence);
         _uiState[node.id] = createDefaultUIState(node.id, {
-          depth: 0, // Will be computed in second pass
           expanded: defaults.expanded,
           autoFocus: defaults.autoFocus,
           inheritHeaderLevel: defaults.inheritHeaderLevel,
@@ -1887,7 +1684,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         });
       }
 
-      // Second pass: Compute depths and identify roots
+      // Second pass: identify roots
       // NOTE: Now using backend queries to determine which nodes are children
       const childIds = new Set<string>();
       for (const node of nodes) {
@@ -1897,11 +1694,6 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         }
       }
       _rootNodeIds = nodes.filter((n) => !childIds.has(n.id)).map((n) => n.id);
-
-      for (const node of nodes) {
-        const depth = computeDepth(node.id);
-        _uiState[node.id] = { ..._uiState[node.id], depth };
-      }
 
       events.hierarchyChanged();
     }

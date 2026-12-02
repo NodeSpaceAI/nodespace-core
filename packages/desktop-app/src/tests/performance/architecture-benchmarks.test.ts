@@ -224,9 +224,6 @@ describe('Architecture Performance Benchmarks', () => {
       // Initialize node manager (simulates render initialization)
       nodeManager.initializeNodes(nodes);
 
-      // Access visible nodes getter (triggers visibility calculation)
-      void nodeManager.visibleNodes;
-
       const endTime = performance.now();
       const duration = endTime - startTime;
 
@@ -248,7 +245,6 @@ describe('Architecture Performance Benchmarks', () => {
         const startTime = performance.now();
         const tempNodeManager = createReactiveNodeService(mockEvents);
         tempNodeManager.initializeNodes(nodes);
-        void tempNodeManager.visibleNodes;
         return performance.now() - startTime;
       };
 

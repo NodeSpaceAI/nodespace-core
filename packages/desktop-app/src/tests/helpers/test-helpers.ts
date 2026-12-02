@@ -197,13 +197,12 @@ export function createTestNodeTree(depth: number, breadth: number): Node[] {
  *
  * @example
  * ```typescript
- * const uiState = createTestUIState('node-1', { expanded: true, depth: 2 });
+ * const uiState = createTestUIState('node-1', { expanded: true, autoFocus: true });
  * ```
  */
 export function createTestUIState(nodeId: string, overrides?: Partial<NodeUIState>): NodeUIState {
   return {
     nodeId,
-    depth: 0,
     expanded: false,
     autoFocus: false,
     inheritHeaderLevel: 0,

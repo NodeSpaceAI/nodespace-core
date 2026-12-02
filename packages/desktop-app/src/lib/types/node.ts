@@ -60,9 +60,6 @@ export interface NodeUIState {
   /** Node ID this state belongs to */
   nodeId: string;
 
-  /** Hierarchy depth (0 = root, 1 = child of root, etc.) */
-  depth: number;
-
   /** Whether node's children are visible */
   expanded: boolean;
 
@@ -104,7 +101,6 @@ export function createDefaultUIState(
 ): NodeUIState {
   return {
     nodeId,
-    depth: 0,
     expanded: false,
     autoFocus: false,
     inheritHeaderLevel: 0,
