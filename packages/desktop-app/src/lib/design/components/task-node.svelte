@@ -29,7 +29,7 @@
     nodeId,
     nodeType = 'task',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = [],
     metadata = {}
   }: {
@@ -95,17 +95,16 @@
     // Clean the content if it has any shortcut syntax from node conversion
     const cleanedContent = stripTaskMarker(content);
     if (cleanedContent !== content) {
-      content = cleanedContent;
       // Only dispatch contentChanged if content actually changed (prevents
       // a redundant updateNode that races updateTaskNode → VERSION_CONFLICT)
-      dispatch('contentChanged', { content: content });
+      dispatch('contentChanged', { content: cleanedContent });
     }
 
     // Dispatch specialized taskStateChanged event with the new state
     dispatch('taskStateChanged', {
       nodeId,
       state: newState,
-      content: content
+      content: cleanedContent
     });
   }
 
@@ -177,7 +176,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {children}
     {editableConfig}
     metadata={taskMetadata}

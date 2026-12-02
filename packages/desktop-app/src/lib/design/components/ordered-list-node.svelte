@@ -22,13 +22,12 @@
   const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // Using $bindable() for content enables two-way binding with parent
-  // This is the proper Svelte 5 pattern - no internal state copy needed
+  // The store owns content; edits go to the parent as contentChanged events
   let {
     nodeId,
     nodeType = 'ordered-list',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: {
     nodeId: string;
@@ -81,7 +80,6 @@
   /**
    * Handle content changes from BaseNode
    * Add "1. " prefix to all lines before saving (users only type it on first line)
-   * REFACTOR: Using $bindable() prop - update content directly via two-way binding
    */
   function handleContentChange(event: CustomEvent<{ content: string }>) {
     const userContent = event.detail.content;
@@ -118,8 +116,6 @@
     });
     const prefixedContent = prefixedLines.join('\n');
 
-    // Update via $bindable() prop - this updates the parent's state directly
-    content = prefixedContent;
     dispatch('contentChanged', { content: prefixedContent });
 
     // If we have a pending cursor adjustment (from Shift+Enter), apply it
@@ -209,7 +205,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     {editableConfig}

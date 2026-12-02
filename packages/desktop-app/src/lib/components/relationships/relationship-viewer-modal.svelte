@@ -205,37 +205,32 @@
   const addGroup = $derived(findGroupByKey(view?.groups ?? [], addGroupKey));
 
   /**
-   * Drop expansion state for rows that no longer resolve against the current
-   * view, so a reload closes what its edge no longer justifies keeping open.
+   * Take a freshly loaded view, and drop the state that no longer resolves
+   * against it: expanded rows whose edge is gone, and an open target picker
+   * whose relationship is gone (a group key outliving its group would reopen the
+   * picker if a schema change brought that relationship back).
    *
-   * This has to be an active prune rather than only resolving on read, because
-   * neither half of the key is unique enough to leave lying around: a group key
-   * is `direction:name:targetType` and a row id is the TARGET NODE's id, not the
-   * edge's. So removing an edge and re-adding the same target to the same
-   * relationship rebuilds a row that matches the dangling key — and the row would
-   * spring open already expanded, which `findRowByKey` alone cannot prevent
+   * Expansion has to be pruned actively rather than only resolved on read,
+   * because neither half of a row key is unique enough to leave lying around: a
+   * group key is `direction:name:targetType` and a row id is the TARGET NODE's
+   * id, not the edge's. So removing an edge and re-adding the same target to the
+   * same relationship rebuilds a row that matches the dangling key, and the row
+   * would spring open already expanded, which `findRowByKey` alone cannot prevent
    * because by then the key resolves again.
-   *
-   * Terminates: it writes only when a stale key exists, and the write removes
-   * exactly those keys.
    */
-  $effect(() => {
-    const groups = view?.groups ?? [];
+  function applyView(next: NodeRelationshipsView) {
+    view = next;
     const stale = Object.keys(expandedRows).filter((key) => {
       const [groupKey, rowId] = splitRowKey(key);
-      return findRowByKey(groups, groupKey, rowId) === null;
+      return findRowByKey(next.groups, groupKey, rowId) === null;
     });
-    if (stale.length === 0) return;
-    const next = { ...expandedRows };
-    for (const key of stale) delete next[key];
-    expandedRows = next;
-  });
-
-  // A group key outliving its group would reopen the picker if a schema change
-  // brought that relationship back.
-  $effect(() => {
-    if (addGroupKey && !addGroup) closeAdd();
-  });
+    if (stale.length > 0) {
+      const kept = { ...expandedRows };
+      for (const key of stale) delete kept[key];
+      expandedRows = kept;
+    }
+    if (addGroupKey && !findGroupByKey(next.groups, addGroupKey)) closeAdd();
+  }
 
   $effect(() => {
     if (!open) {
@@ -271,7 +266,7 @@
       const result = await loadNodeRelationshipsView(id);
       // Discard a stale response if the modal was reopened for another node.
       if (loadedKey !== id) return;
-      view = result;
+      applyView(result);
       phase = 'loaded';
     } catch (error) {
       if (loadedKey !== id) return;
@@ -286,7 +281,7 @@
     try {
       const result = await loadNodeRelationshipsView(nodeId);
       if (loadedKey !== nodeId) return;
-      view = result;
+      applyView(result);
     } catch (error) {
       log.error('Failed to reload relationships', error);
       mutationError = toError(error).message;

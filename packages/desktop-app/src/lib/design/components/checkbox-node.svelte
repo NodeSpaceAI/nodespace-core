@@ -85,7 +85,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     metadata={checkboxMetadata}

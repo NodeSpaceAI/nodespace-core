@@ -17,7 +17,7 @@
     nodeId,
     nodeType = 'horizontal-line',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: {
     nodeId: string;
@@ -45,7 +45,6 @@
   let displayContent = $derived(isEditing ? content : '');
 
   function handleContentChange(event: CustomEvent<{ content: string }>) {
-    content = event.detail.content;
     dispatch('contentChanged', event.detail);
   }
 
@@ -67,7 +66,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     {editableConfig}

@@ -16,7 +16,7 @@
   // Props following the NodeComponentProps interface (for individual node components)
   let {
     nodeId,
-    content = $bindable(''),
+    content = '',
     autoFocus = false,
     nodeType = 'date',
     children = []

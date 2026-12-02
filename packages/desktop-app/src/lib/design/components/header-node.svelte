@@ -30,13 +30,12 @@
   import BaseNode from './base-node.svelte';
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // Using $bindable() for content enables two-way binding with parent
-  // This is the proper Svelte 5 pattern - no internal state copy needed
+  // The store owns content; edits go to the parent as contentChanged events
   let {
     nodeId,
     nodeType = 'header',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
     // metadata = {} // Not yet used but reserved for future header-specific metadata
   }: {
@@ -94,7 +93,7 @@
    * Handle content changes and sync with parent
    * Moved newline stripping from $effect to event handler
    * This makes side effects explicit and event-driven instead of reactive
-   * REFACTOR: Using $bindable() prop - update content directly via two-way binding
+   * The sanitized content goes to the parent in the event; the store owns the value.
    */
   function handleContentChange(event: CustomEvent<{ content: string }>) {
     let newContent = event.detail.content;
@@ -105,8 +104,6 @@
       newContent = newContent.replace(/\n+/g, ' '); // Replace newlines with spaces
     }
 
-    // Update via $bindable() prop - this updates the parent's state directly
-    content = newContent;
     dispatch('contentChanged', { content: newContent });
   }
 
@@ -124,7 +121,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     {editableConfig}

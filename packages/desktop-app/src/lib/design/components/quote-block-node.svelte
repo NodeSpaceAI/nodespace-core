@@ -21,13 +21,12 @@ import { isA } from '$lib/types/core-node-types';
   import { insertQuoteLineBreak } from '$lib/types/quote-block-node';
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // Using $bindable() for content enables two-way binding with parent
-  // This is the proper Svelte 5 pattern - no internal state copy needed
+  // The store owns content; edits go to the parent as contentChanged events
   let {
     nodeId,
     nodeType = 'quote-block',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: {
     nodeId: string;
@@ -77,7 +76,6 @@ import { isA } from '$lib/types/core-node-types';
    * the "/quote" template, from typing "> ", and from the Enter seed in
    * handleCreateNewNode and from Shift+Enter (handleKeyDown).
    *
-   * REFACTOR: Using $bindable() prop - update content directly via two-way binding
    */
   function handleContentChange(event: CustomEvent<{ content: string }>) {
     const userContent = event.detail.content;
@@ -90,7 +88,6 @@ import { isA } from '$lib/types/core-node-types';
     // 1. Initial conversion: User types "> " which triggers pattern detection
     // 2. The "/quote" slash command's content template
     // 3. Enter key: Creates new quote-block node with "> " content (via handleCreateNewNode)
-    content = userContent;
     dispatch('contentChanged', { content: userContent });
   }
 
@@ -181,7 +178,7 @@ import { isA } from '$lib/types/core-node-types';
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     {editableConfig}

@@ -26,7 +26,7 @@
     nodeId,
     nodeType = 'person',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: NodeComponentProps = $props();
 
@@ -49,7 +49,7 @@
   {nodeId}
   {nodeType}
   {autoFocus}
-  bind:content
+  {content}
   {children}
   {editableConfig}
   readonly

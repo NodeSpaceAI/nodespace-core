@@ -20,7 +20,7 @@
     nodeId,
     nodeType = 'table',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: {
     nodeId: string;
@@ -70,7 +70,6 @@
   });
 
   function handleContentChange(event: CustomEvent<{ content: string }>) {
-    content = event.detail.content;
     dispatch('contentChanged', event.detail);
   }
 
@@ -122,7 +121,7 @@
     {nodeId}
     {nodeType}
     {autoFocus}
-    bind:content
+    {content}
     {displayContent}
     {children}
     {editableConfig}
