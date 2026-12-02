@@ -228,6 +228,36 @@ describe('RemoteToolConfirmationCard (real browser)', () => {
     await vi.waitUntil(() => container.textContent?.includes('already ended'));
   });
 
+  it('a credential change after the card is intact resets the check and disarms the choices', async () => {
+    const message = await cardMessage();
+    const onAnswer = vi.fn(async () => true);
+    const { container, rerender } = mount(message, onAnswer);
+    await vi.waitUntil(() => !choice(container, 'allow').disabled, { timeout: 3000 });
+    await rerender({
+      message: { ...message, confirmationCredentials: ['TOKEN from keychain:other'] },
+      onAnswer
+    });
+    await vi.waitUntil(() => container.textContent?.includes('cannot be answered'));
+    expect(container.querySelector('[data-choice]')).toBeNull();
+    await tick();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('a digest change after the card is intact resets the check and disarms the choices', async () => {
+    const message = await cardMessage();
+    const onAnswer = vi.fn(async () => true);
+    const { container, rerender } = mount(message, onAnswer);
+    await vi.waitUntil(() => !choice(container, 'allow').disabled, { timeout: 3000 });
+    await rerender({
+      message: { ...message, confirmationDigest: await confirmationDigest('another summary', ARGS) },
+      onAnswer
+    });
+    await vi.waitUntil(() => container.textContent?.includes('cannot be answered'));
+    expect(container.querySelector('[data-choice]')).toBeNull();
+    await tick();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
   it('a card whose summary was changed after the daemon wrote it cannot be answered', async () => {
     const message = await cardMessage({ content: 'run `rm`; credentials in the environment: TOKEN from keychain:tok' });
     const onAnswer = vi.fn(async () => true);
