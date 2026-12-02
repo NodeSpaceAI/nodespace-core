@@ -61,13 +61,12 @@ import { isA } from '$lib/types/core-node-types';
   const EMPTY_CODE_BLOCK_TEMPLATE = '```\n\n```';
 
   // Props using Svelte 5 runes mode - same interface as BaseNode
-  // Using $bindable() for content enables two-way binding with parent
-  // This is the proper Svelte 5 pattern - no internal state copy needed
+  // The store owns content; edits go to the parent as contentChanged events
   let {
     nodeId,
     nodeType = 'code-block',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = []
   }: {
     nodeId: string;
@@ -223,7 +222,6 @@ import { isA } from '$lib/types/core-node-types';
    * Update content when the user picks a new language from the dropdown
    * `language` is $derived from `content`, so writing the new language into content here
    * is what updates it - there's no separate assignment to `language` itself.
-   * REFACTOR: Using $bindable() prop - update content directly via two-way binding
    */
   function handleLanguageChange(newLanguage: string) {
     showLanguageDropdown = false;
@@ -231,8 +229,6 @@ import { isA } from '$lib/types/core-node-types';
     // Just replace the language in the existing content
     const newContent = content.replace(/^```\w*/, `\`\`\`${newLanguage}`);
 
-    // Update via $bindable() prop - this updates the parent's state directly
-    content = newContent;
     dispatch('contentChanged', { content: newContent });
   }
 
@@ -240,7 +236,6 @@ import { isA } from '$lib/types/core-node-types';
    * Handle content changes from BaseNode
    * User edits: ```\ncode\n```
    * We inject language: ```{language}\ncode\n```
-   * REFACTOR: Using $bindable() prop - update content directly via two-way binding
    */
   function handleContentChange(event: CustomEvent<{ content: string }>) {
     const userContent = event.detail.content;
@@ -248,8 +243,6 @@ import { isA } from '$lib/types/core-node-types';
     // Inject language into opening fence
     const withLanguage = userContent.replace(/^```/, `\`\`\`${language}`);
 
-    // Update via $bindable() prop - this updates the parent's state directly
-    content = withLanguage;
     dispatch('contentChanged', { content: withLanguage });
   }
 

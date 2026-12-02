@@ -1251,31 +1251,31 @@ export function createTextareaController(
   // Internal mutable state (using $state for Svelte 5 reactivity)
   let controller: TextareaController | null = null;
 
-  // Watch for element changes and manage controller lifecycle
+  // Create the controller when the element appears and destroy it when the
+  // element goes away or the owning component unmounts. Only the element is
+  // tracked: the node id, type and pane are read once, at creation, and a later
+  // change to them keeps the existing controller.
   $effect(() => {
     const element = getElement();
-    const nodeId = getNodeId();
-    const nodeType = getNodeType();
-    const paneId = getPaneId();
-
-    untrack(() => {
-      if (element && !controller) {
-        // Pass getEditableConfig directly - controller stores getter and reads on-demand
-        // This eliminates the need for config sync $effect
-        controller = new TextareaController(
+    if (!element) return;
+    const instance = untrack(
+      () =>
+        new TextareaController(
           element,
-          nodeId,
-          nodeType,
-          paneId,
+          getNodeId(),
+          getNodeType(),
+          getPaneId(),
           events,
+          // Passed as a getter: the controller reads the config on demand.
           getEditableConfig,
           creationSource
-        );
-      } else if (!element && controller) {
-        controller.destroy();
-        controller = null;
-      }
-    });
+        )
+    );
+    controller = instance;
+    return () => {
+      instance.destroy();
+      if (controller === instance) controller = null;
+    };
   });
 
   // The TextareaController is a vanilla TypeScript class that doesn't inherently
@@ -1297,16 +1297,6 @@ export function createTextareaController(
 
   // Config changes need no effect: the controller stores a getConfig getter and
   // reads it on-demand via its private `config` property.
-
-  // Cleanup on destroy
-  $effect.pre(() => {
-    return () => {
-      if (controller) {
-        controller.destroy();
-        controller = null;
-      }
-    };
-  });
 
   // Return reactive state interface that delegates to controller
   // This allows base-node.svelte to work with the controller reactively

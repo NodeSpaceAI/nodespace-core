@@ -192,16 +192,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
       depth: number,
       result: ViewerRenderNode[] = []
     ): ViewerRenderNode[] {
-      // TRANSITION PERIOD: Try reactive structure tree first, fall back to sharedNodeStore
-      // This supports gradual migration where reactive stores are being populated asynchronously.
-      // Once all nodes are in reactive stores, remove fallback and use only reactiveStructureTree.
       let childIds = reactiveStructureTree.getChildren(parentId);
-      if (childIds.length === 0) {
-        const cachedNodes = sharedNodeStore.getNodesForParent(parentId);
-        if (cachedNodes && cachedNodes.length > 0) {
-          childIds = cachedNodes.map((n) => n.id);
-        }
-      }
       childIds = outlineChildIds(childIds);
 
       for (const id of childIds) {
@@ -210,14 +201,7 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         if (!node) continue;
 
         // Get children IDs for this node
-        // TRANSITION PERIOD: Same fallback pattern as above
         let children = reactiveStructureTree.getChildren(node.id);
-        if (children.length === 0) {
-          const cachedChildren = sharedNodeStore.getNodesForParent(node.id);
-          if (cachedChildren) {
-            children = cachedChildren.map((c) => c.id);
-          }
-        }
         children = outlineChildIds(children);
 
         // Build node with UI state
@@ -604,19 +588,6 @@ import { canHaveChild, isA, isOwnedByParentViewer } from '$lib/types/core-node-t
         } else {
           // Text nodes: Use regular editing node
           focusManager.focusNodeAtPosition(newNodeId, newNodeCursorPosition, paneId);
-        }
-      }
-
-      // Handle focus direction based on focusOriginalNode parameter
-      if (focusOriginalNode) {
-        // The hierarchy is correct (new node above, original below)
-        // Use the nodeManager's update methods to properly trigger reactivity
-
-        // Use updateNodeContent on original node to trigger focus
-        const originalNode = nodeManager.nodes.get(afterNodeId);
-        if (originalNode) {
-          // Update the original node's content to itself, which should trigger focus
-          nodeManager.updateNodeContent(afterNodeId, originalNode.content);
         }
       }
 

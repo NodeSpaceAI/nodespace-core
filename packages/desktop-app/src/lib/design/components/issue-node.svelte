@@ -17,7 +17,7 @@
     nodeId,
     nodeType = 'issue',
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     children = [],
     metadata = {}
   }: {
@@ -41,7 +41,7 @@
   {nodeId}
   {nodeType}
   {autoFocus}
-  bind:content
+  {content}
   {children}
   {metadata}
   on:taskStateChanged={forwardEvent('taskStateChanged')}

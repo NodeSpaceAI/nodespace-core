@@ -17,7 +17,7 @@
   let {
     nodeId,
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     nodeType = 'text',
     children = []
   }: {
@@ -42,7 +42,7 @@
   {nodeId}
   {nodeType}
   {autoFocus}
-  bind:content
+  {content}
   {children}
   {editableConfig}
   on:createNewNode

@@ -70,7 +70,7 @@
     nodeId,
     nodeType = $bindable('text'),
     autoFocus = false,
-    content = $bindable(''),
+    content = '',
     displayContent,
     children = [],
     editableConfig = {},
