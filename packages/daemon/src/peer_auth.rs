@@ -153,11 +153,13 @@ pub type IncomingStream = Pin<Box<dyn Stream<Item = io::Result<PeerStream>> + Se
 /// read is refused. Root is not special-cased: a root peer is refused when the
 /// daemon is not root, exactly like any other foreign uid, so the daemon never
 /// serves another account's process on the strength of that account's power.
+///
+/// This is what the accept loop calls: it classifies, logs the refusal reason
+/// and returns the decision.
 pub fn peer_allowed(cred: io::Result<UCred>, our_euid: u32) -> bool {
-    match cred {
-        Ok(cred) => uid_matches(cred.uid(), our_euid),
-        Err(_) => false,
-    }
+    let verdict = classify_peer(cred, our_euid);
+    log_verdict(&verdict);
+    verdict.allows()
 }
 
 fn uid_matches(peer_uid: u32, our_euid: u32) -> bool {
@@ -183,9 +185,7 @@ pub fn owner_only_incoming(listener: UnixListener) -> IncomingStream {
 pub fn owner_only_incoming_for_euid(listener: UnixListener, euid: u32) -> IncomingStream {
     owner_only_incoming_with(listener, move |stream| {
         let cred = stream.stream().peer_cred();
-        let verdict = classify_peer(cred, euid);
-        log_verdict(&verdict);
-        matches!(verdict, PeerVerdict::Allowed)
+        peer_allowed(cred, euid)
     })
 }
 
@@ -203,9 +203,15 @@ pub enum PeerVerdict {
     Unreadable(io::Error),
 }
 
+impl PeerVerdict {
+    /// The one place that decides: only `Allowed` is served.
+    pub fn allows(&self) -> bool {
+        matches!(self, PeerVerdict::Allowed)
+    }
+}
+
 /// Classify a connection from the result of reading its peer credentials. The
-/// acceptance rule is [`peer_allowed`]; this only adds the reason for a
-/// refusal.
+/// decision is [`PeerVerdict::allows`], used by [`peer_allowed`].
 pub fn classify_peer(cred: io::Result<UCred>, our_euid: u32) -> PeerVerdict {
     match cred {
         Ok(c) if uid_matches(c.uid(), our_euid) => PeerVerdict::Allowed,
