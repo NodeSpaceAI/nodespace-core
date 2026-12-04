@@ -12,7 +12,9 @@
 
 use std::io;
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::unix::UCred;
@@ -181,16 +183,101 @@ pub fn owner_only_incoming(listener: UnixListener) -> IncomingStream {
 pub fn owner_only_incoming_for_euid(listener: UnixListener, euid: u32) -> IncomingStream {
     owner_only_incoming_with(listener, move |stream| {
         let cred = stream.stream().peer_cred();
-        let (uid, pid) = match &cred {
-            Ok(c) => (Some(c.uid()), c.pid()),
-            Err(_) => (None, None),
-        };
-        let allowed = peer_allowed(cred, euid);
-        if !allowed {
-            tracing::warn!(?uid, ?pid, "refused a connection from another user");
-        }
-        allowed
+        let verdict = classify_peer(cred, euid);
+        log_verdict(&verdict);
+        matches!(verdict, PeerVerdict::Allowed)
     })
+}
+
+/// The outcome of checking one accepted connection.
+#[derive(Debug)]
+pub enum PeerVerdict {
+    /// The peer runs as the daemon's own effective uid.
+    Allowed,
+    /// The kernel reported a uid that is not the daemon's.
+    OtherUser { uid: u32, pid: Option<i32> },
+    /// The credentials could not be read, so nothing is known about the peer.
+    /// This is refused like `OtherUser`, but it is not evidence of another
+    /// user: it happens, for instance, when the caller has already closed the
+    /// connection by the time the daemon reads them.
+    Unreadable(io::Error),
+}
+
+/// Classify a connection from the result of reading its peer credentials. The
+/// acceptance rule is [`peer_allowed`]; this only adds the reason for a
+/// refusal.
+pub fn classify_peer(cred: io::Result<UCred>, our_euid: u32) -> PeerVerdict {
+    match cred {
+        Ok(c) if uid_matches(c.uid(), our_euid) => PeerVerdict::Allowed,
+        Ok(c) => PeerVerdict::OtherUser {
+            uid: c.uid(),
+            pid: c.pid(),
+        },
+        Err(e) => PeerVerdict::Unreadable(e),
+    }
+}
+
+/// At most one summary line per this long for connections whose credentials
+/// could not be read.
+const UNREADABLE_REPORT_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Counts connections turned away because their credentials were unreadable
+/// and says when a summary is due.
+struct UnreadableCounter {
+    state: Mutex<CounterState>,
+}
+
+struct CounterState {
+    since_report: u64,
+    last_report: Option<Instant>,
+}
+
+impl UnreadableCounter {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(CounterState {
+                since_report: 0,
+                last_report: None,
+            }),
+        }
+    }
+
+    /// Count one connection at time `now`. Returns the number counted since the
+    /// last report when a report is due (the first call, then once per
+    /// `interval`), and starts counting again from zero.
+    fn record(&self, now: Instant, interval: Duration) -> Option<u64> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.since_report += 1;
+        let due = st
+            .last_report
+            .is_none_or(|last| now.saturating_duration_since(last) >= interval);
+        if due {
+            st.last_report = Some(now);
+            Some(std::mem::take(&mut st.since_report))
+        } else {
+            None
+        }
+    }
+}
+
+static UNREADABLE: UnreadableCounter = UnreadableCounter::new();
+
+fn log_verdict(verdict: &PeerVerdict) {
+    match verdict {
+        PeerVerdict::Allowed => {}
+        PeerVerdict::OtherUser { uid, pid } => {
+            tracing::warn!(uid, ?pid, "refused a connection from another user");
+        }
+        PeerVerdict::Unreadable(err) => {
+            tracing::debug!(error = %err, "refused a connection: could not read peer credentials");
+            if let Some(n) = UNREADABLE.record(Instant::now(), UNREADABLE_REPORT_INTERVAL) {
+                tracing::info!(
+                    count = n,
+                    "refused {n} connection(s) since the last report because their peer credentials could not be read"
+                );
+            }
+        }
+    }
 }
 
 /// [`owner_only_incoming`] with the per-connection decision supplied by
@@ -271,6 +358,48 @@ mod tests {
     fn unreadable_credentials_are_refused() {
         let err = io::Error::from(io::ErrorKind::PermissionDenied);
         assert!(!peer_allowed(Err(err), our_euid()));
+    }
+
+    #[test]
+    fn unreadable_credentials_are_classified_as_unreadable_not_another_user() {
+        let err = io::Error::from(io::ErrorKind::NotConnected);
+        match classify_peer(Err(err), our_euid()) {
+            PeerVerdict::Unreadable(e) => assert_eq!(e.kind(), io::ErrorKind::NotConnected),
+            other => panic!("expected Unreadable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn foreign_uid_is_classified_as_another_user_with_its_uid() {
+        let cred = own_cred();
+        match classify_peer(Ok(cred), cred.uid().wrapping_add(1)) {
+            PeerVerdict::OtherUser { uid, pid } => {
+                assert_eq!(uid, cred.uid());
+                assert_eq!(pid, cred.pid());
+            }
+            other => panic!("expected OtherUser, got {other:?}"),
+        }
+        assert!(matches!(
+            classify_peer(Ok(cred), cred.uid()),
+            PeerVerdict::Allowed
+        ));
+    }
+
+    #[test]
+    fn unreadable_counter_reports_a_count_then_resets() {
+        let c = UnreadableCounter::new();
+        let t0 = Instant::now();
+        let iv = Duration::from_secs(60);
+        // The first connection is reported at once.
+        assert_eq!(c.record(t0, iv), Some(1));
+        // Within the interval nothing is reported, but each one is counted.
+        assert_eq!(c.record(t0 + Duration::from_secs(10), iv), None);
+        assert_eq!(c.record(t0 + Duration::from_secs(59), iv), None);
+        // Once the interval has passed the count since the last report is
+        // given, and counting restarts from zero.
+        assert_eq!(c.record(t0 + Duration::from_secs(60), iv), Some(3));
+        assert_eq!(c.record(t0 + Duration::from_secs(61), iv), None);
+        assert_eq!(c.record(t0 + Duration::from_secs(120), iv), Some(2));
     }
 
     #[derive(Default)]
