@@ -211,6 +211,12 @@ and the instructions block is what a session without trusted hooks has.
 Trust is tied to the hook's hash, so a reinstall that changes a handler asks
 again.
 
+Codex cuts what a hook adds at about 2,500 tokens, keeping the start and end
+and saving the whole text to a file it names. The skill list lists every skill
+and is longer than that in a graph of a few dozen, so the `SessionStart` and
+`UserPromptSubmit` handlers set `additionalContextLimit` to `0`, which passes
+their context whole.
+
 Codex has no status line, so the reach text is only a `systemMessage`.
 
 A Codex hook cannot set `NODESPACE_WRITE_JOURNAL` for the commands that follow

@@ -942,12 +942,10 @@ function syncHooksFile(config: AgentConfig, pluginRoot: string): { file: string 
     if (rest.length > 0) events[name] = rest;
     else delete events[name];
   }
-  for (const { event, timeoutSeconds } of hooks.events) {
+  for (const { event, timeoutSeconds, additionalContextLimit } of hooks.events) {
     const existing = Array.isArray(events[event]) ? (events[event] as unknown[]) : [];
-    events[event] = [
-      ...existing,
-      { hooks: [{ type: 'command', command: hookCommand(script), timeout: timeoutSeconds }] },
-    ];
+    const handler = { type: 'command', command: hookCommand(script), timeout: timeoutSeconds, additionalContextLimit };
+    events[event] = [...existing, { hooks: [handler] }];
   }
 
   const changed = writeIfDifferent(

@@ -65,6 +65,20 @@ describe('the Codex hooks registration', () => {
     expect(integrationStatus('codex')).toEqual({ kind: 'plugin', installed: true });
   });
 
+  it('has Codex pass the skill list whole, on the events that carry it', () => {
+    install(['codex']);
+
+    const limits = Object.fromEntries(
+      Object.entries(registered()).map(([event, groups]) => [
+        event,
+        (groups[0]!.hooks[0] as { additionalContextLimit?: number }).additionalContextLimit,
+      ])
+    );
+
+    // `0` is Codex's "do not cut"; left out, it cuts at about 2,500 tokens.
+    expect(limits).toEqual({ SessionStart: 0, UserPromptSubmit: 0, PreToolUse: undefined, PostToolUse: undefined });
+  });
+
   it('leaves the hooks the user keeps, and registers its own once on a second install', () => {
     const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
     writeFileSync(hooksFile, JSON.stringify({ hooks: { PreToolUse: [mine] } }));

@@ -52,13 +52,17 @@ export interface AgentConfig {
      * payload does not carry it, and a `grouped` event lists `{ matcher,
      * hooks }` groups, as the tool events do.
      *
+     * `additionalContextLimit` is written onto an event's handler for a
+     * harness that cuts a hook's context at a limit the handler may set
+     * (Codex).
+     *
      * `needsTrust` is set for a harness that runs the handlers only after the
      * user has trusted them.
      */
     hooks?: {
       file: string;
       command: string;
-      events: Array<{ event: string; timeoutSeconds: number; grouped?: boolean }>;
+      events: Array<{ event: string; timeoutSeconds: number; grouped?: boolean; additionalContextLimit?: number }>;
       keyed?: string;
       needsTrust?: boolean;
     };
