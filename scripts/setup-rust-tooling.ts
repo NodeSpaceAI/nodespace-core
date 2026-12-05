@@ -16,6 +16,10 @@
 //   checkout hashes differently (measured: 0 of 374 hit across two fresh
 //   target dirs) — which is why the gate keeps one persistent checkout.
 //
+// The same generated config keeps llama.cpp's cmake build off OpenSSL
+// (CMAKE_NO_OPENSSL_VAR, ./gate-sccache.ts), so it is written with or without
+// sccache.
+//
 // Everything lives in `.tools/` in the primary checkout (gitignored), and
 // each worktree gets a `.tools` link to it: one download per machine, shared
 // by every worktree. Nothing is written outside the repository — no
@@ -33,7 +37,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
-import { devCargoConfig, devRustcWrapper, GENERATED_MARKER } from "./gate-sccache";
+import { CMAKE_NO_OPENSSL_VAR, devCargoConfig, devRustcWrapper, GENERATED_MARKER } from "./gate-sccache";
 
 export const SKIP_ENV_VAR = "NODESPACE_SKIP_RUST_TOOLING";
 
@@ -184,17 +188,20 @@ function writeIfChanged(path: string, content: string, mode: number): void {
 }
 
 /**
- * Points this checkout's cargo builds at the shared sccache: a rustc wrapper
- * and a `.cargo/config.toml` naming it, both in the checkout's own gitignored
- * `.cargo/`. The wrapper lives there rather than in the shared `.tools/` so a
- * `.tools/` removed by a clean leaves it in place to fall back to a plain
- * compile. A config file this script didn't write is left alone, with a
- * warning. Returns whether the checkout is set up.
+ * Writes this checkout's cargo setup into its own gitignored `.cargo/`: a
+ * rustc wrapper for the shared sccache, and a `.cargo/config.toml` naming it
+ * and keeping llama.cpp's build off OpenSSL (CMAKE_NO_OPENSSL_VAR). The wrapper
+ * lives there rather than in the shared `.tools/` so that without sccache (a
+ * platform with no release, a failed download, a cleaned `.tools/`) it is
+ * still there to fall back to a plain compile. A config file this script
+ * didn't write is left alone, with a warning. Returns whether the checkout is
+ * set up.
  */
-export function setUpDevCache(checkoutRoot: string, primaryTools: string): boolean {
+export function setUpCargoConfig(checkoutRoot: string, primaryTools: string): boolean {
   const config = join(checkoutRoot, ".cargo", "config.toml");
   if (existsSync(config) && !readFileSync(config, "utf8").includes(GENERATED_MARKER)) {
     console.warn(`⚠ ${config} wasn't written by bun install; development builds won't share the compiler cache.`);
+    console.warn(`  llama.cpp doesn't compile against OpenSSL 4: add ${CMAKE_NO_OPENSSL_VAR} = "TRUE" under its [env].`);
     return false;
   }
   mkdirSync(dirname(config), { recursive: true });
@@ -231,7 +238,7 @@ async function main(): Promise<void> {
       console.warn(`  Re-run \`bun install\` once it's fixed. Set ${SKIP_ENV_VAR}=1 to silence this.`);
     }
   }
-  if (existsSync(join(primaryTools, "bin", SCCACHE.name))) setUpDevCache(checkoutRoot, primaryTools);
+  setUpCargoConfig(checkoutRoot, primaryTools);
 }
 
 if (import.meta.main) {
