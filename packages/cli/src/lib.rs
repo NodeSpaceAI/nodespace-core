@@ -129,7 +129,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Operate on individual nodes (get, context, create, update, set-status, move, delete, children, query, export, batch-get, batch-update).
+    /// Operate on individual nodes (get, context, create, update, edit, set-status, move, delete, children, query, export, batch-get, batch-update).
     Node {
         #[command(subcommand)]
         action: commands::node::NodeAction,

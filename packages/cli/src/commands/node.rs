@@ -26,6 +26,10 @@ pub enum NodeAction {
     Create(CreateArgs),
     /// Update an existing node's content and/or properties.
     Update(UpdateArgs),
+    /// Replace one piece of text in a node's content, leaving the rest as it
+    /// is. The text to replace must appear exactly once, or nothing is
+    /// written.
+    Edit(EditArgs),
     /// Set a task node's status (dedicated verb — do not use `update` for this).
     #[command(name = "set-status")]
     SetStatus(SetStatusArgs),
@@ -89,6 +93,10 @@ fn parse_path(s: &str) -> Result<RelationshipPath, String> {
 /// taking it would write the flag as the content and drop what the flag asked
 /// for (`--content --dry-run` would write, not preview).
 fn parse_content(s: &str) -> Result<String, String> {
+    refuse_flag_as_value("--content", s)
+}
+
+fn refuse_flag_as_value(flag: &str, s: &str) -> Result<String, String> {
     let is_one_word = !s.contains(char::is_whitespace);
     let is_flag = is_one_word
         && s.strip_prefix("--").is_some_and(|rest| {
@@ -100,7 +108,8 @@ fn parse_content(s: &str) -> Result<String, String> {
         });
     if is_flag {
         return Err(format!(
-            "`{s}` is a flag, not content: the value after --content is missing"
+            "`{s}` is a flag, not text: the value after {flag} is missing. To mean those \
+             characters, give them with some of the text around them"
         ));
     }
     Ok(s.to_string())
@@ -224,6 +233,75 @@ pub struct UpdateArgs {
         conflicts_with_all = ["collections", "collection_ids", "remove_collection_ids"]
     )]
     pub dry_run: bool,
+}
+
+/// The text `--replace` looks for. Empty text is everywhere in a node, so it
+/// names no one place.
+fn parse_old_text(s: &str) -> Result<String, String> {
+    if s.is_empty() {
+        return Err("the text to replace must not be empty".to_string());
+    }
+    refuse_flag_as_value("--replace", s)
+}
+
+fn parse_new_text(s: &str) -> Result<String, String> {
+    refuse_flag_as_value("--with", s)
+}
+
+#[derive(Args, Debug)]
+pub struct EditArgs {
+    /// Node ID to edit.
+    pub id: String,
+    /// The text to replace, exactly as the node's content has it, line breaks
+    /// included. It is plain text, not a pattern. Only the node's own content
+    /// is searched: not its properties, and not the nodes under it. It must
+    /// appear exactly once; otherwise nothing is written and the error says
+    /// how many times it was found.
+    #[arg(long, value_name = "OLD", allow_hyphen_values = true, value_parser = parse_old_text)]
+    pub replace: String,
+    /// The text to put in its place. Give `--with ""` to remove the old text.
+    #[arg(
+        long = "with",
+        value_name = "NEW",
+        allow_hyphen_values = true,
+        value_parser = parse_new_text
+    )]
+    pub with_text: String,
+    /// The node version you read. Edits only if the node is still at it;
+    /// otherwise nothing is written and the current version is reported.
+    /// Omit to edit whatever is current.
+    #[arg(long)]
+    pub version: Option<i64>,
+}
+
+/// `content` with its one occurrence of `old` replaced by `new`. When `old`
+/// does not appear exactly once, the error is the number of places it starts
+/// at: occurrences that overlap each count, since any of them could be the
+/// one meant.
+fn replace_only_occurrence(content: &str, old: &str, new: &str) -> Result<String, usize> {
+    let mut starts = content
+        .char_indices()
+        .map(|(at, _)| at)
+        .filter(|&at| content[at..].starts_with(old));
+    let Some(at) = starts.next() else {
+        return Err(0);
+    };
+    match starts.count() {
+        0 => Ok([&content[..at], new, &content[at + old.len()..]].concat()),
+        others => Err(others + 1),
+    }
+}
+
+fn text_not_found_once(node_id: &str, found: usize) -> anyhow::Error {
+    let advice = if found == 0 {
+        "Copy the text as the node's content has it, line breaks and all."
+    } else {
+        "Include more of the text around the place you mean."
+    };
+    anyhow::anyhow!(
+        "The text to replace was found {found} times in the content of node {node_id}; it must \
+         appear exactly once. Nothing was written. {advice}"
+    )
 }
 
 /// Refuses a key that is both set and unset in one command: the order the
@@ -462,6 +540,7 @@ pub async fn run(
         NodeAction::Context(args) => context(client, args, json).await,
         NodeAction::Create(args) => create(client, args, json, journal).await,
         NodeAction::Update(args) => update(client, args, json, journal).await,
+        NodeAction::Edit(args) => edit(client, args, json, journal).await,
         NodeAction::SetStatus(args) => set_status(client, args, json, journal).await,
         NodeAction::Move(args) => move_node(client, args, json, journal).await,
         NodeAction::Delete(args) => delete(client, args, json).await,
@@ -630,6 +709,51 @@ async fn update(
     output::print_node(&node, json)
 }
 
+/// An edit is a read, a replacement in the content read, and an ordinary
+/// `UpdateNode` at the version read, so it writes only over the content the
+/// text was found in, under every rule an update is held to.
+async fn edit(
+    client: &mut NodeClient,
+    args: EditArgs,
+    json: bool,
+    journal: &WriteJournal,
+) -> Result<()> {
+    let node = client
+        .get_node(GetNodeRequest { node_id: args.id })
+        .await
+        .context("GetNode RPC failed")?
+        .into_inner()
+        .node_data
+        .context("daemon returned no node_data")?;
+    // Ahead of the search: on a node that has moved on, whether the text is
+    // there says nothing about the node the caller read.
+    if let Some(given_version) = args.version.filter(|v| *v != node.version) {
+        let conflict = VersionConflict {
+            node_id: node.id,
+            given_version,
+            current_version: node.version,
+        };
+        return Err(conflict.report(json));
+    }
+    let content = replace_only_occurrence(&node.content, &args.replace, &args.with_text)
+        .map_err(|found| text_not_found_once(&node.id, found))?;
+
+    let response = client
+        .update_node(UpdateNodeRequest {
+            node_id: node.id,
+            version: Some(node.version),
+            content: Some(content),
+            ..Default::default()
+        })
+        .await
+        .map_err(|status| write_refused(status, "UpdateNode", json))?
+        .into_inner();
+
+    let node = response.node_data.context("daemon returned no node_data")?;
+    journal.record(&node.id, node.version);
+    output::print_node(&node, json)
+}
+
 /// Ask the daemon what the rules would say to `request`, and print it. The
 /// command succeeds whichever way the answer goes: a predicted rejection is
 /// the answer asked for, not a failure.
@@ -731,6 +855,15 @@ impl VersionConflict {
             "message": self.message(),
         })
     }
+
+    /// The error the command fails with; under `--json` the conflict is also
+    /// printed as structured output.
+    fn report(&self, json: bool) -> anyhow::Error {
+        if json {
+            println!("{:#}", self.to_json());
+        }
+        anyhow::anyhow!(self.message())
+    }
 }
 
 /// The error for a failed versioned write (`rpc` names it). A version conflict
@@ -738,12 +871,7 @@ impl VersionConflict {
 /// output; any other failure keeps the daemon's status in its chain.
 fn write_refused(status: tonic::Status, rpc: &str, json: bool) -> anyhow::Error {
     match VersionConflict::from_status(&status) {
-        Some(conflict) => {
-            if json {
-                println!("{:#}", conflict.to_json());
-            }
-            anyhow::anyhow!(conflict.message())
-        }
+        Some(conflict) => conflict.report(json),
         None => anyhow::Error::new(status).context(format!("{rpc} RPC failed")),
     }
 }
@@ -1163,10 +1291,85 @@ async fn record_batch(
 #[cfg(test)]
 mod tests {
     use super::{
-        created_type_note, is_missing_node, merge_properties, missing_node_json, CreateArgs,
-        NodeAction, VersionConflict,
+        created_type_note, is_missing_node, merge_properties, missing_node_json,
+        replace_only_occurrence, CreateArgs, EditArgs, NodeAction, VersionConflict,
     };
     use clap::Parser;
+
+    #[test]
+    fn the_one_occurrence_is_replaced_and_nothing_else() {
+        for (content, old, new, expected) in [
+            ("a quick fox", "quick", "slow", "a slow fox"),
+            ("quick fox", "quick ", "", "fox"),
+            ("one\n- two\nthree", "- two\nthree", "- 2", "one\n- 2"),
+            ("日本語のノート", "のノ", "の長いノ", "日本語の長いノート"),
+            // Plain text: nothing in either side is a pattern.
+            ("cost (a.*) $1", "(a.*)", "$0", "cost $0 $1"),
+        ] {
+            assert_eq!(
+                replace_only_occurrence(content, old, new).as_deref(),
+                Ok(expected),
+                "{content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_that_is_not_there_exactly_once_is_counted() {
+        for (content, old, found) in [
+            ("a quick fox", "dog", 0),
+            ("a quick fox", "Quick", 0),
+            ("", "x", 0),
+            ("so so so", "so", 3),
+            // Overlapping places are each one the caller could have meant.
+            ("aaa", "aa", 2),
+            ("ééé", "éé", 2),
+        ] {
+            assert_eq!(
+                replace_only_occurrence(content, old, "new"),
+                Err(found),
+                "{old:?} in {content:?}"
+            );
+        }
+    }
+
+    fn edit_args(argv: &[&str]) -> Result<EditArgs, clap::Error> {
+        let argv = ["nodespace", "node", "edit", "n-1"].iter().chain(argv);
+        crate::Cli::try_parse_from(argv).map(|cli| match cli.command {
+            crate::Command::Node {
+                action: NodeAction::Edit(args),
+            } => args,
+            other => panic!("parsed as {other:?}"),
+        })
+    }
+
+    #[test]
+    fn edit_takes_text_that_begins_with_a_dash_or_removes_the_old_text() {
+        let args = edit_args(&["--replace", "- [ ] ship", "--with", "- [x] ship"])
+            .expect("a checklist line is text");
+        assert_eq!(args.replace, "- [ ] ship");
+        assert_eq!(args.with_text, "- [x] ship");
+        let args = edit_args(&["--replace", " draft", "--with", "", "--version", "3"])
+            .expect("empty new text removes the old");
+        assert_eq!(args.with_text, "");
+        assert_eq!(args.version, Some(3));
+    }
+
+    #[test]
+    fn edit_refuses_empty_old_text_and_a_flag_taken_as_a_value() {
+        for argv in [
+            &["--replace", "", "--with", "x"][..],
+            &["--replace", "x", "--with", "--version"],
+            &["--replace", "x", "--with", "--version=3"],
+            &["--replace", "--json", "--with", "x"],
+            &["--replace", "x"],
+            &["--with", "x"],
+        ] {
+            assert!(edit_args(argv).is_err(), "{argv:?}");
+        }
+        edit_args(&["--replace", "the --version flag", "--with", "`--version`"])
+            .expect("a flag named inside other text is text");
+    }
 
     fn conflict_status(header: &str) -> tonic::Status {
         let mut status = tonic::Status::aborted("Version conflict on n-1: expected 3, got 5");

@@ -1,1 +1,1 @@
-CONTENT vs PROPERTIES: Use `--content` only when the user is renaming the node. Use `--property` for typed fields (due_date, priority, etc.).
+CONTENT vs PROPERTIES: Use `--content` only when the user is renaming the node. Use `--property` for typed fields (due_date, priority, etc.). To change some words of a node's content and keep the rest, run `nodespace node edit <id> --replace '<old>' --with '<new>'` instead of resending the content: the old text must appear in it exactly once.

@@ -110,8 +110,12 @@ say what to do, and it says how each command is spelled.
 
 All commands accept `--json` for machine-readable output.
 
+**A small edit to a node's text.** To change a few words, run
+`nodespace node edit <id> --replace '<old>' --with '<new>'` and do not resend the
+whole content. The old text must appear exactly once in the node.
+
 **Writing at the version you read.** Every node has a `version`. `node update`,
-`node set-status` and `node move` take `--version <n>`: the write lands only if the node is
+`node edit`, `node set-status` and `node move` take `--version <n>`: the write lands only if the node is
 still at that version. Otherwise nothing is written and the command reports the
 version given and the current one. After such a conflict, read the node again
 before deciding what to do; never retry with the new number unread.
