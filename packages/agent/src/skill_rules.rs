@@ -872,6 +872,8 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     // Recording a Decision
     procedure_rule!("decision-find-first"),
     procedure_rule!("decision-create"),
+    procedure_rule!("decision-in-effect"),
+    procedure_rule!("decision-task-find"),
     procedure_rule!("decision-accept"),
     procedure_rule!("decision-link"),
     procedure_rule!("decision-supersede"),

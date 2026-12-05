@@ -1828,6 +1828,81 @@ async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
     assert_eq!(awaiting["count"], 0, "the queue lists issues: {awaiting}");
 }
 
+/// What the decision guidance tells an agent about a status, in both forms:
+/// a task is linked before a decision is accepted, a decision with nothing
+/// left to do goes straight to in effect, and a refusal is read and followed.
+#[test]
+fn the_decision_guidance_states_the_two_status_paths() {
+    let rendered = |title: &str| {
+        let seed = SKILL_SEEDS.iter().find(|s| s.title == title).unwrap();
+        [seed.template().markdown_content, seed.external_body()]
+    };
+
+    for text in rendered("Recording a Decision") {
+        assert!(
+            text.contains("link or file the task that carries it out first"),
+            "{text}"
+        );
+        assert!(
+            text.contains("straight from `proposed` to `in_effect`, and needs no task"),
+            "{text}"
+        );
+        assert!(
+            text.contains("read the refusal message and follow it"),
+            "{text}"
+        );
+    }
+
+    // A declined request files no work, so its decision is never accepted.
+    for text in rendered(CREATING) {
+        assert!(
+            text.contains("straight from `proposed` to `in_effect`"),
+            "{text}"
+        );
+        assert!(!text.contains("decision_status=accepted"), "{text}");
+        assert!(!text.contains(r#""decision_status": "accepted""#), "{text}");
+    }
+
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        let accept = rule_text("decision-accept", form).unwrap();
+        let link = accept.find("decisions").expect("it links the task");
+        let status = accept.find("accepted").expect("it accepts");
+        assert!(link < status, "the task is linked first: {accept}");
+        assert!(accept.contains("only then"), "{accept}");
+    }
+}
+
+/// The status values the decision guidance names pass core's rules in the
+/// order it gives them: accepted needs a linked open task, and a standing
+/// rule goes in effect with none.
+#[tokio::test]
+async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_gives() {
+    let h = start().await;
+    let accepted = recipe("decision-accept");
+    let in_effect = recipe("decision-in-effect");
+    let set = |id: &str, values: &Value| json!({ "id": uri(id), "field_values": values });
+
+    let rule = h
+        .create("decision", "Sessions are server-side", json!({}))
+        .await;
+    let refusal = h.refused("update_node", set(&rule, &accepted)).await;
+    assert!(refusal.contains("Link the task"), "{refusal}");
+    h.ok("update_node", set(&rule, &in_effect)).await;
+
+    let pending = h
+        .create("decision", "Exports are streamed", json!({}))
+        .await;
+    let task = h.create("task", "Stream the export", json!({})).await;
+    h.ok(
+        "create_relationship",
+        json!({ "from_id": uri(&task), "relationship_type": "decisions", "to_id": uri(&pending) }),
+    )
+    .await;
+    let refusal = h.refused("update_node", set(&pending, &in_effect)).await;
+    assert!(refusal.contains("not finished"), "{refusal}");
+    h.ok("update_node", set(&pending, &accepted)).await;
+}
+
 /// What each delivery procedure must say, read from the body an agent gets
 /// (agent and external form alike).
 #[test]
