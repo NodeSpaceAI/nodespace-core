@@ -1851,6 +1851,8 @@ fn the_decision_guidance_states_the_two_status_paths() {
             text.contains("read the refusal message and follow it"),
             "{text}"
         );
+        // Following a refusal never costs real work without the user.
+        assert!(text.contains("needs the user's agreement"), "{text}");
     }
 
     // A declined request files no work, so its decision is never accepted.
@@ -1869,6 +1871,28 @@ fn the_decision_guidance_states_the_two_status_paths() {
         let status = accept.find("accepted").expect("it accepts");
         assert!(link < status, "the task is linked first: {accept}");
         assert!(accept.contains("only then"), "{accept}");
+    }
+    // The link runs from the task to the decision.
+    let accept = rule_text("decision-accept", RuleForm::Agent).unwrap();
+    assert!(
+        accept.contains(r#"from_id the task's id, relationship_type "decisions""#),
+        "{accept}"
+    );
+    let accept = rule_text("decision-accept", RuleForm::SkillMd).unwrap();
+    assert!(
+        accept.contains("--from <task-id> --type decisions --to <decision-id>"),
+        "{accept}"
+    );
+
+    // `nodespace search --type` matches the type exactly, so a search for the
+    // work that already exists names issues beside tasks.
+    for rule in [
+        "decision-task-find",
+        "task-create-find-built",
+        "task-question-create",
+    ] {
+        let text = rule_text(rule, RuleForm::SkillMd).unwrap();
+        assert!(text.contains("--type task --type issue"), "{text}");
     }
 }
 
@@ -1892,7 +1916,15 @@ async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_give
     let pending = h
         .create("decision", "Exports are streamed", json!({}))
         .await;
-    let task = h.create("task", "Stream the export", json!({})).await;
+    let task = h.create("issue", "Stream the export", json!({})).await;
+    // The search the guidance gives for the task finds an issue too.
+    let found = h
+        .ok(
+            "search_nodes",
+            json!({ "query": "Stream the export", "node_type": "task" }),
+        )
+        .await;
+    assert!(found.to_string().contains(&task), "{found}");
     h.ok(
         "create_relationship",
         json!({ "from_id": uri(&task), "relationship_type": "decisions", "to_id": uri(&pending) }),

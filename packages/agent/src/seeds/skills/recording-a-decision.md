@@ -10,9 +10,9 @@ ITS STATUS: a new decision is `proposed`, and it moves on only when the user agr
 
 A STANDING RULE OR WORK ALREADY BUILT: it goes straight from `proposed` to `in_effect`, and needs no task. <!-- include: decision-in-effect --> A decision with an unfinished task linked to it is not in effect yet.
 
-WORK STILL TO DO: link or file the task that carries it out first, then accept the decision. Look for that task: <!-- include: decision-task-find --> When there is none, ask whether to file one, and once they say yes, file it: <!-- include: task-create-whole --> Then link it and accept: <!-- include: decision-accept --> A link from a spec does not count. While no unfinished task is linked, the decision stays `proposed`.
+WORK STILL TO DO: link or file the task that carries it out first, then accept the decision. Look for that task: <!-- include: decision-task-find --> When no unfinished task carries it out, ask whether to file one, and once they say yes, file it: <!-- include: task-create-whole --> Then link the task, found or filed, and accept: <!-- include: decision-accept --> A link from a spec does not count. While no unfinished task is linked, the decision stays `proposed`.
 
-WHEN A STATUS CHANGE IS REFUSED: read the refusal message and follow it: it says what the rule needs. Never choose the other status to get past a refusal unless that status is true of the decision.
+WHEN A STATUS CHANGE IS REFUSED: read the refusal message and follow it: it says what the rule needs. Never choose the other status to get past a refusal unless that status is true of the decision. Finishing, cancelling or unlinking a task to satisfy a refusal needs the user's agreement, and a task is never marked done or cancelled just to change a decision's status.
 
 LINK IT FROM WHAT IT CONSTRAINS: a decision reaches the work it governs through a link from that spec or task, not through a mention in its text. <!-- include: decision-link --> A decision linked from a spec governs every task of that spec, so link it from the spec when it constrains all of them and from a task when it constrains only that one.
 

@@ -1101,7 +1101,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         title: "Recording a Decision",
         use_for: "Record an architecture or design decision the team has made: the choice, the alternatives rejected and the reasons. Also supersede an earlier decision with a new one.",
         tools: &["create_node", "update_node", "create_relationship", "search_nodes", "get_node", "create_task", "route_clarify"],
-        max_iterations: 8,
+        max_iterations: 12,
         not_for: None,
         applies_to: &[
             CoreNodeType::Decision.as_str(),
