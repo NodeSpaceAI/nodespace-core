@@ -112,7 +112,7 @@ describe("release workflow", () => {
   const workflow = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8");
 
   test("sets the same OpenSSL switch in every job that builds on macOS", () => {
-    const jobs = workflow.split(/\n(?=  [a-z][a-z-]*:\n)/);
+    const jobs = workflow.split(/\n(?= {2}[a-z][a-z-]*:\n)/);
     for (const job of ["build-tauri-macos-arm", "build-pkg-macos", "build-headless"]) {
       expect(jobs.find((text) => text.startsWith(`  ${job}:`))).toContain(`${CMAKE_NO_OPENSSL_VAR}=TRUE`);
     }
