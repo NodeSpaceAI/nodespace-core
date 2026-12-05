@@ -1,11 +1,13 @@
 # NodeSpace Development Agent Guide
 
-## CRITICAL: Pre-Release Development - NO BACKWARD COMPATIBILITY
+## CRITICAL: Existing Data Is Kept - No Migration or Compatibility Code
 
-**NodeSpace has ZERO users and NO production deployment.** Releases are published, but nobody outside the team has installed one, so an installed older release is not a compatibility target either: an update may refuse it or reset its data.
+**The team works in a live NodeSpace workspace and NodeSpace has two users. Never assume a database can be reset** (decision "Pending shape changes are converted once by script, and the next shape change after them needs an automatic upgrade"). A scratch or test database you created yourself is yours to recreate.
+
+Until the specification of the automatic upgrade replaces the ban, product code carries none of these:
 
 - ❌ **NO backward compatibility code** - Delete old patterns immediately when replaced
-- ❌ **NO migration strategies** - We can reset the database anytime. This covers **internal data-shape changes**, not just product/version compatibility: a startup backfill, a lazy on-read format upgrade, or any code that carries existing rows from an old shape to a new one is exactly what this prohibits. **Instead: change the format and reset the database.**
+- ❌ **NO migration code** - This covers **internal data-shape changes**, not just product/version compatibility: a startup backfill, a lazy on-read format upgrade, or any code that carries existing rows from an old shape to a new one is exactly what this prohibits
 - ❌ **NO gradual rollouts** - Implement new architecture directly, delete old code
 - ❌ **NO transition periods** - No dual-mode support, no feature flags for compatibility
 - ❌ **NO version support** - Don't maintain multiple versions of any API/method
@@ -14,15 +16,13 @@
 - ❌ **NO `#[deprecated]` attributes** - Delete old code, don't deprecate it
 - ❌ **NO `#[allow(dead_code)]`** - Delete unused code, don't suppress warnings
 
-This is a pre-release standard of this project, not a general principle: it ends at the first release real users install, and a post-release upgrade method then replaces it deliberately, not by accident.
+Make breaking changes to code without hesitation. Fix breakage immediately in the same session. Implement final architecture directly — skip intermediate steps. If you find yourself writing "for backward compatibility" or "during the transition period" — **STOP and delete the old code instead.**
 
-Make breaking changes without hesitation. Fix breakage immediately in the same session. Implement final architecture directly — skip intermediate steps. If you find yourself writing "for backward compatibility" or "during the transition period" — **STOP. This is greenfield development.**
-
-If you catch yourself asking *"how do existing databases get the new shape?"* — that question is the signal, not the task. The answer is always: change the shape, reset the database. Writing a backfill to answer it is the prohibited thing, even when the change feels purely internal and no user-facing version is involved.
+If you catch yourself asking *"how do existing databases get the new shape?"*, do not answer it by resetting a database or writing a backfill. A change that existing data would not take up safely waits for the automatic upgrade: say so on the work item and ask. A one-off script or manual SQL against existing data runs only with the user's confirmation, after a backup.
 
 **One exception, which shares the word but is not the same thing:** `packages/core/src/db/schema.rs` is the **SQL schema bootstrap** — the DDL that creates a database's tables at all. A fresh database still needs its schema created, so that file is legitimate and stays. The rule above bans **data** migrations (moving existing rows between shapes), not **DDL** (creating the tables).
 
-There is **no migration ladder and no schema version**: `create_schema` defines the current shape directly and is the only thing that builds a database. When the shape changes, edit that DDL and reset the database — never add a versioned migration step, a `user_version` check, or anything that carries an older on-disk shape forward.
+There is **no migration ladder and no schema version**: `create_schema` defines the current shape directly and is the only thing that builds a database. When the shape changes, edit that DDL — never add a versioned migration step, a `user_version` check, or anything that carries an older on-disk shape forward.
 
 ## Project Overview
 
@@ -34,7 +34,7 @@ NodeSpace is an AI-native knowledge management system: Rust backend, Svelte 5 fr
 
 **Read the skill "Working an Issue in nodespace-core" before any task, and follow it step by step**, including the sequence for resuming from a WIP handoff commit. Find it by title: `nodespace search "Working an Issue in nodespace-core"` (or `nodespace node query --title-contains "Working an Issue"`), then `nodespace node get <id>`. If you started implementing without it, STOP, complete it, and restart.
 
-What a session needs before it can reach NodeSpace: work in a worktree entered with `EnterWorktree({name: "issue-<number>-brief-desc"})` (never on the primary checkout's `main`, and only after `git fetch origin && git pull origin main` there), run `bun install` in it, and run every `bun run` script from the worktree root, never from a package directory.
+What a session needs before it can reach NodeSpace: work in a worktree entered with `EnterWorktree({name: "issue-<number>-brief-desc"})` (never on the primary checkout's `main`, except for a documentation-only Markdown change as under Git below, and only after `git fetch origin && git pull origin main` there), run `bun install` in it, and run every `bun run` script from the worktree root, never from a package directory.
 
 **TodoWrite:** for a new task the first item is the full startup sequence as one step; when continuing from a WIP commit it is "WIP continuation sequence: git status, pull branch, review WIP commit, resume from Remaining Work". The last items are "Run test:changed", "Run quality:fix and commit", "Push (lint only)", "Create PR", "bun run merge + ExitWorktree".
 
@@ -159,6 +159,8 @@ Linting, logging, runtime (Bun only) and the test command rules are in the pages
 **Tooling scripts:** Tooling in `scripts/` is TypeScript (`scripts/*.ts`, run via `bun run`). A `.sh` file is acceptable only where shell is genuinely required — e.g. an uninstaller that must run without Bun present, or a signing/packaging pipeline driving platform tools. Prefer deleting a one-off script once its purpose is served rather than leaving it in `scripts/`.
 
 **Git:** Branch per issue, name `issue-<number>-brief-desc`. Commits and pull request descriptions include Claude Code attribution.
+
+**A documentation-only Markdown change needs no pull request.** When a change touches only Markdown that documents the repository or instructs the people and agents working in it, such as this guide, a README or a command file under `.claude/`, claim the item, commit and push straight to `main`, and record the commit on the item. Markdown that the product ships or that a test reads, such as seeded skill and prompt text or a skill package, is code and goes through a pull request.
 
 ## WIP Handoff Commits
 
