@@ -135,10 +135,19 @@ const SKILL_PACKAGE_ENTRIES: [&str; 4] = ["SKILL.md", "references", "plugins", "
 
 /// A SHA-256 over every file under [`SKILL_PACKAGE_ENTRIES`] in `package_root`,
 /// each hashed with its `/`-separated relative path, in path order. Missing
-/// entries are skipped. Two packages with the same files give the same
+/// entries other than `SKILL.md` are skipped. A root without `SKILL.md` is
+/// not a package and is an error, not the digest of no files, which would
+/// match on every version. Two packages with the same files give the same
 /// digest on every platform.
 fn skill_package_digest(package_root: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
+
+    if !package_root.join("SKILL.md").is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::NotFound,
+            format!("{} holds no SKILL.md", package_root.display()),
+        ));
+    }
 
     let mut files = Vec::new();
     for entry in SKILL_PACKAGE_ENTRIES {
@@ -595,7 +604,10 @@ fn launch_install_skipped() -> SkillSetupResult {
 /// The digest of the package `installer` installs from, or `None` when it
 /// cannot be read.
 async fn installer_package_digest(installer: &Installer) -> Option<String> {
-    let root = installer.package_root();
+    let Some(root) = installer.package_root() else {
+        tracing::debug!("The skill installer has no package directory to digest");
+        return None;
+    };
     let result = tokio::task::spawn_blocking(move || skill_package_digest(&root)).await;
     match result {
         Ok(Ok(digest)) => Some(digest),
@@ -619,48 +631,43 @@ pub async fn install_skill(force: bool, app: &AppHandle) -> SkillSetupResult {
 async fn install_skill_inner(force: bool, launch: bool, app: &AppHandle) -> SkillSetupResult {
     let _guard = INSTALL_LOCK.lock().await;
 
-    // Check idempotency guard unless forced.
-    let mut previously_failed = false;
+    let recorded = match read_setup_state().await {
+        Ok(state) => state,
+        Err(e) => {
+            tracing::warn!("Could not read setup state: {:#}", e);
+            SetupState::default()
+        }
+    };
+    let installer = resolve_installer(app);
+    let package_digest = match &installer {
+        Ok(installer) => installer_package_digest(installer).await,
+        Err(_) => None,
+    };
+
     if !force {
-        match read_setup_state().await {
-            Ok(state) => {
-                let package_digest = match (state.skill_installed, resolve_installer(app)) {
-                    (true, Ok(installer)) => installer_package_digest(&installer).await,
-                    _ => None,
-                };
-                match install_guard(&state, launch, package_digest.as_deref()) {
-                    InstallGuard::SkipRemoved => {
-                        tracing::debug!(
-                            "Skill was removed by the user; skipping launch-time install"
-                        );
-                        return launch_install_skipped();
-                    }
-                    InstallGuard::UpToDate => {
-                        return installed_result(state.agents_installed, app).await;
-                    }
-                    InstallGuard::Install => {
-                        if state.skill_installed {
-                            tracing::info!("Skill package changed; installing it again");
-                        }
-                        previously_failed = state.skill_install_failed;
-                    }
-                }
+        match install_guard(&recorded, launch, package_digest.as_deref()) {
+            InstallGuard::SkipRemoved => {
+                tracing::debug!("Skill was removed by the user; skipping launch-time install");
+                return launch_install_skipped();
             }
-            Err(e) => {
-                tracing::warn!("Could not read setup state: {:#}", e);
+            InstallGuard::UpToDate => {
+                return installed_result(recorded.agents_installed, app).await;
             }
+            InstallGuard::Install if recorded.skill_installed => {
+                tracing::info!("Skill package changed; installing it again");
+            }
+            InstallGuard::Install => {}
         }
     }
 
     let cli_on_path = check_cli_on_path_async().await;
 
-    let installer = match resolve_installer(app) {
+    let installer = match installer {
         Ok(installer) => installer,
         Err(e) => {
-            return finish_failed(previously_failed, cli_on_path, e).await;
+            return finish_failed(&recorded, cli_on_path, e).await;
         }
     };
-    let package_digest = installer_package_digest(&installer).await;
 
     // Run the installer in a blocking thread so we don't hold the async
     // runtime during the child process execution.
@@ -669,26 +676,18 @@ async fn install_skill_inner(force: bool, launch: bool, app: &AppHandle) -> Skil
     match result {
         Err(join_err) => {
             finish_failed(
-                previously_failed,
+                &recorded,
                 cli_on_path,
                 format!("Installer task panicked: {join_err}"),
             )
             .await
         }
-        Ok(Err(exec_err)) => finish_failed(previously_failed, cli_on_path, exec_err).await,
+        Ok(Err(exec_err)) => finish_failed(&recorded, cli_on_path, exec_err).await,
         Ok(Ok(outcome)) => {
-            // Persist the setup flag, which agents actually got files and
-            // the package they got, so the next launch's idempotency check
-            // and the Settings page (which reads back through that same
-            // guard) see the real list, and clear any previously-recorded
-            // failure.
-            let state = SetupState {
-                skill_installed: true,
-                skill_install_failed: false,
-                agents_installed: outcome.marked.clone(),
-                skill_removed_by_user: false,
-                skill_package_digest: package_digest,
-            };
+            // Persist which agents actually got files and the package they
+            // got, so the next launch's idempotency check and the Settings
+            // page see the real list.
+            let state = installed_state(outcome.marked.clone(), package_digest);
             if let Err(e) = write_setup_state(&state).await {
                 tracing::warn!("Failed to persist setup state: {:#}", e);
             }
@@ -702,6 +701,39 @@ async fn install_skill_inner(force: bool, launch: bool, app: &AppHandle) -> Skil
                 failure_is_new: false,
             }
         }
+    }
+}
+
+/// The state recorded after an install of the package with `package_digest`
+/// put the skill into `agents_installed`. It clears any earlier failure and
+/// removal.
+fn installed_state(agents_installed: Vec<String>, package_digest: Option<String>) -> SetupState {
+    SetupState {
+        skill_installed: true,
+        skill_install_failed: false,
+        agents_installed,
+        skill_removed_by_user: false,
+        skill_package_digest: package_digest,
+    }
+}
+
+/// The state recorded after a failed install, given the state on record
+/// before it. A failed install leaves an earlier install's files in place,
+/// so that install stays on record without its digest, which makes the next
+/// launch try again. The removal flag is cleared: only an explicit install
+/// reaches a failure, since the launch install is skipped while a removal is
+/// on record.
+fn failed_state(previous: &SetupState) -> SetupState {
+    SetupState {
+        skill_installed: previous.skill_installed,
+        skill_install_failed: true,
+        agents_installed: if previous.skill_installed {
+            previous.agents_installed.clone()
+        } else {
+            vec![]
+        },
+        skill_removed_by_user: false,
+        skill_package_digest: None,
     }
 }
 
@@ -726,24 +758,12 @@ async fn installed_result(agents_installed: Vec<String>, app: &AppHandle) -> Ski
 /// returned result tells the caller whether to also push a one-time
 /// frontend event; only the startup call site does.
 async fn finish_failed(
-    previously_failed: bool,
+    previous: &SetupState,
     cli_on_path: bool,
     error: String,
 ) -> SkillSetupResult {
-    // The removal flag is cleared here on purpose: only an explicit install
-    // (not the launch path, which is gated earlier) can reach this point.
-    // agents_installed cleared, not preserved from an earlier success --
-    // skill_installed: false already means "nothing is currently confirmed
-    // installed," and a stale list under that flag would be misleading to
-    // anything reading the file directly.
-    let state = SetupState {
-        skill_installed: false,
-        skill_install_failed: true,
-        agents_installed: vec![],
-        skill_removed_by_user: false,
-        skill_package_digest: None,
-    };
-    if let Err(e) = write_setup_state(&state).await {
+    let previously_failed = previous.skill_install_failed;
+    if let Err(e) = write_setup_state(&failed_state(previous)).await {
         tracing::warn!("Failed to persist setup state: {:#}", e);
     }
 
@@ -786,15 +806,15 @@ enum Installer {
 impl Installer {
     /// The directory holding the package the installer copies from: the
     /// resource root for the compiled binary, the directory above `dist/`
-    /// for the script.
-    fn package_root(&self) -> PathBuf {
+    /// for the script. `None` for a script path with no such directory.
+    fn package_root(&self) -> Option<PathBuf> {
         match self {
-            Installer::Compiled { resource_root, .. } => resource_root.clone(),
+            Installer::Compiled { resource_root, .. } => Some(resource_root.clone()),
             Installer::Script { path } => path
                 .parent()
                 .and_then(Path::parent)
-                .map(Path::to_path_buf)
-                .unwrap_or_default(),
+                .filter(|root| !root.as_os_str().is_empty())
+                .map(Path::to_path_buf),
         }
     }
 }
@@ -1452,6 +1472,72 @@ mod tests {
             install_guard(&state, false, Some(&upgraded)),
             InstallGuard::Install
         );
+    }
+
+    #[tokio::test]
+    async fn the_state_an_install_records_is_current_for_the_same_package() {
+        let package = fixture_package();
+        let setup = tempfile::tempdir().unwrap();
+        let path = setup.path().join(".nodespace/setup.json");
+        let digest = skill_package_digest(package.path()).unwrap();
+
+        write_setup_state_at(
+            &path,
+            &installed_state(vec!["claude-code".to_string()], Some(digest)),
+        )
+        .await
+        .unwrap();
+        let state = read_setup_state_at(&path).await.unwrap();
+
+        let relaunch = skill_package_digest(package.path()).unwrap();
+        assert_eq!(
+            install_guard(&state, true, Some(&relaunch)),
+            InstallGuard::UpToDate
+        );
+    }
+
+    #[test]
+    fn a_failed_reinstall_keeps_the_earlier_install_and_retries() {
+        let earlier = installed_state(vec!["claude-code".to_string()], Some("old".to_string()));
+        let failed = failed_state(&earlier);
+        assert!(failed.skill_installed && failed.skill_install_failed);
+        assert_eq!(failed.agents_installed, vec!["claude-code".to_string()]);
+        assert_eq!(failed.skill_package_digest, None);
+        assert_eq!(
+            install_guard(&failed, true, Some("new")),
+            InstallGuard::Install
+        );
+
+        let first = failed_state(&SetupState::default());
+        assert!(!first.skill_installed && first.agents_installed.is_empty());
+    }
+
+    #[test]
+    fn package_root_is_the_directory_holding_the_package() {
+        let root = PathBuf::from("/bundle/resources/skill");
+        let script = Installer::Script {
+            path: root.join("dist").join("install.js"),
+        };
+        assert_eq!(script.package_root(), Some(root.clone()));
+
+        let compiled = Installer::Compiled {
+            binary: PathBuf::from("/bundle/MacOS/nodespace-skill-installer"),
+            resource_root: root.clone(),
+        };
+        assert_eq!(compiled.package_root(), Some(root));
+
+        let bare = Installer::Script {
+            path: PathBuf::from("install.js"),
+        };
+        assert_eq!(bare.package_root(), None);
+    }
+
+    #[test]
+    fn a_directory_without_skill_md_has_no_digest() {
+        let package = fixture_package();
+        std::fs::remove_file(package.path().join("SKILL.md")).unwrap();
+        assert!(skill_package_digest(package.path()).is_err());
+        assert!(skill_package_digest(&package.path().join("dist")).is_err());
     }
 
     #[test]
