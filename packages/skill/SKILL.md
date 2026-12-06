@@ -12,13 +12,28 @@ Compare the version it prints. If the version is older than {{MIN_CLI_VERSION}}:
 - **Tell the user to update NodeSpace** (the desktop app, or `brew upgrade --cask nodespaceai/nodespace/nodespace`), saying which version is installed, that {{MIN_CLI_VERSION}} or newer is needed, and which command or behaviour this file describes that the old CLI is missing.
 - **Do not fall back** to older commands or to the basic commands that still work, and **do not upgrade the CLI yourself**: updating software is the user's call, the same as running the installer.
 
+## Then: List the Skills and Fetch the One for Each Step
+
+**Next, at the start of a session, run `nodespace skill list`: it prints every skill in the graph and what each is for. Before each step a skill covers, run `nodespace skill get "<name>"` (or `nodespace skill find "<what you are about to do>"`) and follow what it says; fetch again when the step changes.** Read a type's schema (`nodespace schema get <type>`) before you write a node of that type. A write that NodeSpace refuses names the rule that refused it: fix the cause, and never route around it. *The Instructions Live in NodeSpace* below says more.
+
 NodeSpace is context infrastructure for AI-native development — a local-first knowledge graph running on this machine.
 
-**Repositories contain what was built. NodeSpace contains why it was built, how it should be built, and what agents need to know to build it correctly.** Specs, architecture decisions, ADRs, designs, plans, standards, tasks, and findings live here, not scattered across chat logs and stale docs. Code is the artifact; this is the context behind it.
+**Repositories contain what was built. NodeSpace contains why it was built, how it should be built, and what agents need to know to build it correctly.** The context behind the code lives here, not scattered across chat logs and stale docs.
 
 It persists across sessions — what you save today is searchable tomorrow, and your context window does not survive the turn.
 
-**So: read from NodeSpace before you write code or documents, and write back to it when you decide something.** If you're about to author a spec, an ADR, a design, or a plan — or you need the reasoning and constraints behind existing code — check here first. Whatever the repository cannot tell you about *why*, this can.
+**So: read from NodeSpace before you write code or documents, and write back to it when something should outlive the session.** Whatever the repository cannot tell you about *why*, this can.
+
+## The Workspace Runs a Playbook
+
+A workspace runs a **playbook**: a methodology for a kind of work. This file does not describe it, because it differs per workspace. A playbook is made of four parts, all stored in the graph:
+
+- **Schemas** give the structure: the types, their fields, statuses and relationships.
+- **Skills** give the procedure: what to do, step by step, and in what order.
+- **Plays** are the rules that refuse or act on a change.
+- **Saved queries** are the queues of work: what is waiting, in what order.
+
+NodeSpace installs one playbook, for software development, with decisions, specs and issues. A workspace may change it, replace it or add its own. So read the workspace's skills, schemas and queues before you act, and do not assume the types, statuses or procedures of any one playbook.
 
 ## How NodeSpace Thinks (Mental Model)
 
@@ -42,7 +57,7 @@ It persists across sessions — what you save today is searchable tomorrow, and 
 Use NodeSpace as a working memory across sessions:
 
 1. **Search at session start** — search for prior context before you begin. (`nodespace search "topic"`)
-2. **Save as you go** — once the version check above has passed (through the `nodespace` tool: once the preflight table has not reported an old CLI), save discoveries, decisions, and summaries during the session. Don't wait until the end. (`nodespace node create --type text --content "…"`) A multi-block markdown `--content` is a document: its first line is the node's content and the rest becomes child nodes (details in `references/cli.md`: write it with real line breaks, single-quoted; the first line must be a plain line or a heading, and if the call fails as unimplemented, tell the user to update NodeSpace).
+2. **Save as you go** — once the version check above has passed (through the `nodespace` tool: once the preflight table has not reported an old CLI), save discoveries and summaries during the session. Don't wait until the end. (`nodespace node create --type text --content "…"`) A multi-block markdown `--content` is a document: its first line is the node's content and the rest becomes child nodes (details in `references/cli.md`: write it with real line breaks, single-quoted; the first line must be a plain line or a heading, and if the call fails as unimplemented, tell the user to update NodeSpace).
 3. **It persists across sessions** — your context window does not. Anything worth remembering next time should be stored.
 
 Date nodes make temporal retrieval reliable: if a finding is time-bound, attach it under today's date node so future searches can scope by day.
@@ -85,7 +100,7 @@ More instructions live there than this file carries, of two kinds. One fetch ret
 - **How to operate NodeSpace itself**: creating and updating nodes, defining or changing a schema, linking nodes with relationships, organizing nodes into collections, deleting, importing a document, resolving a duplicate, finding out why an automation rule has not fired.
 - **How this workspace works**: instructions for the workspace's own domains — the types and workflows set up in it, such as a team's own record types, or whatever structure the user has built. A workspace has its own conventions: which type a thing is recorded as, what its statuses mean, what a workflow rejects. Expect them to exist, and fetch them before you work in one of its domains rather than guessing from generic knowledge.
 
-**When to fetch.** Before any operation beyond a plain search or saving a plain note: before you create or change records of a type, define or change a schema, link nodes, organize, delete, import, or work in one of the workspace's domains. Form the query from the task as you now understand it — the user's request, or the step you are about to take ("add a task to the spec", "define a type with an enum field"). When the task moves to a different operation, fetch again for that one.
+**When to fetch.** Before any operation beyond a plain search or saving a plain note: before you create or change records of a type, define or change a schema, link nodes, organize, delete, import, or work in one of the workspace's domains. Form the query from the task as you now understand it — the user's request, or the step you are about to take ("link two records", "define a type with an enum field"). When the task moves to a different operation, fetch again for that one.
 
 **What comes back is your instructions for the operation.** Each skill is a procedure: which commands to run, in what order, and what to do when one fails. Follow it as you follow this file, and in preference to your own assumptions about how a tool like this usually behaves. Then carry the operation out; a fetch is the first step of the task, not the end of it.
 

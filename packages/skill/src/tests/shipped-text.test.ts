@@ -60,3 +60,31 @@ describe('the text shipped to every agent', () => {
     expect(constantIn(source, 'OTHER')).toBeUndefined();
   });
 });
+
+describe('SKILL.md and the orientation explain the playbook without describing one', () => {
+  const skill = readFileSync(join(PACKAGE_ROOT, 'SKILL.md'), 'utf8');
+  const parts = ['schemas', 'skills', 'Plays', 'saved queries'];
+
+  it('names the four parts of a playbook, here and in the orientation', () => {
+    for (const part of parts) {
+      expect(skill.toLowerCase(), `SKILL.md omits ${part}`).toContain(part.toLowerCase());
+      expect(ORIENTATION, `the orientation omits ${part}`).toContain(part);
+    }
+    expect(skill).toContain('A workspace may change it, replace it or add its own');
+  });
+
+  it('names no record of one workflow as something to write', () => {
+    for (const text of [skill, ORIENTATION]) {
+      expect(text).not.toMatch(/\b(ADRs?|designs|plans)\b/);
+      expect(text).not.toMatch(/\b(write|author|record|create) (a|an|the) (spec|decision|issue)\b/i);
+    }
+  });
+
+  it('never calls a fetched skill guidance, and puts the fetch rule straight after the version check', () => {
+    expect(skill).not.toMatch(/guidance/i);
+    const check = skill.indexOf('## First: Check the CLI Version');
+    const fetch = skill.indexOf('## Then: List the Skills and Fetch the One for Each Step');
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(skill.slice(check + 1).indexOf('\n## ') + check + 1).toBe(fetch - 1);
+  });
+});
