@@ -2430,26 +2430,55 @@ fn setting_up_asks_before_every_install_or_configuration() {
         );
     }
 
-    // The writing commands an agent outside the app runs itself.
-    let writes = [
+    // What each audience runs itself that installs, configures or writes:
+    // the outside agent's commands, and the local agent's write tools (the
+    // machine commands it only hands to the user). In each step a yes comes
+    // before every one of them.
+    let external_writes: &[&str] = &[
         "skill install",
         "mcp install",
         "database use",
         "node update",
         "node create",
     ];
-    let external = seed.external_body();
-    let steps: Vec<&str> = external
-        .split("\n\n")
-        .filter(|paragraph| paragraph.starts_with("STEP "))
-        .collect();
-    assert_eq!(steps.len(), 5, "{external}");
-    for step in steps {
-        if writes.iter().any(|command| step.contains(command)) {
-            assert!(
-                step.contains("says yes") || step.contains("say yes"),
-                "a step that installs or writes does not wait for a yes: {step}"
-            );
+    let agent_writes: &[&str] = &["update_node", "create_node"];
+    for (form, text, writes) in [
+        ("external", seed.external_body(), external_writes),
+        ("agent", seed.template().markdown_content, agent_writes),
+    ] {
+        let steps: Vec<&str> = text
+            .split("\n\n")
+            .filter(|paragraph| paragraph.starts_with("STEP "))
+            .collect();
+        assert_eq!(steps.len(), 5, "{form}: {text}");
+        for step in steps {
+            let first_yes = ["says yes", "say yes"]
+                .iter()
+                .filter_map(|phrase| step.find(phrase))
+                .min();
+            for write in writes {
+                for (at, _) in step.match_indices(write) {
+                    assert!(
+                        first_yes.is_some_and(|yes| yes < at),
+                        "{form}: `{write}` runs before the user says yes: {step}"
+                    );
+                }
+            }
         }
     }
+
+    // A repository link stores only an absolute URL, so both forms write the
+    // remote in its HTTPS form: the form a clone over SSH prints is refused.
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        assert!(
+            rule_text("setup-link-find", form)
+                .unwrap()
+                .contains("become `https://github.com/org/repo`"),
+            "{form:?}"
+        );
+    }
+    let link =
+        |url: &str| nodespace_types::LinkValue::from_json(&json!({"title": "repo", "url": url}));
+    assert!(link("https://github.com/org/repo").is_ok());
+    assert!(link("git@github.com:org/repo.git").is_err());
 }

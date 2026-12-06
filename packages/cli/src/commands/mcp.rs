@@ -11,7 +11,9 @@
 //!
 //! The server exposes exactly one tool, `nodespace(args: string)`, where
 //! `args` is the argument list that would follow `nodespace` on a shell
-//! line (e.g. `args: "search \"auth tokens\""`). Each call:
+//! line (e.g. `args: "search \"auth tokens\""`). On `initialize` it also
+//! sends [`INSTRUCTIONS`], which the client keeps resident: the orientation,
+//! the rule to list the skills first and the confirmation rules. Each call:
 //!
 //! 1. Splits `args` the way a POSIX shell would ([`shell_words::split`]), so
 //!    quoting behaves the same as every other CLI invocation.

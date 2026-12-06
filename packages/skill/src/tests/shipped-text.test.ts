@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONSENT_RULES, ORIENTATION } from '../shipped-text.js';
@@ -70,8 +70,12 @@ describe('the instructions the MCP server sends on connect', () => {
   const source = readFileSync(join(PACKAGE_ROOT, '../cli/src/commands/mcp.rs'), 'utf8');
   const instructions = /pub const INSTRUCTIONS: &str = r##"([\s\S]*?)"##;/.exec(source)?.[1] ?? '';
 
-  it('holds the confirmation rules word for word', () => {
+  // Every case below would pass on nothing, so nothing fails them all.
+  beforeAll(() => {
     expect(instructions, 'mcp.rs holds no INSTRUCTIONS raw string').not.toBe('');
+  });
+
+  it('holds the confirmation rules word for word', () => {
     expect(instructions).toContain(CONSENT_RULES);
   });
 

@@ -4,6 +4,8 @@ Do the steps the user asked for, in this order. When they asked to set NodeSpace
 
 ASK BEFORE EVERY CHANGE: a step that installs something, writes another program's configuration, or changes NodeSpace's settings or records waits for the user's yes. Say what it will do and which file or record it changes, then ask. <!-- include: setup-ask-first --> A step the user declines is skipped and its target left as it was.
 
+WHERE A COMMAND CANNOT RUN, such as in a desktop chat whose NodeSpace tool runs only the graph commands, give the user the command to run in a terminal and read what they paste back, and ask them for the repository address and the checkout's folder.
+
 STEP 1, SEE WHICH CODING AGENTS HAVE THE SKILL: <!-- include: setup-agents-status --> Tell the user which agents have it and which are on this machine without it.
 
 STEP 2, INSTALL THE SKILL FOR AN AGENT WITHOUT IT, when step 1 found one and the user says yes: <!-- include: setup-agents-install -->
