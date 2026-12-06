@@ -1635,9 +1635,17 @@ impl NodeService {
             ..Default::default()
         };
 
-        // Schema nodes go through the normal update path
+        // Schema nodes go through the normal update path; `modified_by` moves
+        // in the update's own transaction.
+        let author = self.write_author_for_update();
         self.store
-            .update_node(id, node_update, self.client_id.clone(), self.write_context)
+            .update_node_authored(
+                id,
+                node_update,
+                self.client_id.clone(),
+                self.write_context,
+                author.as_deref(),
+            )
             .await
             .map_err(NodeServiceError::from_store)?;
 
@@ -2991,73 +2999,11 @@ impl NodeService {
             .map_err(|e| NodeServiceError::query_failed(format!("Failed to check node: {}", e)))
     }
 
-    /// Bump a node's version without changing any content.
-    ///
-    /// Used by operations like reorder that need OCC (optimistic concurrency control)
-    /// even though they don't modify the node's content directly.
-    ///
-    /// # Arguments
-    ///
-    /// * `node_id` - The ID of the node to update
-    /// * `expected_version` - The version the caller expects (for OCC)
-    ///
-    /// # Returns
-    ///
-    /// Ok(Node) with updated version if bump succeeds, Err if version mismatch or node not found
-    pub async fn update_node_with_version_bump(
-        &self,
-        node_id: &str,
-        expected_version: i64,
-    ) -> Result<Node, NodeServiceError> {
-        // Get current node to preserve its values
-        let node = self
-            .get_node(node_id)
-            .await?
-            .ok_or_else(|| NodeServiceError::node_not_found(node_id))?;
-
-        // Create update with current values (no actual changes, just version bump)
-        let node_update = crate::models::NodeUpdate {
-            node_type: Some(node.node_type.clone()),
-            content: Some(node.content.clone()),
-            properties: Some(node.properties.clone()),
-            title: None,            // Don't update title on version bump
-            lifecycle_status: None, // Don't update lifecycle_status on version bump
-            ..Default::default()
-        };
-
-        // Perform atomic update with version check
-        let result = self
-            .store
-            .update_node_with_version_check(
-                node_id,
-                expected_version,
-                node_update,
-                self.client_id.clone(),
-                self.write_context,
-                self.execution_context.clone(),
-            )
-            .await
-            .map_err(NodeServiceError::from_store)?;
-
-        // Check if update succeeded (version matched)
-        let updated_node = result.ok_or_else(|| {
-            NodeServiceError::query_failed(format!(
-                "Version conflict: expected version {} for node {}",
-                expected_version, node_id
-            ))
-        })?;
-
-        // NOTE: NodeUpdated event is now automatically emitted by store notifier
-
-        Ok(updated_node)
-    }
-
-    /// `_in_tx` twin of [`Self::update_node_with_version_bump`] (ADR-069
-    /// §1b/S4). Same no-op content/properties, version-checked bump; the
-    /// read of current values and the checked write both land on
-    /// `tx.store_tx()` (ADR-069 §3: the OCC re-check is sound inside the
-    /// transaction, closing the TOCTOU window the standalone method's
-    /// pre-read leaves open). A version mismatch surfaces as
+    /// Bumps a node's version without changing its content, inside `tx`:
+    /// used by operations like reorder that need OCC even though they change
+    /// no content (ADR-069 §1b/S4). The read of current values and the
+    /// checked write both land on `tx.store_tx()`, so the OCC re-check is
+    /// sound inside the transaction (ADR-069 §3). A version mismatch surfaces as
     /// `NodeServiceError::VersionConflict` — an expected outcome of
     /// concurrent writes, never `TransactionFailed` (ADR-069 §2a) — which
     /// rolls back the whole unit of work via the caller's `?`.

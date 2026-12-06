@@ -866,6 +866,7 @@ impl NodeService {
     ) -> Result<CreatedRelationship, NodeServiceError> {
         // Unified relationship creation - ALL relationships use the `relationship` table
         // The relationship_type field distinguishes between different relationship types
+        refuse_author_link(relationship_name)?;
 
         // Built-in type validation
         let is_builtin = crate::models::schema::is_builtin_relationship(relationship_name);
@@ -1373,6 +1374,7 @@ impl NodeService {
         edge_data: serde_json::Value,
         comment_writer: bool,
     ) -> Result<(CreatedRelationship, Vec<PendingRelationshipDispatch>), NodeServiceError> {
+        refuse_author_link(relationship_name)?;
         let is_builtin = crate::models::schema::is_builtin_relationship(relationship_name);
 
         // A write through an `in` declaration's name is stored as the forward
@@ -2134,6 +2136,7 @@ impl NodeService {
         relationship_name: &str,
         target_id: &str,
     ) -> Result<Option<PendingRelationshipDispatch>, NodeServiceError> {
+        refuse_author_link(relationship_name)?;
         let is_builtin = crate::models::schema::is_builtin_relationship(relationship_name);
 
         // Same forward spelling the create path stored — see
@@ -2386,6 +2389,7 @@ impl NodeService {
     ) -> Result<(), NodeServiceError> {
         // Unified relationship deletion - ALL relationships use the `relationship` table
         // The relationship_type field distinguishes between different relationship types
+        refuse_author_link(relationship_name)?;
         let is_builtin = crate::models::schema::is_builtin_relationship(relationship_name);
 
         if !is_builtin {
@@ -2491,6 +2495,7 @@ impl NodeService {
         target_id: &str,
         mut properties: serde_json::Value,
     ) -> Result<(), NodeServiceError> {
+        refuse_author_link(relationship_name)?;
         // Edge attributes are a JSON object (mirrors `edge_data` on create, which
         // defaults to `{}`). Reject a scalar/array/null so an edit can't replace a
         // structured edge-fields blob with a shape `get_related_nodes_with_edges`
@@ -3054,6 +3059,15 @@ fn validate_edge_data_against_fields(
     }
 
     Ok(())
+}
+
+/// Refuses a relationship write that names an author link (`created_by`,
+/// `modified_by` or either reverse name): only core records who created and
+/// last modified a node, so no caller adds, changes or removes one. The
+/// store's generic relationship writes refuse it too, for a write that does
+/// not come through here.
+fn refuse_author_link(relationship_name: &str) -> Result<(), NodeServiceError> {
+    crate::db::refuse_author_link(relationship_name).map_err(NodeServiceError::from_store)
 }
 
 /// Last-edge protection for a `required: true` `in` declaration, which lives

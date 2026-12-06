@@ -299,6 +299,7 @@ fn skipping_rules(service: &NodeService) -> NodeService {
         .with_write_context(WriteContext {
             skip_playbook_triggers: true,
             skip_invariant_rules: true,
+            skip_author_links: false,
         })
 }
 
@@ -309,6 +310,7 @@ fn skipping_triggers_only(service: &NodeService) -> NodeService {
         .with_write_context(WriteContext {
             skip_playbook_triggers: true,
             skip_invariant_rules: false,
+            skip_author_links: false,
         })
 }
 

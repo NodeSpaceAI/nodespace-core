@@ -7,10 +7,12 @@
 //! [`DataExtensions`] is what another build adds to a database's node
 //! service: a [`NodeBehavior`] for each `extends` subtype of a core type it
 //! defines (ADR-082 §2.1), and fields on core relationships (ADR-082 §2.2,
-//! [`EdgeFieldDeclaration`]). [`crate::NodeService::new_with_extensions`]
+//! [`EdgeFieldDeclaration`]), and the author of the writes made to a
+//! database ([`WriteAuthor`]). [`crate::NodeService::new_with_extensions`]
 //! builds a database's node service with it; [`crate::NodeService::new`] adds
 //! nothing.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -39,9 +41,50 @@ pub fn is_extension_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
+/// Who the writes made to a database are by: the hook behind the `created_by`
+/// and `modified_by` links.
+///
+/// Core asks it once for each transaction that creates or updates a node, in
+/// that transaction, and links each node it creates to the person returned
+/// with `created_by` and `modified_by`, and each node it updates with
+/// `modified_by`. An update is any write that changes the node's version, so
+/// a move or a reorder moves `modified_by` too. A write made with
+/// `WriteContext::skip_author_links` is not asked about. With no hook, or
+/// when the hook returns `None`, nothing is recorded: core on its own
+/// records no authorship.
+///
+/// The answer is the id of a person node in that database. An id that names
+/// no person node there records nothing, so a person who is deleted leaves
+/// later writes unattributed rather than failing them. The hook runs while the
+/// database's write lock is held, so it answers from memory: it must not
+/// read or write the database.
+///
+/// ```
+/// use std::path::Path;
+/// use std::sync::Arc;
+/// use nodespace_core::extensions::{DataExtensions, WriteAuthor};
+///
+/// struct SignedIn(String);
+///
+/// impl WriteAuthor for SignedIn {
+///     fn author(&self, _database: &Path) -> Option<String> {
+///         Some(self.0.clone())
+///     }
+/// }
+///
+/// let data = DataExtensions::none().write_author(Arc::new(SignedIn("person-id".into())));
+/// assert!(data.check().is_ok());
+/// ```
+pub trait WriteAuthor: Send + Sync {
+    /// The person node the writes made to the database at `database` are by,
+    /// or `None` to record no author for them. `database` is the file's path
+    /// as the database was opened, not canonicalized.
+    fn author(&self, database: &Path) -> Option<String>;
+}
+
 /// What another build adds to core's data model (ADR-082 §2): the behaviours
-/// of the `extends` subtypes of core types it defines, and the fields it adds
-/// to core relationships.
+/// of the `extends` subtypes of core types it defines, the fields it adds to
+/// core relationships, and who the writes are by.
 ///
 /// Built once and shared by every database: each database's node service
 /// registers the same behaviours in its own [`NodeBehaviorRegistry`] and
@@ -64,6 +107,7 @@ pub fn is_extension_id(id: &str) -> bool {
 pub struct DataExtensions {
     behaviors: Vec<Arc<dyn NodeBehavior>>,
     edge_fields: Vec<EdgeFieldDeclaration>,
+    write_author: Option<Arc<dyn WriteAuthor>>,
 }
 
 impl DataExtensions {
@@ -109,6 +153,19 @@ impl DataExtensions {
     pub fn edge_fields(mut self, declaration: EdgeFieldDeclaration) -> Self {
         self.edge_fields.push(declaration);
         self
+    }
+
+    /// Sets who the writes made to each database are by (see
+    /// [`WriteAuthor`]). Core sets none, so it records no author. A second
+    /// call replaces the first.
+    pub fn write_author(mut self, author: Arc<dyn WriteAuthor>) -> Self {
+        self.write_author = Some(author);
+        self
+    }
+
+    /// The hook set by [`Self::write_author`], if any.
+    pub(crate) fn write_author_hook(&self) -> Option<Arc<dyn WriteAuthor>> {
+        self.write_author.clone()
     }
 
     /// The behaviour registry a database's node service validates with:
@@ -177,6 +234,7 @@ impl std::fmt::Debug for DataExtensions {
                     .collect::<Vec<_>>(),
             )
             .field("edge_fields", &self.edge_fields)
+            .field("write_author", &self.write_author.is_some())
             .finish()
     }
 }

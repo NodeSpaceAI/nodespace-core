@@ -715,9 +715,11 @@ A non-empty `degraded_reasons` in the output means a schema or graph lookup fail
 Scoped to this device only: whether a rule has already fired is not tracked anywhere in the system, so this reports live condition state, never an execution history.
 
 <!-- BEGIN GENERATED: builtin-relationships (see packages/core/src/models/schema.rs (BUILTIN_RELATIONSHIP_NAMES), packages/cli/examples/gen_skill_md.rs) -->
-**Built-in relationship names.** Four names are structural and legal between any two nodes without being declared on a schema: `member_of`, `has_child`, `mentions`, `has_role`. They have hardcoded semantics — hierarchy, mentions, collection membership, and roles — and their own UI affordances.
+**Built-in relationship names.** These names are structural and legal between any two nodes without being declared on a schema: `member_of`, `has_child`, `mentions`, `has_role`. They have hardcoded semantics — hierarchy, mentions, collection membership, and roles — and their own UI affordances.
 
 Because they share the one `relationship_type` column with schema-declared relationships, a schema may **not** declare a relationship under one of these names; `schema create`/`schema update` rejects it. Conversely, any *other* name must be declared on the source node's schema before `relationship create` will accept it. When no declared relationship fits, use `mentions`.
+
+**Author links.** `created_by` and `modified_by` link a node to the person who created it and the person who last modified it, read from the person's end as `created` and `modified`. NodeSpace records them itself, in the write that creates or changes the node, and only where the app supplies an author for the database's writes: a database with no author, which is every database of NodeSpace on its own, has none. Read them like any built-in name (`relationship get <id> --type created_by`, a `node context --path` or a query filter's `path`). `relationship create`, `relationship delete` and any other write that names one is refused: an author link cannot be added, changed or removed by hand, and a schema may not declare these names either.
 <!-- END GENERATED: builtin-relationships -->
 
 **Success semantics:** after `relationship create` returns, confirm the link to the user — don't call `relationship get` afterward just to verify it landed.
