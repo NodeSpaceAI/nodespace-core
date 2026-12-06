@@ -146,8 +146,11 @@ export const CODEX_PLUGIN = {
     command: 'hook.ts',
     needsTrust: true,
     events: [
-      { event: 'SessionStart', timeoutSeconds: 30 },
-      { event: 'UserPromptSubmit', timeoutSeconds: 30 },
+      // These two hand the agent the skill list, which lists every skill. Codex
+      // cuts a handler's context at about 2,500 tokens unless it says
+      // otherwise; `0` passes it whole.
+      { event: 'SessionStart', timeoutSeconds: 30, additionalContextLimit: 0 },
+      { event: 'UserPromptSubmit', timeoutSeconds: 30, additionalContextLimit: 0 },
       { event: 'PreToolUse', timeoutSeconds: 15 },
       { event: 'PostToolUse', timeoutSeconds: 15 },
     ],

@@ -64,6 +64,9 @@ async function handle(payload: Record<string, unknown>): Promise<void> {
   const before = loaded?.raw ?? null
   const session: NodespaceSession = createSession(host, watchIntervalMs(), saved?.session)
   let pendingNote = saved?.pendingNote ?? null
+  let isPrompted = saved?.isPrompted ?? false
+
+  const persist = () => save(dir, path, { session: session.snapshot(), pendingNote, isPrompted }, before)
 
   /**
    * A session no earlier event started: hooks trusted after the session
@@ -89,35 +92,45 @@ async function handle(payload: Record<string, unknown>): Promise<void> {
       : await session.start(cwd, { sessionId, opens: source === 'startup' || source === 'clear' })
 
     pendingNote = isContinued ? pendingNote : null
+    isPrompted = isContinued && isPrompted
 
-    await save(dir, path, { session: session.snapshot(), pendingNote }, before)
+    await persist()
 
     emit({
       ...context(event, session.section()),
       ...(reach ? { systemMessage: reach.text } : {}),
     })
   } else if (event === 'UserPromptSubmit') {
+    // What the conversation already holds of the section, so it follows a note
+    // only when it is not that: a launched session's opening note, handed over
+    // by the first prompt, is not a changed list.
+    const told = saved?.session.isReached ? session.section() : null
+
     await ensureStarted(true)
 
     const note = await session.prompt()
     const section = session.section()
 
     pendingNote = null
-    await save(dir, path, { session: session.snapshot(), pendingNote }, before)
+    isPrompted = true
+    await persist()
 
     // The section is not in a system prompt here: a changed skill list is
     // followed by the list itself, so the note and what it names agree.
-    emit(context(event, note && section ? `${note}\n\n${section}` : note))
+    emit(context(event, note && section && section !== told ? `${note}\n\n${section}` : note))
   } else if (event === 'PreToolUse') {
     await ensureStarted()
 
-    const verdict = await session.beforeTool()
+    // A refusal is lifted by the user's next prompt. Codex trusts each hook on
+    // its own, so this one can run while the prompt hook does not: until a
+    // prompt has been seen, nothing is checked and nothing refused.
+    const verdict = isPrompted ? await session.beforeTool() : null
 
     if (verdict && 'note' in verdict) {
       pendingNote = pendingNote ? `${pendingNote}\n\n${verdict.note}` : verdict.note
     }
 
-    await save(dir, path, { session: session.snapshot(), pendingNote }, before)
+    await persist()
 
     if (verdict && 'deny' in verdict) {
       emit({
@@ -135,7 +148,7 @@ async function handle(payload: Record<string, unknown>): Promise<void> {
     const note = pendingNote
 
     pendingNote = null
-    await save(dir, path, { session: session.snapshot(), pendingNote }, before)
+    await persist()
     emit(context(event, note))
   }
 }

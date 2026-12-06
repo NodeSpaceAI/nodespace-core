@@ -259,6 +259,18 @@ describe('a session, whichever harness it runs in', () => {
     expect(marked).not.toContain('--filters');
   });
 
+  it('lists every skill in the section, however many the graph holds', async () => {
+    const skills = Array.from({ length: 100 }, (_, i) => skill(`s${i}`, `Skill ${i}`));
+    const session = createSession(hostOf(world({ skills })));
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+    const section = session.section()!;
+
+    expect(section.split('\n').filter(line => line.startsWith('- Skill '))).toHaveLength(100);
+    expect(section).toContain('- Skill 99: when Skill 99 applies');
+    expect(section).not.toContain('not shown');
+  });
+
   it('writes no filter for an id that is not an id', async () => {
     const w = world({ project: { id: "p1'; rm -rf ~ #", version: 1, title: 'Widgets' } });
     const session = createSession(hostOf(w));

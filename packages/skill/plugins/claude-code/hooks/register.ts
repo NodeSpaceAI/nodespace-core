@@ -29,8 +29,6 @@ const watch = atom({ plugin: 'nodespace', key: 'watch' } as const, {
 const SECTION_ID = 'nodespace:context'
 const CLI_TIMEOUT_MS = 5000
 const DEFAULT_WATCH_INTERVAL_SECONDS = 60
-/** The list is capped so a large graph cannot crowd the system prompt. */
-const MAX_LISTED_SKILLS = 50
 const MAX_LISTED_CHARS = 240
 const MAX_NOTE_ENTRIES = 20
 const MAX_VALUE_CHARS = 80
@@ -191,9 +189,12 @@ function projectFilter(id: string): string[] {
   ]
 }
 
-/** `skills` is `null` when the list could not be read. */
+/**
+ * Every skill is listed, however many the graph holds: skills are found, not
+ * preloaded, so one left off the list is one the agent never learns of.
+ * `skills` is `null` when the list could not be read.
+ */
 function buildSection(project: { id: string; title: string }, skills: readonly NodespaceSkill[] | null): string {
-  const shown = (skills ?? []).slice(0, MAX_LISTED_SKILLS)
   const lines = [
     ORIENTATION,
     '',
@@ -208,10 +209,10 @@ function buildSection(project: { id: string; title: string }, skills: readonly N
     '',
     ...(skills === null
       ? ['(the skill list could not be read: `nodespace skill guidance` lists it)']
-      : shown.length === 0
+      : skills.length === 0
         ? ['(the graph holds no skills)']
         : []),
-    ...shown.map(
+    ...(skills ?? []).map(
       skill =>
         `- ${clean(skill.title, MAX_LISTED_CHARS)}: ${clean(skill.useFor, MAX_LISTED_CHARS)}`,
     ),
@@ -219,12 +220,6 @@ function buildSection(project: { id: string; title: string }, skills: readonly N
     '',
     ...projectFilter(project.id),
   ]
-
-  if (skills !== null && skills.length > shown.length) {
-    lines.push(
-      `${skills.length - shown.length} more skills are not shown. \`nodespace skill guidance\` lists every one.`,
-    )
-  }
 
   lines.push('This list is not refreshed here. A change to it arrives as a note in the conversation.')
 
