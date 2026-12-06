@@ -1523,7 +1523,7 @@ Approve a remote tool on this device (`approve`). Shows exactly what is approved
 
 ### `nodespace uninstall`
 
-Uninstall NodeSpace: stop daemon, remove binaries and service registration
+Uninstall NodeSpace: stop daemon, remove binaries, service registration, agent skills and desktop client entries
 
 ### `nodespace skill`
 

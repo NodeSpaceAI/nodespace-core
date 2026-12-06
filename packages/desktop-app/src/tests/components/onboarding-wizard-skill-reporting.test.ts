@@ -28,6 +28,12 @@ function buttonByText(root: HTMLElement, text: string): HTMLElement {
   return btn;
 }
 
+/** Click "Next" once the wizard has its detection answers and enables it. */
+async function clickNext(root: HTMLElement): Promise<void> {
+  await vi.waitFor(() => expect(buttonByText(root, 'Next')).toHaveProperty('disabled', false));
+  await fireEvent.click(buttonByText(root, 'Next'));
+}
+
 describe('OnboardingWizard skill-install reporting', () => {
   let onClose: ReturnType<typeof vi.fn>;
 
@@ -66,7 +72,7 @@ describe('OnboardingWizard skill-install reporting', () => {
     const { container } = render(OnboardingWizard, { props: { open: true, onClose } });
     await tick(); // path step already configured -> shows "Next"
 
-    await fireEvent.click(buttonByText(container, 'Next')); // -> skill step
+    await clickNext(container); // -> skill step
     await tick();
 
     await fireEvent.click(buttonByText(container, 'Add Skill'));
@@ -77,7 +83,7 @@ describe('OnboardingWizard skill-install reporting', () => {
     expect(banner?.textContent).toContain('Claude Code');
     expect(banner?.textContent).toContain('Antigravity CLI');
 
-    await fireEvent.click(buttonByText(container, 'Next')); // -> summary step
+    await clickNext(container); // -> summary step
     await tick();
 
     const summary = container.querySelector('.summary-list');
@@ -117,7 +123,7 @@ describe('OnboardingWizard skill-install reporting', () => {
     const { container } = render(OnboardingWizard, { props: { open: true, onClose } });
     await tick();
 
-    await fireEvent.click(buttonByText(container, 'Next'));
+    await clickNext(container);
     await tick();
     await fireEvent.click(buttonByText(container, 'Add Skill'));
     await tick();
@@ -167,7 +173,7 @@ describe('OnboardingWizard skill-install reporting', () => {
     const { container } = render(OnboardingWizard, { props: { open: true, onClose } });
     await tick();
 
-    await fireEvent.click(buttonByText(container, 'Next'));
+    await clickNext(container);
     await tick();
     await fireEvent.click(buttonByText(container, 'Add Skill'));
     await tick();
@@ -214,7 +220,7 @@ describe('OnboardingWizard skill-install reporting', () => {
     const { container } = render(OnboardingWizard, { props: { open: true, onClose } });
     await tick();
 
-    await fireEvent.click(buttonByText(container, 'Next'));
+    await clickNext(container);
     await tick();
     await fireEvent.click(buttonByText(container, 'Add Skill'));
     await tick();

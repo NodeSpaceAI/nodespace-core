@@ -45,10 +45,11 @@
 //! multiple external consumers" actually needs:
 //!
 //! - **Explicit user enablement.** Enablement is machine-level: the client
-//!   config that `nodespace mcp install` writes is the opt-in, and
-//!   `uninstall` removes it. Nothing is stored in a database and the server
-//!   itself reads no setting, so a client reaches this binary only because a
-//!   user ran `nodespace mcp install` (or hand-wrote the same config).
+//!   config is the opt-in. It is written when the user runs `nodespace mcp
+//!   install`, or says yes in the desktop app (first-launch setup or
+//!   Settings), and `uninstall` or Settings removes it. Nothing is stored in a
+//!   database and the server itself reads no setting, so a client reaches this
+//!   binary only because a user asked for it (or hand-wrote the same config).
 //! - **Active database only.** The server does not bind a database. A call
 //!   cannot select one: [`build_child_args`] refuses `--database`, a `--socket`
 //!   other than the server's own, and the `database` subcommand, so which

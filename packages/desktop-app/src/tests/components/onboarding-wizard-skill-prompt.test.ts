@@ -33,6 +33,12 @@ function buttonByText(root: HTMLElement, text: string): HTMLElement {
   return btn;
 }
 
+/** Click "Next" once the wizard has its detection answers and enables it. */
+async function clickNext(root: HTMLElement): Promise<void> {
+  await vi.waitFor(() => expect(buttonByText(root, 'Next')).toHaveProperty('disabled', false));
+  await fireEvent.click(buttonByText(root, 'Next'));
+}
+
 /** Render the wizard with `agents` detected, and advance to the skill step. */
 async function renderAtSkillStep(agents: string[], detectionFailed = false) {
   mockInvoke.mockImplementation((cmd: string) => {
@@ -54,7 +60,7 @@ async function renderAtSkillStep(agents: string[], detectionFailed = false) {
     props: { open: true, onClose: vi.fn() }
   });
   await tick();
-  await fireEvent.click(buttonByText(container, 'Next')); // -> skill step
+  await clickNext(container); // -> skill step
   await tick();
   return container;
 }
@@ -166,7 +172,7 @@ describe('OnboardingWizard skill-step prompt', () => {
       props: { open: true, onClose: vi.fn() }
     });
     await tick();
-    await fireEvent.click(buttonByText(container, 'Next'));
+    await clickNext(container);
     await tick();
 
     expect(container.querySelector('h2')?.textContent).not.toContain('Add NodeSpace to');

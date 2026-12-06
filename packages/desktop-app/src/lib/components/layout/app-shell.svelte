@@ -705,14 +705,18 @@
     </div>
 
     <!-- First-launch onboarding wizard (or the identity backfill nudge) -->
-    <OnboardingWizard
-      open={showOnboarding}
-      identityOnly={onboardingIdentityOnly}
-      onClose={() => {
-        showOnboarding = false;
-        onboardingIdentityOnly = false;
-      }}
-    />
+    <!-- Mounted only while shown: mounting probes the machine, and reads
+         `identityOnly` once. -->
+    {#if showOnboarding}
+      <OnboardingWizard
+        open
+        identityOnly={onboardingIdentityOnly}
+        onClose={() => {
+          showOnboarding = false;
+          onboardingIdentityOnly = false;
+        }}
+      />
+    {/if}
 
     <!-- Hover/focus preview card for node references (single shared instance) -->
     <NodeRefPreview />

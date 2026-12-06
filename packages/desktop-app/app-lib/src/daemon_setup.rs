@@ -119,6 +119,27 @@ fn daemon_install_for(home: &Path, is_debug: bool) -> DaemonInstall {
     }
 }
 
+/// The installed CLI that is kept current, once it is there. What another
+/// program is configured to launch, because a GUI process has no shell PATH.
+pub(crate) fn installed_cli_path() -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    let user = sidecar_install_path(&daemon_install(&home).bin_dir, CLI_BINARY_NAME);
+    #[cfg(target_os = "macos")]
+    let machine_wide = machine_wide_plist_path()
+        .exists()
+        .then(|| Path::new(MACHINE_WIDE_BIN_DIR).join(CLI_BINARY_NAME));
+    #[cfg(not(target_os = "macos"))]
+    let machine_wide = None;
+    live_cli(machine_wide, user)
+}
+
+/// A machine-wide (`.pkg`) install is authoritative: the app then keeps no copy
+/// under the user's home up to date, so one left there is stale.
+fn live_cli(machine_wide: Option<PathBuf>, user: PathBuf) -> Option<PathBuf> {
+    let path = machine_wide.unwrap_or(user);
+    path.exists().then_some(path)
+}
+
 /// The install location of this build flavour under `home`.
 fn daemon_install(home: &Path) -> DaemonInstall {
     daemon_install_for(home, cfg!(debug_assertions))
@@ -127,6 +148,9 @@ const DAEMON_DB_DIR: &str = ".nodespace/database";
 const DAEMON_LOG_DIR: &str = ".nodespace/logs";
 pub(crate) const DAEMON_BINARY_NAME: &str = "nodespaced";
 const CLI_BINARY_NAME: &str = "nodespace";
+/// Where a `.pkg` install puts the binaries.
+#[cfg(target_os = "macos")]
+const MACHINE_WIDE_BIN_DIR: &str = "/usr/local/bin";
 use nodespace_types::app_bundle::{is_app_install_exe, BUNDLE_MARKER_NAME};
 
 #[cfg(target_os = "linux")]
@@ -6279,5 +6303,24 @@ mod failed_cli_extraction_tests {
         let (result, stopped) = run(Ok(true), true).await;
         assert!(result.is_ok());
         assert!(!stopped);
+    }
+}
+
+#[cfg(test)]
+mod live_cli_tests {
+    use super::live_cli;
+
+    #[test]
+    fn a_machine_wide_install_wins_over_a_copy_left_in_the_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user-cli");
+        let machine = dir.path().join("machine-cli");
+        std::fs::write(&user, "").unwrap();
+
+        assert_eq!(live_cli(None, user.clone()), Some(user.clone()));
+        // Registered machine-wide with no CLI there: never the stale copy.
+        assert_eq!(live_cli(Some(machine.clone()), user.clone()), None);
+        std::fs::write(&machine, "").unwrap();
+        assert_eq!(live_cli(Some(machine.clone()), user), Some(machine));
     }
 }

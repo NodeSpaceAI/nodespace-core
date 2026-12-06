@@ -57,6 +57,7 @@ pub fn run(_args: UninstallArgs) -> Result<()> {
             let problems = stop_daemon(&state_dir);
             // Before the bin directory goes: the skill installer sits in it.
             report_skill_removal(&mut std::io::stdout(), skill::resolve_installer());
+            report_desktop_client_removal(&mut std::io::stdout(), skill::resolve_installer());
             problems
         },
         running_image().as_deref(),
@@ -379,6 +380,32 @@ fn report_skill_removal(w: &mut impl std::io::Write, installer: Result<skill::In
     // now report the same underlying outcome and should read identically.
     for agent in &outcome.installed {
         let _ = writeln!(w, "✓ {agent}: removed");
+    }
+    for skipped in &outcome.skipped {
+        let _ = writeln!(w, "⚠ {}: {}", skipped.agent, skipped.reason);
+    }
+}
+
+/// Remove NodeSpace's entry from every desktop MCP client's config (Claude
+/// Desktop), which would otherwise keep launching a binary this command
+/// deletes. Best-effort like [`report_skill_removal`], and says nothing when no
+/// client held an entry.
+fn report_desktop_client_removal(w: &mut impl std::io::Write, installer: Result<skill::Installer>) {
+    let outcome = installer
+        .and_then(|installer| skill::run_installer_subcommand(&installer, "mcp-uninstall"));
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            let _ = writeln!(
+                w,
+                "⚠ Desktop client entries were not removed — delete the `nodespace` entry under \
+                 `mcpServers` in Claude Desktop's claude_desktop_config.json: {e}"
+            );
+            return;
+        }
+    };
+    for client in &outcome.installed {
+        let _ = writeln!(w, "✓ {client}: MCP config removed");
     }
     for skipped in &outcome.skipped {
         let _ = writeln!(w, "⚠ {}: {}", skipped.agent, skipped.reason);
@@ -835,6 +862,44 @@ mod tests {
             // `--resource-root` resolution is `skill.rs`'s own concern.
             resource_root: dir.join("skill"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_removes_desktop_client_entries_and_reports_a_refusal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let installer = fake_installer(
+            dir.path(),
+            r#"
+            [ "$1" = "mcp-uninstall" ] || exit 1
+            echo '✓ claude-desktop: MCP config removed'
+            echo '⚠ other-client: could not parse'
+            "#,
+        );
+
+        let mut buf = Vec::new();
+        report_desktop_client_removal(&mut buf, Ok(installer));
+        let out = String::from_utf8(buf).unwrap();
+
+        assert!(
+            out.contains("✓ claude-desktop: MCP config removed"),
+            "got: {out}"
+        );
+        assert!(
+            out.contains("⚠ other-client: could not parse"),
+            "got: {out}"
+        );
+    }
+
+    /// The command that would remove the entry is itself being uninstalled, so
+    /// the fallback names what to delete by hand.
+    #[test]
+    fn a_desktop_client_entry_left_behind_is_named() {
+        let mut buf = Vec::new();
+        report_desktop_client_removal(&mut buf, Err(anyhow::anyhow!("no installer")));
+        let out = String::from_utf8(buf).unwrap();
+        assert!(out.contains("claude_desktop_config.json"), "got: {out}");
+        assert!(out.contains("no installer"), "got: {out}");
     }
 
     /// A missing installer (no compiled sidecar staged, no built
