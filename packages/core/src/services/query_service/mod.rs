@@ -285,6 +285,9 @@ fn validate_filter_identifiers(filter: &QueryFilter, depth: usize) -> Result<()>
                      is 'exists' (with 'negate' for the nodes that have none)"
                 );
             }
+            // The same keys `query_ops::to_query_filter` refuses before it
+            // drops a `path` or nested `filter` a filter does not walk; keep
+            // the two lists equal.
             if filter.property.is_some()
                 || filter.value.is_some()
                 || filter.path.is_some()

@@ -224,8 +224,8 @@ impl AgentFilterItem {
         Err(OpsError::InvalidParams(match self.filter_type.as_deref() {
             Some(given) => format!(
                 "Unknown filter type '{given}'. Supported: property, content, relationship, \
-                 metadata, related, permitted, checklist. Note 'type' is the filter category, not the node type — use the \
-                 'node_type' parameter for that. This filter also names no 'property' or \
+                 metadata, related, permitted, checklist. Note 'type' is the filter \
+                 category, not the node type — use the 'node_type' parameter for that. This filter also names no 'property' or \
                  'path' to infer the category from."
             ),
             None => "filter must specify 'type' (property, content, relationship, metadata, \
@@ -271,7 +271,9 @@ fn to_query_filter(item: AgentFilterItem) -> Result<QueryFilter, OpsError> {
     }
     // Refused here rather than dropped below, where a `path` or a nested
     // `filter` a filter does not walk is set aside: a checklist names nothing
-    // but its operator, and a key it ignored would look applied.
+    // but its operator, and a key it ignored would look applied. The query
+    // service refuses the same keys (`validate_filter_identifiers`) for a
+    // caller that builds a `QueryFilter` directly; keep the two lists equal.
     if filter_type == FilterType::Checklist
         && (item.property.is_some()
             || item.value.is_some()
