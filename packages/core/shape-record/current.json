@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "6251ea36df840d9c2e7f2a957ee34be22183edd7f9fbf72f99029aeb8b73db79",
+  "hash": "7e5444a4cdc0ecffce4afa346fc3d3b6661e040fc07f443ef22c26fa03e954a8",
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -1927,15 +1927,6 @@
       "isCore": true,
       "name": "Person",
       "relationships": {
-        "reported_tasks->task/out": {
-          "cardinality": "many",
-          "description": "Tasks originally reported/created by this person",
-          "direction": "out",
-          "name": "reported_tasks",
-          "reverseCardinality": "one",
-          "reverseName": "creator",
-          "targetType": "task"
-        },
         "tasks->task/out": {
           "cardinality": "many",
           "description": "Tasks assigned to this person",

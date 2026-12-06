@@ -984,8 +984,9 @@ fn node_id_arg(id: &str) -> String {
 /// the relationships that reach `target_type`, the one whose name begins the
 /// way the written name does (`assigned_to` and `assignee` share `assign`),
 /// when it is the only best match of at least four letters. A name that fits
-/// two relationships equally, or none, stands for none: guessing between
-/// `assignee` and `creator` would answer a different question.
+/// two relationships equally, or none, stands for none: guessing between two
+/// links to a person, such as an assignee and a reviewer, would answer a
+/// different question.
 async fn relationship_meant(
     ns: &NodeService,
     node_type: &str,

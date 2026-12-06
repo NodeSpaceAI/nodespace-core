@@ -2255,10 +2255,6 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             // A person has many tasks; the inverse (a task's single assignee)
             // is derived from this declaration, so `task` needs no entry of
             // its own. Mirrors project's `tasks` relationship below.
-            //
-            // `reported_tasks` is the same shape under a distinct name: who
-            // filed the task, which is independent of who it was assigned to
-            // (often nobody, and often not the same person).
             relationships: vec![
                 SchemaRelationship {
                     name: "tasks".to_string(),
@@ -2270,19 +2266,6 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     reverse_cardinality: RelationshipCardinality::One,
                     edge_fields: None,
                     description: Some("Tasks assigned to this person".to_string()),
-                },
-                SchemaRelationship {
-                    name: "reported_tasks".to_string(),
-                    target_type: Some("task".to_string()),
-                    direction: RelationshipDirection::Out,
-                    cardinality: RelationshipCardinality::Many,
-                    required: None,
-                    reverse_name: "creator".to_string(),
-                    reverse_cardinality: RelationshipCardinality::One,
-                    edge_fields: None,
-                    description: Some(
-                        "Tasks originally reported/created by this person".to_string(),
-                    ),
                 },
             ],
             // Whitespace-collapse + trim in interpolate_title_template_with_schema
@@ -3373,8 +3356,9 @@ mod tests {
         // own — mirrors project's `tasks` relationship).
         //
         // The count is asserted alongside the lookup so an accidental addition
-        // to person still trips a test: `tasks` and `reported_tasks`, no more.
-        assert_eq!(person.relationships.len(), 2);
+        // to person still trips a test: `tasks`, no more. Who created a task is
+        // the built-in `created_by` link, not a person relationship.
+        assert_eq!(person.relationships.len(), 1);
         let rel = person
             .relationships
             .iter()
@@ -3774,31 +3758,6 @@ mod tests {
         assert_eq!(
             values,
             ["open", "in_progress", "in_review", "done", "cancelled"]
-        );
-    }
-
-    #[test]
-    fn test_person_declares_reported_tasks_creator_relationship() {
-        let schemas = get_core_schemas();
-        let person = schemas.iter().find(|s| s.envelope.id == "person").unwrap();
-
-        // Distinct from `tasks`/`assignee`: who filed the task, not who owns it.
-        let rel = person
-            .relationships
-            .iter()
-            .find(|r| r.name == "reported_tasks")
-            .expect("person declares reported_tasks");
-        assert_eq!(rel.target_type.as_deref(), Some("task"));
-        assert_eq!(rel.direction, RelationshipDirection::Out);
-        assert_eq!(rel.cardinality, RelationshipCardinality::Many);
-        assert_eq!(rel.reverse_name, "creator");
-        assert_eq!(rel.reverse_cardinality, RelationshipCardinality::One);
-        assert!(rel.required.is_none());
-
-        let task = schemas.iter().find(|s| s.envelope.id == "task").unwrap();
-        assert!(
-            !task.relationships.iter().any(|r| r.name == "creator"),
-            "task's creator link is the derived inverse, not its own declaration"
         );
     }
 

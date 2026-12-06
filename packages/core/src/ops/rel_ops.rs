@@ -372,8 +372,11 @@ pub async fn resolve_relationship_name(
 
     Err(OpsError::InvalidParams(format!(
         "Relationship '{}' is not declared for node type '{}' in either direction ({}). \
-         Built-in relationships (member_of, has_child, mentions, has_role) are universal.",
-        relationship_name, node_type, available
+         Built-in relationships ({}) are universal.",
+        relationship_name,
+        node_type,
+        available,
+        BUILTIN_RELATIONSHIP_NAMES.join(", ")
     )))
 }
 

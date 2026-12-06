@@ -2,8 +2,7 @@
 //!
 //! `task` declares three self-referential links — `blocks`/`blocked_by`,
 //! `relates_to`/`related_from`, `duplicates`/`duplicated_by` — and `person`
-//! declares `reported_tasks`/`creator` alongside its existing
-//! `tasks`/`assignee`. Those declarations are plain `SchemaRelationship`s
+//! declares `tasks`/`assignee`. Those declarations are plain `SchemaRelationship`s
 //! seeded through the same `set_schema_declarations` path as
 //! `project.tasks`, so the unit tests in `core_schemas.rs` already pin their
 //! shape. What they cannot show is that the shape survives seeding and is
@@ -17,11 +16,17 @@
 //!   and the reverse name agrees with the forward name read with
 //!   `direction: "in"` (the self-referential case, where the declaring and
 //!   target type are the same, so the schema appears in its own inbound set)
-//! - `creator` resolves to a person while `assignee` stays independent of it
+//! - `person` declares no task creator link: who created a task is the
+//!   built-in `created_by` link, so `reported_tasks`/`creator` are refused
 //! - a `blocks` cycle is representable, because nothing validates against one
 
 use anyhow::Result;
-use nodespace_core::{db::SqliteStore, models::Node, ops::rel_ops, services::NodeService};
+use nodespace_core::{
+    db::SqliteStore,
+    models::Node,
+    ops::{rel_ops, OpsError},
+    services::NodeService,
+};
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -81,19 +86,14 @@ async fn core_link_declarations_are_seeded_as_relationship_rows() -> Result<()> 
         assert!(rel.required.is_none(), "{name} must be optional");
     }
 
-    // The new person declaration sits alongside the pre-existing one rather
-    // than replacing it — both spellings have to keep working.
+    // Who created a task is the built-in `created_by` link, so person
+    // declares only the assignee link.
     let person_declarations = svc.store().get_schema_declarations("person").await?;
-    let reported = person_declarations
+    let names: Vec<&str> = person_declarations
         .iter()
-        .find(|r| r.name == "reported_tasks")
-        .expect("seeded person declares reported_tasks");
-    assert_eq!(reported.reverse_name, "creator");
-    assert!(reported.required.is_none());
-    assert!(
-        person_declarations.iter().any(|r| r.name == "tasks"),
-        "reported_tasks must not displace the existing assignee declaration"
-    );
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(names, ["tasks"], "person declares only tasks/assignee");
 
     Ok(())
 }
@@ -203,77 +203,62 @@ async fn task_link_pairs_resolve_direction_asymmetrically() -> Result<()> {
     Ok(())
 }
 
-/// A task's creator is independent of its assignee: different relationship,
-/// different person, neither shadowing the other.
+/// The task creator relationship is gone in both directions: linking a person
+/// to a task as `reported_tasks` is refused as undeclared, and so is reading a
+/// task's `creator`. Who created a task is its built-in `created_by`, which in
+/// a database with no author reads back empty: the blank case in which a
+/// procedure asks the user who owes an answer.
 #[tokio::test]
-async fn creator_resolves_independently_of_assignee() -> Result<()> {
+async fn the_task_creator_relationship_no_longer_exists() -> Result<()> {
     let (svc, _t) = create_test_service().await?;
     make_node(&svc, "ce036e75-4532-5462-b7eb-ba53673bc4bc", "person").await?;
-    make_node(&svc, "23b4430f-01b5-5ad2-aa2c-cfb9edae6e2f", "person").await?;
     make_node(&svc, "47b0416e-68db-58e9-805c-db17bfe8856d", "task").await?;
 
-    svc.create_relationship(
-        "ce036e75-4532-5462-b7eb-ba53673bc4bc",
-        "reported_tasks",
-        "47b0416e-68db-58e9-805c-db17bfe8856d",
-        json!({}),
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("reported_tasks: {e}"))?;
-    svc.create_relationship(
-        "23b4430f-01b5-5ad2-aa2c-cfb9edae6e2f",
-        "tasks",
-        "47b0416e-68db-58e9-805c-db17bfe8856d",
-        json!({}),
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("tasks: {e}"))?;
-
-    let creator = rel_ops::get_related_nodes(
-        &svc,
-        get("47b0416e-68db-58e9-805c-db17bfe8856d", "creator", "out"),
-    )
-    .await?;
-    assert_eq!(creator.count, 1, "creator must resolve: {creator:?}");
-    assert_eq!(
-        creator.related_nodes[0]["id"],
-        "ce036e75-4532-5462-b7eb-ba53673bc4bc"
-    );
-
-    let assignee = rel_ops::get_related_nodes(
-        &svc,
-        get("47b0416e-68db-58e9-805c-db17bfe8856d", "assignee", "out"),
-    )
-    .await?;
-    assert_eq!(assignee.count, 1);
-    assert_eq!(
-        assignee.related_nodes[0]["id"], "23b4430f-01b5-5ad2-aa2c-cfb9edae6e2f",
-        "the new declaration must not shadow the existing assignee reverse name"
-    );
-
-    // And from the person's end, the reporter's queues stay distinct.
-    let reported = rel_ops::get_related_nodes(
-        &svc,
-        get(
+    let refused = svc
+        .create_relationship(
             "ce036e75-4532-5462-b7eb-ba53673bc4bc",
             "reported_tasks",
-            "out",
-        ),
-    )
-    .await?;
-    assert_eq!(reported.count, 1);
-    assert_eq!(
-        reported.related_nodes[0]["id"],
-        "47b0416e-68db-58e9-805c-db17bfe8856d"
+            "47b0416e-68db-58e9-805c-db17bfe8856d",
+            json!({}),
+        )
+        .await
+        .expect_err("reported_tasks must be refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("Relationship 'reported_tasks' not defined in schema 'person'"),
+        "{refused}"
     );
-    let reporter_assigned = rel_ops::get_related_nodes(
+
+    for (node_id, node_type, name) in [
+        ("47b0416e-68db-58e9-805c-db17bfe8856d", "task", "creator"),
+        (
+            "ce036e75-4532-5462-b7eb-ba53673bc4bc",
+            "person",
+            "reported_tasks",
+        ),
+    ] {
+        let read = rel_ops::get_related_nodes(&svc, get(node_id, name, "out"))
+            .await
+            .expect_err("the name must not resolve");
+        // The refusal names the built-in author link, so whoever asked for the
+        // creator is pointed at `created_by`.
+        assert!(
+            matches!(&read, OpsError::InvalidParams(message) if message.contains(&format!(
+                "Relationship '{name}' is not declared for node type '{node_type}'"
+            )) && message.contains("created_by")),
+            "{read:?}"
+        );
+    }
+
+    let created_by = rel_ops::get_related_nodes(
         &svc,
-        get("ce036e75-4532-5462-b7eb-ba53673bc4bc", "tasks", "out"),
+        get("47b0416e-68db-58e9-805c-db17bfe8856d", "created_by", "out"),
     )
     .await?;
     assert_eq!(
-        reporter_assigned.count, 0,
-        "reporting a task must not make the reporter its assignee"
+        created_by.count, 0,
+        "no author was recorded: {created_by:?}"
     );
 
     Ok(())

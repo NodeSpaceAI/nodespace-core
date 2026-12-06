@@ -507,6 +507,21 @@
       "class": "additive",
       "summary": "Two core types are added: comment, a root that is on one node through its required comment_on relationship (cardinality one, any target type, with optional start, end and quote edge fields), and comment-reply, a child of a comment with no children. Neither is embedded, mentionable or in default queries. No existing node has either type and no existing edge is named comment_on, so an existing database takes them as they are; a build without them reads a comment it receives as a node of an unknown type.",
       "userProducible": false
+    },
+    {
+      "id": "person-task-creator-relationship-removed",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.person.relationships.reported_tasks->task/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The person schema no longer declares reported_tasks (read from a task as creator): who created a task is the built-in created_by link. A database an earlier build created keeps its stored declaration and its edges, because opening a database neither reseeds nor compares a core type's relationship declarations, so the relationship stays usable there until it is converted.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The person schema's reported_tasks declaration row and every reported_tasks edge in each database an earlier build created. Nothing fills the relationship in, so the edges are only those a person or an agent linked by hand.",
+        "transformation": "Delete the reported_tasks declaration of the person schema and every reported_tasks edge; the links are not carried over to created_by."
+      }
     }
   ]
 }
