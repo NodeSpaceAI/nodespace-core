@@ -66,7 +66,7 @@ the real `~/.nodespace`. After a scratch launch, check that `~/.nodespace` gaine
 | The socket the app dials, the sidecar install, the app's own files | Only by `HOME`. The app never reads `NODESPACE_HOME` for its socket, so `NODESPACE_HOME` alone leaves the app dialing the account's own daemon |
 | launchd label `app.nodespace.daemon.dev` | No. Per user |
 | Chat models | Resolved under the state directory (`NODESPACE_HOME`), unless `NODESPACE_MODELS_DIR` names the directory. A Linux daemon with `NODESPACE_HOME` set created `models/` in the scratch home; a model load was not run |
-| Webview storage (`localStorage`, IndexedDB, cookies, cache) | No. See below |
+| Webview storage (`localStorage`, IndexedDB, cookies, cache) | Not moved, but kept apart by `NODESPACE_HOME` on macOS 14 and later: a store of its own, still under the account's `~/Library/WebKit/`. See below |
 
 Use `HOME` and `NODESPACE_HOME` set to the same scratch directory (`/tmp/nsh`),
 so the app's socket and the daemon's state agree: the socket is
@@ -76,21 +76,30 @@ so the app's socket and the daemon's state agree: the socket is
 socket and the same registry default; with `NODESPACE_HOME` apart from `HOME`
 only the daemon moves, and the app does not reach it.
 
-The webview's storage is **not** relocated by `HOME`. WKWebView's default data
-store lives under the account's real home, in
-`~/Library/WebKit/<bundle id>/WebsiteData/` and `~/Library/Caches/<bundle id>/`
-(the bundle id is `com.nodespace.desktop`; a dev run is keyed by it, and
-`localStorage` by its origin, `http://localhost:1422` under `dev:tauri`). The
-storage process is started by the system, not by the app, so it does not see the
-app's environment. A scratch launch therefore starts with the previous install's
-tab state, active database id, theme and settings. The app discards a remembered
-database id the daemon has not registered, and tabs saved for another database
-are never restored into this one, so the carry-over does not break the launch; to
-start from empty storage regardless, run `localStorage.clear()` in the app's web
-inspector (or `webview-execute-js`). Clearing it also clears the real install's
-dev-origin storage: the store is shared, not copied. The way to a separate store
-is a window built with a data store identifier (macOS 14 and later; not
-available through `HOME`); the app does not build its window that way yet.
+The webview's storage is **not** relocated by `HOME` or `NODESPACE_HOME`.
+WKWebView finds the account's home from the account database, and its storage
+process is started by the system, so it never sees the app's environment. The
+storage lives under `~/Library/WebKit/<app>/` and `~/Library/Caches/<app>/`, where
+`<app>` is `nodespace-app` for the unbundled binary `dev:tauri` runs and
+`com.nodespace.desktop` for the bundled app; `localStorage` is further keyed by
+origin (`http://localhost:1422` under `dev:tauri`).
+
+With `NODESPACE_HOME` set, the app builds its windows with a data store
+identifier derived from that path (`packages/desktop-app/app-lib/src/webview_store.rs`;
+macOS 14 and later). The webview then uses
+`~/Library/WebKit/<app>/WebsiteDataStore/<uuid>/`, a store of its own that holds
+its cache too, and starts with empty storage. The same `NODESPACE_HOME` always
+names the same store, so a second launch with it finds the first one's storage.
+The path is taken as spelled: `/tmp/nsh`, `/tmp/nsh/` and `/private/tmp/nsh` name
+three stores, so launch, and compute the uuid to delete, with one spelling. A
+launch without `NODESPACE_HOME` uses the default store shared with the user's own
+dev runs, and starts with their tab state, active database id and theme.
+
+Observed on macOS 27.2.1 with `HOME=NODESPACE_HOME=/tmp/nsh`: `localStorage` held
+only the theme key the page writes on load, the store was
+`WebsiteDataStore/c4f331e1-c3cb-5927-ac4e-f2c0b055ab9d`, and the default store,
+the shared cache and `~/.nodespace` gained nothing. The store directory stays
+after the app quits: delete it when you clean up (below).
 
 **Linux, `systemctl --user`.** Run on Ubuntu 24.04 arm64 (systemd user session,
 linger on) with the released v0.3.14 `nodespaced` and `nodespace`. The desktop app
@@ -159,16 +168,20 @@ On macOS, get the user's go-ahead before launching it, and restore afterwards.
 3. Start that daemon with `HOME=/tmp/nsh`,
    `NODESPACED_SOCKET=/tmp/nsh/.nodespace/daemon-dev.sock`, `NODESPACE_HOME=/tmp/nsh`.
    The log must say `/tmp/nsh/...`, never `/Users/<you>/.nodespace/`.
-4. Launch with `HOME=/tmp/nsh CARGO_HOME=… RUSTUP_HOME=… bun run dev:tauri`
-   (literal paths for the two; a scratch HOME otherwise makes rustup download the
-   toolchain `rust-toolchain.toml` pins afresh).
+4. Launch with `HOME=/tmp/nsh NODESPACE_HOME=/tmp/nsh CARGO_HOME=… RUSTUP_HOME=…
+   bun run dev:tauri` (literal paths for the two; a scratch HOME otherwise makes
+   rustup download the toolchain `rust-toolchain.toml` pins afresh).
+   `NODESPACE_HOME` gives the webview a store of its own (above).
    Do not set `NODESPACED_SOCKET` for the app: the app registers a daemon on its
    home socket, so the two must agree.
 5. Afterwards restore the registration: `launchctl bootout
    gui/$(id -u)/app.nodespace.daemon.dev`, then `launchctl bootstrap
    gui/$(id -u) <the plist path noted in step 1>`, and confirm `path` and
    `program` match step 1 (the `pid` will differ: the job restarts). Stop the
-   scratch daemon and remove `/tmp/nsh`.
+   scratch daemon and remove `/tmp/nsh`. Delete the scratch webview store,
+   `~/Library/WebKit/nodespace-app/WebsiteDataStore/<uuid>/`; the uuid is
+   `python3 -c "import uuid; print(uuid.uuid5(uuid.UUID(int=0x6f1c2a5e8d3b4c719e0ab4d257c8e913), '/tmp/nsh'))"`.
+   Leave `WebsiteData/` alone: it is the user's own store.
 
 A session that cannot set `HOME` (a worktree-isolated agent) cannot do step 3
 or 4; have the user run them in their own terminal.
@@ -217,10 +230,12 @@ something inherits `--foreground` and turns near-white on dark.
 
 ## Clean up
 
-End the driver session, restore the launchd registration as above, and delete
-stray screenshots (and `.playwright-mcp/`) from the repo before committing.
-Confirm `~/.nodespace/database/nodespace.db` has an mtime that predates your
-session.
+End the driver session, restore the launchd registration and delete the scratch
+webview store as above, and delete stray screenshots (and `.playwright-mcp/`)
+from the repo before committing. Confirm `~/.nodespace/database/nodespace.db` has
+an mtime that predates your session, and that a `find` listing of `~/.nodespace`
+and `~/Library/WebKit/nodespace-app` taken before the launch matches one taken
+after the cleanup.
 
 ## Reading colors accurately
 
