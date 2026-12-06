@@ -22,7 +22,7 @@ pub(crate) use sqlite_store::{
 };
 pub use sqlite_store::{
     ensure_sqlite_vec_registered, AuthorLinkRefused, BulkHasChildOutcome, BulkNodeRow,
-    ChildPlacement, KnowledgeListing, LeafDeleteOutcome, PathReach, RelationshipRecord,
-    ResolvedEntity, SqliteStore, StoreChange, StoreOperation, SubtreeDeleteOutcome,
-    TreeInvariantRule, TreeInvariantViolation, VersionConflict,
+    ChildPlacement, FilledAuthors, KnowledgeListing, LeafDeleteOutcome, NotAPerson, PathReach,
+    RelationshipRecord, ResolvedEntity, SqliteStore, StoreChange, StoreOperation,
+    SubtreeDeleteOutcome, TreeInvariantRule, TreeInvariantViolation, VersionConflict,
 };

@@ -203,8 +203,9 @@ impl NodeServiceError {
 
     /// Map a store error, recovering a [`TreeInvariantViolation`] a store
     /// guard raised by type, and an [`AuthorLinkRefused`](crate::db::AuthorLinkRefused)
-    /// as an invalid update; anything else is a [`Self::QueryFailed`] carrying
-    /// the whole context chain, so `store_call.map_err(|e|
+    /// or a [`NotAPerson`](crate::db::NotAPerson) as an invalid update;
+    /// anything else is a [`Self::QueryFailed`] carrying the whole context
+    /// chain, so `store_call.map_err(|e|
     /// from_store(e.context("Failed to …")))` reads "Failed to …: cause".
     pub fn from_store(err: anyhow::Error) -> Self {
         if let Some(refused) = err
@@ -212,6 +213,12 @@ impl NodeServiceError {
             .find_map(|e| e.downcast_ref::<crate::db::AuthorLinkRefused>())
         {
             return Self::invalid_update(refused.to_string());
+        }
+        if let Some(not_a_person) = err
+            .chain()
+            .find_map(|e| e.downcast_ref::<crate::db::NotAPerson>())
+        {
+            return Self::invalid_update(not_a_person.to_string());
         }
         match err
             .chain()
