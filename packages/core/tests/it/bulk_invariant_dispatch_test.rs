@@ -381,6 +381,7 @@ fn skipping_invariants(service: &NodeService) -> NodeService {
         .with_write_context(WriteContext {
             skip_playbook_triggers: true,
             skip_invariant_rules: true,
+            skip_author_links: false,
         })
 }
 

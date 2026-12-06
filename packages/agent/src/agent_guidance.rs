@@ -731,8 +731,9 @@ mod tests {
     /// rejects.
     ///
     /// `create_relationship` accepts a relation DECLARED on the source node's
-    /// own schema, or one of `BUILTIN_RELATIONSHIP_NAMES`. Anything else is
-    /// refused by `NodeService::create_relationship`.
+    /// own schema, or one of `BUILTIN_RELATIONSHIP_NAMES` other than the author
+    /// links, which only core writes. Anything else is refused by
+    /// `NodeService::create_relationship`.
     ///
     /// Both the tool's `relationship_type` description and the seeded
     /// Relationship Management skill previously offered `related_to` as a

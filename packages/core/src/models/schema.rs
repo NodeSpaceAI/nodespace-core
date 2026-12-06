@@ -50,8 +50,8 @@ pub use nodespace_types::{
 
 /// Built-in structural relationship types, paired with the name each reads by
 /// from the target's end. These are not schema-declared: they have hardcoded
-/// semantics (hierarchy, mentions, collection membership, roles) and their own
-/// UI affordances.
+/// semantics (hierarchy, mentions, collection membership, roles, authorship)
+/// and their own UI affordances.
 ///
 /// Because schema relationship declarations and these primitives share the one
 /// `relationship` table's `relationship_type` column, a declared relationship
@@ -67,12 +67,33 @@ pub use nodespace_types::{
 /// These are user-visible keys: once a resolver can traverse by reverse name,
 /// they appear in query filters and Play conditions, so renaming one is a
 /// breaking change to every call site.
-pub const BUILTIN_RELATIONSHIPS: [(&str, &str); 4] = [
+pub const BUILTIN_RELATIONSHIPS: [(&str, &str); 6] = [
     ("member_of", "has_member"),
     ("has_child", "child_of"),
     ("mentions", "mentioned_by"),
     ("has_role", "role_of"),
+    (CREATED_BY_RELATIONSHIP, "created"),
+    (MODIFIED_BY_RELATIONSHIP, "modified"),
 ];
+
+/// The built-in relationship from a node to the person who created it. Core
+/// writes it in the transaction that creates the node, when the database has
+/// an author for its writes (see [`crate::extensions::WriteAuthor`]), and
+/// never changes it after.
+pub const CREATED_BY_RELATIONSHIP: &str = "created_by";
+
+/// The built-in relationship from a node to the person who last modified it.
+/// Core moves it to the author of each create or update, so a node holds at
+/// most one.
+pub const MODIFIED_BY_RELATIONSHIP: &str = "modified_by";
+
+/// Whether `name` spells an author relationship, forward or reverse. Only
+/// core writes these edges: every write a caller names one in is refused.
+pub fn is_author_relationship(name: &str) -> bool {
+    [CREATED_BY_RELATIONSHIP, MODIFIED_BY_RELATIONSHIP]
+        .iter()
+        .any(|forward| *forward == name || builtin_reverse_name(forward) == Some(name))
+}
 
 /// Built-in structural relationship type names (the declaring side).
 ///
@@ -80,11 +101,13 @@ pub const BUILTIN_RELATIONSHIPS: [(&str, &str); 4] = [
 /// below makes a length mismatch a compile error — without it, adding a fifth
 /// entry to [`BUILTIN_RELATIONSHIPS`] would silently leave this array short by
 /// one, and the missing name would stop being treated as reserved.
-pub const BUILTIN_RELATIONSHIP_NAMES: [&str; 4] = [
+pub const BUILTIN_RELATIONSHIP_NAMES: [&str; 6] = [
     BUILTIN_RELATIONSHIPS[0].0,
     BUILTIN_RELATIONSHIPS[1].0,
     BUILTIN_RELATIONSHIPS[2].0,
     BUILTIN_RELATIONSHIPS[3].0,
+    BUILTIN_RELATIONSHIPS[4].0,
+    BUILTIN_RELATIONSHIPS[5].0,
 ];
 
 const _: () = assert!(
@@ -116,7 +139,7 @@ pub fn is_reserved_relationship_name(name: &str) -> bool {
 /// Spelled out per index for the same reason as [`BUILTIN_RELATIONSHIP_NAMES`]:
 /// const context has no iteration. The assertion below makes a length mismatch
 /// a compile error.
-pub const RESERVED_RELATIONSHIP_NAMES: [&str; 8] = [
+pub const RESERVED_RELATIONSHIP_NAMES: [&str; 12] = [
     BUILTIN_RELATIONSHIPS[0].0,
     BUILTIN_RELATIONSHIPS[0].1,
     BUILTIN_RELATIONSHIPS[1].0,
@@ -125,6 +148,10 @@ pub const RESERVED_RELATIONSHIP_NAMES: [&str; 8] = [
     BUILTIN_RELATIONSHIPS[2].1,
     BUILTIN_RELATIONSHIPS[3].0,
     BUILTIN_RELATIONSHIPS[3].1,
+    BUILTIN_RELATIONSHIPS[4].0,
+    BUILTIN_RELATIONSHIPS[4].1,
+    BUILTIN_RELATIONSHIPS[5].0,
+    BUILTIN_RELATIONSHIPS[5].1,
 ];
 
 const _: () = assert!(

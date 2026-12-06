@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nodespace_core::behaviors::NodeBehavior;
 use nodespace_core::extensions::{
-    is_extension_id, DataExtensions, DataExtensionsError, EdgeFieldDeclaration,
+    is_extension_id, DataExtensions, DataExtensionsError, EdgeFieldDeclaration, WriteAuthor,
 };
 
 /// What a build composing the daemon adds to it. Built once and handed to
@@ -122,8 +122,17 @@ impl DaemonExtensions {
         self
     }
 
+    /// Sets who the writes made to each database the daemon opens are by,
+    /// so each node a write creates or updates is linked `created_by` and
+    /// `modified_by` to that person. Core sets none and records no author.
+    /// See [`WriteAuthor`] for when the hook is asked and what it answers.
+    pub fn write_author(mut self, author: Arc<dyn WriteAuthor>) -> Self {
+        self.data = self.data.write_author(author);
+        self
+    }
+
     /// What this value adds to each database's data model: the subtype
-    /// behaviours and the edge fields.
+    /// behaviours, the edge fields and the author of its writes.
     pub fn data(&self) -> &DataExtensions {
         &self.data
     }

@@ -640,3 +640,92 @@ async fn a_node_service_with_a_refused_edge_field_declaration_is_refused() {
     );
     assert!(store.get_schema("collection").await.unwrap().is_none());
 }
+
+// ---------------------------------------------------------------------------
+// The author of a write: built-in items have none.
+// ---------------------------------------------------------------------------
+
+/// An author that answers one person for every database.
+struct Always(String);
+
+impl super::WriteAuthor for Always {
+    fn author(&self, _database: &std::path::Path) -> Option<String> {
+        Some(self.0.clone())
+    }
+}
+
+/// The ids `node_id` reaches by `relationship`.
+async fn related(svc: &NodeService, node_id: &str, relationship: &str) -> Vec<String> {
+    svc.get_related_nodes(node_id, relationship, "out")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|node| node.id)
+        .collect()
+}
+
+/// What NodeSpace seeds is built in and records no author, whether it is
+/// seeded as a database opens or from a template later; a node a user writes
+/// in the same database does.
+#[tokio::test]
+async fn seeded_items_have_no_author() {
+    use crate::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
+
+    let tmp = TempDir::new().unwrap();
+    let mut store = Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+
+    // A first open seeds the local person and the shipped plays.
+    let first = NodeService::new(&mut store).await.unwrap();
+    let person = first.get_local_person().await.unwrap().unwrap().id;
+    let play = first
+        .query_nodes_by_type("play", true)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a shipped play");
+    first.delete_node(&play.id, play.version).await.unwrap();
+    drop(first);
+
+    // Opened again by a build with an author, the deleted play is seeded
+    // again as the database opens.
+    let svc = NodeService::new_with_extensions(
+        &mut store,
+        &DataExtensions::none().write_author(Arc::new(Always(person.clone()))),
+    )
+    .await
+    .unwrap();
+    assert!(svc.get_node(&play.id).await.unwrap().is_some(), "reseeded");
+
+    let template = NodeTemplate {
+        id: "6d0f3a51-9b27-4c84-a1e6-2f5b8c7d9e20".to_string(),
+        title: "Seeded guidance".to_string(),
+        root_node_type: "agent-guidance".to_string(),
+        root_properties: json!({}),
+        child_node_type: Some("text".to_string()),
+        tier: SeedTier::System,
+        markdown_content: "A seeded body.".to_string(),
+    };
+    svc.seed_nodes_from_templates(vec![prepare_nodes_from_template(&template).unwrap()])
+        .await
+        .unwrap();
+    let children = svc.get_children(&template.id).await.unwrap();
+    assert!(!children.is_empty());
+
+    let seeded = [play.id.clone(), template.id.clone()]
+        .into_iter()
+        .chain(children.into_iter().map(|child| child.id));
+    for id in seeded {
+        for relationship in ["created_by", "modified_by"] {
+            assert!(
+                related(&svc, &id, relationship).await.is_empty(),
+                "{id} {relationship}"
+            );
+        }
+    }
+
+    let written = create(&svc, "text", "a user's note", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(related(&svc, &written.id, "created_by").await, [person]);
+}
