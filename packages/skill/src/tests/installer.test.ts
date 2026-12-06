@@ -452,15 +452,20 @@ describe('install', () => {
   // The description is capped at 1024 characters by the spec. It is also the
   // only text an agent sees before deciding whether to load the skill, so it
   // must carry the vocabulary of the work it should be reached for.
-  it('has a description within the spec length limit that covers docs/specs vocabulary', () => {
+  it('has a description within the spec length limit that triggers on NodeSpace and names no workflow', () => {
     const description = /description:\s*>\n([\s\S]*?)\n(?=[a-z-]+:|---)/m.exec(
       SHARED_SKILL_FRONTMATTER
     )?.[1];
     expect(description).toBeTruthy();
     const flattened = description!.trim().replace(/\s+/g, ' ');
     expect(flattened.length).toBeLessThanOrEqual(1024);
-    for (const term of ['spec', 'ADR', 'architecture', 'design', 'plan']) {
+    for (const term of ['NodeSpace', 'check nodespace', 'outlive this session']) {
       expect(flattened.toLowerCase(), `description omits "${term}"`).toContain(term.toLowerCase());
+    }
+    for (const term of ['spec', 'ADR', 'design', 'plan', 'decision', 'issue']) {
+      expect(flattened, `description names a workflow term "${term}"`).not.toMatch(
+        new RegExp(`\\b${term}`, 'i')
+      );
     }
   });
 

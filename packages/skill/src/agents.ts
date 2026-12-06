@@ -59,7 +59,7 @@ const antigravityConfigDir = join(home, '.gemini', 'config');
  * infrastructure for AI-native development: the repository holds *what* was
  * built, NodeSpace holds *why* it was built and how it should be built. An agent
  * told that needs far less separate instruction to check NodeSpace before
- * writing a spec or an ADR.
+ * writing anything that should outlive the session.
  *
  * Max 1024 characters per the spec.
  */
@@ -68,11 +68,10 @@ name: nodespace
 description: >
   Context infrastructure for AI-native development. Read and write the
   NodeSpace knowledge graph — the durable record of why a system was built
-  and how it should be built: specs, architecture decisions, ADRs, designs,
-  plans, standards, tasks, and findings. Use before writing or changing a
-  spec, ADR, design doc, or plan; when you need the reasoning or constraints
-  behind existing code; when recording a decision or discovery that should
-  outlive this session; or when asked to "check nodespace".
+  and how it should be built, and of the work done in it. Use when the
+  project uses NodeSpace; when asked to "check nodespace"; when you need the
+  reasoning or constraints behind existing code; or when recording anything
+  that should outlive this session.
 allowed-tools: Bash(nodespace:*)
 ---
 `;

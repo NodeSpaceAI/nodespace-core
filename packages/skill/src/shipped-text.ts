@@ -11,7 +11,7 @@
 export const ORIENTATION = [
   '# NodeSpace',
   '',
-  "This project's process and context live in NodeSpace, a knowledge graph on this machine: how work is specified, planned and reviewed here, the standards to follow, the decisions already made, and the task at hand. Reach it with the `nodespace` command; the `nodespace` skill is its manual.",
+  "This project's process and context live in NodeSpace, a knowledge graph on this machine: the process this workspace follows, its standards, the decisions already made, and the task at hand. The workspace runs a playbook, a methodology for its kind of work, made of schemas (the structure), skills (the procedure), Plays (the rules that refuse or act on a change) and saved queries (the queues of work). Reach it with the `nodespace` command; the `nodespace` skill is its manual.",
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',

@@ -355,16 +355,30 @@ fn skill_md_teaches_the_fetch_and_restates_no_procedure() {
     // The trust boundary stays in front of the first fetch.
     assert!(body.contains("references/graph-authored-skills.md"));
 
-    // An installed setup is described as types and workflows. The one place
-    // the word survives is a reference file's name.
-    let prose: String = body
-        .lines()
-        .map(|line| line.replace("-playbook.md", ""))
-        .collect::<Vec<_>>()
-        .join("\n");
+    // What a playbook is, and the four parts of one in the graph.
     assert!(
-        !prose.to_lowercase().contains("playbook"),
-        "SKILL.md describes an installed setup as its types and workflows, not as a Playbook"
+        body.contains("A workspace runs a **playbook**"),
+        "SKILL.md must say what a playbook is"
+    );
+    for part in [
+        "**Schemas**",
+        "**Skills**",
+        "**Plays**",
+        "**Saved queries**",
+    ] {
+        assert!(
+            body.contains(part),
+            "SKILL.md must name the playbook part {part}"
+        );
+    }
+    assert!(
+        body.contains("A workspace may change it, replace it or add its own"),
+        "SKILL.md must say a workspace may change or replace the installed playbook"
+    );
+    // A fetched skill is a skill; "guidance" is the built-in agent's system prompt.
+    assert!(
+        !body.to_lowercase().contains("guidance"),
+        "SKILL.md must not call a fetched skill guidance"
     );
 
     for heading in ["## Tool Decision Guide", "## Common Agent Tasks"] {
