@@ -752,13 +752,15 @@ describe('a session, whichever harness it runs in', () => {
       const w = world({ env: launched });
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
+      // A read of the launched task again keeps it the launched task.
+      await session.afterTool(`${CONTEXT_READ} --follow project`, '');
       await session.afterTool(`nodespace node get ${NEXT_TASK}`, '');
 
       moveItem(w, 4, 'cancelled');
       w.now += 61_000;
       const verdict = await session.beforeTool();
 
-      expect(commands(w)).toContain('node get t1 --version-only');
+      expect(commands(w)).toContain('node get t1 --follow project --version-only');
       expect(verdict).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
     });
 

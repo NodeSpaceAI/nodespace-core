@@ -561,6 +561,8 @@ describe('a session NodeSpace launched', () => {
 
     await $.session.start(START)
     await $.prompt.submit(prompt('go'))
+    // A read of the launched task again keeps it the launched task.
+    await $.tool.call(bash('nodespace node get t1 --follow project'))
     await $.tool.call(bash('nodespace node get t2'))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }

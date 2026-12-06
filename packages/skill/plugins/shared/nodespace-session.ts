@@ -49,10 +49,10 @@ type Skill = { id: string; title: string; useFor: string; modifiedAt: string }
 /** One thing a context read returned beside the item, and what marks its state. */
 type ContextPart = { key: string; label: string; stamp: string }
 
-/** The item the session is working on, as its context last read. */
 /** How the item being worked on was taken: see `adopts`. */
 type Taken = 'launch' | 'queue' | 'read'
 
+/** The item the session is working on, as its context last read. */
 type Item = {
   id: string
   taken: Taken
