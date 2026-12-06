@@ -52,7 +52,6 @@ NodeSpace installs one playbook, for software development, with decisions, specs
 
 **Collections group nodes.** A collection is a named group a node is filed into, and a `:`-delimited path nests them (`docs:rust`).
 
-
 ## When to Use NodeSpace (Session Judgment)
 
 Use NodeSpace as a working memory across sessions:
