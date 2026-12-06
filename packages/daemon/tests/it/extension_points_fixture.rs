@@ -1710,7 +1710,11 @@ async fn a_current_person_that_is_not_a_person_is_the_local_person() {
 
     for supplied in [text.id.as_str(), "no-such-node"] {
         signed_in.sign_in(supplied);
-        assert_eq!(current_person_over_grpc(&database).await, owner, "{supplied}");
+        assert_eq!(
+            current_person_over_grpc(&database).await,
+            owner,
+            "{supplied}"
+        );
         assert_eq!(
             my_tasks_over_grpc(&database).await,
             std::slice::from_ref(&owners_task),
