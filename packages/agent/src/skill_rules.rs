@@ -837,6 +837,8 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("task-breakdown-blocks"),
     // Implementing an Issue
     procedure_rule!("task-implement-list"),
+    procedure_rule!("current-person"),
+    procedure_rule!("task-implement-assigned"),
     procedure_rule!("task-implement-start"),
     procedure_rule!("task-implement-tick"),
     procedure_rule!("task-implement-links"),

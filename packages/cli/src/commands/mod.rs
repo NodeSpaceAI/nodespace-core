@@ -22,6 +22,7 @@ pub mod uninstall;
 #[cfg(windows)]
 mod uninstall_windows;
 pub mod wait;
+pub mod whoami;
 
 /// Fail with `message` when a lookup matched nothing. A reset that found no
 /// target must not exit 0: a caller reading the exit code would believe the

@@ -1522,6 +1522,11 @@ pub struct NodeService {
     /// one; with `None`, no write records an author.
     pub(crate) write_author: Option<Arc<dyn crate::extensions::WriteAuthor>>,
 
+    /// Who the person using this database is (see
+    /// [`crate::extensions::CurrentPerson`]). `None` unless another build set
+    /// one; with `None`, the current person is the local person.
+    current_person: Option<Arc<dyn crate::extensions::CurrentPerson>>,
+
     /// Broadcast channel for domain events (buffers
     /// `DOMAIN_EVENT_CHANNEL_CAPACITY` events)
     /// Changed from DomainEvent to EventEnvelope
@@ -1678,6 +1683,7 @@ impl Clone for NodeService {
             behaviors: self.behaviors.clone(),
             edge_fields: self.edge_fields.clone(),
             write_author: self.write_author.clone(),
+            current_person: self.current_person.clone(),
             event_tx: self.event_tx.clone(),
             origin_filtered_event_tx: self.origin_filtered_event_tx.clone(),
             emitted_event_tx: self.emitted_event_tx.clone(),
@@ -1878,6 +1884,7 @@ impl NodeService {
             behaviors: Arc::new(behaviors),
             edge_fields: Arc::new(edge_fields),
             write_author: extensions.write_author_hook(),
+            current_person: extensions.current_person_hook(),
             event_tx,
             origin_filtered_event_tx,
             emitted_event_tx,
@@ -2102,6 +2109,43 @@ impl NodeService {
             .fill_blank_authors(person_id)
             .await
             .map_err(NodeServiceError::from_store)
+    }
+
+    /// The person using this database: the person node another build names
+    /// as current (see [`crate::extensions::CurrentPerson`]), or the local
+    /// person ([`Self::get_local_person`]) when none is named or the id named
+    /// is not a person node here. Every place that asks who the user is asks
+    /// this.
+    ///
+    /// Returns `None` only when there is no person node at all.
+    pub async fn current_person(&self) -> Result<Option<Node>, NodeServiceError> {
+        if let Some(id) = self.supplied_current_person() {
+            let node = self.get_node(&id).await?;
+            match node {
+                Some(node)
+                    if self
+                        .type_is_a(&node.node_type, crate::models::CoreNodeType::Person)
+                        .await? =>
+                {
+                    return Ok(Some(node));
+                }
+                _ => tracing::warn!(
+                    person_id = %id,
+                    "the current person supplied names no person node in this \
+                     database; using the local person"
+                ),
+            }
+        }
+        self.get_local_person().await
+    }
+
+    /// The id another build names as the current person of this database, if
+    /// any, unchecked: [`Self::current_person`] checks it names a person, and
+    /// a query's `current_person` anchor checks it in SQL.
+    pub(crate) fn supplied_current_person(&self) -> Option<String> {
+        self.current_person
+            .as_ref()
+            .and_then(|hook| hook.current_person(self.store.path()))
     }
 
     /// The first person node: the earliest created, then the lowest id, a

@@ -84,6 +84,9 @@ describe('OnboardingWizard identity step', () => {
     await tick(); // let both onMount invoke() calls resolve
 
     expect(container.textContent).toContain('Who are you?');
+    // Nothing assigns new tasks to this person, so the step does not say so.
+    expect(container.textContent).not.toMatch(/default\s+assignee/);
+    expect(container.textContent).toMatch(/owner of this database: the person “me” means/);
     expect(container.querySelector<HTMLInputElement>('#identity-first-name')).not.toBeNull();
     expect(container.querySelector<HTMLInputElement>('#identity-last-name')).not.toBeNull();
     // 3 real steps for this scenario (identity, path, summary — no skill

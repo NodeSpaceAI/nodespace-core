@@ -125,6 +125,11 @@ service NodeService {
   // when no person node exists at all. SetLocalPersonIdentity writes into
   // that SAME node — never a newly created one.
   rpc GetLocalPerson(Empty) returns (OptionalNodeResponse);
+  // GetCurrentPerson resolves the person using the database: the person
+  // node another build names as current, or else the local person that
+  // GetLocalPerson resolves. `node` is unset only when no person node
+  // exists at all.
+  rpc GetCurrentPerson(Empty) returns (OptionalNodeResponse);
   rpc SetLocalPersonIdentity(SetLocalPersonIdentityRequest) returns (NodeResponse);
 
   // Roots

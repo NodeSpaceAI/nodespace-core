@@ -136,7 +136,8 @@ impl RelativeDate {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FilterAnchor {
-    /// The local person: the one who owns the database being read.
+    /// The person using the database being read: the one another build
+    /// names as the current person, or else the one who owns the database.
     CurrentPerson,
 }
 

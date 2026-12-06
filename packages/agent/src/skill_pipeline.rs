@@ -945,7 +945,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         id: IMPLEMENTING_AN_ISSUE_SKILL_ID,
         title: "Implementing an Issue",
         use_for: "Implement an issue from the ready queue: take the next ready issue, start it, work through its checklist with evidence, record the pull request, and see it through review. Use when the user says to pick up the next issue or task, do the ready work, or continue or resume the issue or task in progress.",
-        tools: &["search_nodes", "get_node_context", "update_task_status", "update_node", "create_node", "get_node", "route_clarify"],
+        tools: &["search_nodes", "get_node_context", "update_task_status", "update_node", "create_node", "get_node", "create_relationship", "delete_relationship", "route_clarify"],
         // A list, a read, a start, and per item a tick and its evidence.
         max_iterations: 40,
         not_for: None,

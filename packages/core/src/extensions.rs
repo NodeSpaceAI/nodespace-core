@@ -7,10 +7,10 @@
 //! [`DataExtensions`] is what another build adds to a database's node
 //! service: a [`NodeBehavior`] for each `extends` subtype of a core type it
 //! defines (ADR-082 §2.1), and fields on core relationships (ADR-082 §2.2,
-//! [`EdgeFieldDeclaration`]), and the author of the writes made to a
-//! database ([`WriteAuthor`]). [`crate::NodeService::new_with_extensions`]
-//! builds a database's node service with it; [`crate::NodeService::new`] adds
-//! nothing.
+//! [`EdgeFieldDeclaration`]), the author of the writes made to a database
+//! ([`WriteAuthor`]) and who the current person is ([`CurrentPerson`]).
+//! [`crate::NodeService::new_with_extensions`] builds a database's node
+//! service with it; [`crate::NodeService::new`] adds nothing.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -82,9 +82,47 @@ pub trait WriteAuthor: Send + Sync {
     fn author(&self, database: &Path) -> Option<String>;
 }
 
+/// Who the person using a database is: the hook behind
+/// [`crate::NodeService::current_person`].
+///
+/// Everything in core that asks who the user is asks through it: the
+/// `current_person` anchor of a relationship filter, the "me" of entity
+/// resolution, the current user named to the local agent and the current
+/// person an agent on the command line reads. With no hook, or when the hook
+/// returns `None` or an id that names no person node in that database, the
+/// current person is the local person, the owner of the database
+/// ([`crate::NodeService::get_local_person`]).
+///
+/// The answer is the id of a person node in that database. The hook is asked
+/// each time one of those questions is asked, so it answers from memory: it
+/// must not read or write the database.
+///
+/// ```
+/// use std::path::Path;
+/// use std::sync::Arc;
+/// use nodespace_core::extensions::{CurrentPerson, DataExtensions};
+///
+/// struct SignedIn(String);
+///
+/// impl CurrentPerson for SignedIn {
+///     fn current_person(&self, _database: &Path) -> Option<String> {
+///         Some(self.0.clone())
+///     }
+/// }
+///
+/// let data = DataExtensions::none().current_person(Arc::new(SignedIn("person-id".into())));
+/// assert!(data.check().is_ok());
+/// ```
+pub trait CurrentPerson: Send + Sync {
+    /// The person node of the person using the database at `database`, or
+    /// `None` for the local person. `database` is the file's path as the
+    /// database was opened, not canonicalized.
+    fn current_person(&self, database: &Path) -> Option<String>;
+}
+
 /// What another build adds to core's data model (ADR-082 §2): the behaviours
 /// of the `extends` subtypes of core types it defines, the fields it adds to
-/// core relationships, and who the writes are by.
+/// core relationships, who the writes are by and who the current person is.
 ///
 /// Built once and shared by every database: each database's node service
 /// registers the same behaviours in its own [`NodeBehaviorRegistry`] and
@@ -108,6 +146,7 @@ pub struct DataExtensions {
     behaviors: Vec<Arc<dyn NodeBehavior>>,
     edge_fields: Vec<EdgeFieldDeclaration>,
     write_author: Option<Arc<dyn WriteAuthor>>,
+    current_person: Option<Arc<dyn CurrentPerson>>,
 }
 
 impl DataExtensions {
@@ -166,6 +205,19 @@ impl DataExtensions {
     /// The hook set by [`Self::write_author`], if any.
     pub(crate) fn write_author_hook(&self) -> Option<Arc<dyn WriteAuthor>> {
         self.write_author.clone()
+    }
+
+    /// Sets who the person using each database is (see [`CurrentPerson`]).
+    /// Core sets none, so the current person is the local person. A second
+    /// call replaces the first.
+    pub fn current_person(mut self, person: Arc<dyn CurrentPerson>) -> Self {
+        self.current_person = Some(person);
+        self
+    }
+
+    /// The hook set by [`Self::current_person`], if any.
+    pub(crate) fn current_person_hook(&self) -> Option<Arc<dyn CurrentPerson>> {
+        self.current_person.clone()
     }
 
     /// The behaviour registry a database's node service validates with:
@@ -235,6 +287,7 @@ impl std::fmt::Debug for DataExtensions {
             )
             .field("edge_fields", &self.edge_fields)
             .field("write_author", &self.write_author.is_some())
+            .field("current_person", &self.current_person.is_some())
             .finish()
     }
 }

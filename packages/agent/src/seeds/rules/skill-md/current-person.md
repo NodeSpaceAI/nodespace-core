@@ -1,0 +1,1 @@
+THE CURRENT PERSON is the user: run `nodespace whoami`, which prints their person node `id`, `name` and `email`. Use that `id` wherever the user means themselves, such as "assign it to me" or "my tasks", and do not search for their name or ask them for an id. A query reaches them with `"anchor":"current_person"` in place of `node_id`.

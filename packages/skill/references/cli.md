@@ -304,6 +304,22 @@ It searches one node's own content: not its properties (use `node update --prope
 
 **Output:** Updated node JSON.
 
+### The current person
+
+The user is a person node. `nodespace whoami` prints the current person: the person node of whoever is using the database, with its `id`, `name` and `email`. Use that `id` wherever the user means themselves ("assign it to me", "my tasks"), and reach them in a query with `"anchor":"current_person"`.
+
+```bash
+nodespace whoami
+nodespace relationship get <task-id> --type assignee   # who the task is assigned to
+```
+
+A task assigned to someone else is theirs: ask the user before starting it. When they agree, reassign it before starting, by removing the old assignee's `tasks` edge and adding one from the current person:
+
+```bash
+nodespace relationship delete --from <assignee-id> --type tasks --to <task-id>
+nodespace relationship create --from <current-person-id> --type tasks --to <task-id>
+```
+
 ### Set a task's status
 
 ```bash
@@ -402,7 +418,7 @@ nodespace query --type task --filters '[{"type":"property","operator":"gte","pro
   - A `property` filter may name a field inside an object field's value with a dotted path, and a link field's parts the same way: `"property":"repository.url"` is the `url` of the link field `repository` (`repository.title` is its title). A sort's `field` takes the same. The schema must declare every segment, so the query needs a `--type`; a path it does not declare is an error naming it.
   - A `property` filter on a date field takes `relative_date` in place of `value`, for a date relative to the day the query runs: `{"type":"property","operator":"gte","property":"due_date","relative_date":{"anchor":"today"}}` is due today or later, and `"relative_date":{"anchor":"today","offset_days":7}` is a week from today (negative for the past). The operator is one of `equals`, `gt`, `lt`, `gte`, `lte`. Today is the local date. It works inside a `related` filter's nested `filter` too. In a saved query it is stored as written and resolved each time the query runs, so prefer it to a fixed date when saving a view such as "due this week". A play's selector does not accept it.
   - A `property` filter takes `"stored":true` to compare the value each node stores, not the value it reads as at the queried type: a query for `task` reads an issue's `changes_requested` as `in_progress`, and with `stored` it compares as `changes_requested`. Any other filter type refuses it.
-  - A `relationship` filter takes `"anchor":"current_person"` in place of `node_id` to reach the person using the database, so a saved query is the same in every database: `{"type":"relationship","operator":"equals","path":["assignee"],"anchor":"current_person"}` is the tasks assigned to you, and with `"path":["created_by"]` or `"path":["modified_by"]` it is the nodes you created or last modified. It is resolved to the local person each time the query runs, and stored as written. It works inside a `related` filter's nested `filter` and with `negate`. A filter takes `node_id` or `anchor`, not both. A play's selector does not accept it.
+  - A `relationship` filter takes `"anchor":"current_person"` in place of `node_id` to reach the person using the database, so a saved query is the same in every database: `{"type":"relationship","operator":"equals","path":["assignee"],"anchor":"current_person"}` is the tasks assigned to you, and with `"path":["created_by"]` or `"path":["modified_by"]` it is the nodes you created or last modified. It is resolved to the current person (the person `nodespace whoami` prints) each time the query runs, and stored as written. It works inside a `related` filter's nested `filter` and with `negate`. A filter takes `node_id` or `anchor`, not both. A play's selector does not accept it.
   - A `permitted` filter keeps the nodes for which a change would not be rejected by a rule: `{"type":"permitted","operator":"equals","property":"status","value":"in_progress"}` is the tasks that can be started now. It is a dry run of that change for each node (see "Asking whether a change is allowed" under Update a node), so the view follows the rules as they stand: switch a rule off or edit it and the result changes with no change to the query. Its operator is `equals`, it names a field the type declares, and it is not accepted inside a `related` filter. It is evaluated after the other filters, and sort and limit apply to what it keeps, so put the cheap filters beside it (`status` is `open`). With `"negate": true` it keeps the nodes the change would be rejected for. A node whose rules cannot be evaluated is left out; only `query run` reports how many were (`permitted_unresolved`), so save the query and run it when that count matters. Setting a field to the value it already has changes nothing and is always permitted, which is why the example pairs it with `status` is `open`: alone, it would also list every task already in progress. Like a dry run it predicts rejections only and guarantees nothing about a later write. A play's selector does not accept it.
   - A `checklist` filter keeps the nodes that have a checklist: `{"type":"checklist","operator":"exists"}` is the nodes with a checkbox directly under them or under a direct child that is their Acceptance Criteria heading (`Acceptance Criteria` or `AC`, at any level, in any case). A checkbox under any other heading does not count. These are the checkboxes the rules for finishing a task and approving a spec read. It takes only `exists` and `negate`; negated, it keeps the nodes with none.
 - `--sorting <json>` — array of `{"field":"...","direction":"asc"|"desc"}`. An enum field sorts in the order its schema declares its values, core values first and then the ones a user added, not alphabetically: `status` ascending is `open`, `in_progress`, `in_review`, `done`, `cancelled`, and `priority` ascending is `highest` to `lowest`. A node with no value sorts first ascending. With `--type '*'` an enum sorts as text.
@@ -1227,6 +1243,10 @@ Semantic search across the knowledge graph
 - `--threshold <THRESHOLD>` — Semantic similarity threshold, 0.0-1.0 (0.0 = server default of 0.7)
 - `--limit <LIMIT>` — Maximum number of results to return (0 = server default, currently 20)
 - `--include-content` — Attach each top result's aggregated subtree markdown to the response, so a hit can be answered from directly instead of needing a follow-up `node get` per result. Bounded server-side to the top 5 results regardless of `--limit`; off by default so a plain search stays cheap
+
+### `nodespace whoami`
+
+Show the current person: the person node of the person using the database, with its id, name and email. Use its id wherever "me" is meant, such as to assign a task to the user
 
 ### `nodespace query`
 

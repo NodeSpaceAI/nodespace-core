@@ -247,10 +247,12 @@ impl PromptAssembler {
         self.assemble(&template_ctx, tools).await
     }
 
-    /// Resolve the local user for [`TemplateContext::current_user`].
+    /// Resolve the current person for [`TemplateContext::current_user`]
+    /// (`NodeService::current_person`: the person another build names, or
+    /// the local person).
     ///
-    /// Reads the local person node on every call rather than caching it.
-    /// `None` when there is no local person, and on a lookup failure: the turn
+    /// Reads the person node on every call rather than caching it.
+    /// `None` when there is no person node, and on a lookup failure: the turn
     /// runs without the identity line rather than failing. A person with no
     /// name or email still names themselves by id: "me" must resolve to a node
     /// the agent can filter by, and a skipped setup step is no reason to make
@@ -260,10 +262,10 @@ impl PromptAssembler {
     /// the identity one line, and a stored value holding a newline would
     /// otherwise start a line of its own in the system prompt.
     async fn current_user(&self) -> Option<CurrentUser> {
-        let person = match self.node_service.get_local_person().await {
+        let person = match self.node_service.current_person().await {
             Ok(person) => person?,
             Err(e) => {
-                tracing::warn!(error = %e, "Failed to resolve the local person, omitting the current user from the prompt");
+                tracing::warn!(error = %e, "Failed to resolve the current person, omitting the current user from the prompt");
                 return None;
             }
         };
@@ -749,12 +751,24 @@ mod tests {
     /// A fresh database with the guidance seeds in the graph, the way the
     /// daemon leaves it, and the assembler over it.
     async fn seeded_assembler() -> (PromptAssembler, Arc<NodeService>, tempfile::TempDir) {
+        seeded_assembler_with(&nodespace_core::extensions::DataExtensions::none()).await
+    }
+
+    /// [`seeded_assembler`] over a database opened with what another build
+    /// adds.
+    async fn seeded_assembler_with(
+        extensions: &nodespace_core::extensions::DataExtensions,
+    ) -> (PromptAssembler, Arc<NodeService>, tempfile::TempDir) {
         use nodespace_core::db::SqliteStore;
         use nodespace_core::markdown::prepare_nodes_from_template;
 
         let tmp = tempfile::TempDir::new().unwrap();
         let mut store = Arc::new(SqliteStore::new(tmp.path().join("seed.db")).await.unwrap());
-        let node_service = Arc::new(NodeService::new(&mut store).await.unwrap());
+        let node_service = Arc::new(
+            NodeService::new_with_extensions(&mut store, extensions)
+                .await
+                .unwrap(),
+        );
         let groups: Vec<_> = PromptAssembler::seed_agent_guidance_nodes()
             .iter()
             .map(|t| prepare_nodes_from_template(t).expect("template expands"))
@@ -800,6 +814,44 @@ mod tests {
             prompt.contains(&expected),
             "assembled prompt missing the current-user line.\n--- PROMPT ---\n{prompt}"
         );
+    }
+
+    /// Where another build supplies the current person, the prompt names that
+    /// person, not the local person who owns the database.
+    #[tokio::test]
+    async fn assembled_prompt_names_a_supplied_current_person() {
+        struct SignedIn(std::sync::Mutex<Option<String>>);
+        impl nodespace_core::extensions::CurrentPerson for SignedIn {
+            fn current_person(&self, _database: &std::path::Path) -> Option<String> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+        let signed_in = Arc::new(SignedIn(std::sync::Mutex::new(None)));
+        let (assembler, node_service, _tmp) = seeded_assembler_with(
+            &nodespace_core::extensions::DataExtensions::none().current_person(signed_in.clone()),
+        )
+        .await;
+        node_service
+            .set_local_person_identity("Ada", "Lovelace", "ada@example.com")
+            .await
+            .unwrap();
+        let grace = node_service
+            .create_node(nodespace_core::Node::new(
+                "person".to_string(),
+                String::new(),
+                serde_json::json!({"first_name": "Grace", "last_name": "Hopper"}),
+            ))
+            .await
+            .unwrap();
+        *signed_in.0.lock().unwrap() = Some(grace.clone());
+
+        let prompt = assemble_turn(&assembler).await;
+
+        assert!(
+            prompt.contains(&format!("Current user: Grace Hopper (person node {grace})")),
+            "the supplied person is the current user.\n--- PROMPT ---\n{prompt}"
+        );
+        assert!(!prompt.contains("Ada Lovelace"), "{prompt}");
     }
 
     /// The seeded person starts with no name or email. The line still names

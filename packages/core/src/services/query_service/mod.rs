@@ -302,26 +302,41 @@ fn validate_filter_identifiers(filter: &QueryFilter, depth: usize) -> Result<()>
     Ok(())
 }
 
-/// The `SELECT` of node ids a `current_person` anchor names: the local
-/// person, as `NodeService::get_local_person` reads them (ADR-099 §4).
+/// The `SELECT` of node ids a `current_person` anchor names: the current
+/// person, as `NodeService::current_person` reads them (ADR-099 §4).
 ///
-/// The person holding the `has_role` edge to the database settings node, the
-/// earliest created when more than one does; with no such edge, the first
-/// person node, the one the next open re-attaches the edge to: a live person
-/// before an archived one, which is chosen only when none is live. It is
-/// evaluated by the statement each time the query runs, so a saved query
-/// stores the anchor and never an id.
-fn current_person_seed() -> String {
+/// `supplied` is the placeholder bound to the id another build names as the
+/// current person, used when it is a person node here. Otherwise it is the
+/// local person: the person holding the `has_role` edge to the database
+/// settings node, the earliest created when more than one does; with no such
+/// edge, the first person node, the one the next open re-attaches the edge
+/// to: a live person before an archived one, which is chosen only when none
+/// is live. It is evaluated by the statement each time the query runs, so a
+/// saved query stores the anchor and never an id.
+fn current_person_seed(supplied: Option<&str>) -> String {
+    let is_person = |alias: &str| {
+        crate::db::schema::is_a_sql(
+            &format!("{alias}.node_type"),
+            &[crate::models::CoreNodeType::Person],
+        )
+    };
+    let supplied = supplied
+        .map(|placeholder| {
+            format!(
+                "(SELECT s.id FROM node s WHERE s.id = {placeholder} AND {is_person}), ",
+                is_person = is_person("s"),
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "SELECT COALESCE(\
+        "SELECT COALESCE({supplied}\
          (SELECT r.in_node FROM relationship r JOIN node o ON o.id = r.in_node \
           WHERE r.out_node = '{settings}' AND r.relationship_type = 'has_role' \
           ORDER BY o.created_at, o.id LIMIT 1), \
          (SELECT p.id FROM node p WHERE {is_person} \
           ORDER BY CASE WHEN {participates} THEN 0 ELSE 1 END, p.created_at, p.id LIMIT 1))",
         settings = nodespace_types::DATABASE_SETTINGS_NODE_ID,
-        is_person =
-            crate::db::schema::is_a_sql("p.node_type", &[crate::models::CoreNodeType::Person]),
+        is_person = is_person("p"),
         participates = crate::governance::participates_sql("p"),
     )
 }
@@ -403,6 +418,11 @@ impl BoundSql {
 /// Service for executing queries against the database
 pub struct QueryService {
     store: Arc<SqliteStore>,
+    /// The id another build names as the current person, which a
+    /// `current_person` anchor resolves to when it is a person node (see
+    /// [`crate::extensions::CurrentPerson`]). `None` resolves the anchor to
+    /// the local person.
+    current_person: Option<String>,
 }
 
 /// The node columns a sort or a metadata filter names directly. A sort field
@@ -420,7 +440,21 @@ pub(crate) const NODE_COLUMNS: [&str; 6] = [
 impl QueryService {
     /// Create a new QueryService
     pub fn new(store: Arc<SqliteStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            current_person: None,
+        }
+    }
+
+    /// A query service over `node_service`'s database whose
+    /// `current_person` anchor resolves to that node service's current person
+    /// ([`crate::NodeService::current_person`]). [`Self::new`] resolves it to
+    /// the local person, so a query that a person runs is built with this.
+    pub fn for_node_service(node_service: &crate::NodeService) -> Self {
+        Self {
+            store: node_service.store().clone(),
+            current_person: node_service.supplied_current_person(),
+        }
     }
 
     /// Execute a query and return matching nodes
@@ -1157,7 +1191,13 @@ impl QueryService {
                     built.bind(libsql::Value::Text(node_id.clone()))
                 )
             }
-            (None, Some(FilterAnchor::CurrentPerson)) => current_person_seed(),
+            (None, Some(FilterAnchor::CurrentPerson)) => {
+                let supplied = self
+                    .current_person
+                    .clone()
+                    .map(|id| built.bind(libsql::Value::Text(id)));
+                current_person_seed(supplied.as_deref())
+            }
             (Some(_), Some(_)) => {
                 anyhow::bail!("a relationship filter takes 'node_id' or 'anchor', not both")
             }

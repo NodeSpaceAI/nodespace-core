@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use nodespace_core::behaviors::NodeBehavior;
 use nodespace_core::extensions::{
-    is_extension_id, DataExtensions, DataExtensionsError, EdgeFieldDeclaration, WriteAuthor,
+    is_extension_id, CurrentPerson, DataExtensions, DataExtensionsError, EdgeFieldDeclaration,
+    WriteAuthor,
 };
 
 /// What a build composing the daemon adds to it. Built once and handed to
@@ -131,8 +132,19 @@ impl DaemonExtensions {
         self
     }
 
+    /// Sets who the person using each database the daemon opens is: the
+    /// person the `current_person` query anchor, the local agent's current
+    /// user and the `GetCurrentPerson` call resolve to. Core sets none, so
+    /// the current person is the local person. See [`CurrentPerson`] for when
+    /// the hook is asked and what it answers.
+    pub fn current_person(mut self, person: Arc<dyn CurrentPerson>) -> Self {
+        self.data = self.data.current_person(person);
+        self
+    }
+
     /// What this value adds to each database's data model: the subtype
-    /// behaviours, the edge fields and the author of its writes.
+    /// behaviours, the edge fields, the author of its writes and the current
+    /// person.
     pub fn data(&self) -> &DataExtensions {
         &self.data
     }
