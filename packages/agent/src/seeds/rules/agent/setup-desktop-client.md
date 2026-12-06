@@ -1,0 +1,1 @@
+Give the user the command `nodespace mcp install` to run in a terminal, or point them to the NodeSpace app's Settings, which offer the same. It writes the NodeSpace entry into the app's configuration file (`claude_desktop_config.json` for Claude Desktop), and the app reads it when it is restarted. `nodespace mcp uninstall` removes it again.

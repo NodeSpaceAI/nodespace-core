@@ -157,6 +157,10 @@ write the pre-release checklist for the billing change	Shipping a Change	First	1
 decide what the export change should log and measure	Instrumenting a Change	First	1	1.068	Instrumenting a Change	1.068	Graph Editing	+0.158	Graph Editing
 add metrics and tracing criteria to the sync task	Instrumenting a Change	First	1	0.953	Instrumenting a Change	0.953	Graph Editing	+0.063	Graph Editing
 what error rate and latency should we monitor for this change	Instrumenting a Change	First	1	1.029	Instrumenting a Change	1.029	Graph Editing	+0.196	Graph Editing
+set NodeSpace up for my agents	Setting Up Agents and Repositories	First	1	1.087	Setting Up Agents and Repositories	1.087	Node Creation	+0.160	Node Creation
+link this repository to its software project	Setting Up Agents and Repositories	First	1	0.947	Setting Up Agents and Repositories	0.947	Research & Search	+0.079	Research & Search
+which of my coding agents have the NodeSpace skill	Setting Up Agents and Repositories	First	1	1.047	Setting Up Agents and Repositories	1.047	Node Creation	+0.170	Node Creation
+connect Claude Desktop to NodeSpace	Setting Up Agents and Repositories	First	1	0.932	Setting Up Agents and Repositories	0.932	Bulk Import	+0.075	Bulk Import
 write a skill for how we cut releases	Authoring a Skill	First	1	1.030	Authoring a Skill	1.030	Play Authoring	+0.133	Play Authoring
 save this procedure so the agent follows it next time	Authoring a Skill	First	1	0.945	Authoring a Skill	0.945	Graph Editing	+0.059	Graph Editing
 teach the agent our naming conventions	Authoring a Skill	First	1	0.949	Authoring a Skill	0.949	Schema Creation	+0.144	Schema Creation

@@ -1,0 +1,1 @@
+Run `nodespace mcp status` to see whether a desktop app already has the entry. To add it, tell the user it writes the NodeSpace entry into the app's configuration file (`claude_desktop_config.json` for Claude Desktop), and once they say yes run `nodespace mcp install --yes`. The app reads the entry when it is restarted. `nodespace mcp uninstall` removes it again.

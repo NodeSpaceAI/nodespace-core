@@ -888,6 +888,14 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("skill-authoring-create"),
     procedure_rule!("skill-authoring-link"),
     procedure_rule!("skill-authoring-edit"),
+    // Setting Up Agents and Repositories
+    procedure_rule!("setup-ask-first"),
+    procedure_rule!("setup-agents-status"),
+    procedure_rule!("setup-agents-install"),
+    procedure_rule!("setup-desktop-client"),
+    procedure_rule!("setup-default-database"),
+    procedure_rule!("setup-link-find"),
+    procedure_rule!("setup-link-write"),
 ];
 
 /// Which audience a body is being built for, and so which form of a rule an

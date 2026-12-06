@@ -1,0 +1,1 @@
+Run `nodespace skill install --yes`. It installs the skill into every agent that lacks it or holds an older one, and leaves the rest as they are. Then run `nodespace skill status` again and tell the user the result.

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONSENT_RULES, ORIENTATION } from '../shipped-text.js';
@@ -58,6 +58,41 @@ describe('the text shipped to every agent', () => {
     const source = "const SAMPLE = [\n  'a `b`',\n  \"it's\",\n].join('\\n')\n";
     expect(constantIn(source, 'SAMPLE')).toBe("a `b`\nit's");
     expect(constantIn(source, 'OTHER')).toBeUndefined();
+  });
+});
+
+describe('the instructions the MCP server sends on connect', () => {
+  // A desktop chat reaches NodeSpace through the passthrough tool alone, and
+  // these instructions are all it is told. They carry the plugins'
+  // confirmation rules and playbook, speak of the tool instead of the
+  // command, and hold no skill list, since they are resident in every
+  // conversation of that client.
+  const source = readFileSync(join(PACKAGE_ROOT, '../cli/src/commands/mcp.rs'), 'utf8');
+  const instructions = /pub const INSTRUCTIONS: &str = r##"([\s\S]*?)"##;/.exec(source)?.[1] ?? '';
+
+  // Every case below would pass on nothing, so nothing fails them all.
+  beforeAll(() => {
+    expect(instructions, 'mcp.rs holds no INSTRUCTIONS raw string').not.toBe('');
+  });
+
+  it('holds the confirmation rules word for word', () => {
+    expect(instructions).toContain(CONSENT_RULES);
+  });
+
+  it("explains the playbook in the orientation's words", () => {
+    const playbook = /The workspace runs a playbook[^.]*\./.exec(ORIENTATION)?.[0];
+    expect(playbook).toBeDefined();
+    expect(instructions).toContain(playbook);
+  });
+
+  it('says to list the skills first, and lists none itself', () => {
+    expect(instructions).toContain('`skill list`');
+    const bullets = (text: string) => text.split('\n').filter(line => line.startsWith('- '));
+    expect(bullets(instructions)).toEqual(bullets(CONSENT_RULES));
+  });
+
+  it('names no workflow', () => {
+    expect(instructions).not.toMatch(/\b(ADRs?|designs|plans|specs?|issues?)\b/);
   });
 });
 

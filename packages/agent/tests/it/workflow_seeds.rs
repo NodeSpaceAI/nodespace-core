@@ -36,6 +36,7 @@ const REVIEWING: &str = "Reviewing an Issue";
 const ADDRESSING: &str = "Addressing Review Findings";
 const CREATING: &str = "Creating an Issue";
 const ANSWERING: &str = "Answering a Question";
+const SETTING_UP: &str = "Setting Up Agents and Repositories";
 
 struct Harness {
     executor: GraphToolExecutor,
@@ -369,6 +370,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         "Deprecating and Migrating",
         "Shipping a Change",
         "Instrumenting a Change",
+        SETTING_UP,
     ];
     for title in titles {
         let seed = SKILL_SEEDS
@@ -440,6 +442,8 @@ async fn the_procedures_are_seeded_with_their_links() {
     );
     assert_eq!(attached("Shipping a Change"), [READY_TO_MERGE_QUERY_ID]);
     assert!(attached("Instrumenting a Change").is_empty());
+    // Setting NodeSpace up is asked for in words, not reached from a queue.
+    assert!(attached(SETTING_UP).is_empty());
     // No other built-in is attached to anything.
     let attached_titles = [
         REVIEWING,
@@ -2399,4 +2403,82 @@ fn a_skill_names_only_tools_in_its_list() {
             "{title}"
         );
     }
+}
+
+/// Setting Up Agents and Repositories installs software and writes other programs'
+/// configuration, so in what each audience reads the rule to ask first comes
+/// before the first step, and every step an agent outside the app runs that
+/// installs, configures or writes waits for the user's yes.
+#[test]
+fn setting_up_asks_before_every_install_or_configuration() {
+    let seed = SKILL_SEEDS
+        .iter()
+        .find(|seed| seed.title == SETTING_UP)
+        .unwrap();
+    for (form, text, rule_form) in [
+        ("agent", seed.template().markdown_content, RuleForm::Agent),
+        ("external", seed.external_body(), RuleForm::SkillMd),
+    ] {
+        let ask = rule_text("setup-ask-first", rule_form).unwrap();
+        let rule = text
+            .find(ask)
+            .unwrap_or_else(|| panic!("{form}: no ask-first rule"));
+        let first_step = text.find("STEP 1,").expect("a first step");
+        assert!(
+            rule < first_step,
+            "{form}: the ask-first rule follows a step"
+        );
+    }
+
+    // What each audience runs itself that installs, configures or writes:
+    // the outside agent's commands, and the local agent's write tools (the
+    // machine commands it only hands to the user). In each step a yes comes
+    // before every one of them.
+    let external_writes: &[&str] = &[
+        "skill install",
+        "mcp install",
+        "database use",
+        "node update",
+        "node create",
+    ];
+    let agent_writes: &[&str] = &["update_node", "create_node"];
+    for (form, text, writes) in [
+        ("external", seed.external_body(), external_writes),
+        ("agent", seed.template().markdown_content, agent_writes),
+    ] {
+        let steps: Vec<&str> = text
+            .split("\n\n")
+            .filter(|paragraph| paragraph.starts_with("STEP "))
+            .collect();
+        assert_eq!(steps.len(), 5, "{form}: {text}");
+        for step in steps {
+            let first_yes = ["says yes", "say yes"]
+                .iter()
+                .filter_map(|phrase| step.find(phrase))
+                .min();
+            for write in writes {
+                for (at, _) in step.match_indices(write) {
+                    assert!(
+                        first_yes.is_some_and(|yes| yes < at),
+                        "{form}: `{write}` runs before the user says yes: {step}"
+                    );
+                }
+            }
+        }
+    }
+
+    // A repository link stores only an absolute URL, so both forms write the
+    // remote in its HTTPS form: the form a clone over SSH prints is refused.
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        assert!(
+            rule_text("setup-link-find", form)
+                .unwrap()
+                .contains("become `https://github.com/org/repo`"),
+            "{form:?}"
+        );
+    }
+    let link =
+        |url: &str| nodespace_types::LinkValue::from_json(&json!({"title": "repo", "url": url}));
+    assert!(link("https://github.com/org/repo").is_ok());
+    assert!(link("git@github.com:org/repo.git").is_err());
 }

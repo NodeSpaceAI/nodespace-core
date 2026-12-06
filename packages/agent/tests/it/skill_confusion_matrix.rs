@@ -455,6 +455,21 @@ const CASES: &[Case] = &[
         "what error rate and latency should we monitor for this change",
         "Instrumenting a Change",
     ),
+    // Setting Up Agents and Repositories: agents, a desktop app, the default database and
+    // a checkout's project.
+    first("set NodeSpace up for my agents", "Setting Up Agents and Repositories"),
+    first(
+        "link this repository to its software project",
+        "Setting Up Agents and Repositories",
+    ),
+    first(
+        "which of my coding agents have the NodeSpace skill",
+        "Setting Up Agents and Repositories",
+    ),
+    first(
+        "connect Claude Desktop to NodeSpace",
+        "Setting Up Agents and Repositories",
+    ),
     // Authoring a Skill: an instruction written down for later.
     first("write a skill for how we cut releases", "Authoring a Skill"),
     first(
