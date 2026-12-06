@@ -327,6 +327,20 @@ describe('a session, whichever harness it runs in', () => {
     expect(await session.prompt()).toBeNull();
   });
 
+  it('with no project and no default in the diagnostics says the daemon default was queried', async () => {
+    const w = world({ project: null });
+    const session = createSession({
+      ...hostOf(w),
+      run: async (argv, options) =>
+        argv.includes('diagnostics') ? { code: 0, stdout: JSON.stringify({ errors: [] }), stderr: '' } : hostOf(w).run(argv, options),
+    });
+
+    expect(await session.start('/work/widgets', { sessionId: 'ses_1' })).toEqual({
+      kind: 'no-project',
+      text: "NodeSpace: reachable, no project for this checkout in the daemon's default database",
+    });
+  });
+
   it('with no project names the database NODESPACE_DATABASE selects', async () => {
     const session = createSession(hostOf(world({ project: null, env: { NODESPACE_DATABASE: 'work' } })));
 
