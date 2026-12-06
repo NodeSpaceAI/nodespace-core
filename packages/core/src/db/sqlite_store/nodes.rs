@@ -997,6 +997,21 @@ impl SqliteStore {
         source: Option<String>,
         write_context: WriteContext,
     ) -> Result<Node> {
+        self.update_node_authored(id, update, source, write_context, None)
+            .await
+    }
+
+    /// [`Self::update_node`] by `author`: in the update's own transaction,
+    /// the node's `modified_by` link moves to `author` (see
+    /// `record_authors_in_tx`). `None` records no author.
+    pub(crate) async fn update_node_authored(
+        &self,
+        id: &str,
+        update: NodeUpdate,
+        source: Option<String>,
+        write_context: WriteContext,
+        author: Option<&str>,
+    ) -> Result<Node> {
         if let Some(ref status) = update.lifecycle_status {
             Self::validate_lifecycle_status(status)?;
         }
@@ -1133,6 +1148,10 @@ impl SqliteStore {
         )
         .await
         .context("Failed to bump node version")?;
+
+        if let Some(author) = author {
+            Self::move_modified_by(&tx, id, author, &now).await?;
+        }
 
         // Under the guard, before anything after the write can fail or be
         // cancelled.

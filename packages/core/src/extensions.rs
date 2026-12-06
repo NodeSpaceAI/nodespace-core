@@ -47,13 +47,15 @@ pub fn is_extension_id(id: &str) -> bool {
 /// Core asks it once for each transaction that creates or updates a node, in
 /// that transaction, and links each node it creates to the person returned
 /// with `created_by` and `modified_by`, and each node it updates with
-/// `modified_by`. A write made with `WriteContext::skip_author_links` is not
-/// asked about. With no hook, or when the hook returns `None`, nothing is
-/// recorded: core on its own records no authorship.
+/// `modified_by`. An update is any write that changes the node's version, so
+/// a move or a reorder moves `modified_by` too. A write made with
+/// `WriteContext::skip_author_links` is not asked about. With no hook, or
+/// when the hook returns `None`, nothing is recorded: core on its own
+/// records no authorship.
 ///
 /// The answer is the id of a person node in that database. An id that names
-/// no node there records nothing, so a person who is deleted leaves later
-/// writes unattributed rather than failing them. The hook runs while the
+/// no person node there records nothing, so a person who is deleted leaves
+/// later writes unattributed rather than failing them. The hook runs while the
 /// database's write lock is held, so it answers from memory: it must not
 /// read or write the database.
 ///
@@ -74,8 +76,9 @@ pub fn is_extension_id(id: &str) -> bool {
 /// assert!(data.check().is_ok());
 /// ```
 pub trait WriteAuthor: Send + Sync {
-    /// The person node the writes made to the database at `database` (its
-    /// file's path) are by, or `None` to record no author for them.
+    /// The person node the writes made to the database at `database` are by,
+    /// or `None` to record no author for them. `database` is the file's path
+    /// as the database was opened, not canonicalized.
     fn author(&self, database: &Path) -> Option<String>;
 }
 

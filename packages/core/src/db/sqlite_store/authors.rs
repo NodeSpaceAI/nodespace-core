@@ -45,35 +45,60 @@ pub(crate) fn refuse_author_link(rel_type: &str) -> Result<()> {
     Ok(())
 }
 
+/// The predicate that `alias` is a person node: the author of a write is a
+/// person, and an id that names anything else records nothing.
+fn is_person(alias: &str) -> String {
+    crate::db::schema::is_a_sql(
+        &format!("{alias}.node_type"),
+        &[crate::models::CoreNodeType::Person],
+    )
+}
+
 /// Links `node_id` to `author` with `created_by`, unless it already has a
-/// creator. Writes nothing when either node does not exist.
-const INSERT_CREATED_BY: &str = "INSERT OR IGNORE INTO relationship \
-     (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
-     SELECT ?1, n.id, p.id, ?4, ?5, '{}', 1, ?6, ?6 FROM node n, node p \
-     WHERE n.id = ?2 AND p.id = ?3 \
-     AND NOT EXISTS (SELECT 1 FROM relationship WHERE in_node = ?2 AND relationship_type = ?4)";
+/// creator. Writes nothing when the node does not exist or the author is not
+/// a person node.
+fn insert_created_by_sql() -> String {
+    format!(
+        "INSERT OR IGNORE INTO relationship \
+         (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+         SELECT ?1, n.id, p.id, ?4, ?5, '{{}}', 1, ?6, ?6 FROM node n, node p \
+         WHERE n.id = ?2 AND p.id = ?3 AND {} \
+         AND NOT EXISTS (SELECT 1 FROM relationship WHERE in_node = ?2 AND relationship_type = ?4)",
+        is_person("p")
+    )
+}
 
 /// Removes `node_id`'s `modified_by` link to anyone other than `author`, when
-/// `author` exists: a write by an author no longer in the database leaves the
-/// last one recorded.
-const DELETE_OTHER_MODIFIED_BY: &str = "DELETE FROM relationship \
-     WHERE in_node = ?1 AND relationship_type = ?3 AND out_node <> ?2 \
-     AND EXISTS (SELECT 1 FROM node WHERE id = ?2)";
+/// `author` is a person node: a write by an author who is not leaves the last
+/// one recorded.
+fn delete_other_modified_by_sql() -> String {
+    format!(
+        "DELETE FROM relationship \
+         WHERE in_node = ?1 AND relationship_type = ?3 AND out_node <> ?2 \
+         AND EXISTS (SELECT 1 FROM node p WHERE p.id = ?2 AND {})",
+        is_person("p")
+    )
+}
 
-/// Links `node_id` to `author` with `modified_by`. A link to the same author
-/// is kept as it is, so an edit by the person who last modified the node
-/// changes nothing.
-const INSERT_MODIFIED_BY: &str = "INSERT OR IGNORE INTO relationship \
-     (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
-     SELECT ?1, n.id, p.id, ?4, ?5, '{}', 1, ?6, ?6 FROM node n, node p \
-     WHERE n.id = ?2 AND p.id = ?3";
+/// Links `node_id` to `author` with `modified_by`, when `author` is a person
+/// node. A link to the same author is kept as it is, so an edit by the person
+/// who last modified the node changes nothing.
+fn insert_modified_by_sql() -> String {
+    format!(
+        "INSERT OR IGNORE INTO relationship \
+         (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+         SELECT ?1, n.id, p.id, ?4, ?5, '{{}}', 1, ?6, ?6 FROM node n, node p \
+         WHERE n.id = ?2 AND p.id = ?3 AND {}",
+        is_person("p")
+    )
+}
 
 impl SqliteStore {
     /// Records `author` as the author of a transaction's writes: each node in
     /// `created` is linked `created_by` (unless it has a creator already), and
     /// each node in `created` or `modified` is linked `modified_by`, replacing
     /// a link to anyone else. A node that no longer exists, or an author that
-    /// does not, gets no link.
+    /// is not a person node, gets no link.
     pub(crate) async fn record_authors_in_tx(
         tx: &Tx<'_>,
         author: &str,
@@ -81,10 +106,11 @@ impl SqliteStore {
         modified: &[String],
     ) -> Result<()> {
         let now = Utc::now().to_rfc3339();
+        let insert_created_by = insert_created_by_sql();
         for node_id in created {
             Self::link_author(
                 tx.conn(),
-                INSERT_CREATED_BY,
+                &insert_created_by,
                 CREATED_BY_RELATIONSHIP,
                 node_id,
                 author,
@@ -98,29 +124,16 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// [`Self::record_authors_in_tx`] for one update made outside a
-    /// transaction: moves `node_id`'s `modified_by` link to `author`.
-    pub(crate) async fn record_modified_by(&self, node_id: &str, author: &str) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
-        let db = self.write().await;
-        let tx = db
-            .transaction()
-            .await
-            .context("Failed to begin author transaction")?;
-        Self::move_modified_by(&tx, node_id, author, &now).await?;
-        tx.commit()
-            .await
-            .context("Failed to commit author transaction")
-    }
-
-    async fn move_modified_by(
+    /// Moves `node_id`'s `modified_by` link to `author` on `conn`, a
+    /// connection inside the transaction that made the update.
+    pub(crate) async fn move_modified_by(
         conn: &libsql::Connection,
         node_id: &str,
         author: &str,
         now: &str,
     ) -> Result<()> {
         conn.execute(
-            DELETE_OTHER_MODIFIED_BY,
+            &delete_other_modified_by_sql(),
             libsql::params![
                 node_id.to_string(),
                 author.to_string(),
@@ -131,7 +144,7 @@ impl SqliteStore {
         .context("Failed to replace modified_by")?;
         Self::link_author(
             conn,
-            INSERT_MODIFIED_BY,
+            &insert_modified_by_sql(),
             MODIFIED_BY_RELATIONSHIP,
             node_id,
             author,

@@ -1565,12 +1565,19 @@ impl NodeService {
             ..Default::default()
         };
 
-        // Schema nodes go through the normal update path
+        // Schema nodes go through the normal update path; `modified_by` moves
+        // in the update's own transaction.
+        let author = self.write_author_for_update();
         self.store
-            .update_node(id, node_update, self.client_id.clone(), self.write_context)
+            .update_node_authored(
+                id,
+                node_update,
+                self.client_id.clone(),
+                self.write_context,
+                author.as_deref(),
+            )
             .await
             .map_err(NodeServiceError::from_store)?;
-        self.record_modified_by(id).await?;
 
         // NOTE: NodeUpdated event is now automatically emitted by store notifier
 

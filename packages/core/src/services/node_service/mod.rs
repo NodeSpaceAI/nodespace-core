@@ -1120,20 +1120,24 @@ impl NodeService {
 fn authored_writes(events: &[EmittedEvent]) -> (Vec<String>, Vec<String>) {
     let mut created: Vec<String> = Vec::new();
     let mut modified: Vec<String> = Vec::new();
+    let mut created_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut modified_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for event in events.iter().filter(|e| !e.write_context.skip_author_links) {
         match &event.envelope.event {
-            DomainEvent::NodeCreated { node_id, .. } if !created.contains(node_id) => {
-                modified.retain(|id| id != node_id);
+            DomainEvent::NodeCreated { node_id, .. } if created_ids.insert(node_id) => {
                 created.push(node_id.clone());
             }
             DomainEvent::NodeUpdated { node_id, .. }
-                if !created.contains(node_id) && !modified.contains(node_id) =>
+                if !created_ids.contains(node_id.as_str()) && modified_ids.insert(node_id) =>
             {
                 modified.push(node_id.clone());
             }
             _ => {}
         }
     }
+    // A node updated before it was created in the same transaction counts
+    // only as created.
+    modified.retain(|id| !created_ids.contains(id.as_str()));
     (created, modified)
 }
 
@@ -1431,7 +1435,7 @@ pub struct NodeService {
 
     /// Who this database's writes are by (see
     /// [`crate::extensions::WriteAuthor`]). `None` unless another build set
-    /// one, and then no write records an author.
+    /// one; with `None`, no write records an author.
     pub(crate) write_author: Option<Arc<dyn crate::extensions::WriteAuthor>>,
 
     /// Broadcast channel for domain events (buffers
@@ -2965,25 +2969,17 @@ impl NodeService {
         self.write_context
     }
 
-    /// Moves `node_id`'s `modified_by` link to the author of this instance's
-    /// writes, for an update made outside [`Self::with_transaction`], which
-    /// records the authors of the writes made inside it. Does nothing when
-    /// the database has no author or the write context records none.
-    pub(crate) async fn record_modified_by(&self, node_id: &str) -> Result<(), NodeServiceError> {
+    /// The author of this instance's writes, for an update made outside
+    /// [`Self::with_transaction`] (which records the authors of the writes
+    /// made inside it): `None` when the database has no author or the write
+    /// context records none.
+    pub(crate) fn write_author_for_update(&self) -> Option<String> {
         if self.write_context.skip_author_links {
-            return Ok(());
+            return None;
         }
-        let Some(author) = self
-            .write_author
+        self.write_author
             .as_ref()
             .and_then(|hook| hook.author(self.store.path()))
-        else {
-            return Ok(());
-        };
-        self.store
-            .record_modified_by(node_id, &author)
-            .await
-            .map_err(NodeServiceError::from_store)
     }
 
     /// Whether this instance's writes run no invariant rule inside their
