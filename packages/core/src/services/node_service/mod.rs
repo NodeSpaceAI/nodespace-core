@@ -2099,8 +2099,10 @@ impl NodeService {
         person_id: &str,
     ) -> Result<crate::db::FilledAuthors, NodeServiceError> {
         let is_person = match self.get_node(person_id).await? {
-            Some(node) => self.type_is_a(&node.node_type, crate::models::CoreNodeType::Person)
-                .await?,
+            Some(node) => {
+                self.type_is_a(&node.node_type, crate::models::CoreNodeType::Person)
+                    .await?
+            }
             None => false,
         };
         if !is_person {

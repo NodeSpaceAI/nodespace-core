@@ -228,7 +228,10 @@ impl SqliteStore {
                 let mut rows = tx
                     .conn()
                     .query(
-                        &format!("SELECT 1 FROM node p WHERE p.id = ?1 AND {}", is_person("p")),
+                        &format!(
+                            "SELECT 1 FROM node p WHERE p.id = ?1 AND {}",
+                            is_person("p")
+                        ),
                         libsql::params![person.clone()],
                     )
                     .await
