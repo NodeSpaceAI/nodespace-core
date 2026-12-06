@@ -929,7 +929,7 @@ fn edge_order(row: &libsql::Row, idx: i32) -> Result<Option<f64>> {
 // struct. See ADR-053 groundwork (node CRUD / relationships / embeddings / search).
 mod authors;
 pub(crate) use authors::refuse_author_link;
-pub use authors::AuthorLinkRefused;
+pub use authors::{AuthorLinkRefused, FilledAuthors};
 mod conflicts;
 mod connections;
 mod embedding_roots;

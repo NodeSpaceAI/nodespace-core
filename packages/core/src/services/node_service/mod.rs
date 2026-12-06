@@ -2078,6 +2078,42 @@ impl NodeService {
         self.first_person().await
     }
 
+    /// Links every node with a blank author to `person_id`, for `created_by`
+    /// and `modified_by` each on its own, and returns how many links each got.
+    ///
+    /// A local database records no authorship, so the work written before a
+    /// database is first synced has no author. Another build calls this once,
+    /// at the user's request, to attribute that work to the person upgrading
+    /// ([A node records who created and modified it as built-in
+    /// relationships](nodespace://9e2dfe91-993d-4dee-8aa7-b6fa96cbc01a)).
+    /// Core never calls it. A node that already has an author keeps it, and
+    /// the built-in items core seeds stay blank: a seeded tree, a core
+    /// schema, the database settings singleton and the local person. The fill
+    /// changes no node's version or modified time and emits no event, so no
+    /// Play reacts; run again, it finds nothing blank and writes nothing.
+    ///
+    /// Refused as an invalid update, writing nothing, when `person_id` is not
+    /// a person node.
+    pub async fn fill_blank_authors(
+        &self,
+        person_id: &str,
+    ) -> Result<crate::db::FilledAuthors, NodeServiceError> {
+        let is_person = match self.get_node(person_id).await? {
+            Some(node) => self.type_is_a(&node.node_type, crate::models::CoreNodeType::Person)
+                .await?,
+            None => false,
+        };
+        if !is_person {
+            return Err(NodeServiceError::invalid_update(format!(
+                "'{person_id}' is not a person node, so it cannot be the author of blank nodes"
+            )));
+        }
+        self.store
+            .fill_blank_authors(person_id)
+            .await
+            .map_err(NodeServiceError::from_store)
+    }
+
     /// The first person node: the earliest created, then the lowest id, a
     /// person subtype's included. An archived person participates in nothing
     /// (ADR-087 §2), so it is chosen only when no non-archived person exists.

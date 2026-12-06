@@ -21,7 +21,7 @@ pub(crate) use sqlite_store::{
     comment_move_refusal, composite_similarity_score, cosine_similarity, NodeMove,
 };
 pub use sqlite_store::{
-    ensure_sqlite_vec_registered, AuthorLinkRefused, BulkHasChildOutcome, BulkNodeRow,
+    ensure_sqlite_vec_registered, AuthorLinkRefused, BulkHasChildOutcome, FilledAuthors, BulkNodeRow,
     ChildPlacement, KnowledgeListing, LeafDeleteOutcome, PathReach, RelationshipRecord,
     ResolvedEntity, SqliteStore, StoreChange, StoreOperation, SubtreeDeleteOutcome,
     TreeInvariantRule, TreeInvariantViolation, VersionConflict,

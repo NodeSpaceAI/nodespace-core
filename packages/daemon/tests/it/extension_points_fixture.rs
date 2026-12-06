@@ -1256,3 +1256,270 @@ async fn the_store_refuses_an_author_link_written_directly() {
             .is_empty());
     }
 }
+
+// ---------------------------------------------------------------------------
+// Filling blank authors before a database is first synced.
+// ---------------------------------------------------------------------------
+
+/// A node's version and modified time, which a fill must not change.
+async fn version_and_modified(
+    database: &nodespace_daemon::DatabaseServices,
+    node_id: &str,
+) -> (i64, chrono::DateTime<chrono::Utc>) {
+    let node = database
+        .node_service_grpc
+        .node_service()
+        .get_node(node_id)
+        .await
+        .unwrap()
+        .unwrap();
+    (node.version, node.modified_at)
+}
+
+/// The fill links each blank author to the given person, `created_by` and
+/// `modified_by` each on its own, and keeps every author already recorded.
+/// No node's version or modified time changes, and no event is published,
+/// so there is nothing for a Play to react to.
+#[tokio::test]
+async fn the_fill_links_each_blank_author_to_the_person() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let owner = person_over_grpc(&database, "Owner").await;
+    let ada = person_over_grpc(&database, "Ada").await;
+
+    // Written while the database recorded no authorship.
+    let blank = create_over_grpc(&database, "text", "written locally").await;
+    let blank_task = create_over_grpc(&database, "task", "a local task").await;
+    let edited_later = create_over_grpc(&database, "text", "edited later").await;
+    // Written with an author.
+    signed_in.sign_in(&ada.id);
+    let authored = create_over_grpc(&database, "text", "written by Ada").await;
+    edit_over_grpc(&database, &edited_later.id, "edited by Ada").await;
+    let kept_creator = author_edge_id(&database, &authored.id, "created_by", &ada.id).await;
+    let kept_modifier = author_edge_id(&database, &edited_later.id, "modified_by", &ada.id).await;
+    assert!(kept_creator.is_some() && kept_modifier.is_some());
+
+    let ids = [
+        &owner.id,
+        &ada.id,
+        &blank.id,
+        &blank_task.id,
+        &edited_later.id,
+        &authored.id,
+    ];
+    let mut before = Vec::new();
+    for id in ids {
+        before.push(version_and_modified(&database, id).await);
+    }
+    let service = database.node_service_grpc.node_service();
+    let mut events = service.subscribe_to_events();
+
+    let filled = service.fill_blank_authors(&owner.id).await.unwrap();
+
+    for id in [&owner.id, &ada.id, &blank.id, &blank_task.id] {
+        for relationship in ["created_by", "modified_by"] {
+            assert_eq!(
+                related_over_grpc(&database, id, relationship).await,
+                std::slice::from_ref(&owner.id),
+                "{id}: {relationship}"
+            );
+        }
+    }
+    // Filled separately: this node's creator was blank, its modifier was not.
+    assert_eq!(
+        related_over_grpc(&database, &edited_later.id, "created_by").await,
+        std::slice::from_ref(&owner.id)
+    );
+    assert_eq!(
+        related_over_grpc(&database, &edited_later.id, "modified_by").await,
+        std::slice::from_ref(&ada.id)
+    );
+    assert_eq!(
+        author_edge_id(&database, &edited_later.id, "modified_by", &ada.id).await,
+        kept_modifier,
+        "an existing modifier is kept"
+    );
+    for relationship in ["created_by", "modified_by"] {
+        assert_eq!(
+            related_over_grpc(&database, &authored.id, relationship).await,
+            std::slice::from_ref(&ada.id),
+            "{relationship}: an existing author is kept"
+        );
+    }
+    assert_eq!(
+        author_edge_id(&database, &authored.id, "created_by", &ada.id).await,
+        kept_creator
+    );
+    // One more creator than modifier filled: `edited_later`.
+    assert_eq!(filled.created_by, filled.modified_by + 1, "{filled:?}");
+
+    for (id, before) in ids.into_iter().zip(before) {
+        assert_eq!(
+            version_and_modified(&database, id).await,
+            before,
+            "{id}: the fill changed no version or modified time"
+        );
+    }
+    assert!(
+        events.try_recv().is_err(),
+        "the fill published an event a Play could react to"
+    );
+}
+
+/// The built-in items core seeds stay blank: a shipped play and saved query,
+/// a seeded tree with its body, a core schema, the database settings
+/// singleton and the local person. A node a user puts under their own note
+/// is filled like any other.
+#[tokio::test]
+async fn the_fill_leaves_built_in_items_blank() {
+    use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
+    use nodespace_core::services::{CreateNodeParams, InsertPositionOwned};
+
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let service = database.node_service_grpc.node_service();
+    let owner = person_over_grpc(&database, "Owner").await;
+
+    let template = NodeTemplate {
+        id: "4f8e2b17-6c3d-4a95-b0e1-7d2c9f5a3b68".to_string(),
+        title: "Seeded guidance".to_string(),
+        root_node_type: "agent-guidance".to_string(),
+        root_properties: json!({}),
+        child_node_type: Some("text".to_string()),
+        tier: SeedTier::System,
+        markdown_content: "A seeded body.".to_string(),
+    };
+    service
+        .seed_nodes_from_templates(vec![prepare_nodes_from_template(&template).unwrap()])
+        .await
+        .unwrap();
+    let seeded_body: Vec<String> = service
+        .get_children(&template.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|child| child.id)
+        .collect();
+    assert!(!seeded_body.is_empty());
+    let play = service
+        .query_nodes_by_type("play", true)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a shipped play")
+        .id;
+    let local_person = service.get_local_person().await.unwrap().unwrap().id;
+    assert_ne!(local_person, owner.id);
+    let core_schemas: Vec<String> = service
+        .query_nodes_by_type("schema", true)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|schema| schema.properties["isCore"] == json!(true))
+        .map(|schema| schema.id)
+        .collect();
+    assert!(core_schemas.iter().any(|id| id == "text"));
+
+    let note = create_over_grpc(&database, "text", "a user's note").await;
+    let child = service
+        .create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: "text".to_string(),
+            content: "under the note".to_string(),
+            parent_id: Some(note.id.clone()),
+            position: InsertPositionOwned::End,
+            properties: json!({}),
+            lifecycle_status: None,
+        })
+        .await
+        .unwrap();
+
+    service.fill_blank_authors(&owner.id).await.unwrap();
+
+    let built_in = [
+        play,
+        nodespace_core::services::query_service::core_queries::CORE_QUERY_IDS[0].to_string(),
+        template.id.clone(),
+        "database-settings-singleton".to_string(),
+        local_person,
+    ]
+    .into_iter()
+    .chain(seeded_body)
+    .chain(core_schemas);
+    for id in built_in {
+        for relationship in ["created_by", "modified_by"] {
+            assert!(
+                related_over_grpc(&database, &id, relationship)
+                    .await
+                    .is_empty(),
+                "{id}: {relationship}"
+            );
+        }
+    }
+    for id in [&note.id, &child] {
+        assert_eq!(
+            related_over_grpc(&database, id, "created_by").await,
+            std::slice::from_ref(&owner.id),
+            "{id}"
+        );
+    }
+}
+
+/// Run again, the fill finds nothing blank: it writes no link and rewrites
+/// none it wrote before.
+#[tokio::test]
+async fn running_the_fill_again_changes_nothing() {
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let service = database.node_service_grpc.node_service();
+    let owner = person_over_grpc(&database, "Owner").await;
+    let note = create_over_grpc(&database, "text", "written locally").await;
+
+    let first = service.fill_blank_authors(&owner.id).await.unwrap();
+    assert!(first.created_by > 0 && first.modified_by > 0, "{first:?}");
+    let created_by = author_edge_id(&database, &note.id, "created_by", &owner.id).await;
+    let modified_by = author_edge_id(&database, &note.id, "modified_by", &owner.id).await;
+    assert!(created_by.is_some() && modified_by.is_some());
+
+    let again = service.fill_blank_authors(&owner.id).await.unwrap();
+    assert_eq!(again, nodespace_core::db::FilledAuthors::default());
+    assert_eq!(
+        author_edge_id(&database, &note.id, "created_by", &owner.id).await,
+        created_by
+    );
+    assert_eq!(
+        author_edge_id(&database, &note.id, "modified_by", &owner.id).await,
+        modified_by
+    );
+}
+
+/// The fill takes a person: any other id is refused and nothing is linked.
+#[tokio::test]
+async fn the_fill_refuses_an_id_that_is_not_a_person() {
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let service = database.node_service_grpc.node_service();
+    let note = create_over_grpc(&database, "text", "written locally").await;
+
+    for id in [note.id.as_str(), "no-such-node"] {
+        let refused = service.fill_blank_authors(id).await.unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                nodespace_core::services::NodeServiceError::InvalidUpdate(_)
+            ),
+            "{id}: {refused:?}"
+        );
+    }
+    for relationship in ["created_by", "modified_by"] {
+        assert!(related_over_grpc(&database, &note.id, relationship)
+            .await
+            .is_empty());
+    }
+}

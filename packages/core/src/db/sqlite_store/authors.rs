@@ -177,3 +177,91 @@ impl SqliteStore {
         Ok(())
     }
 }
+
+/// How many author links one fill wrote, for each relationship.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FilledAuthors {
+    /// Nodes newly linked `created_by`.
+    pub created_by: u64,
+    /// Nodes newly linked `modified_by`.
+    pub modified_by: u64,
+}
+
+/// Links every node that has no `?2` link to the person `?1`, writing the
+/// reverse name `?3` and the time `?4`. Built-in items are left blank, as
+/// core's own seeding leaves them: a seeded tree, which is a root carrying
+/// `_seed` provenance (a shipped play, saved query or skill, or a core
+/// schema, whose context paths are reconciled as a seed) and every
+/// `has_child` descendant of it; the database settings singleton `?5`; and
+/// the local person, who holds the `has_role` edge to it.
+const FILL_BLANK_AUTHOR: &str = "WITH RECURSIVE seeded(id) AS ( \
+             SELECT id FROM node WHERE json_type(properties, '$._seed') IS NOT NULL \
+             UNION \
+             SELECT r.out_node FROM relationship r JOIN seeded s ON r.in_node = s.id \
+              WHERE r.relationship_type = 'has_child' \
+         ) \
+         INSERT OR IGNORE INTO relationship \
+         (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+         SELECT n.id, ?1, ?2, ?3, '{}', 1, ?4, ?4 FROM node n \
+         WHERE n.id NOT IN (SELECT id FROM seeded) \
+           AND n.id <> ?5 \
+           AND n.id NOT IN (SELECT in_node FROM relationship \
+                             WHERE out_node = ?5 AND relationship_type = 'has_role') \
+           AND NOT EXISTS (SELECT 1 FROM relationship a \
+                            WHERE a.in_node = n.id AND a.relationship_type = ?2)";
+
+impl SqliteStore {
+    /// Links every node with a blank author to `person`, `created_by` and
+    /// `modified_by` each on its own, in one transaction. A node that has an
+    /// author keeps it. A built-in item stays blank, as core's own seeding
+    /// leaves it: a seeded tree (core schemas included), the database
+    /// settings singleton and the local person. Like every author link, the
+    /// fill touches no node row and emits no event, so no version or
+    /// modified time changes and no Play reacts. Run again, it finds nothing
+    /// blank and writes nothing.
+    ///
+    /// Fails, writing nothing, when `person` is not a person node.
+    pub async fn fill_blank_authors(&self, person: &str) -> Result<FilledAuthors> {
+        let person = person.to_string();
+        self.with_transaction(move |tx| {
+            Box::pin(async move {
+                let mut rows = tx
+                    .conn()
+                    .query(
+                        &format!("SELECT 1 FROM node p WHERE p.id = ?1 AND {}", is_person("p")),
+                        libsql::params![person.clone()],
+                    )
+                    .await
+                    .context("Failed to look up the person")?;
+                if rows.next().await?.is_none() {
+                    anyhow::bail!("'{person}' is not a person node");
+                }
+
+                let now = Utc::now().to_rfc3339();
+                let settings = crate::services::node_service::DATABASE_SETTINGS_NODE_ID;
+                let mut filled = FilledAuthors::default();
+                for (relationship, count) in [
+                    (CREATED_BY_RELATIONSHIP, &mut filled.created_by),
+                    (MODIFIED_BY_RELATIONSHIP, &mut filled.modified_by),
+                ] {
+                    *count = tx
+                        .conn()
+                        .execute(
+                            FILL_BLANK_AUTHOR,
+                            libsql::params![
+                                person.clone(),
+                                relationship,
+                                builtin_reverse_name(relationship),
+                                now.clone(),
+                                settings
+                            ],
+                        )
+                        .await
+                        .with_context(|| format!("Failed to fill {relationship}"))?;
+                }
+                Ok(filled)
+            })
+        })
+        .await
+    }
+}
