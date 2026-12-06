@@ -48,8 +48,8 @@ pub const EXIT_DAEMON_UNAVAILABLE: i32 = 5;
 
 #[derive(Subcommand, Debug)]
 pub enum WaitAction {
-    /// Wait until a node matches a condition, then print it with its context,
-    /// as `node context` reads it. A condition that already holds returns at
+    /// Wait until a node matches a condition, then print it with its body
+    /// and context, as `node get` reads it. A condition that already holds returns at
     /// once. Exits 3 on timeout, 4 when the node no longer exists or matches
     /// `--unless`, 5 when the daemon is unavailable.
     Node(NodeWaitArgs),
@@ -395,6 +395,7 @@ async fn check_node(
             node_id: id.to_string(),
             paths_json: None,
             version_only: false,
+            depth: None,
         })
         .await
     {
@@ -436,6 +437,8 @@ async fn check_query(
             filters_json: filters.clone(),
             limit: 0,
             with_context: false,
+            paths_json: None,
+            depth: None,
         })
         .await
     {
@@ -696,11 +699,11 @@ fn check_failed(status: Status) -> anyhow::Error {
     }
 }
 
-/// A wait's result on stdout: what `node context` or `query run` prints,
+/// A wait's result on stdout: what `node get` or `query run` prints,
 /// with what a query wait gained and lost.
 fn print_met(met: &Met, json: bool) -> Result<()> {
     match met {
-        Met::Node(response) => output::print_node_context(response, json),
+        Met::Node(response) => output::print_node_read(response, json),
         Met::Query { run, gained, lost } => output::print_query_wait(run, gained, lost, json),
     }
 }

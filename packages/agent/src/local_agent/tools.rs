@@ -3624,7 +3624,7 @@ impl Tool {
             Tool::GetPlay => Some("nodespace node get"),
             Tool::UpdatePlay => Some("nodespace node update"),
             Tool::RunQuery => Some("nodespace query run"),
-            Tool::GetNodeContext => Some("nodespace node context"),
+            Tool::GetNodeContext => Some("nodespace node get"),
             Tool::DeleteRelationship => Some("nodespace relationship delete"),
             // The CLI does it as the three commands the skill teaches: create
             // the task, assign it, and make it block the stopped task.
@@ -6931,6 +6931,9 @@ impl GraphToolExecutor {
             node_context_ops::NodeContextInput {
                 node_id: node_id_arg(&params.id),
                 paths: params.paths,
+                // The tool returns each node with its checkbox items, not
+                // its whole body.
+                body_depth: 0,
             },
         )
         .await
@@ -7015,7 +7018,8 @@ impl GraphToolExecutor {
         let unresolved = run.unresolved;
 
         let context =
-            match node_context_ops::read_node_contexts(&ns, run.nodes, &run.query_id).await {
+            match node_context_ops::read_node_contexts(&ns, run.nodes, &run.query_id, &[], 0).await
+            {
                 Ok(context) => context,
                 // A context path a schema declares that no longer resolves: the
                 // message names the schema to repair.

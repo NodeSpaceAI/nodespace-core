@@ -100,7 +100,10 @@ interface NodeJson {
 }
 
 function getNode(id: string): NodeJson {
-  return ns(["node", "get", id]) as NodeJson;
+  // A batch read returns the node's own fields, flat, and no body.
+  const [node] = (ns(["node", "batch-get", "--id", id]) as { nodes: NodeJson[] }).nodes;
+  if (node === undefined) throw new Error(`no node ${id}`);
+  return node;
 }
 
 function defaultAiChat(): AiChat {

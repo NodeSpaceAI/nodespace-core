@@ -756,7 +756,7 @@ const ALLOWED_SKILL_ACTIONS: &[&str] = &["list", "find", "get"];
 /// Flags that make the CLI read or write a file path. None is accepted
 /// through the passthrough; a test walks every allowed subcommand's arguments
 /// and fails on any path-like argument not listed here or reviewed there.
-const FILE_FLAGS: &[&str] = &["--params-file"];
+const FILE_FLAGS: &[&str] = &["--params-file", "--export"];
 
 fn is_file_flag(flag: &str) -> bool {
     FILE_FLAGS.contains(&flag)
@@ -1135,9 +1135,14 @@ mod tests {
     /// and found not to touch the filesystem: (subcommand path, arg id, reason).
     const REVIEWED_PATH_LIKE_ARGS: &[(&str, &str, &str)] = &[
         (
-            "node context",
-            "paths",
-            "context paths are graph (collection-style) paths, not filesystem paths",
+            "node get",
+            "follow",
+            "relationship paths in the graph, followed from the node; not filesystem paths",
+        ),
+        (
+            "query run",
+            "follow",
+            "relationship paths in the graph, followed from each item; not filesystem paths",
         ),
         (
             "node create",
@@ -1216,10 +1221,18 @@ mod tests {
             "schema update --params-file=/etc/hosts",
             "--json schema create --params-file=/dev/zero",
             "schema create --params-file",
+            "node get abc --export /tmp/read.md",
+            "node get abc --export=/tmp/read.md",
+            "query run Queue --with-context --export /tmp/run.md",
         ] {
             let err = build_child_args(args, Path::new("/s")).expect_err(args);
+            let flag = if args.contains("--export") {
+                "--export"
+            } else {
+                "--params-file"
+            };
             assert!(
-                err.contains("--params-file cannot be used"),
+                err.contains(&format!("{flag} cannot be used")),
                 "{args}: {err}"
             );
         }

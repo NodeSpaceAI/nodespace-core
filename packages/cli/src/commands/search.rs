@@ -56,7 +56,7 @@ pub struct SearchArgs {
     pub limit: i32,
     /// Attach each top result's aggregated subtree markdown to the response,
     /// so a hit can be answered from directly instead of needing a
-    /// follow-up `node get`/`node export` per result. Bounded server-side to
+    /// follow-up `node get` per result. Bounded server-side to
     /// the top 5 results regardless of `--limit`; off by default so a plain
     /// search stays cheap.
     #[arg(long)]

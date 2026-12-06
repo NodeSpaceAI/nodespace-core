@@ -3,25 +3,25 @@
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{
-    CreateNodeRequest, DeleteNodeRequest, ExportMarkdownRequest, GetChildrenRequest,
-    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest,
-    NewNodeRelationship, NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest,
-    UpdateNodeRequest, UpdateNodesBatchRequest,
+    CreateNodeRequest, DeleteNodeRequest, GetChildrenRequest, GetNodeContextRequest,
+    GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest, NewNodeRelationship, NodeData,
+    NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest, UpdateNodeRequest,
+    UpdateNodesBatchRequest,
 };
 use nodespace_types::RelationshipPath;
 use serde_json::json;
 
 use crate::journal::WriteJournal;
-use crate::output;
+use crate::output::{self, ReadFormat};
 use crate::NodeClient;
 
 #[derive(Subcommand, Debug)]
 pub enum NodeAction {
-    /// Retrieve a node by ID.
+    /// Read a node with its body and what governs it: its children (a
+    /// node's body, such as a task's sections and checklist), the nodes its
+    /// type's context paths reach, the skills that apply to it, and the
+    /// version of the read.
     Get(GetArgs),
-    /// Read a node with what governs it: the nodes its type's context paths
-    /// reach, the skills that apply to it, and a version of the read.
-    Context(ContextArgs),
     /// Create a new node.
     Create(CreateArgs),
     /// Update an existing node's content and/or properties.
@@ -45,8 +45,6 @@ pub enum NodeAction {
     Children(ChildrenArgs),
     /// Query nodes with structured filters.
     Query(QueryArgs),
-    /// Export a node and its subtree as markdown.
-    Export(ExportArgs),
     /// Fetch multiple nodes in one request.
     #[command(name = "batch-get")]
     BatchGet(BatchGetArgs),
@@ -57,29 +55,92 @@ pub enum NodeAction {
 
 #[derive(Args, Debug)]
 pub struct GetArgs {
-    /// Node ID (UUID).
+    /// Node ID (UUID), or a prefix of it at least 8 characters long that
+    /// only one node's id starts with.
     pub id: String,
+    #[command(flatten)]
+    pub read: ReadArgs,
 }
 
-#[derive(Args, Debug)]
-pub struct ContextArgs {
-    /// Node ID (UUID).
-    pub id: String,
-    /// A relationship path to follow from the node (repeatable): relationship
-    /// names joined by `.`, e.g. `project` or `spec.decisions`. A name is one
-    /// the node's type declares, a declared reverse name, or a built-in one
-    /// (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name
-    /// follows it repeatedly: `child_of*` reaches every ancestor. A name the
-    /// type does not declare is an error. These are followed in addition to
-    /// the context paths the node's type declares (see `schema get`); with no
-    /// path, those alone are followed.
-    #[arg(long = "path", value_name = "PATH", value_parser = parse_path)]
-    pub paths: Vec<RelationshipPath>,
+/// How a node is read: by `node get`, and for each item by
+/// `query run --with-context`.
+#[derive(Args, Debug, Default)]
+pub struct ReadArgs {
+    /// How many levels of the node's children to return: 1 is its direct
+    /// children. Default 10, at most 50. A body deeper than this is cut, and
+    /// the output says so.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=50), conflicts_with = "no_children")]
+    pub depth: Option<u32>,
+    /// Leave the node's children out: the node, its context paths and its
+    /// skills alone.
+    #[arg(long = "no-children")]
+    pub no_children: bool,
+    /// The form to print: `markdown` (the default; the body as markdown with
+    /// each node's id and version in an HTML comment above it) or `json`
+    /// (the body as nested nodes under `children`).
+    #[arg(long, value_enum)]
+    pub format: Option<ReadFormat>,
+    /// A relationship path to follow from the node besides the context paths
+    /// its type declares (repeatable): relationship names joined by `.`,
+    /// e.g. `project` or `spec.decisions`. A name is one the node's type
+    /// declares, a declared reverse name, or a built-in one (`has_child`,
+    /// `child_of`, `member_of`, `mentions`, …). `*` after a name follows it
+    /// repeatedly: `child_of*` reaches every ancestor. A name the type does
+    /// not declare is an error.
+    #[arg(long = "follow", value_name = "RELATIONSHIP_PATH", value_parser = parse_path)]
+    pub follow: Vec<RelationshipPath>,
     /// Print the read's version and nothing else. The version changes when
-    /// the node, a node the read returns, or a skill that applies to it
-    /// changes: compare it with the one an earlier read printed.
+    /// the node, a node the read returns (its body included), or a skill
+    /// that applies to it changes: compare it with the one an earlier read
+    /// with the same flags printed.
     #[arg(long = "version-only")]
     pub version_only: bool,
+    /// Write the result to this file, in the chosen form, instead of
+    /// printing it.
+    #[arg(long, value_name = "FILE", conflicts_with = "version_only")]
+    pub export: Option<std::path::PathBuf>,
+}
+
+impl ReadArgs {
+    /// The body depth to ask the daemon for: unset is its default.
+    pub fn depth(&self) -> Option<u32> {
+        if self.no_children {
+            Some(0)
+        } else {
+            self.depth
+        }
+    }
+
+    /// The `--follow` paths as the daemon takes them.
+    pub fn paths_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(&self.follow)?)
+    }
+
+    /// Whether any flag of a read was given.
+    pub fn is_set(&self) -> bool {
+        self.depth.is_some()
+            || self.no_children
+            || self.format.is_some()
+            || !self.follow.is_empty()
+            || self.version_only
+            || self.export.is_some()
+    }
+}
+
+/// Print `rendered`, or write it to `export` and say where on stderr.
+pub(crate) fn emit(rendered: &str, export: Option<&std::path::Path>) -> Result<()> {
+    match export {
+        None => {
+            print!("{rendered}");
+            Ok(())
+        }
+        Some(path) => {
+            std::fs::write(path, rendered)
+                .with_context(|| format!("writing {}", path.display()))?;
+            eprintln!("wrote {} ({} bytes)", path.display(), rendered.len());
+            Ok(())
+        }
+    }
 }
 
 fn parse_path(s: &str) -> Result<RelationshipPath, String> {
@@ -522,21 +583,6 @@ pub struct QueryArgs {
 }
 
 #[derive(Args, Debug)]
-pub struct ExportArgs {
-    /// Node ID to export.
-    pub id: String,
-    /// Include children recursively (default: true).
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    pub children: bool,
-    /// Maximum recursion depth (0 = server default of 20).
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..))]
-    pub max_depth: u32,
-    /// Embed HTML comments with node IDs for OCC (default: true).
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    pub node_ids: bool,
-}
-
-#[derive(Args, Debug)]
 pub struct BatchGetArgs {
     /// Node IDs to fetch (repeatable: --id <id1> --id <id2>).
     #[arg(long = "id", required = true)]
@@ -559,7 +605,6 @@ pub async fn run(
 ) -> Result<()> {
     match action {
         NodeAction::Get(args) => get(client, args, json).await,
-        NodeAction::Context(args) => context(client, args, json).await,
         NodeAction::Create(args) => create(client, args, json, journal).await,
         NodeAction::Update(args) => update(client, args, json, journal).await,
         NodeAction::Edit(args) => edit(client, args, json, journal).await,
@@ -568,40 +613,31 @@ pub async fn run(
         NodeAction::Delete(args) => delete(client, args, json).await,
         NodeAction::Children(args) => children(client, args, json).await,
         NodeAction::Query(args) => query(client, args, json).await,
-        NodeAction::Export(args) => export(client, args, json).await,
         NodeAction::BatchGet(args) => batch_get(client, args, json).await,
         NodeAction::BatchUpdate(args) => batch_update(client, args, json, journal).await,
     }
 }
 
 async fn get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<()> {
-    let response = client
-        .get_node(GetNodeRequest { node_id: args.id })
-        .await
-        .context("GetNode RPC failed")?
-        .into_inner();
-
-    let node = response.node_data.context("daemon returned no node_data")?;
-    output::print_node(&node, json)
-}
-
-async fn context(client: &mut NodeClient, args: ContextArgs, json: bool) -> Result<()> {
+    let format = ReadFormat::chosen(args.read.format, json)?;
     let id = args.id.clone();
     let response = client
         .get_node_context(GetNodeContextRequest {
             node_id: args.id,
-            paths_json: Some(serde_json::to_string(&args.paths)?),
-            version_only: args.version_only,
+            paths_json: Some(args.read.paths_json()?),
+            version_only: args.read.version_only,
+            depth: args.read.depth(),
         })
         .await
         .map_err(|status| match status.code() {
             tonic::Code::NotFound if is_missing_node(&status, &id) => {
-                if json {
+                if format == ReadFormat::Json {
                     println!("{:#}", missing_node_json(&id));
                 }
                 anyhow::anyhow!("{}", status.message())
             }
-            // The daemon's message names the path, or the node, at fault.
+            // The daemon's message names the path, the node, or the ids an
+            // ambiguous prefix matches.
             tonic::Code::InvalidArgument | tonic::Code::NotFound => {
                 anyhow::anyhow!("{}", status.message())
             }
@@ -609,10 +645,13 @@ async fn context(client: &mut NodeClient, args: ContextArgs, json: bool) -> Resu
         })?
         .into_inner();
 
-    if args.version_only {
-        return output::print_node_context_version(&response, json);
+    if args.read.version_only {
+        return emit(&output::render_node_read_version(&response, format)?, None);
     }
-    output::print_node_context(&response, json)
+    emit(
+        &output::render_node_read(&response, format)?,
+        args.read.export.as_deref(),
+    )
 }
 
 /// Whether a failed context read is the node itself not existing, and not a
@@ -1073,32 +1112,6 @@ async fn query(client: &mut NodeClient, args: QueryArgs, json: bool) -> Result<(
         .into_inner();
 
     output::print_node_list(&response, json)
-}
-
-async fn export(client: &mut NodeClient, args: ExportArgs, json: bool) -> Result<()> {
-    let response = client
-        .export_markdown(ExportMarkdownRequest {
-            node_id: args.id,
-            include_children: Some(args.children),
-            max_depth: args.max_depth,
-            include_node_ids: Some(args.node_ids),
-        })
-        .await
-        .context("ExportMarkdown RPC failed")?
-        .into_inner();
-
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "markdown": response.markdown,
-                "node_count": response.node_count,
-            }))?
-        );
-    } else {
-        print!("{}", response.markdown);
-    }
-    Ok(())
 }
 
 async fn batch_get(client: &mut NodeClient, args: BatchGetArgs, json: bool) -> Result<()> {

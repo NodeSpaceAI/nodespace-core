@@ -138,7 +138,7 @@ function answer(w: World, argv: readonly string[]) {
       : ok({ session_id: 'pty-1', node_id: w.chatNode })
   }
 
-  if (args[0] === 'node' && args[1] === 'context') {
+  if (args[0] === 'node' && args[1] === 'get') {
     if (w.isContextFailing) {
       return failed('node not found')
     }
@@ -158,7 +158,7 @@ function answer(w: World, argv: readonly string[]) {
     }
 
     return ok({
-      node: { ...w.item, checkboxes: [] },
+      node: { ...w.item, children: [] },
       paths: [{ path: 'spec', count: w.governing.length, nodes: w.governing }],
       attached_skills: { skills: w.attached },
       version: w.contextVersion,
@@ -349,7 +349,7 @@ describe('session start', () => {
     host(on, w, { NODESPACE_DATABASE: 'work' })
     await $.session.start(START)
     await $.prompt.submit(prompt('hello'))
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     const data = nodespaceCalls(w).filter(argv => argv[1] !== '--version')
 
@@ -370,7 +370,7 @@ describe('session start', () => {
     const { sections } = await $.prompt.compose(COMPOSE)
 
     await $.prompt.submit(prompt('hello'))
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     expect(w.statuses).toEqual(['NodeSpace: reachable, no project for this checkout in database main-db'])
     expect(sections.map(s => s.id)).toEqual(['intro'])
@@ -502,7 +502,7 @@ describe('a session NodeSpace launched', () => {
 
     expect(reports(w)).toHaveLength(1)
     expect(seen.context).toEqual([undefined])
-    expect(nodespaceCalls(w).some(argv => argv.includes('context'))).toBe(false)
+    expect(nodespaceCalls(w).some(argv => argv.join(' ').includes('node get'))).toBe(false)
   })
 
   test('a session started from a terminal reports nothing and opens with nothing', async ($, on) => {
@@ -528,7 +528,7 @@ describe('a session NodeSpace launched', () => {
 
     expect(opening).toContain('launched to work on the item below')
     expect(opening).toMatch(/<nodespace-graph-data>[\s\S]*title: Add the gauge[\s\S]*spec: Gauge spec[\s\S]*<\/nodespace-graph-data>/)
-    expect(opening).toContain('`nodespace node context t1`')
+    expect(opening).toContain('`nodespace node get t1`')
     expect(seen.context[1]).toBeUndefined()
 
     // Someone else finishes the task: the watch the opening set refuses the next tool call.
@@ -549,7 +549,7 @@ describe('a session NodeSpace launched', () => {
     await $.prompt.submit(prompt('hello'))
 
     expect(seen.context).toEqual([undefined])
-    expect(nodespaceCalls(w).some(argv => argv.includes('context'))).toBe(false)
+    expect(nodespaceCalls(w).some(argv => argv.join(' ').includes('node get'))).toBe(false)
   })
 
   test('with no project for the folder it still reports and opens', async ($, on) => {
@@ -753,11 +753,11 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('NODESPACE_DATABASE=x nodespace --json node context t1 --path project'))
+    await $.tool.call(bash('NODESPACE_DATABASE=x nodespace --json node get t1 --follow project'))
 
     const read = w.calls.at(-1)
 
-    expect(read).toEqual(['nodespace', '--json', 'node', 'context', 't1', '--path', 'project'])
+    expect(read).toEqual(['nodespace', '--json', 'node', 'get', 't1', '--follow', 'project'])
 
     const before = w.calls.length
 
@@ -770,7 +770,7 @@ describe('the item being worked on', () => {
     await $.tool.call(bash('ls'))
     await $.tool.call(bash('ls'))
     expect(w.calls.slice(before)).toEqual([
-      ['nodespace', '--json', 'node', 'context', 't1', '--path', 'project', '--version-only'],
+      ['nodespace', '--json', 'node', 'get', 't1', '--follow', 'project', '--version-only'],
     ])
   })
 
@@ -785,7 +785,7 @@ describe('the item being worked on', () => {
     const before = w.calls.length
 
     await $.tool.call(bash('ls'))
-    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'node', 'context', 't1', '--version-only']])
+    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'node', 'get', 't1', '--version-only']])
   })
 
   test('the interval is configurable', { options: { watch_interval_seconds: 5 } }, async ($, on) => {
@@ -793,7 +793,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     const before = w.calls.length
 
@@ -807,7 +807,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -836,7 +836,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.governing = [{ id: 'spec1', version: 3, title: 'Gauge spec' }]
     w.attached = [skill('s2', 'Reviewing a change')]
@@ -852,7 +852,7 @@ describe('the item being worked on', () => {
     expect(ran.context?.[0]).toContain('- title: Add the gauge')
     expect(ran.context?.[0]).toContain('- changed: spec node "Gauge spec"')
     expect(ran.context?.[0]).toContain('- now applies: skill "Reviewing a change"')
-    expect(ran.context?.[0]).toContain('`nodespace node context t1`')
+    expect(ran.context?.[0]).toContain('`nodespace node get t1`')
     expect(after.context).toBeUndefined()
   })
 
@@ -869,7 +869,7 @@ describe('the item being worked on', () => {
       const { clock, seen } = host(on, w)
 
       await $.session.start(START)
-      await $.tool.call(bash('nodespace node context t1'))
+      await $.tool.call(bash('nodespace node get t1'))
 
       seen.onTool = () => write(w, 4)
       await $.tool.call(bash(command))
@@ -896,7 +896,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call({ tool: 'mcp__nodespace__nodespace', args: 'node context t1' } as never)
+    await $.tool.call({ tool: 'mcp__nodespace__nodespace', args: 'node get t1' } as never)
 
     seen.onTool = () => write(w, 4)
     await $.tool.call({ tool: 'mcp__nodespace__nodespace', args: 'node set-status t1 done' } as never)
@@ -910,8 +910,8 @@ describe('the item being worked on', () => {
     expect(seen.tools).toBe(tools + 1)
     // The check itself: one version read, then the read of what moved.
     expect(w.calls.slice(calls)).toEqual([
-      ['nodespace', '--json', 'node', 'context', 't1', '--version-only'],
-      ['nodespace', '--json', 'node', 'context', 't1'],
+      ['nodespace', '--json', 'node', 'get', 't1', '--version-only'],
+      ['nodespace', '--json', 'node', 'get', 't1'],
     ])
   })
 
@@ -920,7 +920,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     // The session's write lands as version 4, and another process writes 5
     // before the next check: the journal holds 4 only.
@@ -944,7 +944,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     wrote(w, 'other', 4)
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
@@ -959,7 +959,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     seen.onTool = () => {
       w.governing = [{ id: 'spec1', version: 3, title: 'Gauge spec' }]
@@ -981,7 +981,7 @@ describe('the item being worked on', () => {
     const { seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     const calls = w.calls.length
 
@@ -997,7 +997,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -1014,7 +1014,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.item = null
     await clock.advance(60_000)
@@ -1044,7 +1044,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.isContextFailing = true
     await clock.advance(60_000)
@@ -1060,7 +1060,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -1085,7 +1085,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.item = {
       id: 't1',
@@ -1109,7 +1109,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     seen.onTool = () => write(w, (w.item?.version ?? 0) + 1)
     await $.tool.call(bash('nodespace node set-status t1 done --version 3'))
@@ -1125,7 +1125,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
     await clock.advance(60_000)
 
     const before = w.calls.length
@@ -1139,7 +1139,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node context t1'))
+    await $.tool.call(bash('nodespace node get t1'))
 
     w.isContextFailing = true
     await clock.advance(60_000)
@@ -1158,9 +1158,9 @@ describe('reading the shell line and the remote', () => {
   test('finds each nodespace command and drops the global flags', () => {
     expect(
       nodespaceInvocations(
-        'cd repo && NODESPACE_DATABASE=w /usr/local/bin/nodespace --database "my db" --json node context t1 --path=spec | head; echo nodespace',
+        'cd repo && NODESPACE_DATABASE=w /usr/local/bin/nodespace --database "my db" --json node get t1 --follow=spec | head; echo nodespace',
       ),
-    ).toEqual([['node', 'context', 't1', '--path=spec']])
+    ).toEqual([['node', 'get', 't1', '--follow=spec']])
     expect(nodespaceInvocations("nodespace skill get 'Node Deletion'\nnodespace search x")).toEqual([
       ['skill', 'get', 'Node Deletion'],
       ['search', 'x'],
@@ -1169,19 +1169,19 @@ describe('reading the shell line and the remote', () => {
   })
 
   test('reads a variable set earlier in the line as what it was set to, and no further', () => {
-    expect(nodespaceInvocations('id=t1; nodespace node context $id | head')).toEqual([['node', 'context', 't1']])
-    expect(nodespaceInvocations('ID=t1 && nodespace node context "${ID}"')).toEqual([['node', 'context', 't1']])
+    expect(nodespaceInvocations('id=t1; nodespace node get $id | head')).toEqual([['node', 'get', 't1']])
+    expect(nodespaceInvocations('ID=t1 && nodespace node get "${ID}"')).toEqual([['node', 'get', 't1']])
     // The last assignment wins, and one variable can be set from another.
-    expect(nodespaceInvocations('id=t1; id=t2; nodespace node context $id')).toEqual([['node', 'context', 't2']])
-    expect(nodespaceInvocations('a=t1; b=$a; nodespace node context $b')).toEqual([['node', 'context', 't1']])
+    expect(nodespaceInvocations('id=t1; id=t2; nodespace node get $id')).toEqual([['node', 'get', 't2']])
+    expect(nodespaceInvocations('a=t1; b=$a; nodespace node get $b')).toEqual([['node', 'get', 't1']])
     // What cannot be known stays as written: a prefix assignment is scoped to its own command,
     // a command's output and `export` are not read, and a name never set here is not guessed.
-    expect(nodespaceInvocations('id=t1 nodespace node context $id')).toEqual([['node', 'context', '$id']])
-    expect(nodespaceInvocations('export id=t1; nodespace node context $id')).toEqual([['node', 'context', '$id']])
-    expect(nodespaceInvocations('nodespace node context $id')).toEqual([['node', 'context', '$id']])
-    expect(nodespaceInvocations('id=$(nodespace node create x); nodespace node context $id')).toEqual([
+    expect(nodespaceInvocations('id=t1 nodespace node get $id')).toEqual([['node', 'get', '$id']])
+    expect(nodespaceInvocations('export id=t1; nodespace node get $id')).toEqual([['node', 'get', '$id']])
+    expect(nodespaceInvocations('nodespace node get $id')).toEqual([['node', 'get', '$id']])
+    expect(nodespaceInvocations('id=$(nodespace node create x); nodespace node get $id')).toEqual([
       ['node', 'create', 'x'],
-      ['node', 'context', '$id'],
+      ['node', 'get', '$id'],
     ])
   })
 

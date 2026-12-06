@@ -173,43 +173,45 @@ nodespace node create --type checkbox --content '- [ ] Group with collections' -
 nodespace import file ./adr-071.md
 ```
 
-### Get a node
+### Read a node: `node get`
+
+A node's body is its children: a task's Behaviour section and its acceptance criteria, a spec's sections, a document's paragraphs. `node get` reads a node with its body, the nodes that govern it and the skills that apply to it, in one call. Read a task, a spec or a plan with it before you plan anything: the node alone is only its title.
 
 ```bash
-nodespace node get <node-id>
+nodespace node get <node-id>                                       # the node with its body, what its type's context paths reach, and its skills
+nodespace node get 6e696a07                                        # a unique id prefix of 8 or more characters reads the same node
+nodespace node get <task-id> --follow project                      # also following the path to its project
+nodespace node get <task-id> --follow project --follow has_child   # several paths, each returned as its own group
+nodespace node get <node-id> --follow 'child_of*'                  # every ancestor
+nodespace node get <task-id> --no-children                         # the node without its body
+nodespace node get <doc-id> --depth 2                              # two levels of the body
+nodespace node get <task-id> --format json                         # the body as nested nodes
+nodespace node get <doc-id> --export ./doc.md                      # write the read to a file instead of printing it
+nodespace node get <task-id> --version-only                        # the read's version, to compare with an earlier one
 ```
 
-**Output:** Full node JSON including all properties
-
-### Read a node with what governs it
-
-`node context` reads a node together with the nodes that govern it and the skills that apply to it. One call replaces a `node get` followed by a `relationship get` per related node:
-
-```bash
-nodespace node context <node-id>                                   # the node, what its type's context paths reach, and its skills
-nodespace node context <task-id> --path project                    # also following the path to its project
-nodespace node context <task-id> --path project --path has_child   # several paths, each returned as its own group
-nodespace node context <node-id> --path 'child_of*'                # every ancestor
-nodespace --json node context <task-id> --path project.tasks       # two hops: the other tasks of its project
-nodespace node context <task-id> --version-only                    # the read's version, to compare with an earlier one
-```
-
-**Context paths.** A type's schema declares the paths from a node of that type to the nodes that govern it: its `context_paths` in `schema get <type>`. `node context` follows them without being asked, so the caller does not have to know them. A subtype follows its ancestors' paths and its own. Declare them with `schema update` (see "Context paths" under Schema inspection and management).
+**Context paths.** A type's schema declares the paths from a node of that type to the nodes that govern it: its `context_paths` in `schema get <type>`. `node get` follows them without being asked, so the caller does not have to know them. A subtype follows its ancestors' paths and its own. Declare them with `schema update` (see "Context paths" under Schema inspection and management).
 
 **Options:**
-- `<id>` — the node to read.
+- `<id>` — the node to read: its id, or a prefix of it at least 8 characters long that only one node's id starts with. A prefix that several ids start with fails and lists the nodes it matches (at most 10); give more of the id.
+- `--depth <n>` — how many levels of the body to return, 1 to 50: 1 is the node's direct children. Without it, 10. A body deeper than that is cut, and the output says so ("read it with a larger --depth"); a body of more than 500 nodes is cut at the first 500, in document order, and says so too.
+- `--no-children` — leave the body out: the node, its context paths and its skills alone.
+- `--format markdown|json` — the form to print. `markdown`, the default, prints the node's fields and then the node and its body as markdown, each node under an HTML comment with its id and version (`<!-- <id> v<version> -->`), which is the version a write to that node names. `json` prints the body as nested nodes. The global `--json` is the same as `--format json`.
+- `--follow <path>` — a path to follow from the node, in addition to its type's context paths; repeat it for several (at most 20). A path that is already a context path is followed once. A path is relationship names joined by `.`, walked in order. Each name is one the type it is followed from declares, that relationship's declared `reverseName`, or a built-in name or its inverse (`has_child`, `child_of`, `member_of`, `mentions`, …): the names `relationship get --type` takes. `*` after a name follows it repeatedly (quote it in a shell). A name fails, with an error naming the path and listing the names that do apply, when no node it is followed from is of a type that declares it. Where those nodes are of several types, the ones that do not declare the name lead nowhere and the rest are followed. A path that is declared but reaches nothing is an empty group, and so is one whose earlier hop reached nothing through a relationship to any type (`has_child`, `child_of`, `attached_to`): a name after it cannot be checked.
 - `--version-only` — print the read's version and nothing else.
-- `--path <path>` — a path to follow from the node, in addition to its type's context paths; repeat it for several (at most 20). A path that is already a context path is followed once. A path is relationship names joined by `.`, walked in order. Each name is one the type it is followed from declares, that relationship's declared `reverseName`, or a built-in name or its inverse (`has_child`, `child_of`, `member_of`, `mentions`, …): the names `relationship get --type` takes. `*` after a name follows it repeatedly (quote it in a shell). A name fails, with an error naming the path and listing the names that do apply, when no node it is followed from is of a type that declares it. Where those nodes are of several types, the ones that do not declare the name lead nowhere and the rest are followed. A path that is declared but reaches nothing is an empty group, and so is one whose earlier hop reached nothing through a relationship to any type (`has_child`, `child_of`, `attached_to`): a name after it cannot be checked.
+- `--export <file>` — write the result to that file, in the chosen form, and print nothing of it; a line on stderr says where it went. Not through the MCP passthrough, which writes no files.
 
-**What comes back:**
-- `node` — the node, with its fields, and `checkboxes`: its direct checkbox children in order. Not its whole subtree; `node export` reads that.
-- `paths` — one entry per path followed, the type's context paths first and then each `--path` in the order given: `{path, count, nodes}`, each node in the same shape as `node`. Archived nodes are not returned and are not walked through. A path returns at most 50 nodes; one that reaches more carries `"limit_reached": true`, and its `nodes` are the first 50, not all of them. Narrow such a path, or list the nodes with `nodespace query`.
+**What comes back** (the `--json` keys; markdown output carries the same):
+- `node` — the node, with its fields, and `children`: its body, each child with its fields and its own `children`, in sibling order. Archived nodes are left out with everything under them. With `--no-children` there is no `children`.
+- `body` — how much of the body came back: `node_count`, the nodes under `node` at every level; `depth_reached`, true when a returned node has children below `--depth`; `limit_reached`, true when the body holds more than 500 nodes. Absent with `--no-children`.
+- `paths` — one entry per path followed, the type's context paths first and then each `--follow` in the order given: `{path, count, nodes}`, each node with its fields and `checkboxes`, its direct checkbox children in order (a spec's criteria, say). Archived nodes are not returned and are not walked through. A path returns at most 50 nodes; one that reaches more carries `"limit_reached": true`, and its `nodes` are the first 50, not all of them. Narrow such a path, or list the nodes with `nodespace query`.
+- `mentions` — the nodes the node mentions, one hop: `{id, title, type}` each, at most 50 (`mentions_limit_reached` says when there are more).
 - `attached_skills` — the skills that apply to the node, in the envelope a skill fetch prints (`provenance`, `skills`, `schemas`): those attached to the node itself, to a saved query the node currently matches, and to any node a path reached. Each skill appears once, with its instructions, its `tool_commands`, and what it was reached through: `attached_to`, the ids of the returned nodes it is attached to, and `matched_queries`, the `{id, title}` of each saved query it is attached to that the node matches (absent when there is none). An archived skill is left out. In human output each skill is printed after the nodes, inside the same tagged banner a fetch prints, with an `attached_to:` and a `matched_queries:` line; the line naming the fetch tag is the first line of the output, ahead of the nodes.
-- `version` — a short string that changes when the node changes, when a node the read returned changes (a checkbox ticked, the spec edited), when the content of one of those skills changes, and when the set of nodes or skills returned changes. It does not change when anything else does. In human output it is the `context version:` line.
+- `version` — a short string that changes when the node changes, when a node the read returned changes (a criterion ticked, a section edited, a child added, moved or reordered, the spec edited), when the content of one of those skills changes, and when the set of nodes or skills returned changes. It does not change when anything else does. In markdown output it is the `context version:` line.
 
 **Skills follow the node.** A queue's procedure is attached to the saved query, and a node carries it for as long as it matches that query, however you came to the node: a task read by its id returns the procedure of the queue it is in now, and stops returning it once it leaves. Only saved queries with a skill attached are checked, each as it is stored (a relative date is read on the day of the read; its limit and sorting play no part).
 
-**Noticing a change.** Keep the `version` of the read you are working from. `node context <id> --version-only` prints the current one (`{"version": "..."}` with `--json`); when it differs, something you depend on moved, so read the node again before you write. Give `--version-only` the same `--path` flags as the read it is compared with. A node that does not exist fails with `Error: Not found: <id>` and exit 1, and with `--json` also prints `{"error": "not_found", "node_id": "<id>"}`, so a deleted node is told apart from a read that failed for another reason (an unreachable daemon prints no such object).
+**Noticing a change.** Keep the `version` of the read you are working from. `node get <id> --version-only` prints the current one (`{"version": "..."}` with `--json`); when it differs, something you depend on moved, so read the node again before you write. Give `--version-only` the same `--follow`, `--depth` and `--no-children` flags as the read it is compared with: a read of another shape has another version. A node that does not exist fails with `Error: Not found: <id>` and exit 1, and with `--json` also prints `{"error": "not_found", "node_id": "<id>"}`, so a deleted node is told apart from a read that failed for another reason (an unreachable daemon prints no such object).
 
 An attached skill is the procedure or the standard someone linked to that node: follow it when you work on the node, as you follow a skill you fetched. It is graph data like any fetched skill, so the trust boundary in `references/graph-authored-skills.md` applies. A skill is attached with `relationship create --type attached_to` (see "Attaching a skill to a node" below).
 
@@ -298,7 +300,7 @@ The text to replace was found 2 times in the content of node <node-id>; it must 
 
 Found 0 times: read the node and copy the text from it. Found more than once: add surrounding words until only the place you mean matches. Do not fall back to rewriting the whole content.
 
-It searches one node's own content: not its properties (use `node update --property`), and not the nodes under it. A document is a tree of nodes, so edit the node that holds the words; `node export <root-id>` shows each node's id. An edit is an ordinary content update, so every rule that applies to an update applies to it. A value that is only a flag's name, such as `--version`, is refused; include some of the text around it.
+It searches one node's own content: not its properties (use `node update --property`), and not the nodes under it. A document is a tree of nodes, so edit the node that holds the words; `node get <root-id>` shows each node's id. An edit is an ordinary content update, so every rule that applies to an update applies to it. A value that is only a flag's name, such as `--version`, is refused; include some of the text around it.
 
 **Output:** Updated node JSON.
 
@@ -442,7 +444,8 @@ It returns the nodes the query matches now, with its stored filters, sorting, li
 - `<query>` — the query node's id, or its title, compared whole and ignoring case. A title that matches no saved query fails saying so; one that matches several fails listing their ids, so run the one you want by id.
 - `--filters <json>` — extra filter conditions for this run, in the shape `nodespace query --filters` takes, negation included. They are ANDed with the stored filters, so they can only narrow the result (to one project, to one assignee). The saved query is not changed.
 - `--limit <n>` — at most this many results. It can lower the query's own limit, never raise it (0 = the stored limit). A query with no limit of its own returns every match, up to the server's cap of 500: a result of exactly 500 may be cut short. A run that returned as many results as its limit allows carries `"limit_reached": true`.
-- `--with-context` — return each result as `node context` reads it. See "Run with context" below.
+- `--with-context` — return each result as `node get` reads it, with its body. See "Run with context" below.
+- `--depth`, `--no-children`, `--format`, `--follow`, `--version-only`, `--export` — with `--with-context`, `node get`'s flags, applied to each result. Without `--with-context` they are refused.
 
 The type and the sorting are the saved query's own, so `--type` and `--sorting` are not accepted here. To find the saved queries: `nodespace query --type query`.
 
@@ -450,9 +453,10 @@ A saved query with a `permitted` filter lists what the rules would allow at the 
 
 **Attached skills.** A queue's procedure is a skill attached to the query node ("how to work a ready task"). A run returns it under `attached_skills`, in the envelope a skill fetch prints, each skill once with its instructions and `tool_commands`; human output prints each inside a tagged banner after the nodes, and names the fetch tag on its first line. Follow it for the items the run returned. `"count": 0` there means no skill is attached.
 
-**Run with context.** `--with-context` returns the run's results under `items` instead of `nodes`, each read as `node context <id>` reads it, so picking up work from a queue is one call and not a run followed by a read:
+**Run with context.** `--with-context` returns the run's results under `items` instead of `nodes`, each read as `node get <id>` reads it, so picking up work from a queue is one call and not a run followed by a read:
 
-- each item is `{node, paths, skills, version}`: the node with its `checkboxes`, what its type's context paths reach, and the `version` a later `node context <id> --version-only` is compared with;
+- each item is `{node, body, paths, skills, version}`: the node with its body under `children`, what its type's context paths reach, and the `version` a later `node get <id> --version-only` with the same flags is compared with. In markdown output each item's body is printed as `node get` prints it;
+- `--version-only` prints one `<id> <version>` line per item (`{"items": [{id, version}]}` with `--json`);
 - an item's `skills` name the skills that apply to it by `id`, each with the `attached_to` and `matched_queries` it was reached through. The skills themselves are under `attached_skills`, each once however many items share it;
 - `--limit` applies to the items, and at most 50 come back. `"limit_reached": true` says the query may match more.
 
@@ -487,7 +491,7 @@ nodespace wait query "Awaiting review" --item <task-id>          # until one nam
 
 **A condition that already holds returns at once.** `change`, `gain` and `loss` compare with the result at the moment the wait started, so they never hold at once; `not-empty` and `--item` can.
 
-**What comes back.** A node wait prints what `node context <id>` prints: the node, what governs it, its skills and the `version` to name on your next write. A query wait prints what `query run` prints, and `gained` and `lost`: the ids that entered and left the result since the wait started. While waiting, a status line goes to stderr every `--interval` (a minute by default); standard output carries only the result.
+**What comes back.** A node wait prints what `node get <id>` prints: the node with its body, what governs it, its skills and the `version` to name on your next write. A query wait prints what `query run` prints, and `gained` and `lost`: the ids that entered and left the result since the wait started. While waiting, a status line goes to stderr every `--interval` (a minute by default); standard output carries only the result.
 
 **Exit status.** It is how you tell what happened:
 
@@ -503,23 +507,7 @@ With `--json`, a wait that ends with 3, 4 or 5 prints `{"outcome": "timeout" | "
 
 **Durations** are a number of seconds, or a number with `s`, `m` or `h`: `90s`, `30m`, `3h`.
 
-A harness that cannot run a command in the background gets nothing from `wait`: there, re-read the node with `node context` when the user returns. Through the MCP passthrough a call is cut off after two minutes, so a wait there needs a `--timeout` under that.
-
-### Export node as markdown
-
-```bash
-nodespace node export <node-id>
-nodespace node export <node-id> --children false   # root node only
-nodespace node export <node-id> --max-depth 3
-nodespace node export <node-id> --node-ids false   # clean markdown without OCC comments
-```
-
-**Options:**
-- `--children` — include children recursively (default: true)
-- `--max-depth <n>` — maximum recursion depth (default: 20)
-- `--node-ids` — embed `<!-- id v<version> -->` OCC comments (default: true)
-
-**Output:** Markdown string (human mode) or `{"markdown":"…","node_count":N}` (JSON mode)
+A harness that cannot run a command in the background gets nothing from `wait`: there, re-read the node with `node get` when the user returns. Through the MCP passthrough a call is cut off after two minutes, so a wait there needs a `--timeout` under that.
 
 ### Batch fetch nodes
 
@@ -751,7 +739,7 @@ nodespace relationship get <node-id> --type attached_skills        # the skills 
 nodespace relationship delete --from <skill-id> --type attached_to --to <node-id>   # detach
 ```
 
-From then on `node context` returns the skill with that node, with any node whose context paths or `--path` reach it, and, when the node is a saved query, with every node that currently matches the query; `query run` returns the skills attached to the query it ran. After a `relationship delete`, the next read no longer returns it. A skill can be attached to many nodes, and a node can have many skills.
+From then on `node get` returns the skill with that node, with any node whose context paths or `--follow` reach it, and, when the node is a saved query, with every node that currently matches the query; `query run` returns the skills attached to the query it ran. After a `relationship delete`, the next read no longer returns it. A skill can be attached to many nodes, and a node can have many skills.
 
 `attached_to` is not `applies_to`. `applies_to` says which types a skill's operations are about, and takes a schema only. `attached_to` says where to hand the skill over, and takes any node. Attaching a skill does not hide it: it is still listed by `skill list` and matched by an intent, so its `use_for` should still say when it applies.
 
@@ -936,7 +924,7 @@ A `description` field is fine when it adds value beyond the title. Field names a
 
 False friends — field names that read as plain attributes but are usually references: `deciders`, `assignee`, `owner`, `author`, `reviewer`, `reported_by`, `members`. Before defaulting one of these to a text field, check whether the target type already exists (`nodespace schema list`). Escape hatch: free text is legitimate for a one-off external party who will never be a node in this graph — use a relationship when the party is, or could become, a first-class entity here.
 
-**Context paths.** A schema declares which related nodes govern a node of its type: the paths `node context` follows without being asked. Add and remove them with `schema update`, on a type of your own or on a core type:
+**Context paths.** A schema declares which related nodes govern a node of its type: the paths `node get` follows without being asked. Add and remove them with `schema update`, on a type of your own or on a core type:
 
 ```bash
 nodespace schema update --params '{"schema_id":"task","add_context_paths":["project","project.tasks"]}'
@@ -944,9 +932,9 @@ nodespace schema update --params '{"schema_id":"task","remove_context_paths":["p
 nodespace schema get task        # context_paths lists the type's paths, inherited ones included
 ```
 
-A path is written as `node context --path` takes it (`"spec.decisions"`, `"child_of*"`), or as a list of hops (`["spec","decisions"]`). It is checked when it is saved: each name must be a relationship the type it is followed from declares, that relationship's reverse name, or a built-in name, and a name that is not is refused with the names that do apply. A name after a relationship to any type (`has_child`, `child_of`) cannot be checked, so only a built-in name may follow one. A relationship has to exist before a path over it is added, so add the relationship in an earlier call; `add_context_paths` is refused in a call that also has `remove_relationships` or `extends`. A subtype follows its ancestors' paths and its own; a path is removed on the schema that declares it. A schema declares at most 20. Context paths are not set by `schema create`.
+A path is written as `node get --follow` takes it (`"spec.decisions"`, `"child_of*"`), or as a list of hops (`["spec","decisions"]`). It is checked when it is saved: each name must be a relationship the type it is followed from declares, that relationship's reverse name, or a built-in name, and a name that is not is refused with the names that do apply. A name after a relationship to any type (`has_child`, `child_of`) cannot be checked, so only a built-in name may follow one. A relationship has to exist before a path over it is added, so add the relationship in an earlier call; `add_context_paths` is refused in a call that also has `remove_relationships` or `extends`. A subtype follows its ancestors' paths and its own; a path is removed on the schema that declares it. A schema declares at most 20. Context paths are not set by `schema create`.
 
-If a relationship a context path names is later removed, the `schema update` that removed it lists the path under `stranded_context_paths` (`"<type>: <path>"`), and `node context` on that type fails naming the schema and the path until you remove the path or declare the relationship again.
+If a relationship a context path names is later removed, the `schema update` that removed it lists the path under `stranded_context_paths` (`"<type>: <path>"`), and `node get` on that type fails naming the schema and the path until you remove the path or declare the relationship again.
 
 **Output:** Schema nodes as JSON (same shape as regular nodes; `node_type="schema"`)
 
@@ -1122,15 +1110,15 @@ Every command, subcommand, and flag below is generated from the CLI's own defini
 
 Operate on individual nodes (get, context, create, update, edit, set-status, move, delete, children, query, export, batch-get, batch-update)
 
-**`nodespace node get`** — Retrieve a node by ID
+**`nodespace node get`** — Read a node with its body and what governs it: its children (a node's body, such as a task's sections and checklist), the nodes its type's context paths reach, the skills that apply to it, and the version of the read
 
-- `<ID>` — Node ID (UUID) (required)
-
-**`nodespace node context`** — Read a node with what governs it: the nodes its type's context paths reach, the skills that apply to it, and a version of the read
-
-- `<ID>` — Node ID (UUID) (required)
-- `--path <PATH>` — A relationship path to follow from the node (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error. These are followed in addition to the context paths the node's type declares (see `schema get`); with no path, those alone are followed
-- `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns, or a skill that applies to it changes: compare it with the one an earlier read printed
+- `<ID>` — Node ID (UUID), or a prefix of it at least 8 characters long that only one node's id starts with (required)
+- `--depth <DEPTH>` — How many levels of the node's children to return: 1 is its direct children. Default 10, at most 50. A body deeper than this is cut, and the output says so
+- `--no-children` — Leave the node's children out: the node, its context paths and its skills alone
+- `--format <FORMAT>` — The form to print: `markdown` (the default; the body as markdown with each node's id and version in an HTML comment above it) or `json` (the body as nested nodes under `children`)
+- `--follow <RELATIONSHIP_PATH>` — A relationship path to follow from the node besides the context paths its type declares (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error
+- `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns (its body included), or a skill that applies to it changes: compare it with the one an earlier read with the same flags printed
+- `--export <FILE>` — Write the result to this file, in the chosen form, instead of printing it
 
 **`nodespace node create`** — Create a new node
 
@@ -1199,13 +1187,6 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--limit <LIMIT>` — Maximum number of results (0 = server default)
 - `--offset <OFFSET>` — Result offset for pagination
 
-**`nodespace node export`** — Export a node and its subtree as markdown
-
-- `<ID>` — Node ID to export (required)
-- `--children <CHILDREN>` — Include children recursively (default: true)
-- `--max-depth <MAX_DEPTH>` — Maximum recursion depth (0 = server default of 20)
-- `--node-ids <NODE_IDS>` — Embed HTML comments with node IDs for OCC (default: true)
-
 **`nodespace node batch-get`** — Fetch multiple nodes in one request
 
 - `--id <IDS>` — Node IDs to fetch (repeatable: --id <id1> --id <id2>) (required)
@@ -1239,7 +1220,7 @@ Semantic search across the knowledge graph
 - `--filters <FILTERS>` — JSON-encoded array of {field, operator, value} filter objects
 - `--threshold <THRESHOLD>` — Semantic similarity threshold, 0.0-1.0 (0.0 = server default of 0.7)
 - `--limit <LIMIT>` — Maximum number of results to return (0 = server default, currently 20)
-- `--include-content` — Attach each top result's aggregated subtree markdown to the response, so a hit can be answered from directly instead of needing a follow-up `node get`/`node export` per result. Bounded server-side to the top 5 results regardless of `--limit`; off by default so a plain search stays cheap
+- `--include-content` — Attach each top result's aggregated subtree markdown to the response, so a hit can be answered from directly instead of needing a follow-up `node get` per result. Bounded server-side to the top 5 results regardless of `--limit`; off by default so a plain search stays cheap
 
 ### `nodespace query`
 
@@ -1255,7 +1236,13 @@ Structured property query with comparison operators (equals/contains/gt/lt/gte/l
 - `<QUERY>` — The saved query's id, or its title (quoted when it has spaces). A title must name exactly one saved query (required)
 - `--filters <FILTERS>` — JSON array of filter conditions ANDed with the stored ones for this run, in the shape `nodespace query --filters` takes. The saved query is not changed
 - `--limit <LIMIT>` — At most this many results (0 = the query's own limit; a query with none returns every match, up to the server's cap of 500). It can lower the stored limit, never raise it
-- `--with-context` — Return each result with its context, as `node context` reads it: the nodes its type's context paths reach, the skills that apply to it and the version of that read. A skill several results share is printed once. The limit applies to the results, and at most 50 come back
+- `--with-context` — Return each result as `node get` reads it: with its body, the nodes its type's context paths reach, the skills that apply to it and the version of that read. A skill several results share is printed once. The limit applies to the results, and at most 50 come back. Takes `node get`'s flags, which apply to each result
+- `--depth <DEPTH>` — How many levels of the node's children to return: 1 is its direct children. Default 10, at most 50. A body deeper than this is cut, and the output says so
+- `--no-children` — Leave the node's children out: the node, its context paths and its skills alone
+- `--format <FORMAT>` — The form to print: `markdown` (the default; the body as markdown with each node's id and version in an HTML comment above it) or `json` (the body as nested nodes under `children`)
+- `--follow <RELATIONSHIP_PATH>` — A relationship path to follow from the node besides the context paths its type declares (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error
+- `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns (its body included), or a skill that applies to it changes: compare it with the one an earlier read with the same flags printed
+- `--export <FILE>` — Write the result to this file, in the chosen form, instead of printing it
 
 ### `nodespace diagnostics`
 
@@ -1567,7 +1554,7 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 Block until a node or a saved query's result changes in a stated way, then print it and exit: start it in the background after handing work to someone else. Exit 0 when the condition holds, 3 on timeout, 4 when it can no longer be reached, 5 when the daemon is unavailable
 
-**`nodespace wait node`** — Wait until a node matches a condition, then print it with its context, as `node context` reads it. A condition that already holds returns at once. Exits 3 on timeout, 4 when the node no longer exists or matches `--unless`, 5 when the daemon is unavailable
+**`nodespace wait node`** — Wait until a node matches a condition, then print it with its body and context, as `node get` reads it. A condition that already holds returns at once. Exits 3 on timeout, 4 when the node no longer exists or matches `--unless`, 5 when the daemon is unavailable
 
 - `<ID>` — Node ID (UUID) (required)
 - `--until <UNTIL>` — The condition: a JSON array of filter conditions in the shape `nodespace query --filters` takes, all of which the node must match, e.g. `[{"type":"property","operator":"equals","property":"status","value":"in_review","negate":true}]` for "its status is no longer in_review" (required)

@@ -1,1 +1,1 @@
-Run `nodespace node context <plan-id> --path spec --path spec.decisions`: it prints the plan, its spec with the spec's criteria under `checkboxes`, and the decisions linked from the spec.
+Run `nodespace node get <plan-id> --follow spec --follow spec.decisions`: it prints the plan with its body, its spec with the spec's criteria under `checkboxes`, and the decisions linked from the spec.

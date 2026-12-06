@@ -143,9 +143,9 @@ environment selects the database for every command it runs. The one option,
 the item being worked on.
 
 The item being worked on is the node of the session's latest context read
-(`nodespace node context <id>`, or a `query run --with-context` that returned
-one item), whatever its type: reading another node's context moves the watch
-to that node. The plugin reads the agent's shell lines to learn this, and
+(`nodespace node get <id>`, or a `query run --with-context` that returned
+one item), whatever its type: reading another node moves the watch to that
+node. The plugin reads the agent's shell lines to learn this, and
 nothing else about them.
 
 The plugin tells the session's own writes from someone else's by a journal the
@@ -158,7 +158,7 @@ ids and versions, never content, and no database records who changed a node.
 When the item's version differs from the one last seen, the plugin reads the
 journal: a version it holds is the session's own, and any other is a change
 made under the session, which stops it until the user replies. The same goes
-for an item that no longer exists: `nodespace node context <id> --json` prints
+for an item that no longer exists: `nodespace node get <id> --json` prints
 `{"error": "not_found", ...}` for it, and any other failed read says nothing.
 The journal is removed when the session ends, and one a crashed session left is
 removed, once it has been idle for an hour, by the next session's start.
@@ -413,7 +413,7 @@ harness changes its plugin API:
    in a running NodeSpace, and send a prompt.
 3. Check that the status (Pi) or the toast (OpenCode) names the project, that
    the agent can say which skills the graph holds without running a command,
-   and that after `nodespace node context <id>` on a task, changing that task
+   and that after `nodespace node get <id>` on a task, changing that task
    from another terminal makes the agent's next tool call fail with the reason.
 4. Start it again with `NODESPACE_SESSION` (a launched session's id) and
    `NODESPACE_LAUNCHED_FOR` (a task's id) set, and check that the agent knows

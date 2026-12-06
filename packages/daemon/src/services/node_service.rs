@@ -49,43 +49,43 @@ use tonic::{Request, Response, Status};
 use crate::nodespace::{
     node_event::Event as NodeEventKind, node_service_server::NodeService as GrpcNodeService,
     AddNodeToCollectionByPathRequest, AddNodeToCollectionRequest, AttachedSkillEntry,
-    BatchUpdateFailure, CollectionIdResponse, CollectionIdsResponse, CollectionInfo,
+    BatchUpdateFailure, BodyNode, CollectionIdResponse, CollectionIdsResponse, CollectionInfo,
     CollectionListResponse, CollectionMembersRequest, ConflictListResponse,
     ConflictRecord as ConflictRecordProto, ConflictResponse, ConflictsForNodeRequest, ContextItem,
     ContextItemSkill, ContextNode, CountNodesResponse, CreateCollectionRequest,
     CreateMentionRequest, CreateNodeRequest, CreateRelationshipRequest, CreateRelationshipResponse,
     DeleteCollectionRequest, DeleteMentionRequest, DeleteNodeRequest, DeleteNodeResponse,
     DeleteRelationshipRequest, DeleteRelationshipResponse, DryRunUpdateResponse, Empty,
-    ExecuteQueryRequest, ExportMarkdownRequest, ExportMarkdownResponse,
-    FindCollectionByPathRequest, FindDuplicateRequest, GetAllCollectionsRequest,
-    GetAllSchemasRequest, GetChildrenRequest, GetChildrenTreeRequest, GetCollectionByNameRequest,
-    GetConflictRequest, GetDaemonMemoryRequest, GetDaemonMemoryResponse, GetDaemonVersionRequest,
-    GetDaemonVersionResponse, GetNodeContextRequest, GetNodeContextResponse,
-    GetNodeRelationshipsRequest, GetNodeRelationshipsResponse, GetNodeRequest,
-    GetNodesBatchRequest, GetNodesBatchResponse, GetRelatedNodesRequest, GetRelatedNodesResponse,
-    GetRootsRequest, GetSchemaDefinitionRequest, GetSkillRequest, GetWorkflowStateRequest,
-    GetWorkflowStateResponse, ListConflictsRequest, ListPendingSeedUpdatesRequest, MatchedQuery,
-    MentionAutocompleteRequest, MentionIdsResponse, MentionResponse, MentionTargetRequest,
-    MergeNodesRequest, MergeNodesResponse, MoveChildrenToParentRequest,
-    MoveChildrenToParentResponse, MoveNodeRequest, NodeCollectionsRequest, NodeData, NodeDeleted,
-    NodeEvent, NodeListResponse, NodeReference, NodeReferenceListResponse, NodeResponse,
-    NodeSortOrder, NodeTreeResponse, OptionalConflictResponse, OptionalNodeResponse,
-    OptionalStringClear, OptionalTimestampClear, PathNodes, PendingSeedUpdate,
-    PendingSeedUpdateDetail, PendingSeedUpdateListResponse, PendingSeedUpdateRef,
-    PreviewMergeRequest, PreviewMergeResponse, QueryNodesSimpleRequest, RelationshipDeletedPayload,
-    RelationshipEdge, RelationshipPayload, RemoveNodeFromCollectionRequest,
-    RenameCollectionRequest, ReorderNodeRequest, ReorderNodeResponse, ResetSeedNodeRequest,
-    ResetSeedNodeResponse, ResolveConflictRequest, ResolvePendingSeedUpdateRequest,
-    ResolvePendingSeedUpdateResponse, RunSavedQueryRequest, RunSavedQueryResponse,
-    SchemaGuidanceEntry, SchemaListResponse, SchemaParamsRequest, SchemaResponse,
-    SchemaResultResponse, SearchRequest, SeedUpdateChoice, SetLocalPersonIdentityRequest,
-    SkillGuidanceEntry, SkillGuidanceRequest, SkillGuidanceResponse, ToolCommandEntry,
-    UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest, UpdateDecisionNodeRequest,
-    UpdateIssueNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest, UpdateNodesBatchResponse,
-    UpdatePersonNodeRequest, UpdatePlanNodeRequest, UpdatePlayNodeRequest,
-    UpdateProjectNodeRequest, UpdateQueryNodeRequest, UpdateRelationshipPropertiesRequest,
-    UpdateRelationshipPropertiesResponse, UpdateSkillNodeRequest, UpdateSoftwareProjectNodeRequest,
-    UpdateSpecNodeRequest, UpdateTaskNodeRequest, WatchRequest,
+    ExecuteQueryRequest, FindCollectionByPathRequest, FindDuplicateRequest,
+    GetAllCollectionsRequest, GetAllSchemasRequest, GetChildrenRequest, GetChildrenTreeRequest,
+    GetCollectionByNameRequest, GetConflictRequest, GetDaemonMemoryRequest,
+    GetDaemonMemoryResponse, GetDaemonVersionRequest, GetDaemonVersionResponse,
+    GetNodeContextRequest, GetNodeContextResponse, GetNodeRelationshipsRequest,
+    GetNodeRelationshipsResponse, GetNodeRequest, GetNodesBatchRequest, GetNodesBatchResponse,
+    GetRelatedNodesRequest, GetRelatedNodesResponse, GetRootsRequest, GetSchemaDefinitionRequest,
+    GetSkillRequest, GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
+    ListPendingSeedUpdatesRequest, MatchedQuery, MentionAutocompleteRequest, MentionIdsResponse,
+    MentionResponse, MentionTargetRequest, MergeNodesRequest, MergeNodesResponse,
+    MoveChildrenToParentRequest, MoveChildrenToParentResponse, MoveNodeRequest, NodeBody,
+    NodeCollectionsRequest, NodeData, NodeDeleted, NodeEvent, NodeListResponse, NodeReference,
+    NodeReferenceListResponse, NodeResponse, NodeSortOrder, NodeTreeResponse,
+    OptionalConflictResponse, OptionalNodeResponse, OptionalStringClear, OptionalTimestampClear,
+    PathNodes, PendingSeedUpdate, PendingSeedUpdateDetail, PendingSeedUpdateListResponse,
+    PendingSeedUpdateRef, PreviewMergeRequest, PreviewMergeResponse, QueryNodesSimpleRequest,
+    RelationshipDeletedPayload, RelationshipEdge, RelationshipPayload,
+    RemoveNodeFromCollectionRequest, RenameCollectionRequest, ReorderNodeRequest,
+    ReorderNodeResponse, ResetSeedNodeRequest, ResetSeedNodeResponse, ResolveConflictRequest,
+    ResolvePendingSeedUpdateRequest, ResolvePendingSeedUpdateResponse, RunSavedQueryRequest,
+    RunSavedQueryResponse, SchemaGuidanceEntry, SchemaListResponse, SchemaParamsRequest,
+    SchemaResponse, SchemaResultResponse, SearchRequest, SeedUpdateChoice,
+    SetLocalPersonIdentityRequest, SkillGuidanceEntry, SkillGuidanceRequest, SkillGuidanceResponse,
+    ToolCommandEntry, UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest,
+    UpdateDecisionNodeRequest, UpdateIssueNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest,
+    UpdateNodesBatchResponse, UpdatePersonNodeRequest, UpdatePlanNodeRequest,
+    UpdatePlayNodeRequest, UpdateProjectNodeRequest, UpdateQueryNodeRequest,
+    UpdateRelationshipPropertiesRequest, UpdateRelationshipPropertiesResponse,
+    UpdateSkillNodeRequest, UpdateSoftwareProjectNodeRequest, UpdateSpecNodeRequest,
+    UpdateTaskNodeRequest, WatchRequest,
 };
 
 /// The most rows a paged query RPC will return, whatever the request asks for:
@@ -447,6 +447,7 @@ impl GrpcNodeService for NodeServiceImpl {
             node_context_ops::NodeContextInput {
                 node_id: req.node_id,
                 paths,
+                body_depth: body_depth(req.depth),
             },
         )
         .await
@@ -466,6 +467,7 @@ impl GrpcNodeService for NodeServiceImpl {
 
         Ok(Response::new(GetNodeContextResponse {
             node: Some(context_node_to_proto(&this.node_service, context.node).await?),
+            body: body_to_proto(&this.node_service, context.body).await?,
             paths,
             skills,
             schemas,
@@ -1640,14 +1642,25 @@ impl GrpcNodeService for NodeServiceImpl {
         if req.with_context {
             // Each item is read by its id, as a context read reads it: at its
             // own type's scope, with what its type's context paths reach.
-            let context =
-                node_context_ops::read_node_contexts(&this.node_service, run.nodes, &run.query_id)
-                    .await
-                    .map_err(ops_error_to_status)?;
+            let paths: Vec<nodespace_types::RelationshipPath> = match req.paths_json.as_deref() {
+                Some(raw) if !raw.is_empty() => serde_json::from_str(raw)
+                    .map_err(|e| Status::invalid_argument(format!("invalid paths_json: {e}")))?,
+                _ => Vec::new(),
+            };
+            let context = node_context_ops::read_node_contexts(
+                &this.node_service,
+                run.nodes,
+                &run.query_id,
+                &paths,
+                body_depth(req.depth),
+            )
+            .await
+            .map_err(ops_error_to_status)?;
             let mut items = Vec::with_capacity(context.items.len());
             for item in context.items {
                 items.push(ContextItem {
                     node: Some(context_node_to_proto(&this.node_service, item.node).await?),
+                    body: body_to_proto(&this.node_service, item.body).await?,
                     paths: path_nodes_to_proto(&this.node_service, item.paths).await?,
                     skills: item
                         .attached
@@ -2429,43 +2442,6 @@ impl GrpcNodeService for NodeServiceImpl {
             node_id,
             node_type,
             node_data: Some(node_to_proto(node)),
-        }))
-    }
-
-    // -- Markdown export -----------------------------------------------------
-
-    async fn export_markdown(
-        &self,
-        request: Request<ExportMarkdownRequest>,
-    ) -> Result<Response<ExportMarkdownResponse>, Status> {
-        let this = self.route(&request).await?;
-        let req = request.into_inner();
-
-        use serde_json::json;
-        let params = json!({
-            "node_id": req.node_id,
-            "include_children": req.include_children.unwrap_or(true),
-            "max_depth": if req.max_depth == 0 { 20u32 } else { req.max_depth },
-            "include_node_ids": req.include_node_ids.unwrap_or(true),
-        });
-
-        let result =
-            nodespace_core::markdown::handle_get_markdown_from_node_id(&this.node_service, params)
-                .await
-                .map_err(markdown_error_to_status)?;
-
-        let markdown = result["markdown"]
-            .as_str()
-            .ok_or_else(|| Status::internal("ExportMarkdown: missing 'markdown' in response"))?
-            .to_string();
-        let node_count = result["node_count"]
-            .as_u64()
-            .ok_or_else(|| Status::internal("ExportMarkdown: missing 'node_count' in response"))?
-            as u32;
-
-        Ok(Response::new(ExportMarkdownResponse {
-            markdown,
-            node_count,
         }))
     }
 
@@ -3560,6 +3536,51 @@ async fn path_nodes_to_proto(
     Ok(wire)
 }
 
+/// The body depth a request names: unset is the default depth.
+fn body_depth(depth: Option<u32>) -> usize {
+    depth.map_or(node_context_ops::DEFAULT_BODY_DEPTH, |depth| depth as usize)
+}
+
+/// A context read's body as wire nodes, each collapsed as every node on the
+/// wire is, in one pass over the whole body.
+async fn body_to_proto(
+    service: &Arc<CoreNodeService>,
+    body: Option<node_context_ops::NodeBody>,
+) -> Result<Option<NodeBody>, Status> {
+    fn flatten(nodes: &[node_context_ops::BodyNode], out: &mut Vec<Node>) {
+        for body_node in nodes {
+            out.push(body_node.node.clone());
+            flatten(&body_node.children, out);
+        }
+    }
+    fn rebuild(
+        nodes: &[node_context_ops::BodyNode],
+        wire: &mut impl Iterator<Item = NodeData>,
+    ) -> Vec<BodyNode> {
+        nodes
+            .iter()
+            .map(|body_node| BodyNode {
+                node: wire.next(),
+                children: rebuild(&body_node.children, wire),
+            })
+            .collect()
+    }
+
+    let Some(body) = body else {
+        return Ok(None);
+    };
+    let mut flat = Vec::with_capacity(body.node_count);
+    flatten(&body.children, &mut flat);
+    let mut wire = nodes_to_proto(service, flat).await?.into_iter();
+    Ok(Some(NodeBody {
+        children: rebuild(&body.children, &mut wire),
+        markdown: body.markdown,
+        node_count: body.node_count as u32,
+        depth_reached: body.depth_reached,
+        limit_reached: body.limit_reached,
+    }))
+}
+
 /// A context read's node with its checkbox children, as wire nodes.
 async fn context_node_to_proto(
     service: &Arc<CoreNodeService>,
@@ -4519,6 +4540,8 @@ mod tests {
                 filters_json: None,
                 limit: 0,
                 with_context: false,
+                paths_json: None,
+                depth: None,
             }))
             .await
             .unwrap()

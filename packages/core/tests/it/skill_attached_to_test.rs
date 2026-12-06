@@ -76,6 +76,7 @@ async fn read(service: &NodeService, node_id: &str, paths: &[&str]) -> NodeConte
         NodeContextInput {
             node_id: node_id.to_string(),
             paths: paths.iter().map(|path| path.parse().unwrap()).collect(),
+            body_depth: 0,
         },
     )
     .await
@@ -483,6 +484,7 @@ async fn a_name_is_checked_against_the_nodes_the_walk_stands_on() -> Result<()> 
         NodeContextInput {
             node_id: note.clone(),
             paths: vec!["has_child.tasks".parse().unwrap()],
+            body_depth: 0,
         },
     )
     .await
@@ -542,6 +544,7 @@ async fn an_unknown_path_is_refused_with_a_message_naming_it() -> Result<()> {
             NodeContextInput {
                 node_id: node.to_string(),
                 paths: vec![path.parse::<RelationshipPath>().unwrap()],
+                body_depth: 0,
             },
         )
         .await
@@ -561,6 +564,7 @@ async fn an_unknown_path_is_refused_with_a_message_naming_it() -> Result<()> {
         NodeContextInput {
             node_id: "no-such-node".to_string(),
             paths: Vec::new(),
+            body_depth: 0,
         },
     )
     .await

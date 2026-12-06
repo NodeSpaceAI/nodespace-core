@@ -52,7 +52,7 @@ type ContextPart = { key: string; label: string; stamp: string }
 /** The item the session is working on, as its context last read. */
 type Item = {
   id: string
-  /** The `--path` flags of the read, repeated on every later one. */
+  /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
   contextVersion: string
@@ -143,7 +143,7 @@ const ORIENTATION = [
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
-  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
+  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node get <id>`.',
 ].join('\n')
 
 /** Shipped text: the rules that need the user's confirmation (ADR-093 §7). */
@@ -444,7 +444,7 @@ export function nodespaceInvocations(command: string): string[][] {
   endWord()
 
   const invocations: string[][] = []
-  /** What earlier plain assignments in the line set: `id=<uuid>; nodespace node context $id`. */
+  /** What earlier plain assignments in the line set: `id=<uuid>; nodespace node get $id`. */
   const assigned = new Map<string, string>()
   const expand = (token: string): string => {
     const name = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/.exec(token)
@@ -497,9 +497,13 @@ export function nodespaceInvocations(command: string): string[][] {
   return invocations
 }
 
-/** `node context <id> [--path p]...`, not the version-only form. */
+/**
+ * `node get <id> [--follow p]...`, not the version-only form. The flags that
+ * take a value (`--depth`, `--format`, `--export`) are skipped with it, so the
+ * value is never read as the id.
+ */
 function contextRead(words: readonly string[]): Target | null {
-  if (words[0] !== 'node' || words[1] !== 'context' || words.includes('--version-only')) {
+  if (words[0] !== 'node' || words[1] !== 'get' || words.includes('--version-only')) {
     return null
   }
 
@@ -509,11 +513,13 @@ function contextRead(words: readonly string[]): Target | null {
   for (let i = 2; i < words.length; i += 1) {
     const word = words[i] ?? ''
 
-    if (word === '--path') {
+    if (word === '--follow') {
       i += 1
       paths.push(words[i] ?? '')
-    } else if (word.startsWith('--path=')) {
-      paths.push(word.slice('--path='.length))
+    } else if (word.startsWith('--follow=')) {
+      paths.push(word.slice('--follow='.length))
+    } else if (['--depth', '--format', '--export'].includes(word)) {
+      i += 1
     } else if (!word.startsWith('-') && id === '') {
       id = word
     }
@@ -568,7 +574,7 @@ function isListing(words: readonly string[]): boolean {
 // --- The item being worked on ---------------------------------------------
 
 function contextArgs(item: Target): string[] {
-  return ['node', 'context', item.id, ...item.paths.flatMap(path => ['--path', path])]
+  return ['node', 'get', item.id, ...item.paths.flatMap(path => ['--follow', path])]
 }
 
 function hash(value: string): string {
@@ -595,7 +601,7 @@ function fieldsOf(node: Record<string, unknown>): Record<string, string> {
   }
 
   for (const [name, value] of Object.entries(node)) {
-    if (['version', 'modified_at', 'created_at', 'checkboxes', 'id'].includes(name)) {
+    if (['version', 'modified_at', 'created_at', 'children', 'id'].includes(name)) {
       continue
     }
 
@@ -806,9 +812,16 @@ export function createSession(
       }
     }
 
-    for (const checkbox of list(node.checkboxes)) {
-      add('checklist item', checkbox, entry => `${String(entry.version)}`)
+    const walkBody = (children: unknown) => {
+      for (const child of list(children)) {
+        if (isRecord(child)) {
+          add(text(child.node_type) || 'body node', child, entry => `${String(entry.version)}`)
+          walkBody(child.children)
+        }
+      }
     }
+
+    walkBody(node.children)
 
     for (const group of list(parsed.paths)) {
       for (const reached of list(isRecord(group) ? group.nodes : [])) {

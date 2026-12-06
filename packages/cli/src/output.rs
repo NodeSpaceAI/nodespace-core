@@ -6,10 +6,11 @@
 
 use anyhow::{Context, Result};
 use nodespace_daemon::nodespace::{
-    ConflictRecord as ConflictRecordProto, ContextNode, DeleteNodeResponse, DryRunUpdateResponse,
-    GetNodeContextResponse, MergeNodesResponse, NodeListResponse, NodeReference, PathNodes,
-    RunSavedQueryResponse,
+    BodyNode, ConflictRecord as ConflictRecordProto, ContextItem, ContextNode, DeleteNodeResponse,
+    DryRunUpdateResponse, GetNodeContextResponse, MergeNodesResponse, NodeBody, NodeListResponse,
+    NodeReference, PathNodes, RunSavedQueryResponse,
 };
+use std::io::Write;
 
 use crate::commands::skill::{
     announce_attached_skills, attached_skills_json, matched_queries_json, sanitize_for_terminal,
@@ -24,7 +25,7 @@ pub fn print_node(node: &NodeData, json: bool) -> Result<()> {
         let value = node_to_json(node);
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        write_human_node(node);
+        write_human_node(&mut std::io::stdout().lock(), node)?;
     }
     Ok(())
 }
@@ -191,11 +192,12 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
     }
 
     println!("{} node(s):", response.count);
+    let out = &mut std::io::stdout().lock();
     for (idx, node) in response.nodes.iter().enumerate() {
         if idx > 0 {
-            println!();
+            writeln!(out)?;
         }
-        write_human_node(node);
+        write_human_node(out, node)?;
     }
     Ok(())
 }
@@ -225,7 +227,7 @@ pub fn print_saved_query_run(response: &RunSavedQueryResponse, json: bool) -> Re
             "\nThe run returned as many results as its limit allows; the query may match more."
         );
     }
-    note_permitted_unresolved(response);
+    note_permitted_unresolved(out, response)?;
     match tag {
         Some(tag) => write_attached_skills(out, &response.skills, &response.schemas, &tag),
         None => Ok(()),
@@ -275,14 +277,16 @@ pub fn print_query_wait(
 
 /// Say how many candidates a run's `permitted` filter left out because it
 /// could not evaluate the rules for them. Silent when there were none.
-fn note_permitted_unresolved(response: &RunSavedQueryResponse) {
+fn note_permitted_unresolved(out: &mut impl Write, response: &RunSavedQueryResponse) -> Result<()> {
     if response.permitted_unresolved > 0 {
-        println!(
+        writeln!(
+            out,
             "\n{} node(s) were left out: the query's permitted filter could not evaluate the \
              rules for them.",
             response.permitted_unresolved
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// [`note_permitted_unresolved`] for `--json`: set only when there were some.
@@ -357,12 +361,40 @@ pub fn dry_run_text(response: &DryRunUpdateResponse) -> String {
     format!("{verdict}\nNothing was written.")
 }
 
-/// A saved query's result with each item's context: the item, what its
-/// type's context paths reach, the skills that apply to it and the version
-/// of that read. Each skill is printed once, after the items, inside the
-/// banner a skill fetch prints; an item names its skills by id.
-pub fn print_saved_query_context_run(response: &RunSavedQueryResponse, json: bool) -> Result<()> {
-    if json {
+/// The form a node read is printed in: markdown, its body as `node get`
+/// writes it with each node's id and version in an HTML comment, or JSON,
+/// its body as nested nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReadFormat {
+    Markdown,
+    Json,
+}
+
+impl ReadFormat {
+    /// The form asked for: `--format` when given, else JSON under the global
+    /// `--json` and markdown otherwise. `--json` with `--format markdown`
+    /// asks for two forms and is refused.
+    pub fn chosen(format: Option<ReadFormat>, json: bool) -> Result<ReadFormat> {
+        match (format, json) {
+            (Some(ReadFormat::Markdown), true) => {
+                anyhow::bail!("--json and --format markdown ask for two forms; give one")
+            }
+            (Some(format), _) => Ok(format),
+            (None, true) => Ok(ReadFormat::Json),
+            (None, false) => Ok(ReadFormat::Markdown),
+        }
+    }
+}
+
+/// A saved query's result with each item's context: the item with its body,
+/// what its type's context paths reach, the skills that apply to it and the
+/// version of that read. Each skill is written once, after the items, inside
+/// the banner a skill fetch prints; an item names its skills by id.
+pub fn render_saved_query_context_run(
+    response: &RunSavedQueryResponse,
+    format: ReadFormat,
+) -> Result<String> {
+    if format == ReadFormat::Json {
         let items: Vec<Value> = response
             .items
             .iter()
@@ -381,12 +413,16 @@ pub fn print_saved_query_context_run(response: &RunSavedQueryResponse, json: boo
                         entry
                     })
                     .collect();
-                json!({
-                    "node": item.node.as_ref().map(context_node_to_json),
+                let mut value = json!({
+                    "node": read_node_json(item.node.as_ref(), item.body.as_ref()),
                     "paths": path_groups_json(&item.paths),
                     "skills": skills,
                     "version": item.version,
-                })
+                });
+                if let Some(body) = &item.body {
+                    value["body"] = body_json(body);
+                }
+                value
             })
             .collect();
         let mut value = json!({
@@ -398,31 +434,31 @@ pub fn print_saved_query_context_run(response: &RunSavedQueryResponse, json: boo
             value["limit_reached"] = json!(true);
         }
         note_permitted_unresolved_json(&mut value, response);
-        println!("{}", serde_json::to_string_pretty(&value)?);
-        return Ok(());
+        return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
     }
 
-    let out = &mut std::io::stdout();
+    let out = &mut Vec::new();
     let tag = announce_attached_skills(out, &response.skills, &response.schemas)?;
     if response.items.is_empty() {
-        println!("No nodes returned (count: 0)");
+        writeln!(out, "No nodes returned (count: 0)")?;
     } else {
-        println!("{} item(s):", response.count);
+        writeln!(out, "{} item(s):", response.count)?;
     }
     for (idx, item) in response.items.iter().enumerate() {
-        println!();
-        println!(
+        writeln!(out)?;
+        writeln!(
+            out,
             "--- item {} (context version {}) ---",
             idx + 1,
             item.version
-        );
+        )?;
         if let Some(node) = &item.node {
-            write_human_context_node(node);
+            write_read_node(out, node, item.body.as_ref())?;
         }
-        write_human_paths(&item.paths);
+        write_human_paths(out, &item.paths)?;
         if !item.skills.is_empty() {
-            println!();
-            println!("skills (each printed once, below):");
+            writeln!(out)?;
+            writeln!(out, "skills (each printed once, below):")?;
             for skill in &item.skills {
                 let mut through: Vec<String> = skill
                     .attached_to
@@ -436,22 +472,63 @@ pub fn print_saved_query_context_run(response: &RunSavedQueryResponse, json: boo
                         sanitize_for_terminal(&query.id)
                     )
                 }));
-                println!(
+                writeln!(
+                    out,
                     "    skill/{}  {}",
                     sanitize_for_terminal(&skill.skill_id),
                     through.join("; ")
-                );
+                )?;
             }
         }
     }
     if response.limit_reached {
-        println!("\nThe run returned as many items as its limit allows; the query may match more.");
+        writeln!(
+            out,
+            "\nThe run returned as many items as its limit allows; the query may match more."
+        )?;
     }
-    note_permitted_unresolved(response);
-    match tag {
-        Some(tag) => write_attached_skills(out, &response.skills, &response.schemas, &tag),
-        None => Ok(()),
+    note_permitted_unresolved(out, response)?;
+    if let Some(tag) = tag {
+        write_attached_skills(out, &response.skills, &response.schemas, &tag)?;
     }
+    Ok(String::from_utf8(std::mem::take(out))?)
+}
+
+/// The version of each item's read alone: one `<id> <version>` line per
+/// item, or `{"items": [{"id", "version"}]}`.
+pub fn render_saved_query_context_versions(
+    response: &RunSavedQueryResponse,
+    format: ReadFormat,
+) -> Result<String> {
+    let item_id = |item: &ContextItem| {
+        item.node
+            .as_ref()
+            .and_then(|node| node.node.as_ref())
+            .map(|node| node.id.clone())
+            .unwrap_or_default()
+    };
+    if format == ReadFormat::Json {
+        let items: Vec<Value> = response
+            .items
+            .iter()
+            .map(|item| json!({ "id": item_id(item), "version": item.version }))
+            .collect();
+        return Ok(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json!({ "items": items }))?
+        ));
+    }
+    Ok(response
+        .items
+        .iter()
+        .map(|item| {
+            format!(
+                "{} {}\n",
+                sanitize_for_terminal(&item_id(item)),
+                item.version
+            )
+        })
+        .collect())
 }
 
 /// What each path of a context read reached, in the CLI's JSON shape.
@@ -474,10 +551,11 @@ fn path_groups_json(paths: &[PathNodes]) -> Vec<Value> {
         .collect()
 }
 
-fn write_human_paths(paths: &[PathNodes]) {
+fn write_human_paths(out: &mut impl Write, paths: &[PathNodes]) -> Result<()> {
     for reached in paths {
-        println!();
-        println!(
+        writeln!(out)?;
+        writeln!(
+            out,
             "path {} ({} node(s){}):",
             sanitize_for_terminal(&reached.path),
             reached.nodes.len(),
@@ -486,18 +564,19 @@ fn write_human_paths(paths: &[PathNodes]) {
             } else {
                 ""
             }
-        );
+        )?;
         for (idx, node) in reached.nodes.iter().enumerate() {
             if idx > 0 {
-                println!();
+                writeln!(out)?;
             }
-            write_human_context_node(node);
+            write_human_context_node(out, node)?;
         }
     }
+    Ok(())
 }
 
-/// A node as a context read returns it, in the CLI's JSON shape: the node's
-/// own keys, and `checkboxes` for its direct checkbox children.
+/// A node a path reached, in the CLI's JSON shape: the node's own keys, and
+/// `checkboxes` for its direct checkbox children.
 fn context_node_to_json(node: &ContextNode) -> Value {
     let mut value = node.node.as_ref().map(node_to_json).unwrap_or(Value::Null);
     if let Value::Object(map) = &mut value {
@@ -509,27 +588,101 @@ fn context_node_to_json(node: &ContextNode) -> Value {
     value
 }
 
-fn write_human_context_node(node: &ContextNode) {
+/// The node read, in the CLI's JSON shape: the node's own keys, and
+/// `children` for its body as nested nodes when the body was read.
+fn read_node_json(node: Option<&ContextNode>, body: Option<&NodeBody>) -> Value {
+    fn nested(nodes: &[BodyNode]) -> Value {
+        nodes
+            .iter()
+            .map(|body_node| {
+                let mut value = body_node
+                    .node
+                    .as_ref()
+                    .map(node_to_json)
+                    .unwrap_or(Value::Null);
+                if let Value::Object(map) = &mut value {
+                    map.insert("children".to_string(), nested(&body_node.children));
+                }
+                value
+            })
+            .collect()
+    }
+    let mut value = node
+        .and_then(|node| node.node.as_ref())
+        .map(node_to_json)
+        .unwrap_or(Value::Null);
+    if let (Value::Object(map), Some(body)) = (&mut value, body) {
+        map.insert("children".to_string(), nested(&body.children));
+    }
+    value
+}
+
+/// How much of the body a read returned, in the CLI's JSON shape.
+fn body_json(body: &NodeBody) -> Value {
+    json!({
+        "node_count": body.node_count,
+        "depth_reached": body.depth_reached,
+        "limit_reached": body.limit_reached,
+    })
+}
+
+fn write_human_context_node(out: &mut impl Write, node: &ContextNode) -> Result<()> {
     if let Some(data) = &node.node {
-        write_human_node(data);
+        write_human_node(out, data)?;
     }
     if !node.checkboxes.is_empty() {
-        println!("checkboxes:");
+        writeln!(out, "checkboxes:")?;
         // Graph text, like a skill's: control characters are stripped, and a
         // continuation line stays indented under its item.
         for checkbox in &node.checkboxes {
             let content = sanitize_for_terminal(&checkbox.content);
             let mut lines = content.lines();
-            println!(
+            writeln!(
+                out,
                 "    {}  ({})",
                 lines.next().unwrap_or_default(),
                 sanitize_for_terminal(&checkbox.id)
-            );
+            )?;
             for line in lines {
-                println!("      {line}");
+                writeln!(out, "      {line}")?;
             }
         }
     }
+    Ok(())
+}
+
+/// The node read: its fields, then its body as markdown, each node under an
+/// HTML comment with its id and version; with no body, its content.
+fn write_read_node(
+    out: &mut impl Write,
+    node: &ContextNode,
+    body: Option<&NodeBody>,
+) -> Result<()> {
+    let Some(data) = &node.node else {
+        return Ok(());
+    };
+    let Some(body) = body else {
+        return write_human_node(out, data);
+    };
+    write_node_fields(out, data)?;
+    writeln!(out)?;
+    // Graph text: control characters are stripped.
+    write!(out, "{}", sanitize_for_terminal(body.markdown.trim_end()))?;
+    writeln!(out)?;
+    if body.depth_reached {
+        writeln!(
+            out,
+            "\n(The body goes deeper than this read: read it with a larger --depth to see more.)"
+        )?;
+    }
+    if body.limit_reached {
+        writeln!(
+            out,
+            "\n(The body holds more than one read returns: these are its first {} nodes.)",
+            body.node_count
+        )?;
+    }
+    Ok(())
 }
 
 /// What the node read mentions, as `{id, title, type}` and nothing of the
@@ -549,11 +702,13 @@ fn mentions_json(mentions: &[NodeReference]) -> Value {
 
 /// One line per mentioned node: title, type and id. Graph text, so control
 /// characters are stripped.
-fn write_human_mentions(response: &GetNodeContextResponse) {
+fn write_human_mentions(out: &mut impl Write, response: &GetNodeContextResponse) -> Result<()> {
     if response.mentions.is_empty() {
-        return;
+        return Ok(());
     }
-    println!(
+    writeln!(out)?;
+    writeln!(
+        out,
         "mentions ({}{}):",
         response.mentions.len(),
         if response.mentions_limit_reached {
@@ -561,82 +716,119 @@ fn write_human_mentions(response: &GetNodeContextResponse) {
         } else {
             ""
         }
-    );
+    )?;
     for mention in &response.mentions {
-        println!(
+        writeln!(
+            out,
             "    {}  [{}]  ({})",
             sanitize_for_terminal(mention.title.as_deref().unwrap_or("(untitled)")),
             sanitize_for_terminal(&mention.node_type),
             sanitize_for_terminal(&mention.id)
-        );
+        )?;
     }
+    Ok(())
 }
 
-/// A node read with the nodes its paths reach, grouped by path, and the
-/// skills attached to any of them, each inside the banner a skill fetch
+/// A node read with its body, the nodes its paths reach, grouped by path,
+/// and the skills that apply to it, each inside the banner a skill fetch
 /// prints.
-pub fn print_node_context(response: &GetNodeContextResponse, json: bool) -> Result<()> {
+pub fn render_node_read(response: &GetNodeContextResponse, format: ReadFormat) -> Result<String> {
     let node = response.node.as_ref().context("daemon returned no node")?;
-    if json {
-        let value = json!({
-            "node": context_node_to_json(node),
+    if format == ReadFormat::Json {
+        let mut value = json!({
+            "node": read_node_json(Some(node), response.body.as_ref()),
             "paths": path_groups_json(&response.paths),
             "mentions": mentions_json(&response.mentions),
             "mentions_limit_reached": response.mentions_limit_reached,
             "attached_skills": attached_skills_json(&response.skills, &response.schemas),
             "version": response.version,
         });
-        println!("{}", serde_json::to_string_pretty(&value)?);
-        return Ok(());
+        if let Some(body) = &response.body {
+            value["body"] = body_json(body);
+        }
+        return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
     }
 
-    let out = &mut std::io::stdout();
+    let out = &mut Vec::new();
     let tag = announce_attached_skills(out, &response.skills, &response.schemas)?;
-    // The daemon computed it, so it is printed ahead of anything read from
+    // The daemon computed it, so it is written ahead of anything read from
     // the graph.
-    println!("context version: {}\n", response.version);
-    write_human_context_node(node);
-    write_human_mentions(response);
-    write_human_paths(&response.paths);
-    match tag {
-        Some(tag) => write_attached_skills(out, &response.skills, &response.schemas, &tag),
-        None => Ok(()),
+    writeln!(out, "context version: {}\n", response.version)?;
+    write_read_node(out, node, response.body.as_ref())?;
+    write_human_mentions(out, response)?;
+    write_human_paths(out, &response.paths)?;
+    if let Some(tag) = tag {
+        write_attached_skills(out, &response.skills, &response.schemas, &tag)?;
     }
+    Ok(String::from_utf8(std::mem::take(out))?)
 }
 
-/// The version of a context read, alone: what a client compares with the
-/// one it holds to learn whether anything the read returns has changed.
-pub fn print_node_context_version(response: &GetNodeContextResponse, json: bool) -> Result<()> {
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({ "version": response.version }))?
-        );
+/// A node read as `node get` prints it, on stdout.
+pub fn print_node_read(response: &GetNodeContextResponse, json: bool) -> Result<()> {
+    let format = if json {
+        ReadFormat::Json
     } else {
-        println!("{}", response.version);
+        ReadFormat::Markdown
+    };
+    print!("{}", render_node_read(response, format)?);
+    Ok(())
+}
+
+/// The version of a node read, alone: what a client compares with the one it
+/// holds to learn whether anything the read returns has changed.
+pub fn render_node_read_version(
+    response: &GetNodeContextResponse,
+    format: ReadFormat,
+) -> Result<String> {
+    Ok(match format {
+        ReadFormat::Json => format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json!({ "version": response.version }))?
+        ),
+        ReadFormat::Markdown => format!("{}\n", response.version),
+    })
+}
+
+/// One node in human mode: its fields, then its content. Everything read
+/// from the graph is passed through [`sanitize_for_terminal`]: a node's text
+/// can carry terminal control sequences, and some commands print it beside a
+/// provenance tag line that such a sequence could redraw. JSON mode is left
+/// lossless.
+fn write_human_node(out: &mut impl Write, node: &NodeData) -> Result<()> {
+    let clean = sanitize_for_terminal;
+    write_node_fields(out, node)?;
+    writeln!(out, "content:")?;
+    for line in clean(&node.content).lines() {
+        writeln!(out, "    {}", line)?;
+    }
+    if node.content.is_empty() {
+        writeln!(out, "    (empty)")?;
+    }
+    if !node.markdown.is_empty() {
+        writeln!(out, "markdown:")?;
+        for line in clean(&node.markdown).lines() {
+            writeln!(out, "    {}", line)?;
+        }
     }
     Ok(())
 }
 
-/// One node in human mode. Everything read from the graph is passed through
-/// [`sanitize_for_terminal`]: a node's text can carry terminal control
-/// sequences, and some commands print it beside a provenance tag line that
-/// such a sequence could redraw. JSON mode is left lossless.
-fn write_human_node(node: &NodeData) {
+/// A node's fields in human mode, everything but its content.
+fn write_node_fields(out: &mut impl Write, node: &NodeData) -> Result<()> {
     let clean = sanitize_for_terminal;
-    println!("id:              {}", clean(&node.id));
-    println!("type:            {}", clean(&node.node_type));
+    writeln!(out, "id:              {}", clean(&node.id))?;
+    writeln!(out, "type:            {}", clean(&node.node_type))?;
     // Absent (this node type never gets one, e.g. `date`/`schema`) is
     // distinct from present-but-empty (a title_template whose fields are all
     // still blank) — only the former omits the line; the latter still prints,
     // just with nothing after the label.
     if let Some(title) = &node.title {
-        println!("title:           {}", clean(title));
+        writeln!(out, "title:           {}", clean(title))?;
     }
-    println!("version:         {}", node.version);
-    println!("lifecycle:       {}", clean(&node.lifecycle_status));
-    println!("created_at:      {}", clean(&node.created_at));
-    println!("modified_at:     {}", clean(&node.modified_at));
+    writeln!(out, "version:         {}", node.version)?;
+    writeln!(out, "lifecycle:       {}", clean(&node.lifecycle_status))?;
+    writeln!(out, "created_at:      {}", clean(&node.created_at))?;
+    writeln!(out, "modified_at:     {}", clean(&node.modified_at))?;
     // Flattened for the same reason as JSON mode: the schema-id nesting is a
     // storage detail and must not surface anywhere on the CLI.
     let properties = properties_to_json(node);
@@ -648,21 +840,9 @@ fn write_human_node(node: &NodeData) {
         _ => true,
     };
     if has_properties {
-        println!("properties:      {}", clean(&properties.to_string()));
+        writeln!(out, "properties:      {}", clean(&properties.to_string()))?;
     }
-    println!("content:");
-    for line in clean(&node.content).lines() {
-        println!("    {}", line);
-    }
-    if node.content.is_empty() {
-        println!("    (empty)");
-    }
-    if !node.markdown.is_empty() {
-        println!("markdown:");
-        for line in clean(&node.markdown).lines() {
-            println!("    {}", line);
-        }
-    }
+    Ok(())
 }
 
 /// A schema in the CLI's shape: the typed `SchemaNode` with its top-level keys
@@ -728,7 +908,7 @@ pub fn schema_to_json(schema: &SchemaNode) -> Value {
     if let Some(template) = properties_header_summary_template {
         value["properties_header_summary_template"] = json!(template);
     }
-    // In the dotted form `add_context_paths` and `node context --path` take.
+    // In the dotted form `add_context_paths` and `node get --follow` take.
     if !context_paths.is_empty() {
         value["context_paths"] = context_paths.iter().map(ToString::to_string).collect();
     }

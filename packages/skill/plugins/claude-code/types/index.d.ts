@@ -54,7 +54,7 @@ export type NodespaceContextPart = {
 /** The item the session is working on, as its context last read. */
 export type NodespaceItem = {
   id: string
-  /** The `--path` flags of the read, repeated on every later one. */
+  /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
   contextVersion: string

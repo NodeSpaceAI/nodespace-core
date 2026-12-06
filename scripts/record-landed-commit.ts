@@ -123,12 +123,15 @@ export async function recordLandedCommit(
   const declaresCommits = new Map<string, boolean>();
   for (const id of new Set([...nodeIdsIn(body), ...alsoIds.map((i) => i.toLowerCase())])) {
     try {
-      const node = await exec(["nodespace", "node", "get", id, "--json"]);
-      if (!node.ok) {
-        if (!`${node.stderr}${node.stdout}`.includes("NotFound")) outcome.failed.push({ id, reason: reasonOf(node) });
+      // A batch read returns the node's own fields, and names an id it does
+      // not find instead of failing on it.
+      const batch = await exec(["nodespace", "node", "batch-get", "--id", id, "--json"]);
+      if (!batch.ok) {
+        outcome.failed.push({ id, reason: reasonOf(batch) });
         continue;
       }
-      const read = JSON.parse(node.stdout) as { node_type: string; version: number; properties?: Record<string, unknown> };
+      const [read] = (JSON.parse(batch.stdout).nodes ?? []) as { node_type: string; version: number; properties?: Record<string, unknown> }[];
+      if (read === undefined) continue;
       if (!declaresCommits.has(read.node_type)) {
         const schema = await exec(["nodespace", "schema", "get", read.node_type, "--json"]);
         if (!schema.ok) {
