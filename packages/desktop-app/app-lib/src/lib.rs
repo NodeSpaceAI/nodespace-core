@@ -950,7 +950,6 @@ fn run_app(extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
             commands::nodes::update_project_node,
             commands::nodes::update_software_project_node,
             commands::nodes::update_spec_node,
-            commands::nodes::update_plan_node,
             commands::nodes::update_decision_node,
             commands::nodes::update_query_node,
             commands::nodes::update_play_node,

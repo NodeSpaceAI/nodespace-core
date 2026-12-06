@@ -142,7 +142,7 @@ async fn no_schema_create_path_leaves_a_schema_unqueued() -> Result<()> {
         .into_iter()
         .map(|s| s.envelope.id)
         .collect();
-    for id in ["invoice", "ticket", "issue", "spec", "plan", "decision"] {
+    for id in ["invoice", "ticket", "issue", "spec", "decision"] {
         assert!(installed.iter().any(|s| s == id), "`{id}` must exist");
     }
 

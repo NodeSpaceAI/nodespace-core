@@ -19,7 +19,6 @@ export type CoreNodeType =
   | 'project'
   | 'software-project'
   | 'spec'
-  | 'plan'
   | 'decision'
   | 'person'
   | 'collection'

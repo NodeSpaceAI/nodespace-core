@@ -69,8 +69,6 @@ export { isSoftwareProjectNode, nodeToSoftwareProjectNode } from './software-pro
 export type { SpecNode, SpecNodeUpdate, SpecStatus } from './spec-node';
 export { isSpecNode, nodeToSpecNode } from './spec-node';
 
-export type { PlanNode, PlanNodeUpdate, PlanStatus } from './plan-node';
-export { isPlanNode, nodeToPlanNode } from './plan-node';
 
 export type { DecisionNode, DecisionNodeUpdate, DecisionStatus } from './decision-node';
 export { isDecisionNode, nodeToDecisionNode } from './decision-node';

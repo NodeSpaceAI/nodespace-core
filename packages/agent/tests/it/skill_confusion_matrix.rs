@@ -317,31 +317,18 @@ const CASES: &[Case] = &[
         "Writing a Spec",
     ),
     window("approve the offline sync spec", "Writing a Spec"),
-    // Reviewing a Plan: how one spec will be met, checked before it is split.
+    // Splitting a Spec into Issues.
     first(
-        "write an implementation plan for the export spec",
-        "Reviewing a Plan",
+        "break the export spec down into issues",
+        "Splitting a Spec into Issues",
     ),
     first(
-        "plan out how we are going to build the offline sync spec",
-        "Reviewing a Plan",
+        "split this spec into work items with checklists",
+        "Splitting a Spec into Issues",
     ),
     first(
-        "draft a plan for the billing spec with its risks",
-        "Reviewing a Plan",
-    ),
-    // Splitting a Plan into Tasks.
-    first(
-        "break the export plan down into tasks",
-        "Splitting a Plan into Tasks",
-    ),
-    first(
-        "split this plan into work items with checklists",
-        "Splitting a Plan into Tasks",
-    ),
-    first(
-        "turn the approved plan into tasks",
-        "Splitting a Plan into Tasks",
+        "turn the approved spec into issues",
+        "Splitting a Spec into Issues",
     ),
     // Asking the User: an unclear request, worked through one decision at a
     // time.
@@ -594,10 +581,10 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
     // One record is not a document to import.
     ("add a task to call the roofer on Friday", "Bulk Import"),
     ("new note: call the plumber", "Bulk Import"),
-    // One new task is a record, not a plan's breakdown and not work to do.
+    // One new task is a record, not a spec's breakdown and not work to do.
     (
         "make a task to renew the domain",
-        "Splitting a Plan into Tasks",
+        "Splitting a Spec into Issues",
     ),
     ("make a task to renew the domain", "Implementing a Task"),
     (
@@ -643,6 +630,9 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
 const NOT_YET_WON: &[&str] = &[
     // Reviewing a Task leads by 0.010 (0.984 against 0.974).
     "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as a task under Query engine rewrite",
+    // Creating a Task is not among the candidates; Implementing a Task leads
+    // at 0.940.
+    "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
     // A task for a person whose query also carries the thing it waits on:
     // "press release ... until she replies" leads Reviewing a Task.
     "create a task for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies",

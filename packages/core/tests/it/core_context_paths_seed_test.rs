@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-const TASK_PATHS: [&str; 5] = ["spec", "plan", "decisions", "spec.decisions", "project"];
+const TASK_PATHS: [&str; 1] = ["project"];
 
 async fn open(db_path: &Path) -> Result<Arc<NodeService>> {
     let mut store = Arc::new(SqliteStore::new(db_path.to_path_buf()).await?);
@@ -99,8 +99,8 @@ async fn create(service: &NodeService, node_type: &str, content: &str) -> Result
 }
 
 /// Every context path a core schema ships with resolves from its type
-/// through the seeded schemas, and `task` ships the five that reach what
-/// working on a task needs.
+/// through the seeded schemas, and `task` ships the one that reaches its
+/// project.
 #[tokio::test]
 async fn every_seeded_context_path_resolves() -> Result<()> {
     let (service, _tmp) = test_service().await?;
@@ -128,22 +128,20 @@ async fn every_seeded_context_path_resolves() -> Result<()> {
     Ok(())
 }
 
-/// A context read of a task, given no paths, reaches its spec, its plan, the
-/// decisions linked from it and from its spec, and its project.
+/// A context read of an issue, given no paths, reaches its project, its spec,
+/// the decisions linked from it and from its spec.
 #[tokio::test]
-async fn a_task_read_reaches_its_spec_plan_decisions_and_project() -> Result<()> {
+async fn an_issue_read_reaches_its_project_spec_and_decisions() -> Result<()> {
     let (service, _tmp) = test_service().await?;
-    let task = create(&service, "task", "Write the importer").await?;
+    let issue = create(&service, "issue", "Write the importer").await?;
     let spec = create(&service, "spec", "Importing").await?;
-    let plan = create(&service, "plan", "Importer plan").await?;
-    let project = create(&service, "project", "Apollo").await?;
-    let task_decision = create(&service, "decision", "Stream the file").await?;
+    let project = create(&service, "software-project", "Apollo").await?;
+    let issue_decision = create(&service, "decision", "Stream the file").await?;
     let spec_decision = create(&service, "decision", "CSV only").await?;
     for (from, name, to) in [
-        (&spec, "tasks", &task),
-        (&plan, "tasks", &task),
-        (&project, "tasks", &task),
-        (&task, "decisions", &task_decision),
+        (&spec, "issues", &issue),
+        (&project, "tasks", &issue),
+        (&issue, "decisions", &issue_decision),
         (&spec, "decisions", &spec_decision),
     ] {
         service
@@ -154,7 +152,7 @@ async fn a_task_read_reaches_its_spec_plan_decisions_and_project() -> Result<()>
     let context = read_node_context(
         &service,
         NodeContextInput {
-            node_id: task.clone(),
+            node_id: issue.clone(),
             paths: Vec::new(),
         },
     )
@@ -174,11 +172,10 @@ async fn a_task_read_reaches_its_spec_plan_decisions_and_project() -> Result<()>
     assert_eq!(
         reached,
         [
-            ("spec".to_string(), vec![spec]),
-            ("plan".to_string(), vec![plan]),
-            ("decisions".to_string(), vec![task_decision]),
-            ("spec.decisions".to_string(), vec![spec_decision]),
             ("project".to_string(), vec![project]),
+            ("spec".to_string(), vec![spec]),
+            ("decisions".to_string(), vec![issue_decision]),
+            ("spec.decisions".to_string(), vec![spec_decision]),
         ]
     );
     Ok(())
@@ -297,24 +294,13 @@ async fn a_users_change_survives_a_restart_and_marks_the_paths_theirs() -> Resul
 
         update_schema(
             &service,
-            json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
-        )
-        .await?;
-        update_schema(
-            &service,
             json!({ "schema_id": "task", "add_context_paths": ["blocked_by"] }),
         )
         .await?;
         assert_eq!(seed_block(&service).await?["context_paths_modified"], true);
     }
 
-    let theirs = [
-        "spec",
-        "decisions",
-        "spec.decisions",
-        "project",
-        "blocked_by",
-    ];
+    let theirs = ["project", "blocked_by"];
     for _ in 0..2 {
         let service = open(&db_path).await?;
         assert_eq!(stored_paths(&service).await?, theirs);
@@ -373,10 +359,10 @@ async fn a_shipped_change_to_edited_paths_is_pending_and_can_be_kept() -> Result
     let (service, _tmp) = test_service().await?;
     update_schema(
         &service,
-        json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+        json!({ "schema_id": "task", "add_context_paths": ["blocked_by"] }),
     )
     .await?;
-    let theirs = ["spec", "decisions", "spec.decisions", "project"];
+    let theirs = ["project", "blocked_by"];
 
     let second = shipping(&["spec", "project", "blocked_by"]);
     let second_version = context_paths_version(&task_of(&second).context_paths);
@@ -460,7 +446,7 @@ async fn taking_the_shipped_paths_replaces_theirs() -> Result<()> {
     .await?;
     service.reconcile_core_context_paths(&second).await?;
     assert!(pending(&service).await?.is_some());
-    assert_eq!(stored_paths(&service).await?.len(), 6);
+    assert_eq!(stored_paths(&service).await?.len(), 2);
 
     assert!(service.take_context_paths_update(task_of(&second)).await?);
     assert_eq!(
@@ -493,11 +479,11 @@ async fn a_pending_update_is_settled_when_the_shipped_paths_match_again() -> Res
     let (service, _tmp) = test_service().await?;
     update_schema(
         &service,
-        json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+        json!({ "schema_id": "task", "add_context_paths": ["blocked_by"] }),
     )
     .await?;
     service
-        .reconcile_core_context_paths(&shipping(&["project"]))
+        .reconcile_core_context_paths(&shipping(&["spec"]))
         .await?;
     assert!(pending(&service).await?.is_some());
 
@@ -506,10 +492,7 @@ async fn a_pending_update_is_settled_when_the_shipped_paths_match_again() -> Res
         .reconcile_core_context_paths(&get_core_schemas())
         .await?;
     assert_eq!(pending(&service).await?, None);
-    assert_eq!(
-        stored_paths(&service).await?,
-        ["spec", "decisions", "spec.decisions", "project"]
-    );
+    assert_eq!(stored_paths(&service).await?, ["project", "blocked_by"]);
     Ok(())
 }
 
@@ -522,7 +505,7 @@ async fn a_reset_puts_the_paths_back_and_clears_the_mark() -> Result<()> {
     let shipped = get_core_schemas();
     update_schema(
         &service,
-        json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+        json!({ "schema_id": "task", "add_context_paths": ["blocked_by"] }),
     )
     .await?;
     assert_eq!(seed_block(&service).await?["context_paths_modified"], true);

@@ -79,12 +79,11 @@ describe('schemasStore.builtInSchemas — sidenav core types', () => {
     expect(schemasStore.customSchemas.map((s) => s.id)).toContain('project');
   });
 
-  it('includes core spec, plan, decision, person and agent-guidance schemas, excludes other core types', () => {
+  it('includes core spec, decision, person and agent-guidance schemas, excludes other core types', () => {
     schemasStore.schemas = [
       makeSchema('task', true),
       makeSchema('project', true),
       makeSchema('spec', true),
-      makeSchema('plan', true),
       makeSchema('decision', true),
       makeSchema('skill', true),
       makeSchema('person', true),
@@ -114,14 +113,13 @@ describe('schemasStore.builtInSchemas — sidenav core types', () => {
         'task',
         'project',
         'spec',
-        'plan',
         'decision',
         'skill',
         'person',
         'agent-guidance'
       ])
     );
-    expect(ids).toHaveLength(8);
+    expect(ids).toHaveLength(7);
   });
 });
 

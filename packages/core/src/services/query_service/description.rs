@@ -333,8 +333,7 @@ mod tests {
     use super::*;
     use crate::services::query_service::core_queries::{
         core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID,
-        DECISIONS_BY_STATUS_QUERY_ID, PLANS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID,
-        SPECS_BY_STATUS_QUERY_ID,
+        DECISIONS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
     };
     use serde_json::json;
 
@@ -637,10 +636,6 @@ mod tests {
         assert_eq!(
             sentence(SPECS_BY_STATUS_QUERY_ID),
             "Lists specs. Shown as a board with a column per spec_status."
-        );
-        assert_eq!(
-            sentence(PLANS_BY_STATUS_QUERY_ID),
-            "Lists plans. Shown as a board with a column per plan_status."
         );
         assert_eq!(
             sentence(DECISIONS_BY_STATUS_QUERY_ID),

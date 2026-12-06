@@ -35,7 +35,6 @@ import type {
   DecisionNodeUpdate,
   IssueNodeUpdate,
   PersonNodeUpdate,
-  PlanNodeUpdate,
   PlayNodeUpdate,
   ProjectNodeUpdate,
   QueryNodeUpdate,
@@ -823,7 +822,6 @@ export type TypedNodeType =
   | 'software-project'
   | 'collection'
   | 'spec'
-  | 'plan'
   | 'decision'
   | 'skill'
   | 'database-settings'
@@ -875,8 +873,6 @@ const TYPED_UPDATERS: Record<
     backendAdapter.updateCollectionNode(nodeId, version, payload as CollectionNodeUpdate),
   spec: (nodeId, version, payload) =>
     backendAdapter.updateSpecNode(nodeId, version, payload as SpecNodeUpdate),
-  plan: (nodeId, version, payload) =>
-    backendAdapter.updatePlanNode(nodeId, version, payload as PlanNodeUpdate),
   decision: (nodeId, version, payload) =>
     backendAdapter.updateDecisionNode(nodeId, version, payload as DecisionNodeUpdate),
   skill: (nodeId, version, payload) =>
@@ -3737,18 +3733,6 @@ export class SharedNodeStore {
     source: UpdateSource
   ): void {
     this.updateTypedNode(nodeId, 'spec', { ...update }, source);
-  }
-
-  /**
-   * Update a plan's typed fields (approach, risks, planStatus). See
-   * `updateTypedNode()` for the write path.
-   */
-  updatePlanNode(
-    nodeId: string,
-    update: import('$lib/types').PlanNodeUpdate,
-    source: UpdateSource
-  ): void {
-    this.updateTypedNode(nodeId, 'plan', { ...update }, source);
   }
 
   /**

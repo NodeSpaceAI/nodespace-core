@@ -262,7 +262,6 @@ const fn stage1_core_type_words(
         T::Project => Some(&["project"]),
         T::SoftwareProject => Some(&["software project"]),
         T::Spec => Some(&["spec"]),
-        T::Plan => Some(&["plan"]),
         T::Decision => Some(&["decision"]),
         T::Person => Some(&["person", "people"]),
         T::Collection => Some(&["collection"]),
@@ -19989,7 +19988,7 @@ mod tests {
         );
         assert_eq!(
             stage1_type_names(user_types(), "show the Release Plans and feature writeups"),
-            ["plan", "Feature Writeup", "release_plan"]
+            ["Feature Writeup", "release_plan"]
         );
         assert_eq!(
             stage1_type_names(["Company".to_string()], "how many companies do we have?"),

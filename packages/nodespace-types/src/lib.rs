@@ -40,7 +40,6 @@ mod incompatible_database;
 mod issue;
 mod node;
 mod person;
-mod plan;
 mod play;
 mod priority;
 mod project;
@@ -84,7 +83,6 @@ pub use node::{
     ValidationError,
 };
 pub use person::{PersonNode, PersonNodeUpdate};
-pub use plan::{PlanNode, PlanNodeUpdate, PlanStatus};
 pub use play::{
     Action, ActionType, AddRelationshipParams, CreateNodeParams, GraphEventType, InlineSelector,
     PlayFields, PlayNode, PlayNodeUpdate, PlaySuspensionReason, RejectParams,

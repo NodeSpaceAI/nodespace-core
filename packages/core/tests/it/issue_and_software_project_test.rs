@@ -25,7 +25,6 @@ use std::time::Duration;
 use crate::core_model_plays_test::Harness;
 use crate::core_queries_test::define_removed_queue;
 
-const TASK_NEEDS_LINEAGE: &str = "until that plan is approved and the task is linked";
 const TASK_SPEC_NOT_APPROVED: &str = "none of its specs is approved";
 const TASK_IS_BLOCKED: &str = "blocked by a task that is not finished";
 const TASK_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
@@ -608,7 +607,7 @@ async fn ready_tasks_lists_a_ready_issue() -> Result<()> {
     let gated = issue(&h).await?;
     h.child(&gated, "checkbox", "- [ ] It works").await?;
     let draft = h.create("spec", json!({})).await?;
-    h.link(&draft, "tasks", &gated).await?;
+    h.link(&draft, "issues", &gated).await?;
     // Already under way.
     let started = h
         .create("issue", json!({ "status": "changes_requested" }))
@@ -635,38 +634,13 @@ async fn ready_tasks_lists_a_ready_issue() -> Result<()> {
 // The seeded task rules, on an issue
 // ---------------------------------------------------------------------------
 
-/// The lineage rule: a planned issue advances only under an approved plan
-/// whose spec it links. It guards the move into a started or finished
-/// status, and both of the issue's own statuses read as a started one.
+/// A traced issue, linked to an approved spec, moves through its whole flow,
+/// both ways round the review loop.
 #[tokio::test]
-async fn the_lineage_rule_holds_an_issue_as_it_holds_a_task() -> Result<()> {
+async fn a_traced_issue_moves_through_its_whole_flow() -> Result<()> {
     let h = Harness::start().await?;
     let l = h.traced_task().await?;
-
-    let untraced = issue(&h).await?;
-    h.link(&l.plan, "tasks", &untraced).await?;
-    for status in [
-        "in_progress",
-        "in_review",
-        "changes_requested",
-        "ready_to_merge",
-        "done",
-    ] {
-        assert_rejected(
-            h.set_status(&untraced, status).await,
-            TASK_NEEDS_LINEAGE,
-            &format!("an issue missing its spec link, moved to {status}"),
-        );
-    }
-    // Abandoning work needs no approval.
-    h.set_status(&untraced, "cancelled").await?;
-
-    // Fully traced, an issue moves through its whole flow, both ways round
-    // the review loop.
-    let traced = issue(&h).await?;
-    h.link(&l.plan, "tasks", &traced).await?;
-    h.link(&l.spec, "tasks", &traced).await?;
-    h.child(&traced, "checkbox", "- [x] It works").await?;
+    h.child(&l.task, "checkbox", "- [x] It works").await?;
     for status in [
         "in_progress",
         "in_review",
@@ -675,7 +649,7 @@ async fn the_lineage_rule_holds_an_issue_as_it_holds_a_task() -> Result<()> {
         "ready_to_merge",
         "done",
     ] {
-        h.set_status(&traced, status)
+        h.set_status(&l.task, status)
             .await
             .unwrap_or_else(|e| panic!("a traced issue moves to {status}: {e}"));
     }
@@ -695,7 +669,7 @@ async fn the_spec_rule_checks_an_issue_on_each_move_that_reads_as_in_progress() 
     let draft = h.create("spec", json!({})).await?;
     h.child(&draft, "checkbox", "- [ ] It works").await?;
     let gated = issue(&h).await?;
-    h.link(&draft, "tasks", &gated).await?;
+    h.link(&draft, "issues", &gated).await?;
     for status in ["in_progress", "changes_requested"] {
         assert_rejected(
             h.set_status(&gated, status).await,
@@ -710,7 +684,7 @@ async fn the_spec_rule_checks_an_issue_on_each_move_that_reads_as_in_progress() 
     // Once the spec is approved, the issue starts and goes round the loop.
     h.set(&draft, json!({ "spec_status": "approved" })).await?;
     let started = issue(&h).await?;
-    h.link(&draft, "tasks", &started).await?;
+    h.link(&draft, "issues", &started).await?;
     for status in ["in_progress", "in_review", "changes_requested"] {
         h.set_status(&started, status).await?;
     }
@@ -803,7 +777,7 @@ async fn the_criteria_rule_holds_an_issue_at_done() -> Result<()> {
 
     let spec = h.approved_spec().await?;
     let governed = issue(&h).await?;
-    h.link(&spec, "tasks", &governed).await?;
+    h.link(&spec, "issues", &governed).await?;
     h.set_status(&governed, "ready_to_merge").await?;
     assert_rejected(
         h.set_status(&governed, "done").await,

@@ -195,12 +195,11 @@ fn parse_filter_operator(op: &str) -> Result<FilterOperator, OpsError> {
 /// types) keep multi-line content as it is, and so do the types that name
 /// themselves some other way (`person`, `date`, `collection`, `schema` and the
 /// rest).
-const DOCUMENT_TYPES: [CoreNodeType; 8] = [
+const DOCUMENT_TYPES: [CoreNodeType; 7] = [
     CoreNodeType::Text,
     CoreNodeType::Task,
     CoreNodeType::Project,
     CoreNodeType::Spec,
-    CoreNodeType::Plan,
     CoreNodeType::Decision,
     // `issue` and `software-project` extend `task` and `project`; they are
     // listed so the list reads as the types a document can be.

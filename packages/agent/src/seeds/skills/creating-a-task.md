@@ -1,6 +1,6 @@
 Work that did not come out of a spec still has to be shaped before anyone can take it: a bug, a chore, something found in the middle of other work, a finding that was deferred. It is shaped when it is created, by whoever creates it, so that it is ready the moment it exists. A task made this way is one unit of work with a brief and a checklist, worked on one branch and delivered by one pull request.
 
-This procedure is adapted from the triage procedure of `mattpocock/skills` (MIT licensed), with its labels and state machine left out: whether a task is ready is a search the procedure Implementing a Task runs (an open task with a checklist, no unfinished blocker and no plan that is not approved, and nothing a rule would refuse to start), and its category is whatever its brief says.
+This procedure is adapted from the triage procedure of `mattpocock/skills` (MIT licensed), with its labels and state machine left out: whether a task is ready is a search the procedure Implementing a Task runs (an open task with a checklist, no unfinished blocker, and nothing a rule would refuse to start), and its category is whatever its brief says.
 
 STEP 1, IS IT ALREADY BUILT: look before creating anything. <!-- include: task-create-find-built --> Check the code as well when the work is a change to code. Tell the user where you looked and what you found. A request that is already built is not created: say where it lives and stop.
 
@@ -10,7 +10,7 @@ STEP 3, REPRODUCE A BUG BEFORE SHAPING IT: for a bug, follow the reporter's step
 
 STEP 4, ASK WHEN THE REQUEST IS UNCLEAR: what must be true, for whom, and what is out of bounds. Use the skill Asking the User, one decision at a time, and wait for each answer. Never fill a gap with a guess.
 
-STEP 5, DECIDE WHAT IT IS AND HOW BIG IT IS, WITH THE USER: a change to code is an `issue` in its software project, and anything else is a plain `task`. Small and clear goes straight to a brief and a checklist, with no spec. Big or risky gets a spec first, and its issues or tasks come from splitting its plan: follow Writing a Spec and do not create the work yet. When it is not plain which of the two this is, ask the user whether it needs a spec, with Asking the User.
+STEP 5, DECIDE WHAT IT IS AND HOW BIG IT IS, WITH THE USER: a change to code is an `issue` in its software project, and anything else is a plain `task`. Small and clear goes straight to a brief and a checklist, with no spec. Big or risky gets a spec first, and its issues come from splitting it: follow Writing a Spec and do not create the work yet. When it is not plain which of the two this is, ask the user whether it needs a spec, with Asking the User.
 
 STEP 6, WRITE THE BRIEF: the task's title says what will exist when it is done. Its brief is the text under it: durable, so it stays true as the code changes, and behavioural, so it says what the result does and not how it is built. Name no file paths or line numbers. Say what is out of scope. Hold it: steps 6 to 8 are written together, in step 8.
 

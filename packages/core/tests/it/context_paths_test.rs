@@ -386,14 +386,11 @@ async fn a_subtype_follows_its_ancestors_paths_and_its_own() -> Result<()> {
 async fn a_core_schemas_context_paths_survive_a_restart() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("test.db");
-    let theirs = ["spec", "decisions", "spec.decisions", "project", "creator"];
+    let theirs = ["project", "creator"];
     {
         let mut store = Arc::new(SqliteStore::new(db_path.clone()).await?);
         let service = Arc::new(NodeService::new(&mut store).await?);
-        assert_eq!(
-            declared_paths(&service, "task").await,
-            ["spec", "plan", "decisions", "spec.decisions", "project"]
-        );
+        assert_eq!(declared_paths(&service, "task").await, ["project"]);
         update_schema(
             &service,
             json!({ "schema_id": "task", "add_context_paths": ["creator", "blocked_by"] }),
@@ -402,7 +399,7 @@ async fn a_core_schemas_context_paths_survive_a_restart() -> Result<()> {
         .map_err(anyhow::Error::msg)?;
         update_schema(
             &service,
-            json!({ "schema_id": "task", "remove_context_paths": ["blocked_by", "plan"] }),
+            json!({ "schema_id": "task", "remove_context_paths": ["blocked_by"] }),
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -422,7 +419,7 @@ async fn a_core_schemas_context_paths_survive_a_restart() -> Result<()> {
         .await?;
     let context = read(&service, &task, &[]).await;
     assert_eq!(path_names(&context), theirs);
-    assert_eq!(context.paths[3].nodes[0].node.id, project);
+    assert_eq!(context.paths[0].nodes[0].node.id, project);
     Ok(())
 }
 

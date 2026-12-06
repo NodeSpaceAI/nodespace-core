@@ -4,7 +4,7 @@
 //! A "what can be started" view states one thing: open tasks for which the
 //! change to `in_progress` would not be rejected. What a task needs before it
 //! may start is the Plays' to say, so the view follows them: nothing here
-//! restates a blocker or a plan condition in a filter.
+//! restates a blocker or a spec condition in a filter.
 
 use crate::core_model_plays_test::Harness;
 use anyhow::Result;
@@ -14,7 +14,7 @@ use nodespace_core::ops::query_ops::{
     count_query, run_saved_query_nodes, RunSavedQueryInput, SavedQueryRun,
 };
 use nodespace_core::playbook::core_plays::{
-    task_blockers_rules, TASK_BLOCKERS_PLAY_ID, TASK_LINEAGE_PLAY_ID,
+    task_blockers_rules, TASK_BLOCKERS_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::services::DryRunVerdict;
 use serde_json::{json, Value};
@@ -74,12 +74,12 @@ async fn a_ready_view_keeps_the_tasks_the_gate_plays_would_let_start() -> Result
     let blocker = h.task().await?;
     let blocked = h.task().await?;
     h.link(&blocker, "blocks", &blocked).await?;
-    // A task whose plan is approved and whose spec is linked may start.
+    // An issue whose spec is approved may start.
     let traced = h.traced_task().await?.task;
-    // A task carrying out a plan that is not approved may not.
-    let draft_plan = h.create("plan", json!({})).await?;
-    let drafted = h.task().await?;
-    h.link(&draft_plan, "tasks", &drafted).await?;
+    // An issue under a spec that is not approved may not.
+    let draft_spec = h.create("spec", json!({})).await?;
+    let drafted = h.startable_issue().await?;
+    h.link(&draft_spec, "issues", &drafted).await?;
     save_ready_query(&h, json!({})).await?;
 
     assert_eq!(
@@ -125,16 +125,16 @@ async fn switching_off_or_editing_a_gate_play_changes_what_the_view_keeps() -> R
     let blocker = h.task().await?;
     let blocked = h.task().await?;
     h.link(&blocker, "blocks", &blocked).await?;
-    let draft_plan = h.create("plan", json!({})).await?;
-    let drafted = h.task().await?;
-    h.link(&draft_plan, "tasks", &drafted).await?;
+    let draft_spec = h.create("spec", json!({})).await?;
+    let drafted = h.startable_issue().await?;
+    h.link(&draft_spec, "issues", &drafted).await?;
     save_ready_query(&h, json!({})).await?;
     let stored = h.service.get_node(READY).await?.expect("query exists");
 
     assert_eq!(ready(&h).await?, sorted([blocker.clone()]));
 
-    // Off: the lineage rule no longer refuses a task with a draft plan.
-    h.set(TASK_LINEAGE_PLAY_ID, json!({ "enabled": false }))
+    // Off: the spec rule no longer refuses an issue under a draft spec.
+    h.set(TASK_SPEC_PLAY_ID, json!({ "enabled": false }))
         .await?;
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(ready(&h).await?, sorted([blocker.clone(), drafted.clone()]));
@@ -399,16 +399,16 @@ async fn the_ready_tasks_list_leaves_out_a_task_the_spec_play_would_refuse() -> 
     let h = Harness::start().await?;
     let ready_tasks =
         crate::core_queries_test::define_removed_queue(&h.service, "Ready tasks").await;
-    let gated = h.task().await?;
+    let gated = h.startable_issue().await?;
     h.child(&gated, "checkbox", "- [ ] It works").await?;
     let draft = h.create("spec", json!({})).await?;
-    h.link(&draft, "tasks", &gated).await?;
+    h.link(&draft, "issues", &gated).await?;
     let plain = h.task().await?;
     h.child(&plain, "checkbox", "- [ ] It works").await?;
-    let specced = h.task().await?;
+    let specced = h.startable_issue().await?;
     h.child(&specced, "checkbox", "- [ ] It works").await?;
     let spec = h.approved_spec().await?;
-    h.link(&spec, "tasks", &specced).await?;
+    h.link(&spec, "issues", &specced).await?;
     tokio::time::sleep(Duration::from_millis(150)).await;
 
     let ids = run_ids_in_order(&h, json!({ "query": ready_tasks })).await?;

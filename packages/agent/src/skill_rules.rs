@@ -820,7 +820,7 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     // Organization
     procedure_rule!("organization-existing-only"),
     procedure_rule!("organization-add-existing"),
-    // Writing a Spec, Reviewing a Plan and Splitting a Plan into Tasks: a
+    // Writing a Spec and Splitting a Spec into Issues: a
     // section beneath the record is a header with text nodes under it
     procedure_rule!("section-create"),
     procedure_rule!("section-read"),
@@ -828,12 +828,7 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("spec-find-first"),
     procedure_rule!("spec-create"),
     procedure_rule!("spec-approve"),
-    // Reviewing a Plan
-    procedure_rule!("plan-read-spec"),
-    procedure_rule!("plan-existing-plans"),
-    procedure_rule!("plan-create-and-link"),
-    procedure_rule!("plan-approve"),
-    // Splitting a Plan into Tasks
+    // Splitting a Spec into Issues
     procedure_rule!("task-breakdown-read"),
     procedure_rule!("task-breakdown-existing"),
     procedure_rule!("task-breakdown-create"),

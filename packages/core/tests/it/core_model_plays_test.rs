@@ -1,4 +1,4 @@
-//! What the seeded spec, plan and decision rules do, against a running
+//! What the seeded spec and decision rules do, against a running
 //! engine (ADR-092 §6).
 //!
 //! Nothing here installs a rule: these drive the Plays every database is
@@ -13,8 +13,8 @@ use anyhow::Result;
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::{Node, NodeUpdate};
 use nodespace_core::playbook::core_plays::{
-    CORE_PLAY_IDS, PLAN_APPROVAL_PLAY_ID, SPEC_APPROVAL_PLAY_ID, SUPERSEDED_LOCK_PLAY_ID,
-    TASK_BLOCKERS_PLAY_ID, TASK_CRITERIA_PLAY_ID, TASK_LINEAGE_PLAY_ID, TASK_SPEC_PLAY_ID,
+    CORE_PLAY_IDS, SPEC_APPROVAL_PLAY_ID, SUPERSEDED_LOCK_PLAY_ID, TASK_BLOCKERS_PLAY_ID,
+    TASK_CRITERIA_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::schema::handle_create_schema;
 use nodespace_core::services::{NodeService, NodeServiceError};
@@ -27,9 +27,6 @@ use tokio::sync::watch;
 
 // A fragment of each rule's message, enough to tell the rules apart.
 const SPEC_NEEDS_CRITERIA: &str = "cannot be approved until it has success criteria";
-const PLAN_NEEDS_APPROVED_SPEC: &str = "cannot be approved until it is linked to an approved spec";
-const PLAN_CREATED_APPROVED: &str = "cannot be created already approved";
-const TASK_NEEDS_LINEAGE: &str = "until that plan is approved and the task is linked";
 const TASK_SPEC_NOT_APPROVED: &str = "none of its specs is approved";
 const TASK_IS_BLOCKED: &str = "blocked by a task that is not finished";
 const TASK_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
@@ -98,22 +95,19 @@ impl Harness {
     /// ready yet) is deleted again.
     async fn wait_until_rules_are_live(&self) -> Result<()> {
         eventually("the seeded rules to be live", || async {
-            match self
-                .try_create(
-                    "plan",
-                    "Readiness probe",
-                    json!({ "plan_status": "approved" }),
-                )
+            let spec = self
+                .try_create("spec", "Readiness probe", json!({}))
                 .await
-            {
-                Ok(id) => {
-                    if let Ok(Some(node)) = self.service.get_node(&id).await {
-                        let _ = self.service.delete_node(&id, node.version).await;
-                    }
-                    Err("the probe write was accepted".to_string())
-                }
-                Err(e) if e.to_string().contains(PLAN_CREATED_APPROVED) => Ok(()),
-                Err(e) => Err(e.to_string()),
+                .map_err(|e| e.to_string())?;
+            let result = self.set(&spec, json!({ "spec_status": "approved" })).await;
+            let live = rejected(&result, SPEC_NEEDS_CRITERIA);
+            if let Ok(Some(node)) = self.service.get_node(&spec).await {
+                let _ = self.service.delete_node(&spec, node.version).await;
+            }
+            if live {
+                Ok(())
+            } else {
+                Err(format!("the probe approval was not refused: {result:?}"))
             }
         })
         .await;
@@ -146,7 +140,7 @@ impl Harness {
             .await?)
     }
 
-    /// An open task as a user creates it: no spec, no plan, no checklist.
+    /// An open task as a user creates it: no spec, no checklist.
     pub(crate) async fn task(&self) -> Result<String> {
         self.create("task", json!({ "status": "open" })).await
     }
@@ -226,25 +220,35 @@ impl Harness {
         Ok(spec)
     }
 
-    /// An approved spec, an approved plan against it, and an open task
-    /// linked to both: the fully traced starting point each task test
-    /// narrows from. The task has no checklist yet.
+    /// An open issue that can start and go to review: in a software project,
+    /// with its pull request recorded.
+    pub(crate) async fn startable_issue(&self) -> Result<String> {
+        let issue = self
+            .create(
+                "issue",
+                json!({
+                    "status": "open",
+                    "pull_request": { "title": "PR 7", "url": "https://example.com/pull/7" }
+                }),
+            )
+            .await?;
+        let project = self.create("software-project", json!({})).await?;
+        self.link(&project, "tasks", &issue).await?;
+        Ok(issue)
+    }
+
+    /// An approved spec and a startable issue linked to it: the starting
+    /// point each issue test narrows from. The issue has no checklist yet.
     pub(crate) async fn traced_task(&self) -> Result<Lineage> {
         let spec = self.approved_spec().await?;
-        let plan = self.create("plan", json!({})).await?;
-        self.link(&plan, "spec", &spec).await?;
-        self.set(&plan, json!({ "plan_status": "approved" }))
-            .await?;
-        let task = self.task().await?;
-        self.link(&plan, "tasks", &task).await?;
-        self.link(&spec, "tasks", &task).await?;
-        Ok(Lineage { spec, plan, task })
+        let task = self.startable_issue().await?;
+        self.link(&spec, "issues", &task).await?;
+        Ok(Lineage { spec, task })
     }
 }
 
 pub(crate) struct Lineage {
     pub(crate) spec: String,
-    pub(crate) plan: String,
     pub(crate) task: String,
 }
 
@@ -272,15 +276,13 @@ fn assert_rejected<T: std::fmt::Debug>(
 // Seeding
 // ---------------------------------------------------------------------------
 
-/// Every database is seeded with the seven rules, under their fixed ids,
+/// Every database is seeded with the model rules, under their fixed ids,
 /// switched on.
 #[tokio::test]
-async fn the_seven_plays_are_seeded_with_fixed_ids_and_enabled() -> Result<()> {
+async fn the_model_plays_are_seeded_with_fixed_ids_and_enabled() -> Result<()> {
     let h = Harness::start().await?;
     for id in [
         SPEC_APPROVAL_PLAY_ID,
-        PLAN_APPROVAL_PLAY_ID,
-        TASK_LINEAGE_PLAY_ID,
         TASK_BLOCKERS_PLAY_ID,
         TASK_CRITERIA_PLAY_ID,
         SUPERSEDED_LOCK_PLAY_ID,
@@ -350,11 +352,11 @@ async fn a_users_edit_to_a_seeded_play_survives_a_restart() -> Result<()> {
         json!("Our team's wording.")
     );
     // An untouched Play is still as shipped, and none is duplicated.
-    let lineage = service
-        .get_node(TASK_LINEAGE_PLAY_ID)
+    let spec_play = service
+        .get_node(TASK_SPEC_PLAY_ID)
         .await?
         .expect("still there");
-    assert_eq!(lineage.properties["play"]["enabled"], json!(true));
+    assert_eq!(spec_play.properties["play"]["enabled"], json!(true));
     let mut ids: Vec<String> = service
         .query_nodes_by_type("play", true)
         .await?
@@ -441,65 +443,6 @@ async fn a_spec_with_no_checkbox_child_cannot_be_approved() -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Plan approval
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn a_plan_cannot_be_approved_against_a_draft_spec() -> Result<()> {
-    let h = Harness::start().await?;
-    let spec = h.create("spec", json!({})).await?;
-    h.child(&spec, "checkbox", "- [ ] It works").await?;
-    let plan = h.create("plan", json!({})).await?;
-    h.link(&plan, "spec", &spec).await?;
-
-    assert_rejected(
-        h.set(&plan, json!({ "plan_status": "approved" })).await,
-        PLAN_NEEDS_APPROVED_SPEC,
-        "a plan whose spec is still draft",
-    );
-
-    h.set(&spec, json!({ "spec_status": "approved" })).await?;
-    h.set(&plan, json!({ "plan_status": "approved" })).await?;
-    h.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_plan_with_no_spec_cannot_be_approved() -> Result<()> {
-    let h = Harness::start().await?;
-    let plan = h.create("plan", json!({})).await?;
-    assert_rejected(
-        h.set(&plan, json!({ "plan_status": "approved" })).await,
-        PLAN_NEEDS_APPROVED_SPEC,
-        "a plan with no spec",
-    );
-    // It can still be written and superseded.
-    h.set(&plan, json!({ "approach": "Two phases" })).await?;
-    h.set(&plan, json!({ "plan_status": "superseded" })).await?;
-    h.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_plan_cannot_be_created_already_approved() -> Result<()> {
-    let h = Harness::start().await?;
-    assert_rejected(
-        h.try_create("plan", "A plan", json!({ "plan_status": "approved" }))
-            .await,
-        PLAN_CREATED_APPROVED,
-        "creating an approved plan",
-    );
-    // A new plan is a draft unless it says otherwise.
-    let plan = h.create("plan", json!({})).await?;
-    assert_eq!(
-        h.field(&plan, "plan", "plan_status").await?,
-        Some(json!("draft"))
-    );
-    h.stop().await;
-    Ok(())
-}
-
 /// A reject rule must fail closed on data shape. `bulk_create` applies no
 /// schema defaults, so an imported spec can carry no `spec_status` at all,
 /// which is a draft. An unguarded read of it would fail the condition and
@@ -516,12 +459,12 @@ async fn a_spec_with_no_status_does_not_count_as_approved() -> Result<()> {
         )])
         .await?
         .remove(0);
-    let plan = h.create("plan", json!({})).await?;
-    h.link(&plan, "spec", &spec).await?;
+    let issue = h.startable_issue().await?;
+    h.link(&spec, "issues", &issue).await?;
 
     assert_rejected(
-        h.set(&plan, json!({ "plan_status": "approved" })).await,
-        PLAN_NEEDS_APPROVED_SPEC,
+        h.set_status(&issue, "in_progress").await,
+        TASK_SPEC_NOT_APPROVED,
         "a spec with no spec_status is not approved",
     );
     h.stop().await;
@@ -529,13 +472,17 @@ async fn a_spec_with_no_status_does_not_count_as_approved() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Task lineage
+// An issue under a spec
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_fully_traced_task_moves_through_every_status() -> Result<()> {
+async fn a_fully_traced_issue_moves_through_every_status() -> Result<()> {
     let h = Harness::start().await?;
     let l = h.traced_task().await?;
+    assert_eq!(
+        h.field(&l.spec, "spec", "spec_status").await?,
+        Some(json!("approved"))
+    );
     h.child(&l.task, "checkbox", "- [x] It works").await?;
     for status in ["in_progress", "in_review", "done"] {
         h.set_status(&l.task, status).await?;
@@ -544,110 +491,9 @@ async fn a_fully_traced_task_moves_through_every_status() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_task_under_a_draft_plan_cannot_start_be_reviewed_or_finish() -> Result<()> {
-    let h = Harness::start().await?;
-    let spec = h.approved_spec().await?;
-    let plan = h.create("plan", json!({})).await?;
-    h.link(&plan, "spec", &spec).await?;
-    let task = h.task().await?;
-    h.link(&plan, "tasks", &task).await?;
-    h.link(&spec, "tasks", &task).await?;
-    h.child(&task, "checkbox", "- [x] It works").await?;
-
-    for status in ["in_progress", "in_review", "done"] {
-        assert_rejected(
-            h.set_status(&task, status).await,
-            TASK_NEEDS_LINEAGE,
-            &format!("moving a task under a draft plan to {status}"),
-        );
-    }
-
-    // Approving the plan is what lets the same task move.
-    h.set(&plan, json!({ "plan_status": "approved" })).await?;
-    h.set_status(&task, "in_review").await?;
-    h.stop().await;
-    Ok(())
-}
-
-/// Abandoning work needs no approval.
-#[tokio::test]
-async fn a_task_under_a_draft_plan_can_be_cancelled() -> Result<()> {
-    let h = Harness::start().await?;
-    let plan = h.create("plan", json!({})).await?;
-    let task = h.task().await?;
-    h.link(&plan, "tasks", &task).await?;
-    h.set_status(&task, "cancelled").await?;
-    h.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_planned_task_must_link_its_plans_own_spec() -> Result<()> {
-    let h = Harness::start().await?;
-    let l = h.traced_task().await?;
-
-    // No spec link at all.
-    let unlinked = h.task().await?;
-    h.link(&l.plan, "tasks", &unlinked).await?;
-    assert_rejected(
-        h.set_status(&unlinked, "in_progress").await,
-        TASK_NEEDS_LINEAGE,
-        "a planned task with no spec link",
-    );
-
-    // Linked to some other approved spec, not the plan's.
-    let other_spec = h.approved_spec().await?;
-    let misdirected = h.task().await?;
-    h.link(&l.plan, "tasks", &misdirected).await?;
-    h.link(&other_spec, "tasks", &misdirected).await?;
-    assert_rejected(
-        h.set_status(&misdirected, "in_review").await,
-        TASK_NEEDS_LINEAGE,
-        "a planned task linked to an unrelated spec",
-    );
-
-    // Linking the plan's own spec is what lets it move. A task may serve
-    // more than one spec.
-    h.link(&l.spec, "tasks", &misdirected).await?;
-    h.set_status(&misdirected, "in_review").await?;
-    h.stop().await;
-    Ok(())
-}
-
-/// The same shape as the spec with no status, one level down: a plan with no
-/// `plan_status` holds its tasks at `open`.
-#[tokio::test]
-async fn a_task_under_a_plan_with_no_status_cannot_start() -> Result<()> {
-    let h = Harness::start().await?;
-    let spec = h.approved_spec().await?;
-    let plan = h
-        .service
-        .bulk_create(vec![Node::new(
-            "plan".to_string(),
-            "Imported plan".to_string(),
-            json!({ "approach": "Imported without a status" }),
-        )])
-        .await?
-        .remove(0);
-    h.link(&plan, "spec", &spec).await?;
-    let task = h.task().await?;
-    h.link(&plan, "tasks", &task).await?;
-    h.link(&spec, "tasks", &task).await?;
-
-    assert_rejected(
-        h.set_status(&task, "in_progress").await,
-        TASK_NEEDS_LINEAGE,
-        "a task under a plan with no status",
-    );
-    h.stop().await;
-    Ok(())
-}
-
-/// A type that extends `task` is held to the task rules. Both directions,
-/// because a subtype can fail two opposite ways: its status change never
-/// reaching the task-scoped rule, or the rule losing the plan's status when
-/// it reads the node at `task` scope.
+/// A type that extends `task` is held to the task rules, and the checklist
+/// rule reaches it. A subtype can fail by its status change never reaching
+/// the task-scoped rule.
 #[tokio::test]
 async fn a_task_subtype_is_held_to_the_task_rules() -> Result<()> {
     let h = Harness::start().await?;
@@ -676,27 +522,14 @@ async fn a_task_subtype_is_held_to_the_task_rules() -> Result<()> {
         Err(format!("{result:?}"))
     })
     .await;
-    let l = h.traced_task().await?;
 
-    let traced = h.create("ticket", json!({ "status": "open" })).await?;
-    h.link(&l.plan, "tasks", &traced).await?;
-    h.link(&l.spec, "tasks", &traced).await?;
-    h.set_status(&traced, "in_progress").await?;
-
-    let untraced = h.create("ticket", json!({ "status": "open" })).await?;
-    h.link(&l.plan, "tasks", &untraced).await?;
+    let blocker = h.task().await?;
+    let blocked = h.create("ticket", json!({ "status": "open" })).await?;
+    h.link(&blocker, "blocks", &blocked).await?;
     assert_rejected(
-        h.set_status(&untraced, "in_progress").await,
-        TASK_NEEDS_LINEAGE,
-        "a ticket missing its spec link",
-    );
-
-    // The checklist rule reaches it too.
-    h.child(&traced, "checkbox", "- [ ] Not met yet").await?;
-    assert_rejected(
-        h.set_status(&traced, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
-        "a ticket with an unchecked item",
+        h.set_status(&blocked, "in_progress").await,
+        TASK_IS_BLOCKED,
+        "a blocked ticket",
     );
     h.stop().await;
     Ok(())
@@ -775,27 +608,26 @@ async fn a_blocked_task_can_be_cancelled() -> Result<()> {
 // Task spec (ADR-097)
 // ---------------------------------------------------------------------------
 
-/// A task that links no spec is an ordinary to-do: it starts with nothing
+/// An issue that links no spec is ordinary work: it starts with nothing
 /// set on it (ADR-097 §6).
 #[tokio::test]
-async fn a_task_with_no_spec_starts_with_nothing_set() -> Result<()> {
+async fn an_issue_with_no_spec_starts_with_nothing_set() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.startable_issue().await?;
     h.set_status(&task, "in_progress").await?;
     h.stop().await;
     Ok(())
 }
 
-/// A linked spec that is still a draft holds the task, whether or not the
-/// task has a plan: the case the lineage rule does not reach. The refusal
-/// says what to do next, cancelling is still allowed, and the task starts
-/// once the spec is approved.
+/// A linked spec that is still a draft holds the issue. The refusal says
+/// what to do next, cancelling is still allowed, and the issue starts once
+/// the spec is approved.
 #[tokio::test]
-async fn a_task_with_a_draft_spec_and_no_plan_cannot_start() -> Result<()> {
+async fn an_issue_with_a_draft_spec_cannot_start() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.startable_issue().await?;
     let spec = h.create("spec", json!({})).await?;
-    h.link(&spec, "tasks", &task).await?;
+    h.link(&spec, "issues", &task).await?;
     let refused = h.set_status(&task, "in_progress").await;
     let Err(NodeServiceError::PlayRuleRejected { message, .. }) = refused else {
         panic!("expected a refusal, got {refused:?}");
@@ -806,8 +638,8 @@ async fn a_task_with_a_draft_spec_and_no_plan_cannot_start() -> Result<()> {
     assert!(message.contains("do not retry"), "{message}");
     assert!(message.contains("ask the user to approve"), "{message}");
 
-    let abandoned = h.task().await?;
-    h.link(&spec, "tasks", &abandoned).await?;
+    let abandoned = h.startable_issue().await?;
+    h.link(&spec, "issues", &abandoned).await?;
     h.set_status(&abandoned, "cancelled").await?;
 
     h.child(&spec, "checkbox", "- [ ] It works").await?;
@@ -817,16 +649,16 @@ async fn a_task_with_a_draft_spec_and_no_plan_cannot_start() -> Result<()> {
     Ok(())
 }
 
-/// A task that links several specs starts when any one of them is approved
+/// An issue that links several specs starts when any one of them is approved
 /// (ADR-097 §2), and not while all of them are drafts.
 #[tokio::test]
-async fn a_task_with_several_specs_starts_when_one_is_approved() -> Result<()> {
+async fn an_issue_with_several_specs_starts_when_one_is_approved() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.startable_issue().await?;
     let first = h.create("spec", json!({})).await?;
     let second = h.create("spec", json!({})).await?;
-    h.link(&first, "tasks", &task).await?;
-    h.link(&second, "tasks", &task).await?;
+    h.link(&first, "issues", &task).await?;
+    h.link(&second, "issues", &task).await?;
     assert_rejected(
         h.set_status(&task, "in_progress").await,
         TASK_SPEC_NOT_APPROVED,
@@ -845,9 +677,9 @@ async fn a_task_with_several_specs_starts_when_one_is_approved() -> Result<()> {
 #[tokio::test]
 async fn the_spec_play_switched_off_or_emptied_stops_rejecting() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.startable_issue().await?;
     let spec = h.create("spec", json!({})).await?;
-    h.link(&spec, "tasks", &task).await?;
+    h.link(&spec, "issues", &task).await?;
     assert_rejected(
         h.set_status(&task, "in_progress").await,
         TASK_SPEC_NOT_APPROVED,
@@ -891,7 +723,7 @@ async fn the_spec_play_switched_off_or_emptied_stops_rejecting() -> Result<()> {
 // Task criteria
 // ---------------------------------------------------------------------------
 
-/// A task is also an ordinary to-do: with no plan, no spec and no checklist
+/// A task is also an ordinary to-do: with no spec and no checklist
 /// it moves through every status, and none of the rules touches it. The same
 /// task with one unchecked checkbox child cannot move to `done`.
 #[tokio::test]
@@ -1088,37 +920,29 @@ async fn a_spec_with_a_checkbox_under_the_heading_can_be_approved() -> Result<()
 }
 
 #[tokio::test]
-async fn a_task_under_a_plan_or_spec_needs_a_checklist_to_finish() -> Result<()> {
+async fn an_issue_under_a_spec_needs_a_checklist_to_finish() -> Result<()> {
     let h = Harness::start().await?;
 
-    // Under a plan and its spec.
     let l = h.traced_task().await?;
     h.set_status(&l.task, "in_progress").await?;
     assert_rejected(
         h.set_status(&l.task, "done").await,
         TASK_NEEDS_CRITERIA,
-        "a planned task with no checklist",
+        "an issue under a spec with no checklist",
     );
     // A note is not a criterion.
     h.child(&l.task, "text", "Looks fine to me").await?;
     assert_rejected(
         h.set_status(&l.task, "done").await,
         TASK_NEEDS_CRITERIA,
-        "a planned task with a note and no checkbox",
+        "an issue with a note and no checkbox",
     );
     h.child(&l.task, "checkbox", "- [x] It works").await?;
     h.set_status(&l.task, "done").await?;
 
-    // Under a spec alone.
-    let spec_only = h.task().await?;
-    h.link(&l.spec, "tasks", &spec_only).await?;
-    assert_rejected(
-        h.set_status(&spec_only, "done").await,
-        TASK_NEEDS_CRITERIA,
-        "a task under a spec with no checklist",
-    );
-    h.child(&spec_only, "checkbox", "- [X] It works").await?;
-    h.set_status(&spec_only, "done").await?;
+    // A task links no spec, so it needs no checklist.
+    let plain = h.task().await?;
+    h.set_status(&plain, "done").await?;
     h.stop().await;
     Ok(())
 }
@@ -1162,13 +986,12 @@ async fn a_superseded_spec_is_locked() -> Result<()> {
 /// Clearing the status is leaving `superseded` too: a cleared status reads
 /// as the default, and the field locks would no longer hold. The flat write
 /// path the CLI and the agent use can name `null`, so the lock must refuse
-/// it there, for each of the three types.
+/// it there, for each of the two types.
 #[tokio::test]
 async fn a_superseded_status_cannot_be_cleared() -> Result<()> {
     let h = Harness::start().await?;
     for (node_type, status_field, editable) in [
         ("spec", "spec_status", Some("objective")),
-        ("plan", "plan_status", Some("approach")),
         ("decision", "decision_status", None),
     ] {
         let node = h.create(node_type, json!({})).await?;
@@ -1223,31 +1046,6 @@ async fn editing_and_superseding_in_one_write_is_refused() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_superseded_plan_is_locked() -> Result<()> {
-    let h = Harness::start().await?;
-    let plan = h
-        .create("plan", json!({ "approach": "Two phases" }))
-        .await?;
-    h.set(&plan, json!({ "risks": "Time" })).await?;
-    h.set(&plan, json!({ "plan_status": "superseded" })).await?;
-
-    for field in ["approach", "risks"] {
-        assert_rejected(
-            h.set(&plan, json!({ field: "Rewritten afterwards" })).await,
-            IS_LOCKED,
-            &format!("editing a superseded plan's {field}"),
-        );
-    }
-    assert_rejected(
-        h.set(&plan, json!({ "plan_status": "draft" })).await,
-        CANNOT_BE_REINSTATED,
-        "moving a superseded plan back to draft",
-    );
-    h.stop().await;
-    Ok(())
-}
-
 /// A decision's status is its only field, so its lock is the status rule.
 #[tokio::test]
 async fn a_superseded_decision_cannot_be_reinstated() -> Result<()> {
@@ -1258,9 +1056,9 @@ async fn a_superseded_decision_cannot_be_reinstated() -> Result<()> {
         Some(json!("proposed"))
     );
 
-    // Accepting needs an open linked task; the other moves are free.
-    let task = h.task().await?;
-    h.link(&task, "decisions", &decision).await?;
+    // Accepting needs an open linked issue; the other moves are free.
+    let issue = h.startable_issue().await?;
+    h.link(&issue, "decisions", &decision).await?;
     h.set(&decision, json!({ "decision_status": "accepted" }))
         .await?;
     h.set(&decision, json!({ "decision_status": "proposed" }))
@@ -1283,14 +1081,14 @@ async fn a_superseded_decision_cannot_be_reinstated() -> Result<()> {
 // Decision status gates
 // ---------------------------------------------------------------------------
 
-const CANNOT_BE_ACCEPTED: &str = "cannot be accepted until a task";
-const CANNOT_BE_IN_EFFECT: &str = "cannot be put in effect while a task";
+const CANNOT_BE_ACCEPTED: &str = "cannot be accepted until an issue";
+const CANNOT_BE_IN_EFFECT: &str = "cannot be put in effect while an issue";
 
-/// A decision is accepted only while a task linked to it is open. A spec
+/// A decision is accepted only while an issue linked to it is open. A spec
 /// linking the decision (the other relationship named `decisions`) does not
-/// count, and a done or cancelled task does not either.
+/// count, and a done or cancelled issue does not either.
 #[tokio::test]
-async fn a_decision_is_accepted_only_with_an_open_linked_task() -> Result<()> {
+async fn a_decision_is_accepted_only_with_an_open_linked_issue() -> Result<()> {
     let h = Harness::start().await?;
     let decision = h.create("decision", json!({})).await?;
 
@@ -1311,16 +1109,16 @@ async fn a_decision_is_accepted_only_with_an_open_linked_task() -> Result<()> {
         "accepting a decision that only a spec links",
     );
 
-    let done = h.create("task", json!({ "status": "cancelled" })).await?;
+    let done = h.create("issue", json!({ "status": "cancelled" })).await?;
     h.link(&done, "decisions", &decision).await?;
     assert_rejected(
         h.set(&decision, json!({ "decision_status": "accepted" }))
             .await,
         CANNOT_BE_ACCEPTED,
-        "accepting a decision whose only task is cancelled",
+        "accepting a decision whose only issue is cancelled",
     );
 
-    let open = h.create("task", json!({})).await?;
+    let open = h.create("issue", json!({})).await?;
     h.link(&open, "decisions", &decision).await?;
     h.set(&decision, json!({ "decision_status": "accepted" }))
         .await?;
@@ -1332,7 +1130,7 @@ async fn a_decision_is_accepted_only_with_an_open_linked_task() -> Result<()> {
     Ok(())
 }
 
-/// A decision goes in effect once its linked tasks are finished, straight
+/// A decision goes in effect once its linked issues are finished, straight
 /// from proposed when it has none, and can go back to accepted.
 #[tokio::test]
 async fn a_decision_goes_in_effect_only_when_its_linked_work_is_finished() -> Result<()> {
@@ -1344,9 +1142,9 @@ async fn a_decision_goes_in_effect_only_when_its_linked_work_is_finished() -> Re
         .await?;
 
     let decision = h.create("decision", json!({})).await?;
-    let task = h.create("task", json!({})).await?;
-    h.link(&task, "decisions", &decision).await?;
-    // Linked from a spec as well: only the task counts.
+    let issue = h.create("issue", json!({})).await?;
+    h.link(&issue, "decisions", &decision).await?;
+    // Linked from a spec as well: only the issue counts.
     let spec = h.create("spec", json!({})).await?;
     h.link(&spec, "decisions", &decision).await?;
     h.set(&decision, json!({ "decision_status": "accepted" }))
@@ -1356,15 +1154,15 @@ async fn a_decision_goes_in_effect_only_when_its_linked_work_is_finished() -> Re
         h.set(&decision, json!({ "decision_status": "in_effect" }))
             .await,
         CANNOT_BE_IN_EFFECT,
-        "putting a decision in effect while its task is open",
+        "putting a decision in effect while its issue is open",
     );
 
-    h.set_status(&task, "done").await?;
+    h.set_status(&issue, "done").await?;
     h.set(&decision, json!({ "decision_status": "in_effect" }))
         .await?;
 
     // More work is filed: back to accepted.
-    let more = h.create("task", json!({})).await?;
+    let more = h.create("issue", json!({})).await?;
     h.link(&more, "decisions", &decision).await?;
     h.set(&decision, json!({ "decision_status": "accepted" }))
         .await?;
@@ -1662,7 +1460,10 @@ async fn a_plain_task_goes_to_review_without_a_pull_request() -> Result<()> {
 
 async fn wait_for_status(h: &Harness, id: &str, status: &str) -> bool {
     for _ in 0..80 {
-        if h.field(id, "task", "status").await.ok().flatten() == Some(json!(status)) {
+        // An issue keeps its status in its own bucket, a plain task in `task`.
+        let task = h.field(id, "task", "status").await.ok().flatten();
+        let issue = h.field(id, "issue", "status").await.ok().flatten();
+        if task.or(issue) == Some(json!(status)) {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1699,7 +1500,7 @@ async fn a_roll_up_the_rules_refuse_leaves_the_roll_up_play_running() -> Result<
     );
 
     assert_eq!(
-        h.field(&l.task, "task", "status").await?,
+        h.field(&l.task, "issue", "status").await?,
         Some(json!("open")),
         "the refused parent stays as it was"
     );
@@ -1721,8 +1522,8 @@ async fn a_roll_up_the_rules_refuse_leaves_the_roll_up_play_running() -> Result<
 }
 
 /// In a `for_each`, a refusal declines that item alone. A team's own Play
-/// starts every task of a plan when the plan is approved; one of the tasks is
-/// blocked, so the blocker rule refuses it. The other tasks are still
+/// starts every issue of a spec when the spec is approved; one of the issues
+/// is blocked, so the blocker rule refuses it. The other issues are still
 /// started, and the Play keeps running.
 #[tokio::test]
 async fn a_refused_item_does_not_stop_the_rest_of_a_for_each() -> Result<()> {
@@ -1730,27 +1531,27 @@ async fn a_refused_item_does_not_stop_the_rest_of_a_for_each() -> Result<()> {
     let play = h
         .try_create(
             "play",
-            "Start a plan's tasks when it is approved",
+            "Start a spec's issues when it is approved",
             json!({
                 "enabled": true,
                 "rules": [{
-                    "name": "start-tasks-of-an-approved-plan",
-                    "description": "Start every task of a plan once the plan is approved",
+                    "name": "start-issues-of-an-approved-spec",
+                    "description": "Start every issue of a spec once the spec is approved",
                     "class": "reactive",
                     "trigger": {
                         "type": "graph_event",
                         "on": "property_changed",
-                        "select": { "target_type": "plan" },
-                        "property_key": "plan.plan_status"
+                        "select": { "target_type": "spec" },
+                        "property_key": "spec.spec_status"
                     },
                     "conditions": [{
-                        "expr": "node.plan_status == 'approved'",
-                        "description": "The plan is approved"
+                        "expr": "node.spec_status == 'approved'",
+                        "description": "The spec is approved"
                     }],
                     "actions": [{
                         "action_type": "update_node",
-                        "description": "Start the task",
-                        "for_each": "trigger.node.tasks",
+                        "description": "Start the issue",
+                        "for_each": "trigger.node.issues",
                         "params": {
                             "node_id": "{item.id}",
                             "properties": { "status": "in_progress" }
@@ -1761,70 +1562,65 @@ async fn a_refused_item_does_not_stop_the_rest_of_a_for_each() -> Result<()> {
         )
         .await?;
     // The engine learns of the new Play from its event: approve throwaway
-    // plans until one of them gets its task started.
+    // specs until one of them gets its issue started.
     eventually("the new Play to be live", || async {
-        let spec = h.approved_spec().await?;
-        let plan = h.create("plan", json!({})).await?;
-        h.link(&plan, "spec", &spec).await?;
-        let task = h.task().await?;
-        h.link(&plan, "tasks", &task).await?;
-        h.link(&spec, "tasks", &task).await?;
-        h.set(&plan, json!({ "plan_status": "approved" })).await?;
-        if wait_for_status(&h, &task, "in_progress").await {
+        let spec = h.create("spec", json!({})).await?;
+        h.child(&spec, "checkbox", "- [ ] It works").await?;
+        let issue = h.startable_issue().await?;
+        h.link(&spec, "issues", &issue).await?;
+        h.set(&spec, json!({ "spec_status": "approved" })).await?;
+        if wait_for_status(&h, &issue, "in_progress").await {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("the probe plan's task was not started"))
+            Err(anyhow::anyhow!("the probe spec's issue was not started"))
         }
     })
     .await;
 
-    let spec = h.approved_spec().await?;
-    let plan = h.create("plan", json!({})).await?;
-    h.link(&plan, "spec", &spec).await?;
+    let spec = h.create("spec", json!({})).await?;
+    h.child(&spec, "checkbox", "- [ ] It works").await?;
     let blocker = h.task().await?;
-    let mut tasks = Vec::new();
+    let mut issues = Vec::new();
     for _ in 0..3 {
-        let task = h.task().await?;
-        h.link(&plan, "tasks", &task).await?;
-        h.link(&spec, "tasks", &task).await?;
-        tasks.push(task);
+        let issue = h.startable_issue().await?;
+        h.link(&spec, "issues", &issue).await?;
+        issues.push(issue);
     }
-    // The task in the middle is blocked, so whichever order the items come
-    // in, a free task follows a refused one or the refused one is last.
-    let (first, blocked, last) = (&tasks[0], &tasks[1], &tasks[2]);
+    // The issue in the middle is blocked, so whichever order the items come
+    // in, a free issue follows a refused one or the refused one is last.
+    let (first, blocked, last) = (&issues[0], &issues[1], &issues[2]);
     h.link(&blocker, "blocks", blocked).await?;
-    // The same with the blocked task first and last in creation order.
-    let edge_plan = h.create("plan", json!({})).await?;
-    h.link(&edge_plan, "spec", &spec).await?;
-    let mut edge_tasks = Vec::new();
+    // The same with the blocked issue first and last in creation order.
+    let edge_spec = h.create("spec", json!({})).await?;
+    h.child(&edge_spec, "checkbox", "- [ ] It works").await?;
+    let mut edge_issues = Vec::new();
     for _ in 0..3 {
-        let task = h.task().await?;
-        h.link(&edge_plan, "tasks", &task).await?;
-        h.link(&spec, "tasks", &task).await?;
-        edge_tasks.push(task);
+        let issue = h.startable_issue().await?;
+        h.link(&edge_spec, "issues", &issue).await?;
+        edge_issues.push(issue);
     }
-    h.link(&blocker, "blocks", &edge_tasks[0]).await?;
-    h.link(&blocker, "blocks", &edge_tasks[2]).await?;
+    h.link(&blocker, "blocks", &edge_issues[0]).await?;
+    h.link(&blocker, "blocks", &edge_issues[2]).await?;
 
-    h.set(&plan, json!({ "plan_status": "approved" })).await?;
+    h.set(&spec, json!({ "spec_status": "approved" })).await?;
     for free in [first, last] {
         assert!(
             wait_for_status(&h, free, "in_progress").await,
-            "a task the rules allow must be started although another was refused"
+            "an issue the rules allow must be started although another was refused"
         );
     }
-    h.set(&edge_plan, json!({ "plan_status": "approved" }))
+    h.set(&edge_spec, json!({ "spec_status": "approved" }))
         .await?;
     assert!(
-        wait_for_status(&h, &edge_tasks[1], "in_progress").await,
-        "the task between two refused ones must be started"
+        wait_for_status(&h, &edge_issues[1], "in_progress").await,
+        "the issue between two refused ones must be started"
     );
 
-    for refused in [blocked, &edge_tasks[0], &edge_tasks[2]] {
+    for refused in [blocked, &edge_issues[0], &edge_issues[2]] {
         assert_eq!(
-            h.field(refused, "task", "status").await?,
+            h.field(refused, "issue", "status").await?,
             Some(json!("open")),
-            "a blocked task stays as it was"
+            "a blocked issue stays as it was"
         );
     }
     let stored = h.service.get_node(&play).await?.expect("the play");
@@ -1843,17 +1639,17 @@ async fn a_refused_item_does_not_stop_the_rest_of_a_for_each() -> Result<()> {
 // The model's links and when work began
 // ---------------------------------------------------------------------------
 
-/// A task reaches its decisions, and a decision the one it replaces, through
+/// An issue reaches its decisions, and a decision the one it replaces, through
 /// declared relationships that read from both ends.
 #[tokio::test]
-async fn decisions_link_to_specs_tasks_and_each_other() -> Result<()> {
+async fn decisions_link_to_specs_issues_and_each_other() -> Result<()> {
     let h = Harness::start().await?;
     let spec = h.create("spec", json!({})).await?;
-    let task = h.task().await?;
+    let issue = h.issue().await?;
     let old = h.create("decision", json!({})).await?;
     let new = h.create("decision", json!({})).await?;
     h.link(&spec, "decisions", &new).await?;
-    h.link(&task, "decisions", &new).await?;
+    h.link(&issue, "decisions", &new).await?;
     h.link(&new, "supersedes", &old).await?;
 
     let reached = |from: &str, name: &str| {
@@ -1879,12 +1675,12 @@ async fn decisions_link_to_specs_tasks_and_each_other() -> Result<()> {
         }
     };
     assert_eq!(reached(&new, "specs").await, std::slice::from_ref(&spec));
-    assert_eq!(reached(&new, "tasks").await, std::slice::from_ref(&task));
+    assert_eq!(reached(&new, "issues").await, std::slice::from_ref(&issue));
     assert_eq!(
         reached(&old, "superseded_by").await,
         std::slice::from_ref(&new)
     );
-    assert_eq!(reached(&task, "decisions").await, [new]);
+    assert_eq!(reached(&issue, "decisions").await, [new]);
     h.stop().await;
     Ok(())
 }

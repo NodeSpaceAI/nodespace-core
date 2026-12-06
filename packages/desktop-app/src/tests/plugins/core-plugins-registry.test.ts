@@ -20,7 +20,6 @@ const CORE_TYPES_WITHOUT_PLUGIN: Record<string, string> = {
   'software-project':
     'a project with source code, set up deliberately like any project; shown as an entity row',
   spec: 'a record set up deliberately, not typed in ad hoc; shown as an entity row',
-  plan: 'a record set up deliberately, not typed in ad hoc; shown as an entity row',
   decision: 'a record set up deliberately, not typed in ad hoc; shown as an entity row',
   skill: 'agent-owned content with a schema-driven form; shown as an entity row',
   'database-settings': 'a singleton edited through Settings; shown as an entity row',

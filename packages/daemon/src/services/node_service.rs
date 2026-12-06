@@ -19,9 +19,9 @@ use nodespace_core::db::events::DomainEvent;
 use nodespace_core::db::ChildPlacement;
 use nodespace_core::models::{
     CollectionNodeUpdate, DatabaseSettingsNodeUpdate, DecisionNodeUpdate, IssueNodeUpdate, Node,
-    NodeQuery, NodeUpdate, OrderBy, PersonNodeUpdate, PlanNodeUpdate, PlayNodeUpdate, Priority,
-    ProjectNodeUpdate, ProjectStatus, QueryNodeUpdate, SkillNodeUpdate, SoftwareProjectNodeUpdate,
-    SpecNodeUpdate, TaskNodeUpdate, TaskStatus,
+    NodeQuery, NodeUpdate, OrderBy, PersonNodeUpdate, PlayNodeUpdate, Priority, ProjectNodeUpdate,
+    ProjectStatus, QueryNodeUpdate, SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate,
+    TaskNodeUpdate, TaskStatus,
 };
 use nodespace_core::ops::{
     collection_ops::{
@@ -82,8 +82,8 @@ use crate::nodespace::{
     SkillGuidanceEntry, SkillGuidanceRequest, SkillGuidanceResponse, ToolCommandEntry,
     UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest, UpdateDecisionNodeRequest,
     UpdateIssueNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest, UpdateNodesBatchResponse,
-    UpdatePersonNodeRequest, UpdatePlanNodeRequest, UpdatePlayNodeRequest,
-    UpdateProjectNodeRequest, UpdateQueryNodeRequest, UpdateRelationshipPropertiesRequest,
+    UpdatePersonNodeRequest, UpdatePlayNodeRequest, UpdateProjectNodeRequest,
+    UpdateQueryNodeRequest, UpdateRelationshipPropertiesRequest,
     UpdateRelationshipPropertiesResponse, UpdateSkillNodeRequest, UpdateSoftwareProjectNodeRequest,
     UpdateSpecNodeRequest, UpdateTaskNodeRequest, WatchRequest,
 };
@@ -2231,26 +2231,6 @@ impl GrpcNodeService for NodeServiceImpl {
         match this
             .node_service
             .update_spec_node(&req.node_id, req.version, update)
-            .await
-        {
-            Ok(node) => Ok(Response::new(node_response(node))),
-            Err(e) => Err(typed_update_error_to_status(&this.node_service, e).await),
-        }
-    }
-
-    async fn update_plan_node(
-        &self,
-        request: Request<UpdatePlanNodeRequest>,
-    ) -> Result<Response<NodeResponse>, Status> {
-        let this = self.route(&request).await?;
-        let req = request.into_inner();
-
-        let update: PlanNodeUpdate = serde_json::from_str(&req.update_json)
-            .map_err(|e| Status::invalid_argument(format!("Invalid plan update: {e}")))?;
-
-        match this
-            .node_service
-            .update_plan_node(&req.node_id, req.version, update)
             .await
         {
             Ok(node) => Ok(Response::new(node_response(node))),
@@ -4916,17 +4896,17 @@ mod tests {
         use nodespace_core::models::SeedAspect;
 
         let (svc, _tmp) = make_service().await;
-        let shipped = ["spec", "plan", "decisions", "spec.decisions", "project"];
-        let theirs = ["spec", "decisions", "spec.decisions", "project"];
+        let shipped = ["spec", "decisions", "spec.decisions"];
+        let theirs = ["spec", "decisions"];
         nodespace_core::schema::handle_update_schema(
             &svc.node_service,
-            serde_json::json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+            serde_json::json!({ "schema_id": "issue", "remove_context_paths": ["spec.decisions"] }),
         )
         .await
         .unwrap();
         let stored = || async {
             svc.node_service
-                .get_schema_node("task")
+                .get_schema_node("issue")
                 .await
                 .unwrap()
                 .unwrap()
@@ -4942,13 +4922,13 @@ mod tests {
                 .into_inner()
                 .updates
         };
-        let task_ref = || PendingSeedUpdateRef {
-            node_id: "task".to_string(),
+        let issue_ref = || PendingSeedUpdateRef {
+            node_id: "issue".to_string(),
             aspect: "context_paths".to_string(),
         };
         let resolve = |choice: SeedUpdateChoice| {
             svc.resolve_pending_seed_update(Request::new(ResolvePendingSeedUpdateRequest {
-                node_id: "task".to_string(),
+                node_id: "issue".to_string(),
                 aspect: "context_paths".to_string(),
                 choice: choice as i32,
             }))
@@ -4957,7 +4937,7 @@ mod tests {
         // Nothing is pending while what ships is what they edited.
         assert!(pending().await.is_empty());
         let none = svc
-            .get_pending_seed_update(Request::new(task_ref()))
+            .get_pending_seed_update(Request::new(issue_ref()))
             .await
             .unwrap_err();
         assert_eq!(none.code(), tonic::Code::NotFound);
@@ -4966,9 +4946,9 @@ mod tests {
         let mut other_build = get_core_schemas();
         other_build
             .iter_mut()
-            .find(|schema| schema.envelope.id == "task")
+            .find(|schema| schema.envelope.id == "issue")
             .unwrap()
-            .context_paths = vec!["project".parse().unwrap()];
+            .context_paths = vec!["spec".parse().unwrap(), "decisions".parse().unwrap()];
         svc.node_service
             .reconcile_core_context_paths(&other_build)
             .await
@@ -4976,14 +4956,14 @@ mod tests {
 
         let listed = pending().await;
         assert_eq!(listed.len(), 1, "{listed:?}");
-        assert_eq!(listed[0].node_id, "task");
+        assert_eq!(listed[0].node_id, "issue");
         assert_eq!(listed[0].node_type, "schema");
         assert_eq!(listed[0].aspect, "context_paths");
         assert!(listed[0].shipped_available);
 
         // Shown against what this build ships.
         let detail = svc
-            .get_pending_seed_update(Request::new(task_ref()))
+            .get_pending_seed_update(Request::new(issue_ref()))
             .await
             .unwrap()
             .into_inner();
@@ -5015,7 +4995,7 @@ mod tests {
         assert_eq!(stored().await, shipped);
         assert!(svc
             .node_service
-            .get_pending_seed_update("task", SeedAspect::ContextPaths)
+            .get_pending_seed_update("issue", SeedAspect::ContextPaths)
             .await
             .unwrap()
             .is_none());
@@ -5030,14 +5010,14 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         nodespace_core::schema::handle_update_schema(
             &svc.node_service,
-            serde_json::json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+            serde_json::json!({ "schema_id": "issue", "remove_context_paths": ["spec.decisions"] }),
         )
         .await
         .unwrap();
         let reset = |dry_run| {
             svc.reset_seed_node(Request::new(ResetSeedNodeRequest {
                 node_type: "schema".to_string(),
-                seed_key: "task".to_string(),
+                seed_key: "issue".to_string(),
                 reset_context_paths: true,
                 dry_run,
                 ..Default::default()
@@ -5045,7 +5025,7 @@ mod tests {
         };
         let stored = || async {
             svc.node_service
-                .get_schema_node("task")
+                .get_schema_node("issue")
                 .await
                 .unwrap()
                 .unwrap()
@@ -5055,13 +5035,13 @@ mod tests {
 
         let preview = reset(true).await.unwrap().into_inner();
         assert!(preview.found && preview.context_paths_reset);
-        assert!(!preview.context_paths_summary.contains("plan"));
-        assert_eq!(stored().await, 4, "a preview changes nothing");
+        assert_eq!(preview.context_paths_summary, "spec, decisions");
+        assert_eq!(stored().await, 2, "a preview changes nothing");
 
         let done = reset(false).await.unwrap().into_inner();
         assert!(done.found && done.context_paths_reset);
-        assert_eq!(stored().await, 5);
-        let node = svc.node_service.get_node("task").await.unwrap().unwrap();
+        assert_eq!(stored().await, 3);
+        let node = svc.node_service.get_node("issue").await.unwrap().unwrap();
         assert_eq!(
             node.properties["_seed"][SeedAspect::ContextPaths.modified_key()],
             false
@@ -5083,7 +5063,7 @@ mod tests {
         let refused = svc
             .reset_seed_node(Request::new(ResetSeedNodeRequest {
                 node_type: "schema".to_string(),
-                seed_key: "task".to_string(),
+                seed_key: "issue".to_string(),
                 reset_config: true,
                 ..Default::default()
             }))
@@ -6783,18 +6763,16 @@ mod tests {
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
     }
 
-    /// UpdateSpecNode, UpdatePlanNode and UpdateDecisionNode write the typed
+    /// UpdateSpecNode and UpdateDecisionNode write the typed
     /// fields, embed the typed current node in a stale version's conflict
     /// header, and refuse an update that is not their update.
     #[tokio::test]
-    async fn update_spec_plan_and_decision_nodes_write_and_conflict_with_the_typed_node() {
+    async fn update_spec_and_decision_nodes_write_and_conflict_with_the_typed_node() {
         let (svc, _tmp) = make_service().await;
         let spec_id = "a6b2c3d4-e5f6-7890-abcd-ef1234567890";
-        let plan_id = "a7b2c3d4-e5f6-7890-abcd-ef1234567890";
         let decision_id = "a8b2c3d4-e5f6-7890-abcd-ef1234567890";
         for (id, node_type, content) in [
             (spec_id, "spec", "Offline mode"),
-            (plan_id, "plan", "Queue writes"),
             (decision_id, "decision", "Use SQLite"),
         ] {
             svc.create_node(create_typed_request(id, node_type, content, "{}"))
@@ -6847,34 +6825,6 @@ mod tests {
             assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad}");
         }
 
-        // plan
-        let plan = |version: i64, update_json: &str| {
-            Request::new(crate::nodespace::UpdatePlanNodeRequest {
-                node_id: plan_id.to_string(),
-                version,
-                update_json: update_json.to_string(),
-            })
-        };
-        svc.update_plan_node(plan(
-            1,
-            r#"{"approach": "A local log", "risks": "Ordering"}"#,
-        ))
-        .await
-        .expect("typed plan update succeeds");
-        let stored = typed(plan_id).await;
-        assert_eq!(stored["approach"], "A local log");
-        assert_eq!(stored["planStatus"], "draft");
-        let err = svc
-            .update_plan_node(plan(1, r#"{"risks": null}"#))
-            .await
-            .expect_err("stale version must conflict");
-        assert_eq!(conflict_current_node(&err)["risks"], "Ordering");
-        let err = svc
-            .update_plan_node(plan(2, r#"{"objective": "Not a plan field"}"#))
-            .await
-            .expect_err("an unknown key must be rejected");
-        assert_eq!(err.code(), tonic::Code::InvalidArgument);
-
         // decision
         let decision = |version: i64, update_json: &str| {
             Request::new(crate::nodespace::UpdateDecisionNodeRequest {
@@ -6901,12 +6851,12 @@ mod tests {
         // A typed update is for its own type only.
         let err = svc
             .update_spec_node(Request::new(crate::nodespace::UpdateSpecNodeRequest {
-                node_id: plan_id.to_string(),
+                node_id: decision_id.to_string(),
                 version: 2,
                 update_json: r#"{"objective": "Wrong type"}"#.to_string(),
             }))
             .await
-            .expect_err("a plan is not a spec");
+            .expect_err("a decision is not a spec");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
         assert!(
             err.message().contains("not a spec node"),

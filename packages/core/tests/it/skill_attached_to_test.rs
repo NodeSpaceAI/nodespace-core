@@ -494,7 +494,7 @@ async fn a_name_is_checked_against_the_nodes_the_walk_stands_on() -> Result<()> 
 
     // The task has no children, and `has_child` declares no type.
     let context = read(&service, &task, &["has_child.anything"]).await;
-    assert!(reached(&context, 0).is_empty());
+    assert!(reached_by(&context, "has_child.anything").is_empty());
     Ok(())
 }
 

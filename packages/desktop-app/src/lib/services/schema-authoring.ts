@@ -39,7 +39,6 @@ import { isUserVisibleField } from '$lib/utils/schema-field-visibility';
 const NAME_AS_CONTENT_TYPES = [
   'project',
   'spec',
-  'plan',
   'decision',
   'skill',
   'collection',

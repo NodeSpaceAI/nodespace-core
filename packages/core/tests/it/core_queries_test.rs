@@ -129,21 +129,6 @@ async fn ready_task(service: &NodeService, name: &str, props: Value) -> String {
     id
 }
 
-/// A plan in `plan_status`, linked to `task`. An approved plan is approved
-/// the way a user approves one: against an approved spec with a criterion.
-async fn plan_for(service: &NodeService, task: &str, approved: bool) -> String {
-    let spec = create(service, "spec", "The spec", json!({})).await;
-    create_child(service, &spec, "checkbox", "- [ ] It works").await;
-    let plan = create(service, "plan", "The plan", json!({})).await;
-    link(service, &plan, "spec", &spec).await;
-    link(service, &plan, "tasks", task).await;
-    if approved {
-        set(service, &spec, json!({ "spec_status": "approved" })).await;
-        set(service, &plan, json!({ "plan_status": "approved" })).await;
-    }
-    plan
-}
-
 /// The titles a saved query returns, in the order it returns them.
 async fn run(service: &Arc<NodeService>, query: &str) -> Vec<String> {
     run_saved_query_nodes(
@@ -164,7 +149,7 @@ async fn run(service: &Arc<NodeService>, query: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -> Result<()> {
+async fn every_database_is_seeded_with_the_five_queries_under_their_fixed_ids() -> Result<()> {
     let (service, _tmp) = test_service().await?;
 
     let mut titles = Vec::new();
@@ -182,7 +167,6 @@ async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -
         titles,
         [
             "Specs by status",
-            "Plans by status",
             "Decisions by status",
             "Awaiting review",
             "Changes requested",
@@ -191,7 +175,7 @@ async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -
     );
 
     // Nothing task-level is seeded: those lists are filters a procedure carries.
-    assert_eq!(CORE_QUERY_IDS.len(), 6);
+    assert_eq!(CORE_QUERY_IDS.len(), 5);
     for title in [
         "Ready tasks",
         "In progress",
@@ -216,13 +200,12 @@ async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -
 }
 
 /// Each condition of "Ready tasks" excludes a task on its own, and a task
-/// with a checklist, no blocker and no plan is ready.
+/// with a checklist and no blocker is ready.
 #[tokio::test]
-async fn ready_tasks_keeps_an_open_unblocked_task_with_a_checklist_and_no_unapproved_plan(
-) -> Result<()> {
+async fn ready_tasks_keeps_an_open_unblocked_task_with_a_checklist() -> Result<()> {
     let (service, _tmp) = test_service_with_removed_queues().await?;
 
-    // Ready: a checklist, no blocker, no plan.
+    // Ready: a checklist, no blocker.
     ready_task(&service, "ready", json!({})).await;
 
     // Excluded by status alone.
@@ -238,14 +221,6 @@ async fn ready_tasks_keeps_an_open_unblocked_task_with_a_checklist_and_no_unappr
     let blocked = ready_task(&service, "blocked", json!({})).await;
     link(&service, &blocker, "blocks", &blocked).await;
 
-    // Excluded by a plan that is not approved alone.
-    let drafted = ready_task(&service, "drafted", json!({})).await;
-    plan_for(&service, &drafted, false).await;
-
-    // Kept: its plan is approved.
-    let planned = ready_task(&service, "planned", json!({})).await;
-    plan_for(&service, &planned, true).await;
-
     // Kept: its only blocker is finished.
     let finished = ready_task(&service, "finished blocker", json!({})).await;
     let unblocked = ready_task(&service, "unblocked", json!({})).await;
@@ -254,7 +229,7 @@ async fn ready_tasks_keeps_an_open_unblocked_task_with_a_checklist_and_no_unappr
 
     let mut ready = run(&service, "Ready tasks").await;
     ready.sort();
-    assert_eq!(ready, ["blocker", "planned", "ready", "unblocked"]);
+    assert_eq!(ready, ["blocker", "ready", "unblocked"]);
     Ok(())
 }
 

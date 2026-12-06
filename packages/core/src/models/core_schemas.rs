@@ -10,7 +10,6 @@
 //! - **project** - A container for tasks
 //! - **software-project** - A project with source code: its repository and checkout folder
 //! - **spec** - What is being built and why; its criteria are checkbox children
-//! - **plan** - How one spec will be built
 //! - **decision** - What was decided; its body is its children
 //! - **text** - Plain text content
 //! - **date** - Daily note containers
@@ -42,7 +41,7 @@ use crate::models::schema::{
 use crate::models::{
     AiChatConfirmationStatus, AiChatMessageRole, AiChatPartKind, AiChatProvider,
     AiChatSessionStatus, AiChatToolKind, AiChatToolStatus, AiChatTurnOutcome, AiChatTurnStatus,
-    CoreNodeType, DecisionStatus, IssueStatus, NodeEnvelope, PlanStatus, SchemaNode, SpecStatus,
+    CoreNodeType, DecisionStatus, IssueStatus, NodeEnvelope, SchemaNode, SpecStatus,
 };
 use chrono::Utc;
 use nodespace_types::{CaptureContent, RelationshipPath};
@@ -620,31 +619,14 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     edge_fields: None,
                     description: Some("The task(s) this task duplicates".to_string()),
                 },
-                // A task's spec and plan are the derived inverses of their
-                // `tasks` declarations; its decisions are declared here.
-                relationship(
-                    "decisions",
-                    CoreNodeType::Decision,
-                    RelationshipCardinality::Many,
-                    "tasks",
-                    RelationshipCardinality::Many,
-                    "Decisions that govern how this task is done",
-                ),
             ],
             title_template: None,
             properties_header_summary_template: None,
-            // What working on a task needs beside the task (ADR-094 §2): the
-            // spec it implements, the plan it is a step of, the decisions
-            // that govern it and its spec, and its project. A user may change
-            // these; a later change to them here is then put to the user
-            // rather than applied (`NodeService::reconcile_core_context_paths`).
-            context_paths: vec![
-                RelationshipPath::from_names(["spec"]),
-                RelationshipPath::from_names(["plan"]),
-                RelationshipPath::from_names(["decisions"]),
-                RelationshipPath::from_names(["spec", "decisions"]),
-                RelationshipPath::from_names(["project"]),
-            ],
+            // What working on a task needs beside the task (ADR-094 §2): its
+            // project. A user may change this; a later change to it here is
+            // then put to the user rather than applied
+            // (`NodeService::reconcile_core_context_paths`).
+            context_paths: vec![RelationshipPath::from_names(["project"])],
         },
         // Project schema - container for tasks, milestones, related work.
         // Name is the node `content`; ownership/membership are graph edges, not
@@ -827,10 +809,25 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                      whole list.",
                 ),
             ],
-            relationships: vec![],
+            // An issue's spec is the derived inverse of the spec's `issues`
+            // declaration; its decisions are declared here.
+            relationships: vec![relationship(
+                "decisions",
+                CoreNodeType::Decision,
+                RelationshipCardinality::Many,
+                "issues",
+                RelationshipCardinality::Many,
+                "Decisions that govern how this issue is done",
+            )],
             title_template: None,
             properties_header_summary_template: None,
-            context_paths: Vec::new(),
+            // What working on an issue needs beside the issue: the spec it
+            // implements and the decisions that govern it and its spec.
+            context_paths: vec![
+                RelationshipPath::from_names(["spec"]),
+                RelationshipPath::from_names(["decisions"]),
+                RelationshipPath::from_names(["spec", "decisions"]),
+            ],
         },
         // Software project (ADR-098): a project with source code. Everything
         // a project has reaches it through `extends`; it declares where the
@@ -871,7 +868,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             properties_header_summary_template: None,
             context_paths: Vec::new(),
         },
-        // Spec, plan and decision (ADR-092): how work is tracked in every
+        // Spec and decision (ADR-092): how work is tracked in every
         // database. The content of each is its title.
         //
         // Like `project`, none is slash-command-creatable: each is set up
@@ -912,19 +909,19 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     serde_json::json!(SpecStatus::default()),
                     "draft while being written; approved once the requester has confirmed it, \
                      which needs at least one checkbox child as a success criterion and is \
-                     what lets a plan against it be approved; superseded once a newer spec \
+                     what lets its issues start; superseded once a newer spec \
                      replaces it, which locks its fields.",
                 ),
             ],
             relationships: vec![
                 relationship(
-                    "tasks",
-                    CoreNodeType::Task,
+                    "issues",
+                    CoreNodeType::Issue,
                     RelationshipCardinality::Many,
                     "spec",
                     RelationshipCardinality::Many,
-                    "Tasks this spec governs, linked directly so a task's spec is one hop \
-                     away. A task may serve more than one spec.",
+                    "Issues that carry out this spec, linked directly so an issue's spec is \
+                     one hop away. An issue may serve more than one spec.",
                 ),
                 relationship(
                     "decisions",
@@ -939,60 +936,6 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             properties_header_summary_template: None,
             // Reading a spec brings the decisions that govern it.
             context_paths: vec![RelationshipPath::from_names(["decisions"])],
-        },
-        SchemaNode {
-            envelope: envelope("plan", "Plan"),
-            extends: None,
-            is_core: true,
-            is_abstract: false,
-            children: Default::default(),
-            parent: Default::default(),
-            schema_version: 1,
-            custom_fields: Vec::new(),
-            fields: vec![
-                text_field(
-                    "approach",
-                    "Approach",
-                    "Major components, dependencies and sequencing, tied to the spec's success \
-                     criteria by name.",
-                ),
-                text_field(
-                    "risks",
-                    "Risks",
-                    "What could go wrong with this particular approach.",
-                ),
-                closed_status_field(
-                    "plan_status",
-                    "Plan status",
-                    enum_values(&PlanStatus::ALL, PlanStatus::as_str),
-                    serde_json::json!(PlanStatus::default()),
-                    "draft while being written; approved once the requester has confirmed it, \
-                     which requires its spec to be approved and is what lets its tasks start; \
-                     superseded once a newer plan replaces it, which locks its fields.",
-                ),
-            ],
-            relationships: vec![
-                relationship(
-                    "spec",
-                    CoreNodeType::Spec,
-                    RelationshipCardinality::One,
-                    "plans",
-                    RelationshipCardinality::Many,
-                    "The spec this plan implements. One per plan; a spec accumulates plans as \
-                     they are revised and superseded.",
-                ),
-                relationship(
-                    "tasks",
-                    CoreNodeType::Task,
-                    RelationshipCardinality::Many,
-                    "plan",
-                    RelationshipCardinality::One,
-                    "Tasks that carry out this plan. A task belongs to one plan.",
-                ),
-            ],
-            title_template: None,
-            properties_header_summary_template: None,
-            context_paths: Vec::new(),
         },
         // A decision's body is its children, so its status is its only field.
         SchemaNode {
@@ -2988,7 +2931,6 @@ mod tests {
                 "issue",
                 "ordered-list",
                 "person",
-                "plan",
                 "play",
                 "project",
                 "query",
@@ -3372,9 +3314,9 @@ mod tests {
         let schemas = get_core_schemas();
         let task = schemas.iter().find(|s| s.envelope.id == "task").unwrap();
 
-        // Exactly these three and `decisions` — an accidental fifth declaration
+        // Exactly these three — an accidental fourth declaration
         // on task should trip a test rather than ride along unnoticed.
-        assert_eq!(task.relationships.len(), 4);
+        assert_eq!(task.relationships.len(), 3);
 
         // Every one of these is task→task, Many/Many, and optional on both ends.
         for (name, reverse_name) in [
@@ -3401,12 +3343,12 @@ mod tests {
         }
     }
 
-    /// ADR-092 §1: the three types carry exactly these fields, and each
+    /// ADR-092 §1: the two types carry exactly these fields, and each
     /// status field is a required closed enum with the listed values and
     /// default, typed by its own wire enum.
     #[test]
-    fn spec_plan_and_decision_declare_the_decided_fields() {
-        use crate::models::{DecisionStatus, PlanStatus, SpecStatus};
+    fn spec_and_decision_declare_the_decided_fields() {
+        use crate::models::{DecisionStatus, SpecStatus};
 
         let schemas = get_core_schemas();
         let find = |id: &str| schemas.iter().find(|s| s.envelope.id == id).unwrap();
@@ -3447,17 +3389,6 @@ mod tests {
             "a spec's criteria are its checkbox children"
         );
 
-        let plan = find("plan");
-        assert_eq!(names(plan), ["approach", "risks", "plan_status"]);
-        assert_eq!(
-            values(plan, "plan_status"),
-            ["draft", "approved", "superseded"]
-        );
-        assert_eq!(
-            plan.get_field("plan_status").unwrap().default,
-            Some(serde_json::json!(PlanStatus::default()))
-        );
-
         let decision = find("decision");
         assert_eq!(names(decision), ["decision_status"]);
         assert_eq!(
@@ -3473,7 +3404,7 @@ mod tests {
             serde_json::json!("proposed")
         );
 
-        for id in ["spec", "plan", "decision"] {
+        for id in ["spec", "decision"] {
             let schema = find(id);
             // The text fields are optional free text.
             for field in schema
@@ -3498,15 +3429,13 @@ mod tests {
     /// cardinalities and reverse names.
     #[test]
     fn the_model_relationships_have_the_decided_shape() {
-        use RelationshipCardinality::{Many, One};
+        use RelationshipCardinality::Many;
 
         let schemas = get_core_schemas();
         for (declared_on, name, target, cardinality, reverse_name, reverse_cardinality) in [
-            ("spec", "tasks", "task", Many, "spec", Many),
+            ("spec", "issues", "issue", Many, "spec", Many),
             ("spec", "decisions", "decision", Many, "specs", Many),
-            ("plan", "spec", "spec", One, "plans", Many),
-            ("plan", "tasks", "task", Many, "plan", One),
-            ("task", "decisions", "decision", Many, "tasks", Many),
+            ("issue", "decisions", "decision", Many, "issues", Many),
             (
                 "decision",
                 "supersedes",
@@ -3548,7 +3477,8 @@ mod tests {
                 .len()
         };
         assert_eq!(count("spec"), 2);
-        assert_eq!(count("plan"), 2);
+        assert_eq!(count("task"), 3);
+        assert_eq!(count("issue"), 1);
         assert_eq!(count("decision"), 1);
     }
 
@@ -3608,12 +3538,25 @@ mod tests {
             names("project"),
             ["status", "priority", "start_date", "end_date"]
         );
-        // Neither subtype declares a relationship or a context path of its
-        // own: a task's and a project's reach them through `extends`.
-        for id in ["issue", "software-project"] {
-            assert!(schema(id).relationships.is_empty(), "{id}");
-            assert!(schema(id).context_paths.is_empty(), "{id}");
-        }
+        // A software project declares no relationship or context path of its
+        // own: a project's reach it through `extends`. An issue declares the
+        // ones that tie it to specs and decisions, which a plain task lacks.
+        assert!(schema("software-project").relationships.is_empty());
+        assert!(schema("software-project").context_paths.is_empty());
+        let issue = schema("issue");
+        assert_eq!(
+            issue
+                .relationships
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["decisions"]
+        );
+        assert_eq!(issue.context_paths.len(), 3);
+        assert_eq!(
+            schema("task").context_paths,
+            [RelationshipPath::from_names(["project"])]
+        );
     }
 
     /// ADR-098 §1: an issue's status is a task's with two values added, each

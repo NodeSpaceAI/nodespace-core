@@ -28,8 +28,6 @@ use serde_json::{json, Value};
 // literal UUID.
 /// Node id of the "Specs by status" saved query.
 pub const SPECS_BY_STATUS_QUERY_ID: &str = "3b9c304f-f480-4f1d-8653-5876bb005f7c";
-/// Node id of the "Plans by status" saved query.
-pub const PLANS_BY_STATUS_QUERY_ID: &str = "ae79002e-913c-448d-8cc1-95912f2ab2f8";
 /// Node id of the "Decisions by status" saved query.
 pub const DECISIONS_BY_STATUS_QUERY_ID: &str = "d0200c59-7df9-4bc0-bc78-b06d205b085c";
 /// Node id of the "Awaiting review" queue.
@@ -43,7 +41,6 @@ pub const READY_TO_MERGE_QUERY_ID: &str = "e47b9d20-35a6-4c81-b0f2-91d8a65c3e74"
 /// table, in the order the queries are seeded.
 pub const CORE_QUERY_IDS: &[&str] = &[
     SPECS_BY_STATUS_QUERY_ID,
-    PLANS_BY_STATUS_QUERY_ID,
     DECISIONS_BY_STATUS_QUERY_ID,
     AWAITING_REVIEW_QUERY_ID,
     CHANGES_REQUESTED_QUERY_ID,
@@ -132,12 +129,6 @@ pub fn core_query_templates() -> Vec<NodeTemplate> {
             "spec_status",
         ),
         by_status(
-            PLANS_BY_STATUS_QUERY_ID,
-            "Plans by status",
-            CoreNodeType::Plan,
-            "plan_status",
-        ),
-        by_status(
             DECISIONS_BY_STATUS_QUERY_ID,
             "Decisions by status",
             CoreNodeType::Decision,
@@ -202,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_set_is_the_three_boards_and_the_three_issue_queues() {
+    fn the_seeded_set_is_the_two_boards_and_the_three_issue_queues() {
         let seeded: Vec<(String, String)> = core_query_templates()
             .into_iter()
             .map(|t| {
@@ -214,7 +205,6 @@ mod tests {
             .collect();
         let expected: Vec<(String, String)> = [
             ("Specs by status", "spec"),
-            ("Plans by status", "plan"),
             ("Decisions by status", "decision"),
             ("Awaiting review", "issue"),
             ("Changes requested", "issue"),
@@ -224,7 +214,7 @@ mod tests {
         .map(|(title, target)| (title.to_string(), target.to_string()))
         .collect();
         assert_eq!(seeded, expected);
-        assert_eq!(CORE_QUERY_IDS.len(), 6);
+        assert_eq!(CORE_QUERY_IDS.len(), 5);
     }
 
     #[test]
