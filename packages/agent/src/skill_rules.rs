@@ -4,7 +4,7 @@
 //! A seeded skill is read by two audiences. The in-app local agent acts
 //! through its tools (`create_node`, `search_nodes`). An agent outside the
 //! app (Claude Code, Codex) fetches the same skill with `nodespace skill
-//! guidance` and acts through the CLI. A skill's body states its procedure in
+//! find` and acts through the CLI. A skill's body states its procedure in
 //! words both can follow, and includes a rule wherever the step has to name
 //! how it is done.
 //!
@@ -78,7 +78,7 @@ pub struct SchemaRule {
 ///
 /// Both forms reach their audience through the skills that include the rule:
 /// the local agent in a skill's stored body, an agent outside the app in the
-/// same skill fetched with `nodespace skill guidance`.
+/// same skill fetched with `nodespace skill find`.
 pub struct InteractionRule {
     pub id: &'static str,
     pub imperative: &'static str,
@@ -896,7 +896,7 @@ pub enum RuleForm {
     /// The local agent: seeded guidance and skills, naming its tools.
     Agent,
     /// An agent outside the app: a skill fetched with `nodespace skill
-    /// guidance`, and the shipped command reference. Names CLI commands.
+    /// find`, and the shipped command reference. Names CLI commands.
     SkillMd,
 }
 

@@ -143,7 +143,7 @@ const ORIENTATION = [
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
-  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill guidance "<the task>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
+  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
 ].join('\n')
 
 /** Shipped text: the rules that need the user's confirmation (ADR-093 §7). */
@@ -236,7 +236,7 @@ function skillsOf(listing: unknown): Skill[] {
     return []
   }
 
-  return list(listing.guidance)
+  return list(listing.skills)
     .filter(isRecord)
     .map(entry => ({
       id: text(entry.node_id),
@@ -284,7 +284,7 @@ export function buildSection(project: { id: string; title: string }, skills: rea
     `Project for this checkout: ${clean(project.title, MAX_LISTED_CHARS)}`,
     '',
     ...(skills === null
-      ? ['(the skill list could not be read: `nodespace skill guidance` lists it)']
+      ? ['(the skill list could not be read: `nodespace skill list` lists it)']
       : skills.length === 0
         ? ['(the graph holds no skills)']
         : []),
@@ -352,7 +352,7 @@ export function listNote(
   const shown = lines.slice(0, MAX_NOTE_ENTRIES)
 
   if (lines.length > shown.length) {
-    shown.push(`- and ${lines.length - shown.length} more: \`nodespace skill guidance\` lists every skill.`)
+    shown.push(`- and ${lines.length - shown.length} more: \`nodespace skill list\` lists every skill.`)
   }
 
   if (shown.length === 0) {
@@ -533,13 +533,13 @@ function skillsIn(output: string, known: readonly Skill[]): string[] {
 }
 
 /**
- * A listing names every skill and hands over none: no task follows
- * `guidance`, only flags, their numeric values or an empty string.
+ * A listing names every skill and hands over none: no intent follows
+ * `list`, only flags, their numeric values or an empty string.
  */
 function isListing(words: readonly string[]): boolean {
   return (
     words[0] === 'skill' &&
-    words[1] === 'guidance' &&
+    words[1] === 'list' &&
     words.slice(2).every(word => word === '' || word.startsWith('-') || /^\d+$/.test(word))
   )
 }
@@ -755,7 +755,7 @@ export function createSession(
 
   /** Reads the skill list; `null` when it could not be read. */
   async function readList(): Promise<{ skills: Skill[]; version: string } | null> {
-    const listing = await nodespace(['skill', 'guidance'])
+    const listing = await nodespace(['skill', 'list'])
     const listed = listing.ok ? parse(listing.stdout) : undefined
 
     return isRecord(listed) ? { skills: skillsOf(listed), version: text(listed.version) } : null
@@ -795,7 +795,7 @@ export function createSession(
       }
     }
 
-    for (const skill of list(isRecord(parsed.attached_skills) ? parsed.attached_skills.guidance : [])) {
+    for (const skill of list(isRecord(parsed.attached_skills) ? parsed.attached_skills.skills : [])) {
       add('skill', skill, entry => text(entry.modified_at))
     }
 

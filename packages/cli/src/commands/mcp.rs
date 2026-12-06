@@ -58,7 +58,7 @@
 //! - **Graph commands only.** [`build_child_args`] applies an allow-list
 //!   ([`ALLOWED_SUBCOMMANDS`]), deny by default: only the graph-facing
 //!   subcommands (`node`, `search`, `query`, `mention`, `schema`,
-//!   `relationship`, `conflicts`, `playbook`, and `skill guidance`/`skill
+//!   `relationship`, `conflicts`, `playbook`, and `skill list`/`skill find`/`skill
 //!   get`) run. Everything that spawns processes (`session`), reads
 //!   arbitrary paths (`import`), writes outside the graph (`skill install`,
 //!   `mcp`, `uninstall`, `seed`, `model`) or is telemetry (`logs`,
@@ -722,7 +722,7 @@ fn extract_tool_call(params: &Value) -> Result<String, String> {
 /// - `node`, `search`, `query`, `mention`, `schema`, `relationship`,
 ///   `conflicts`, `playbook`: read and write the graph in the active database.
 ///   Allowed.
-/// - `skill`: only `guidance` and `get` (read the graph's own skills, which
+/// - `skill`: only `list`, `find` and `get` (read the graph's own skills, which
 ///   SKILL.md tells a bash-less surface to fetch); see [`ALLOWED_SKILL_ACTIONS`].
 /// - `session`: launches and attaches PTY agent sessions in an arbitrary folder
 ///   (code execution). Refused; the session outlives the killed CLI process.
@@ -751,7 +751,7 @@ const ALLOWED_SUBCOMMANDS: &[&str] = &[
 
 /// The only `skill` actions reachable here; `install`, `uninstall`, `status`
 /// and `reset` write outside the graph or discard user edits.
-const ALLOWED_SKILL_ACTIONS: &[&str] = &["guidance", "get"];
+const ALLOWED_SKILL_ACTIONS: &[&str] = &["list", "find", "get"];
 
 /// Flags that make the CLI read or write a file path. None is accepted
 /// through the passthrough; a test walks every allowed subcommand's arguments
@@ -793,7 +793,7 @@ fn check_allowed(words: &[String]) -> Result<(), String> {
             return Err(format!(
                 "only `skill {}` can be run through this tool; installing, removing or \
                  resetting skills needs a terminal.",
-                ALLOWED_SKILL_ACTIONS.join("` and `skill ")
+                ALLOWED_SKILL_ACTIONS.join("`, `skill ")
             ));
         }
     }
@@ -1243,6 +1243,8 @@ mod tests {
             "import file /etc/hosts",
             "import dir /tmp",
             "skill install",
+            "skill guidance",
+            "skill guidance \"add a task\"",
             "skill uninstall",
             "skill status",
             "skill reset foo --yes",
@@ -1302,9 +1304,9 @@ mod tests {
             "relationship list abc",
             "conflicts list",
             "playbook list",
-            "skill guidance \"add a task\"",
+            "skill find \"add a task\"",
             "skill get \"Some skill\"",
-            "skill --json guidance",
+            "skill --json list",
         ] {
             build_child_args(args, Path::new("/s")).expect(args);
         }

@@ -28,7 +28,7 @@ NodeSpace takes you to step four, without building it yourself.
 ## What NodeSpace does
 
 - **A local knowledge graph with semantic search.** Typed nodes, links between them, and search that understands what an agent is asking for. It runs on your machine and works offline.
-- **Skills for coding agents.** Agents fetch skills and schemas for the task at hand through the CLI (`nodespace skill guidance`, `nodespace skill get`). The skill installer sets this up for Claude Code, Codex, Antigravity CLI, OpenCode and Pi. MCP covers surfaces with no shell.
+- **Skills for coding agents.** Agents fetch skills and schemas for the task at hand through the CLI (`nodespace skill find`, `nodespace skill get`). The skill installer sets this up for Claude Code, Codex, Antigravity CLI, OpenCode and Pi. MCP covers surfaces with no shell.
 - **Plays.** A play is a set of rules. Each rule has a trigger (an event in the graph), conditions it checks, and actions that update the graph: change a node, create and link nodes, or reject a write. Plays are data, so you edit them rather than fork anything. View them in the app and switch them on and off.
 - **Saved queries and boards.** Kanban, lists and tables over any query.
 - **A desktop app.** Where you review, edit and organize what agents use. Agents and people work on the same graph.

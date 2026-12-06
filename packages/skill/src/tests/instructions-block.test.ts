@@ -17,7 +17,7 @@ describe('the instructions block', () => {
     expect(block).toContain(ORIENTATION);
     expect(block).toContain(CONSENT_RULES);
     expect(block).toContain(LIST_SKILLS_FIRST);
-    expect(block).toContain('`nodespace skill guidance`');
+    expect(block).toContain('`nodespace skill list`');
   });
 
   it('is the whole file when the file was empty, and removing it leaves nothing', () => {

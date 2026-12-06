@@ -176,7 +176,7 @@ describe('the registered hook command', () => {
     return JSON.stringify({
       node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, checkboxes: [] },
       paths: [{ path: 'spec', count: 1, nodes: [{ id: 'spec1', version: specVersion, title: 'Gauge spec' }] }],
-      attached_skills: { guidance: [] },
+      attached_skills: { skills: [] },
       version: contextVersion,
     });
   }
@@ -184,7 +184,7 @@ describe('the registered hook command', () => {
   function skills(version: string, title: string): string {
     return JSON.stringify({
       version,
-      guidance: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z' }],
+      skills: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z' }],
     });
   }
 
@@ -212,7 +212,7 @@ describe('the registered hook command', () => {
         `  *diagnostics*) echo '{"errors":[]}' ;;`,
         `  *"query --type"*) echo '{"nodes":[{"id":"p1","title":"Widgets"}],"count":1}' ;;`,
         `  *"report-harness-session"*) echo '{"node_id":"chat1"}' ;;`,
-        `  *"skill guidance"*) cat ${world}/skills ;;`,
+        `  *"skill list"*) cat ${world}/skills ;;`,
         `  *"node context"*) cat ${world}/item ;;`,
         '  *) exit 1 ;;',
         'esac',
@@ -360,14 +360,14 @@ describe('the registered hook command', () => {
     fire('SessionStart');
     writeTranscript(
       4,
-      JSON.stringify({ guidance: [{ node_id: 's1', title: 'Implementing a task', use_for: 'x', modified_at: 'y' }] })
+      JSON.stringify({ skills: [{ node_id: 's1', title: 'Implementing a task', use_for: 'x', modified_at: 'y' }] })
     );
     fire('PostToolUse', shell('nodespace skill get "Implementing a task"'));
 
     set('skills', skills('v2', 'Implementing a task'));
     set('skills', JSON.stringify({
       version: 'v2',
-      guidance: [{ node_id: 's1', title: 'Implementing a task', use_for: 'when it applies', modified_at: '2026-02-02T00:00:00Z' }],
+      skills: [{ node_id: 's1', title: 'Implementing a task', use_for: 'when it applies', modified_at: '2026-02-02T00:00:00Z' }],
     }));
 
     const message = messageOf(fire('PreInvocation', { invocationNum: 0 }));
@@ -472,7 +472,7 @@ describe('the registered hook command', () => {
 
   it('reads the output of a step among lines it cannot parse', () => {
     fire('SessionStart');
-    const listing = JSON.stringify({ guidance: [{ node_id: 's1', title: 'Implementing a task', use_for: 'x', modified_at: 'y' }] });
+    const listing = JSON.stringify({ skills: [{ node_id: 's1', title: 'Implementing a task', use_for: 'x', modified_at: 'y' }] });
     writeFileSync(
       transcript,
       [

@@ -3608,7 +3608,7 @@ impl Tool {
             Tool::UpdateTaskStatus => Some("nodespace node set-status"),
             Tool::CreateRelationship => Some("nodespace relationship create"),
             Tool::GetRelatedNodes => Some("nodespace relationship get"),
-            Tool::SearchSkills => Some("nodespace skill guidance"),
+            Tool::SearchSkills => Some("nodespace skill find"),
             Tool::DeleteNode => Some("nodespace node delete"),
             Tool::CreateNodesFromMarkdown => Some("nodespace import file"),
             // Asking the user is not a command.
@@ -4610,8 +4610,8 @@ pub fn all_tool_definitions() -> Vec<ToolDefinition> {
 /// is the single-turn pull that ADR rejects, because it lets the model set K
 /// and bypasses the trust filter. Routing renders its retrieved candidates
 /// into the prompt instead. The tool stays in [`Tool::ALL`] (and keeps its
-/// seeded tool node); external agents reach skill guidance through
-/// `nodespace skill guidance`, and only the local loop withholds the tool.
+/// seeded tool node); external agents reach skills through
+/// `nodespace skill find`, and only the local loop withholds the tool.
 pub fn is_system_only_tool(tool: &str) -> bool {
     matches!(Tool::from_name(tool), Some(Tool::SearchSkills))
 }
@@ -13184,7 +13184,7 @@ mod tests {
     fn search_skills_stays_in_the_registry_for_external_agents() {
         // Withheld from the local model, but still a real tool: routing
         // renders retrieved candidates into the prompt rather than calling it,
-        // external agents use `nodespace skill guidance`, and the seeded tool
+        // external agents use `nodespace skill find`, and the seeded tool
         // node is generated from `Tool::ALL`.
         assert!(Tool::ALL.contains(&Tool::SearchSkills));
         assert!(all_tool_definitions()

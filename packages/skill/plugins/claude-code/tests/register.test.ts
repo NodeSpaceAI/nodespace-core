@@ -129,7 +129,7 @@ function answer(w: World, argv: readonly string[]) {
       return failed('skill search is not ready')
     }
 
-    return ok({ provenance: 'graph-fetched', version: w.listVersion, guidance: w.skills })
+    return ok({ provenance: 'graph-fetched', version: w.listVersion, skills: w.skills })
   }
 
   if (args[0] === 'session' && args[1] === 'report-harness-session') {
@@ -160,7 +160,7 @@ function answer(w: World, argv: readonly string[]) {
     return ok({
       node: { ...w.item, checkboxes: [] },
       paths: [{ path: 'spec', count: w.governing.length, nodes: w.governing }],
-      attached_skills: { guidance: w.attached },
+      attached_skills: { skills: w.attached },
       version: w.contextVersion,
     })
   }
@@ -588,7 +588,7 @@ describe('the skill list on each prompt', () => {
 
     await $.prompt.submit(prompt('hello'))
 
-    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'skill', 'guidance']])
+    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'skill', 'list']])
     expect(seen.context).toEqual([undefined])
   })
 
@@ -680,8 +680,7 @@ describe('the skill list on each prompt', () => {
     const { seen } = host(on, w, {}, '"node_id": "s1"')
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace --json skill guidance'))
-    await $.tool.call(bash('nodespace --json skill guidance "" --limit 5'))
+    await $.tool.call(bash('nodespace --json skill list'))
 
     w.skills = [{ ...skill('s1', 'Implementing a task'), modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]!]
     w.listVersion = 'v2'

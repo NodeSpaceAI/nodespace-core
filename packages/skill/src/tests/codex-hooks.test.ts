@@ -121,7 +121,7 @@ describe('the registered hook command', () => {
     return JSON.stringify({
       node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, checkboxes: [] },
       paths: [{ path: 'spec', count: 1, nodes: [{ id: 'spec1', version: specVersion, title: 'Gauge spec' }] }],
-      attached_skills: { guidance: [] },
+      attached_skills: { skills: [] },
       version: contextVersion,
     });
   }
@@ -129,7 +129,7 @@ describe('the registered hook command', () => {
   function skills(version: string, title: string): string {
     return JSON.stringify({
       version,
-      guidance: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z' }],
+      skills: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z' }],
     });
   }
 
@@ -157,7 +157,7 @@ describe('the registered hook command', () => {
         `  *diagnostics*) echo '{"errors":[]}' ;;`,
         `  *"report-harness-session"*) echo '{"node_id":"chat1"}' ;;`,
         `  *"query --type"*) echo '{"nodes":[{"id":"p1","title":"Widgets"}],"count":1}' ;;`,
-        `  *"skill guidance"*) cat ${world}/skills ;;`,
+        `  *"skill list"*) cat ${world}/skills ;;`,
         `  *"node context"*) cat ${world}/item ;;`,
         '  *) exit 1 ;;',
         'esac',

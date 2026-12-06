@@ -36,7 +36,7 @@ setDefaultTimeout(30_000);
 // added or dropped there is a deliberate change to this list.
 const REFERENCES = [
   "references/cli.md",
-  "references/graph-authored-guidance.md",
+  "references/graph-authored-skills.md",
 ];
 
 describe("normalizeVersion", () => {
@@ -218,10 +218,10 @@ describe("renderPublishFiles", () => {
   // at, or the publish step would ship a reference nothing in the body links
   // to: a dangling reference, checked against the published copy instead of
   // the local one.
-  test("SKILL.md links to references/graph-authored-guidance.md by the exact published path", () => {
+  test("SKILL.md links to references/graph-authored-skills.md by the exact published path", () => {
     const files = renderPublishFiles("v0.2.2");
     const skillMd = files.find((f) => f.relPath === "skills/nodespace/SKILL.md")!;
-    expect(skillMd.content).toContain("references/graph-authored-guidance.md");
+    expect(skillMd.content).toContain("references/graph-authored-skills.md");
   });
 
   // The public copy of the skill must not link to a file the public repo does

@@ -1,7 +1,7 @@
 //! What an agent outside the app gets from a skill fetch, against the real
 //! seeded registry and the real embedding model.
 //!
-//! `nodespace skill guidance "<task>"` used to match nothing for any
+//! `nodespace skill find "<intent>"` used to match nothing for any
 //! non-empty task. It rode the generic node search, whose default scope
 //! drops every `skill` node, under a 0.7 score floor the skill search never
 //! had. These drive the operation the command is now served by,

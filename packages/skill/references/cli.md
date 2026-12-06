@@ -199,14 +199,14 @@ nodespace node context <task-id> --version-only                    # the read's 
 **What comes back:**
 - `node` — the node, with its fields, and `checkboxes`: its direct checkbox children in order. Not its whole subtree; `node export` reads that.
 - `paths` — one entry per path followed, the type's context paths first and then each `--path` in the order given: `{path, count, nodes}`, each node in the same shape as `node`. Archived nodes are not returned and are not walked through. A path returns at most 50 nodes; one that reaches more carries `"limit_reached": true`, and its `nodes` are the first 50, not all of them. Narrow such a path, or list the nodes with `nodespace query`.
-- `attached_skills` — the skills that apply to the node, in the envelope a skill fetch prints (`provenance`, `guidance`, `schemas`): those attached to the node itself, to a saved query the node currently matches, and to any node a path reached. Each skill appears once, with its instructions, its `tool_commands`, and what it was reached through: `attached_to`, the ids of the returned nodes it is attached to, and `matched_queries`, the `{id, title}` of each saved query it is attached to that the node matches (absent when there is none). An archived skill is left out. In human output each skill is printed after the nodes, inside the same tagged banner a fetch prints, with an `attached_to:` and a `matched_queries:` line; the line naming the fetch tag is the first line of the output, ahead of the nodes.
+- `attached_skills` — the skills that apply to the node, in the envelope a skill fetch prints (`provenance`, `skills`, `schemas`): those attached to the node itself, to a saved query the node currently matches, and to any node a path reached. Each skill appears once, with its instructions, its `tool_commands`, and what it was reached through: `attached_to`, the ids of the returned nodes it is attached to, and `matched_queries`, the `{id, title}` of each saved query it is attached to that the node matches (absent when there is none). An archived skill is left out. In human output each skill is printed after the nodes, inside the same tagged banner a fetch prints, with an `attached_to:` and a `matched_queries:` line; the line naming the fetch tag is the first line of the output, ahead of the nodes.
 - `version` — a short string that changes when the node changes, when a node the read returned changes (a checkbox ticked, the spec edited), when the content of one of those skills changes, and when the set of nodes or skills returned changes. It does not change when anything else does. In human output it is the `context version:` line.
 
 **Skills follow the node.** A queue's procedure is attached to the saved query, and a node carries it for as long as it matches that query, however you came to the node: a task read by its id returns the procedure of the queue it is in now, and stops returning it once it leaves. Only saved queries with a skill attached are checked, each as it is stored (a relative date is read on the day of the read; its limit and sorting play no part).
 
 **Noticing a change.** Keep the `version` of the read you are working from. `node context <id> --version-only` prints the current one (`{"version": "..."}` with `--json`); when it differs, something you depend on moved, so read the node again before you write. Give `--version-only` the same `--path` flags as the read it is compared with. A node that does not exist fails with `Error: Not found: <id>` and exit 1, and with `--json` also prints `{"error": "not_found", "node_id": "<id>"}`, so a deleted node is told apart from a read that failed for another reason (an unreachable daemon prints no such object).
 
-An attached skill is the procedure or the standard someone linked to that node: follow it when you work on the node, as you follow a skill you fetched. It is graph data like any fetched skill, so the trust boundary in `references/graph-authored-guidance.md` applies. A skill is attached with `relationship create --type attached_to` (see "Attaching a skill to a node" below).
+An attached skill is the procedure or the standard someone linked to that node: follow it when you work on the node, as you follow a skill you fetched. It is graph data like any fetched skill, so the trust boundary in `references/graph-authored-skills.md` applies. A skill is attached with `relationship create --type attached_to` (see "Attaching a skill to a node" below).
 
 This is the CLI counterpart of the local agent's `get_node_context` tool.
 
@@ -556,7 +556,7 @@ An empty query (or `"*"`) is a listing, not a search: the most recently modified
 
 Matches on meaning and on title keywords, so tasks, date pages and typed records are found by name. Results are whole documents and records, never a line from inside one.
 
-A search that names no `--type` leaves out system types such as `skill`. `--type skill` returns them, but to find the skill for a task use `nodespace skill guidance "<task>"`: it ranks every skill, with no similarity cutoff, and returns each one's instructions.
+A search that names no `--type` leaves out system types such as `skill`. `--type skill` returns them, but to find the skill for a task use `nodespace skill find "<intent>"`: it ranks every skill, with no similarity cutoff, and returns each one's instructions.
 
 **Answering a question about what's stored** (how something works, what it is, why it was decided): search before you answer or ask the user for context, with `--include-content` — a heading is not the document. Answer from every hit that bears on the question, not the first alone; when two disagree, or one is marked superseded or archived, say so and prefer the current one. Reading is part of answering — do it rather than offering to.
 
@@ -748,26 +748,26 @@ nodespace relationship delete --from <skill-id> --type attached_to --to <node-id
 
 From then on `node context` returns the skill with that node, with any node whose context paths or `--path` reach it, and, when the node is a saved query, with every node that currently matches the query; `query run` returns the skills attached to the query it ran. After a `relationship delete`, the next read no longer returns it. A skill can be attached to many nodes, and a node can have many skills.
 
-`attached_to` is not `applies_to`. `applies_to` says which types a skill's operations are about, and takes a schema only. `attached_to` says where to hand the skill over, and takes any node. Attaching a skill does not hide it: it is still listed by `skill guidance` and matched by a task, so its `use_for` should still say when it applies.
+`attached_to` is not `applies_to`. `applies_to` says which types a skill's operations are about, and takes a schema only. `attached_to` says where to hand the skill over, and takes any node. Attaching a skill does not hide it: it is still listed by `skill list` and matched by an intent, so its `use_for` should still say when it applies.
 
-A skill you write is read exactly as stored by both audiences: the in-app agent, and any agent that fetches it with `nodespace skill guidance` or `nodespace skill get`. Its body may say which tool to use in which case, by the tool's registry name (`search_nodes`, `create_relationship`). An outside agent cannot call those tools, so a fetch returns, beside the skill, the `nodespace` command of every built-in tool the skill lists in `tool_whitelist` or names in its body. `tool_whitelist` scopes the in-app agent's tools; for an outside agent it only adds to those returned commands.
+A skill you write is read exactly as stored by both audiences: the in-app agent, and any agent that fetches it with `nodespace skill find` or `nodespace skill get`. Its body may say which tool to use in which case, by the tool's registry name (`search_nodes`, `create_relationship`). An outside agent cannot call those tools, so a fetch returns, beside the skill, the `nodespace` command of every built-in tool the skill lists in `tool_whitelist` or names in its body. `tool_whitelist` scopes the in-app agent's tools; for an outside agent it only adds to those returned commands.
 
 ### Fetching skills
 
 ```bash
-nodespace skill guidance "add a task to the spec"   # the skills matching a task
-nodespace skill guidance                                        # every skill, with the list's version
+nodespace skill find "add a ticket to the current sprint"   # the skills matching an intent
+nodespace skill list                                         # every skill, with the list's version
 nodespace skill get "Node Deletion"                             # one skill, by exact name or id
 ```
 
-A fetch (`guidance "<task>"` or `get`) returns each skill's instructions, its tool commands, and the schemas it touches. In `--json`:
+A fetch (`find "<intent>"` or `get`) returns each skill's instructions, its tool commands, and the schemas it touches. In `--json`:
 
 ```json
 {
   "provenance": "graph-fetched",
   "query": "Logging a Team Decision",
   "count": 1,
-  "guidance": [{
+  "skills": [{
     "node_id": "…", "title": "Logging a Team Decision", "use_for": "…",
     "content": "Use `search_nodes` when you know the decision's name. Link it with create_relationship.",
     "tool_commands": [
@@ -784,7 +784,7 @@ A fetch (`guidance "<task>"` or `get`) returns each skill's instructions, its to
 - `skill get` takes the exact name the list shows, or the node id. A name no skill has is an error (exit 1) naming it; a name two skills share is an error listing their ids. `confidence` is `null`: nothing was ranked.
 - `confidence` is between 0.0 and 1.0. Skills arrive best match first, so read the order to rank them: several strong matches can all show 1.0.
 
-A listing (`guidance` with no task) returns each skill's name and `use_for` only, plus the list's `version` (top level in `--json`, in the first line of human output). The version changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes. Two listings with no such change between them print the same version, so comparing it is enough to know whether a list read earlier is still current.
+A listing (`list`) returns each skill's name and `use_for` only, plus the list's `version` (top level in `--json`, in the first line of human output). The version changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes. Two listings with no such change between them print the same version, so comparing it is enough to know whether a list read earlier is still current.
 
 ### Schema inspection and management
 
@@ -1537,18 +1537,20 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 **`nodespace skill status`** — Report which harnesses currently have the skill installed, and which are present on this machine without it. For each that has it, says whether its plugin or its instructions block is installed too
 
-**`nodespace skill guidance`** — Fetch the skills that match a task, each with its instructions, the commands of the tools it names, and the schemas of the types the task touches. With no task, list every skill by name and what it is for, with the list's version. Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
+**`nodespace skill list`** — List every skill by name and what it is for, with the list's version. Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
 
-- `<QUERY>` — The task at hand, in your own words (e.g. "add a task to the spec", "define a new type with an enum field"). Matched by meaning against every skill's name and `use_for`, ranked the way the in-app agent ranks skills. Omit it, or pass an empty string, to list every skill by name and what it is for without its instructions
-- `--limit <LIMIT>` — Maximum number of skills to return for a task. The daemon returns at most 10 whatever is asked for. Ignored when listing
+**`nodespace skill find`** — Find the skills that match what you are about to do, each with its instructions, the commands of the tools it names, and the schemas of the types it touches. Provenance-marked the same way as `list`
 
-**`nodespace skill get`** — Fetch one skill by its exact name or its id, with what `guidance` returns for a matched skill: its instructions, the commands of the tools it names and the schemas it is linked to, provenance-marked the same way. Use it when you already know which skill you need, from the list or from an earlier fetch. Fails when no skill has that name
+- `<INTENT>` — What you are about to do, in your own words (e.g. "add a ticket to the current sprint", "define a new type with an enum field"). Matched by meaning against every skill's name and `use_for`, ranked the way the in-app agent ranks skills. To see every skill, use `skill list` (required)
+- `--limit <LIMIT>` — Maximum number of skills to return. The daemon returns at most 10 whatever is asked for
+
+**`nodespace skill get`** — Fetch one skill by its exact name or its id, with what `find` returns for a matched skill: its instructions, the commands of the tools it names and the schemas it is linked to, provenance-marked the same way. Use it when you already know which skill you need, from the list or from an earlier fetch. Fails when no skill has that name
 
 - `<NAME_OR_ID>` — The skill's exact name as the list shows it (e.g. "Node Deletion"), or its node id. Case-sensitive, no normalization (required)
 
 **`nodespace skill reset`** — Discard a user's customization of a seeded skill node's config (use_for/not_for/tool_whitelist/max_iterations) and/or guidance (procedural markdown), restoring it to the currently-compiled template, whether or not a newer shipped version is pending (`nodespace seed pending`). It overrides the `_seed.config_modified` / `_seed.guidance_modified` durability guard (ADR-072) — reconciliation on daemon startup never discards a user-modified aspect on its own. Requires confirmation unless `--yes` is passed
 
-- `<KEY>` — The seed key to reset — a seeded skill's exact title (e.g. "Research & Search"), matching what `nodespace skill guidance` fetches under. Case-sensitive, no normalization (required)
+- `<KEY>` — The seed key to reset — a seeded skill's exact title (e.g. "Research & Search"), matching what `nodespace skill find` fetches under. Case-sensitive, no normalization (required)
 - `--guidance` — Reset the procedural guidance (markdown children) to the currently- compiled template, discarding any customization
 - `--config` — Reset the config (use_for/not_for/tool_whitelist/max_iterations) to the currently-compiled template, discarding any customization
 - `--links` — Reset the `attached_to` links (the nodes the skill is handed over with) to the currently-compiled set: a link you deleted comes back and one you added is removed

@@ -66,7 +66,7 @@ async fn closed_stdout_exits_quietly_without_a_panic() {
 
     // `query` prints with `println!` (a panic without the hook); `skill
     // guidance` writes through an `impl Write` and returns the error.
-    for args in [&["query", "--type", "text"][..], &["skill", "guidance"][..]] {
+    for args in [&["query", "--type", "text"][..], &["skill", "list"][..]] {
         let out = run_with_closed_stdout(&sock, home.path(), args).await;
         let stderr = String::from_utf8_lossy(&out.stderr);
 
