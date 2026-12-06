@@ -147,6 +147,27 @@ describe('structural rules', () => {
   ];
   // Only ever a leaf under a native chat; covered by the chat message tests below.
   const MESSAGES = ['ai-chat-message'];
+  // A comment and its replies; covered by the comment test below.
+  const COMMENTS = ['comment', 'comment-reply'];
+
+  it('keeps a comment at the root and its replies flat under it', () => {
+    expect(structuralRules('comment')).toEqual({
+      children: { rule: 'any_except', types: ['comment'] },
+      parent: { rule: 'must_be_root' }
+    });
+    expect(canBeRoot('comment')).toBe(true);
+    expect(canHaveChild('text', 'comment')).toBe(false);
+    expect(canHaveChild('comment', 'comment')).toBe(false);
+    expect(canHaveChild('comment', 'comment-reply')).toBe(true);
+    expect(structuralRules('comment-reply')).toEqual({
+      children: { rule: 'none' },
+      parent: { rule: 'must_have_parent_of', types: ['comment'] }
+    });
+    expect(canBeRoot('comment-reply')).toBe(false);
+    expect(canHaveChild('text', 'comment-reply')).toBe(false);
+    expect(canHaveChild('comment-reply', 'text')).toBe(false);
+    expect(canHaveChild('comment-reply', 'comment-reply')).toBe(false);
+  });
 
   it('keeps collection, schema and date at the root', () => {
     for (const type of ROOT_ONLY) {
@@ -169,7 +190,11 @@ describe('structural rules', () => {
 
   it('leaves every other core type open, a chat included', () => {
     const open = CORE_NODE_TYPES.map((t) => t.id as string).filter(
-      (id) => !ROOT_ONLY.includes(id) && !LEAVES.includes(id) && !MESSAGES.includes(id)
+      (id) =>
+        !ROOT_ONLY.includes(id) &&
+        !LEAVES.includes(id) &&
+        !MESSAGES.includes(id) &&
+        !COMMENTS.includes(id)
     );
     expect(open).toContain('ai-chat');
     for (const type of open) {

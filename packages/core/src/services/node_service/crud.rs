@@ -6,6 +6,19 @@ use super::*;
 /// delete a subtree that concurrent moves keep changing before it gives up.
 pub(crate) const SUBTREE_DELETE_ATTEMPTS: u32 = 3;
 
+/// Which writer creates a node, for the creates only one writer may make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreateAs {
+    /// Every create but the two below.
+    Ordinary,
+    /// `create_schema`, the one writer of a schema with fields on it, which
+    /// checks them itself.
+    SchemaDefinition,
+    /// The comment operations, the one writer of a comment, which write its
+    /// `comment_on` edge in the same transaction.
+    Comment,
+}
+
 /// `(effective_fields, field_name -> owning_schema_id, chain)`, as
 /// [`NodeService::resolve_field_owners`] returns it: what a write needs of a
 /// node type to default, bucket and validate a node of it. A bulk write
@@ -123,6 +136,21 @@ impl NodeService {
             return Ok(());
         }
         self.ensure_instantiable(&updated.node_type).await?;
+        // A comment is tied to its node and a reply to its comment, so neither
+        // is made from another node or turned into one.
+        for node_type in [&existing.node_type, &updated.node_type] {
+            for thread_type in [
+                crate::models::CoreNodeType::Comment,
+                crate::models::CoreNodeType::CommentReply,
+            ] {
+                if self.type_is_a(node_type, thread_type).await? {
+                    return Err(NodeServiceError::invalid_update(format!(
+                        "Node '{}' cannot be converted to or from a comment or a reply",
+                        existing.id
+                    )));
+                }
+            }
+        }
         // A node that may be referenced never becomes one that may not: its
         // inbound references would outlive the change (ADR-061 §8).
         if !self.accepts_inbound_references(&updated.node_type).await?
@@ -288,9 +316,29 @@ impl NodeService {
         node: &Node,
         instantiable_types: &mut std::collections::HashSet<String>,
     ) -> Result<(), NodeServiceError> {
+        // Read once per type, before the type is remembered below.
+        if !instantiable_types.contains(&node.node_type) {
+            self.ensure_not_a_comment(&node.node_type).await?;
+        }
         self.ensure_creatable_schema_definition(node, instantiable_types)
             .await?;
         Self::ensure_schema_created_without_fields(node)
+    }
+
+    /// Refuse a comment outside the comment operations: a comment is created
+    /// together with its `comment_on` edge, so one created alone would be on
+    /// no node.
+    async fn ensure_not_a_comment(&self, node_type: &str) -> Result<(), NodeServiceError> {
+        if self
+            .type_is_a(node_type, crate::models::CoreNodeType::Comment)
+            .await?
+        {
+            return Err(NodeServiceError::invalid_update(
+                "A comment is created on a node by the comment operations, together with its \
+                 comment_on link; it cannot be created on its own",
+            ));
+        }
+        Ok(())
     }
 
     /// [`Self::ensure_creatable_in_batch`] without the refusal of a schema
@@ -648,26 +696,25 @@ impl NodeService {
         node: Node,
         is_root: bool,
     ) -> Result<String, NodeServiceError> {
-        self.create_node_in_tx_as(tx, node, is_root, false).await
+        self.create_node_in_tx_as(tx, node, is_root, CreateAs::Ordinary)
+            .await
     }
 
-    /// [`Self::create_node_in_tx`], where `schema_definition` marks the one
-    /// caller allowed to create a schema with fields on it.
-    async fn create_node_in_tx_as(
+    /// [`Self::create_node_in_tx`], where `creator` names a writer allowed a
+    /// create the others are refused.
+    pub(crate) async fn create_node_in_tx_as(
         &self,
         tx: &NodeServiceTx<'_>,
         node: Node,
         is_root: bool,
-        schema_definition: bool,
+        creator: CreateAs,
     ) -> Result<String, NodeServiceError> {
         // Validation/normalization/title/play-rule-gate pipeline and the
         // actual insert all live in `insert_node_in_tx` now — kept in
         // exactly one place rather than duplicated here, since this method
         // and the invariant action executor
         // (`playbook::actions::execute_create_node_in_tx`) both need it.
-        let node = self
-            .insert_node_in_tx(tx, node, is_root, schema_definition)
-            .await?;
+        let node = self.insert_node_in_tx(tx, node, is_root, creator).await?;
 
         // ADR-060 §1: invariant-rule dispatch runs HERE — pre-commit, inside
         // this same transaction, after the row lands but before
@@ -770,28 +817,40 @@ impl NodeService {
         node: Node,
         is_root: bool,
     ) -> Result<Node, NodeServiceError> {
-        self.insert_node_in_tx(tx, node, is_root, false).await
+        self.insert_node_in_tx(tx, node, is_root, CreateAs::Ordinary)
+            .await
     }
 
-    /// [`Self::insert_node_in_tx_no_invariant_dispatch`], where
-    /// `schema_definition` marks the one caller allowed to create a schema
-    /// with fields on it (see [`Self::create_schema_node_in_tx`]).
+    /// [`Self::insert_node_in_tx_no_invariant_dispatch`], where `creator`
+    /// names a writer allowed a create the others are refused.
     async fn insert_node_in_tx(
         &self,
         tx: &NodeServiceTx<'_>,
         mut node: Node,
         is_root: bool,
-        schema_definition: bool,
+        creator: CreateAs,
     ) -> Result<Node, NodeServiceError> {
         if is_date_node_id(&node.id) {
             node.node_type = crate::models::CoreNodeType::Date.as_str().to_string();
         }
 
-        if schema_definition {
-            self.ensure_creatable_schema_definition(&node, &mut std::collections::HashSet::new())
+        match creator {
+            CreateAs::Ordinary => self.ensure_creatable(&node).await?,
+            CreateAs::SchemaDefinition => {
+                self.ensure_creatable_schema_definition(
+                    &node,
+                    &mut std::collections::HashSet::new(),
+                )
+                .await?
+            }
+            CreateAs::Comment => {
+                self.ensure_creatable_schema_definition(
+                    &node,
+                    &mut std::collections::HashSet::new(),
+                )
                 .await?;
-        } else {
-            self.ensure_creatable(&node).await?;
+                Self::ensure_schema_created_without_fields(&node)?;
+            }
         }
         // A type that needs a parent is refused here, before the row is
         // written: the row lands before its parent edge, so no database rule
@@ -1023,7 +1082,8 @@ impl NodeService {
         params: CreateNodeParams,
     ) -> Result<String, NodeServiceError> {
         let (node, _parent, _node_type) = self.prepare_create_node_with_parent(params).await?;
-        self.create_node_in_tx_as(tx, node, true, true).await
+        self.create_node_in_tx_as(tx, node, true, CreateAs::SchemaDefinition)
+            .await
     }
 
     /// Shared validation/preparation pipeline for
@@ -2708,6 +2768,9 @@ impl NodeService {
     /// that keeps changing fails the delete with [`NodeServiceError::TransactionFailed`] and
     /// nothing deleted.
     ///
+    /// The comments on the target and on its descendants, with their replies, are deleted
+    /// with them.
+    ///
     /// Returns `DeleteResult` with `existed=true` and `deleted_count` (target + all descendants)
     /// on success, or `existed=false` when the target node was already gone.
     pub async fn delete_node(
@@ -2715,6 +2778,37 @@ impl NodeService {
         node_id: &str,
         expected_version: i64,
     ) -> Result<crate::models::DeleteResult, NodeServiceError> {
+        self.delete_node_keeping_comments(node_id, expected_version, None)
+            .await
+    }
+
+    /// Delete a node that was merged into `survivor_id`, as [`Self::delete_node`] does, but
+    /// move the comments on it to `survivor_id`, with their edge fields and replies, in the
+    /// same transaction as the delete. The editor's merge of a node into the one before it
+    /// ends here. The comments on the node's descendants are deleted with them, as always.
+    ///
+    /// Refused when `survivor_id` does not exist, is in the subtree being deleted, or cannot
+    /// take comments while the node has some.
+    pub async fn delete_merged_node(
+        &self,
+        node_id: &str,
+        expected_version: i64,
+        survivor_id: &str,
+    ) -> Result<crate::models::DeleteResult, NodeServiceError> {
+        self.delete_node_keeping_comments(node_id, expected_version, Some(survivor_id))
+            .await
+    }
+
+    /// [`Self::delete_node`], moving the target's own comments to `comments_to` when given.
+    async fn delete_node_keeping_comments(
+        &self,
+        node_id: &str,
+        expected_version: i64,
+        comments_to: Option<&str>,
+    ) -> Result<crate::models::DeleteResult, NodeServiceError> {
+        if let Some(survivor_id) = comments_to {
+            self.ensure_comments_can_move(node_id, survivor_id).await?;
+        }
         // Capture the embedding root before deletion for the embedding queue.
         let root_id_for_embedding = self.get_embedding_root_id(node_id).await.ok();
 
@@ -2756,12 +2850,22 @@ impl NodeService {
                 return Err(NodeServiceError::subtree_access_denied(inaccessible_count));
             }
 
+            if let Some(survivor_id) = comments_to {
+                if subtree_ids.iter().any(|id| id == survivor_id) {
+                    return Err(NodeServiceError::invalid_update(format!(
+                        "Node '{node_id}' cannot be merged into '{survivor_id}', which is \
+                         deleted with it"
+                    )));
+                }
+            }
+
             match self
                 .store
                 .delete_subtree_atomic(
                     node_id,
                     expected_version,
                     &subtree_ids,
+                    comments_to,
                     self.client_id.clone(),
                     self.write_context,
                 )

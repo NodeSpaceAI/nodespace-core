@@ -357,6 +357,129 @@ const SUBTREE_DESCENDANTS_SQL: &str = r#"WITH RECURSIVE subtree(node_id) AS (
 )
 SELECT node_id FROM subtree WHERE node_id != ?1"#;
 
+/// The comments on any node of the JSON id array `?1`, with every node under
+/// those comments (their replies), leaving out the ids of `?1` themselves.
+///
+/// A delete removes these with the nodes they hang off, so a comment never
+/// outlives the node it is on. `in_thread` marks a row reached through a
+/// comment: only such a row's children are walked, so a delete of a single
+/// node takes its comments but never its own children. `UNION` walks each
+/// row once, so the walk ends even over a `has_child` cycle. The walk keeps
+/// each row's own lookup on the edge indexes: `CROSS JOIN` puts the walked
+/// row outside, so the relationship row is found by its node and type.
+fn comment_threads_sql() -> String {
+    format!(
+        r#"WITH RECURSIVE doomed(node_id, in_thread) AS (
+    SELECT value, 0 FROM json_each(?1)
+    UNION
+    SELECT r.in_node, 1 FROM doomed d CROSS JOIN relationship r
+        ON r.out_node = d.node_id AND r.relationship_type = '{comment_on}'
+    UNION
+    SELECT r.out_node, 1 FROM doomed d CROSS JOIN relationship r
+        ON r.in_node = d.node_id AND r.relationship_type = 'has_child'
+        WHERE d.in_thread = 1
+)
+SELECT DISTINCT node_id FROM doomed
+WHERE in_thread = 1 AND node_id NOT IN (SELECT value FROM json_each(?1))
+ORDER BY node_id"#,
+        comment_on = crate::models::COMMENT_ON
+    )
+}
+
+/// Every comment on a node of `ids`, and every node under those comments,
+/// that is not in `ids`. See [`comment_threads_sql`].
+pub(crate) async fn comment_threads_of(
+    conn: &libsql::Connection,
+    ids: &[String],
+) -> Result<Vec<String>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids_json = serde_json::to_string(ids).context("Failed to encode ids")?;
+    let mut rows = conn
+        .query(&comment_threads_sql(), libsql::params![ids_json])
+        .await
+        .context("Failed to collect the comments on nodes being deleted")?;
+    let mut threads = Vec::new();
+    while let Some(row) = rows.next().await? {
+        threads.push(row.get(0)?);
+    }
+    Ok(threads)
+}
+
+/// What deleting `node_id` with its subtree removes: the node, its
+/// `has_child` descendants, and the comments on any of them with their
+/// replies. Shared by `collect_subtree_ids` and the walk
+/// `delete_subtree_atomic` repeats in its transaction, so the two compare
+/// the same set.
+async fn delete_set(conn: &libsql::Connection, node_id: &str) -> Result<Vec<String>> {
+    let mut rows = conn
+        .query(
+            SUBTREE_DESCENDANTS_SQL,
+            libsql::params![node_id.to_string()],
+        )
+        .await
+        .context("Failed to collect subtree descendants")?;
+    let mut ids: Vec<String> = vec![node_id.to_string()];
+    while let Some(row) = rows.next().await? {
+        ids.push(row.get(0)?);
+    }
+    drop(rows);
+    let threads = comment_threads_of(conn, &ids).await?;
+    ids.extend(threads);
+    Ok(ids)
+}
+
+/// The stored rows of `ids`, in no particular order; an id with no row is
+/// left out.
+async fn nodes_by_ids_on(conn: &libsql::Connection, ids: &[String]) -> Result<Vec<Node>> {
+    let mut nodes = Vec::new();
+    for chunk in ids.chunks(DELETE_ID_CHUNK) {
+        let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+        let params: Vec<libsql::Value> = chunk
+            .iter()
+            .map(|id| libsql::Value::Text(id.clone()))
+            .collect();
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT * FROM node WHERE id IN ({})",
+                    placeholders.join(", ")
+                ),
+                params,
+            )
+            .await
+            .context("Failed to read nodes to delete")?;
+        while let Some(row) = rows.next().await? {
+            nodes.push(SqliteStore::row_to_node(&row)?);
+        }
+    }
+    Ok(nodes)
+}
+
+/// Delete the rows of `ids`; their relationship and embedding rows go with
+/// them (FK CASCADE).
+async fn delete_ids_on(conn: &libsql::Connection, ids: &[String]) -> Result<()> {
+    for chunk in ids.chunks(DELETE_ID_CHUNK) {
+        let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+        let params: Vec<libsql::Value> = chunk
+            .iter()
+            .map(|id| libsql::Value::Text(id.clone()))
+            .collect();
+        conn.execute(
+            &format!("DELETE FROM node WHERE id IN ({})", placeholders.join(", ")),
+            params,
+        )
+        .await
+        .context("Failed to delete nodes")?;
+    }
+    Ok(())
+}
+
+/// Ids per statement, under SQLite's compiled SQLITE_MAX_VARIABLE_NUMBER
+/// (32766), as the other bulk store queries chunk.
+const DELETE_ID_CHUNK: usize = 900;
+
 fn has_child_cycle_violation(parent_id: &str, child_id: &str) -> anyhow::Error {
     let detail = if parent_id == child_id {
         format!("node '{}' cannot be placed under itself", child_id)
@@ -1567,28 +1690,41 @@ impl SqliteStore {
 
         self.assert_schema_deletable(&node).await?;
 
-        // FK CASCADE handles relationship and embedding deletion
-        self.write()
+        // The node goes with the comments on it and their replies, in one
+        // transaction. FK CASCADE handles relationship and embedding deletion.
+        let db = self.write().await;
+        let tx = db
+            .transaction()
             .await
-            .execute(
-                "DELETE FROM node WHERE id = ?1",
-                libsql::params![id.to_string()],
-            )
+            .context("Failed to begin node delete transaction")?;
+        let threads = comment_threads_of(&tx, &[id.to_string()]).await?;
+        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
+        let mut ids = threads;
+        ids.push(id.to_string());
+        delete_ids_on(&tx, &ids)
             .await
             .context("Failed to delete node")?;
+        tx.commit()
+            .await
+            .context("Failed to commit node delete transaction")?;
+        drop(db);
+        deleted.push(node);
 
-        self.notify(StoreChange {
-            operation: StoreOperation::Deleted,
-            node,
-            source,
-            previous_node: None,
-            playbook_context: None,
-            write_context,
-        });
+        let deleted_count = deleted.len() as u64;
+        for node in deleted {
+            self.notify(StoreChange {
+                operation: StoreOperation::Deleted,
+                node,
+                source: source.clone(),
+                previous_node: None,
+                playbook_context: None,
+                write_context,
+            });
+        }
 
         Ok(DeleteResult {
             existed: true,
-            deleted_count: 1,
+            deleted_count,
         })
     }
 
@@ -1596,7 +1732,8 @@ impl SqliteStore {
     /// every existing target row is removed or none are — a mid-batch failure rolls
     /// the whole thing back, so a caller that gets `Err` can rely on nothing having
     /// been deleted. FK CASCADE removes each node's relationships + embeddings (same
-    /// as `delete_node`); children not in `ids` are left in place (edges cascade).
+    /// as `delete_node`); the comments on each node and their replies are deleted with
+    /// it; children not in `ids` are left in place (edges cascade).
     /// Emits one `Deleted` notification per node that existed, AFTER commit. Returns
     /// the nodes that were deleted.
     pub async fn bulk_delete(
@@ -1627,22 +1764,17 @@ impl SqliteStore {
             .transaction()
             .await
             .context("Failed to begin bulk delete transaction")?;
-        // Chunk under SQLite's compiled SQLITE_MAX_VARIABLE_NUMBER (32766) — same
-        // ceiling and pattern as delete_subtree_atomic above. All chunks execute
-        // against this same `tx`, so a failure partway through rolls back the
-        // whole batch rather than leaving it half-deleted.
-        const ID_CHUNK: usize = 900;
-        for chunk in to_delete.chunks(ID_CHUNK) {
-            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
-            let sql = format!("DELETE FROM node WHERE id IN ({})", placeholders.join(", "));
-            let params: Vec<libsql::Value> = chunk
-                .iter()
-                .map(|n| libsql::Value::Text(n.id.clone()))
-                .collect();
-            tx.execute(&sql, params)
-                .await
-                .context("Failed to delete nodes in bulk")?;
-        }
+        // The comments on the batch and their replies go with it. All chunks
+        // execute against this same `tx`, so a failure partway through rolls
+        // back the whole batch rather than leaving it half-deleted.
+        let mut ids: Vec<String> = to_delete.iter().map(|n| n.id.clone()).collect();
+        let threads = comment_threads_of(&tx, &ids).await?;
+        let mut to_delete = to_delete;
+        to_delete.extend(nodes_by_ids_on(&tx, &threads).await?);
+        ids.extend(threads);
+        delete_ids_on(&tx, &ids)
+            .await
+            .context("Failed to delete nodes in bulk")?;
         tx.commit()
             .await
             .context("Failed to commit bulk delete transaction")?;
@@ -1662,25 +1794,40 @@ impl SqliteStore {
     }
 
     /// Walk `has_child` recursively from `node_id` and return the target followed by every
-    /// descendant id. Used both by `delete_subtree_atomic` (to know what to delete) and by a
-    /// pre-delete access gate (to know what to check access for) — computed once and shared so
-    /// the two never see different sets.
+    /// descendant id, then the comments on any of them with their replies. Used both by
+    /// `delete_subtree_atomic` (to know what to delete) and by a pre-delete access gate (to
+    /// know what to check access for) — computed once and shared so the two never see
+    /// different sets.
     pub async fn collect_subtree_ids(&self, node_id: &str) -> Result<Vec<String>> {
-        let mut id_rows = self
-            .read()
-            .await?
+        let conn = self.read().await?;
+        delete_set(conn.connection(), node_id).await
+    }
+
+    /// The comments on `node_id`, oldest first and then by id, each with its
+    /// `comment_on` edge's stored fields.
+    pub async fn get_comments_on(&self, node_id: &str) -> Result<Vec<(Node, Value)>> {
+        let conn = self.read().await?;
+        let mut rows = conn
             .query(
-                SUBTREE_DESCENDANTS_SQL,
-                libsql::params![node_id.to_string()],
+                "SELECT n.*, r.properties AS comment_on_properties \
+                 FROM relationship r JOIN node n ON n.id = r.in_node \
+                 WHERE r.out_node = ?1 AND r.relationship_type = ?2 \
+                 ORDER BY n.created_at, n.id",
+                libsql::params![node_id.to_string(), crate::models::COMMENT_ON],
             )
             .await
-            .context("Failed to collect subtree descendants")?;
-
-        let mut all_ids: Vec<String> = vec![node_id.to_string()];
-        while let Some(row) = id_rows.next().await? {
-            all_ids.push(row.get(0)?);
+            .context("Failed to read the comments on a node")?;
+        let mut comments = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let node = Self::row_to_node(&row)?;
+            let edge: String = row
+                .get(row.column_count() - 1)
+                .context("Failed to read a comment's comment_on fields")?;
+            let edge: Value = serde_json::from_str(&edge)
+                .context("A comment's comment_on fields are not JSON")?;
+            comments.push((node, edge));
         }
-        Ok(all_ids)
+        Ok(comments)
     }
 
     /// Atomically delete a node and its entire `has_child` subtree in a single transaction.
@@ -1701,6 +1848,10 @@ impl SqliteStore {
     /// [`SubtreeDeleteOutcome::SubtreeChanged`]: deleting the stale set would remove a node
     /// moved out of the subtree and leave one moved into it behind as a root.
     ///
+    /// `comments_to`: for a merge, the node that remains. The comments on the target move to
+    /// it in the same transaction, edge fields and replies intact, instead of being deleted;
+    /// the comments on the target's descendants are deleted with them as always.
+    ///
     /// Returns the outcome, or `Ok(Err(VersionConflict))` when the target's persisted version
     /// is not `expected_version` — nothing is deleted in that case.
     pub async fn delete_subtree_atomic(
@@ -1708,6 +1859,7 @@ impl SqliteStore {
         node_id: &str,
         expected_version: i64,
         subtree_ids: &[String],
+        comments_to: Option<&str>,
         source: Option<String>,
         write_context: WriteContext,
     ) -> Result<std::result::Result<SubtreeDeleteOutcome, VersionConflict>> {
@@ -1764,18 +1916,11 @@ impl SqliteStore {
         }
 
         // The subtree as of this write must be the one the caller collected.
-        let mut walked: HashSet<String> = HashSet::from([node_id.to_string()]);
-        let mut walk_rows = tx
-            .query(
-                SUBTREE_DESCENDANTS_SQL,
-                libsql::params![node_id.to_string()],
-            )
+        let walked: HashSet<String> = delete_set(&tx, node_id)
             .await
-            .context("Failed to re-walk the subtree to delete")?;
-        while let Some(row) = walk_rows.next().await? {
-            walked.insert(row.get(0)?);
-        }
-        drop(walk_rows);
+            .context("Failed to re-walk the subtree to delete")?
+            .into_iter()
+            .collect();
         let collected: HashSet<&str> = subtree_ids.iter().map(String::as_str).collect();
         if walked.len() != collected.len()
             || !walked.iter().all(|id| collected.contains(id.as_str()))
@@ -1783,53 +1928,39 @@ impl SqliteStore {
             return Ok(Ok(SubtreeDeleteOutcome::SubtreeChanged));
         }
 
-        // Fetch all node records (needed for post-commit notifications). Chunk
-        // under SQLite's compiled SQLITE_MAX_VARIABLE_NUMBER (32766) — an
-        // unchunked IN (...) over a whole subtree's ids fails to prepare once
-        // the subtree crosses that count. 900 mirrors the chunk size used by
-        // the other bulk store queries. Read in the transaction, so the rows
-        // reported as deleted are the rows the delete removes.
-        const ID_CHUNK: usize = 900;
-        let all_ids: Vec<String> = subtree_ids.to_vec();
-        let mut nodes_to_delete: Vec<Node> = Vec::new();
-        for chunk in all_ids.chunks(ID_CHUNK) {
-            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{}", i)).collect();
-            let fetch_sql = format!(
-                "SELECT * FROM node WHERE id IN ({})",
-                placeholders.join(", ")
-            );
-            let fetch_params: Vec<libsql::Value> = chunk
-                .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
+        // A merge keeps the target's own comments: they move to the node that
+        // remains, with their edge fields, and leave the set deleted.
+        let mut all_ids: Vec<String> = subtree_ids.to_vec();
+        if let Some(survivor_id) = comments_to {
+            let kept: HashSet<String> = comment_threads_of(&tx, &[node_id.to_string()])
+                .await?
+                .into_iter()
                 .collect();
-            let mut node_rows = tx
-                .query(&fetch_sql, fetch_params)
-                .await
-                .context("Failed to fetch subtree nodes for deletion")?;
-            while let Some(row) = node_rows.next().await? {
-                nodes_to_delete.push(Self::row_to_node(&row)?);
-            }
+            tx.execute(
+                "UPDATE relationship SET out_node = ?2, modified_at = ?3 \
+                 WHERE out_node = ?1 AND relationship_type = ?4",
+                libsql::params![
+                    node_id.to_string(),
+                    survivor_id.to_string(),
+                    Utc::now().to_rfc3339(),
+                    crate::models::COMMENT_ON
+                ],
+            )
+            .await
+            .context("Failed to move the comments of a merged node")?;
+            all_ids.retain(|id| !kept.contains(id));
         }
 
-        // Chunked, but every chunk executes against the same `tx` opened above —
-        // one transaction covers the OCC re-check and all delete chunks, so a
-        // failure partway through rolls back everything already deleted in this
-        // call rather than leaving the subtree half-deleted.
-        for chunk in all_ids.chunks(ID_CHUNK) {
-            let del_placeholders: Vec<String> =
-                (1..=chunk.len()).map(|i| format!("?{}", i)).collect();
-            let del_sql = format!(
-                "DELETE FROM node WHERE id IN ({})",
-                del_placeholders.join(", ")
-            );
-            let del_params: Vec<libsql::Value> = chunk
-                .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
-                .collect();
-            tx.execute(&del_sql, del_params)
-                .await
-                .context("Failed to delete subtree nodes")?;
-        }
+        // Read in the transaction, so the rows reported as deleted are the
+        // rows the delete removes. Every chunk runs against the same `tx`, so
+        // a failure partway through rolls back the whole delete rather than
+        // leaving the subtree half-deleted.
+        let nodes_to_delete = nodes_by_ids_on(&tx, &all_ids)
+            .await
+            .context("Failed to fetch subtree nodes for deletion")?;
+        delete_ids_on(&tx, &all_ids)
+            .await
+            .context("Failed to delete subtree nodes")?;
 
         tx.commit()
             .await
@@ -1924,25 +2055,30 @@ impl SqliteStore {
             }));
         }
 
-        tx.execute(
-            "DELETE FROM node WHERE id = ?1",
-            libsql::params![node_id.to_string()],
-        )
-        .await
-        .context("Failed to delete leaf node")?;
+        // The comments on the node and their replies go with it.
+        let threads = comment_threads_of(&tx, &[node_id.to_string()]).await?;
+        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
+        let mut ids = threads;
+        ids.push(node_id.to_string());
+        delete_ids_on(&tx, &ids)
+            .await
+            .context("Failed to delete leaf node")?;
         tx.commit()
             .await
             .context("Failed to commit leaf delete transaction")?;
         drop(db);
+        deleted.push(node);
 
-        self.notify(StoreChange {
-            operation: StoreOperation::Deleted,
-            node,
-            source,
-            previous_node: None,
-            playbook_context: None,
-            write_context,
-        });
+        for node in deleted {
+            self.notify(StoreChange {
+                operation: StoreOperation::Deleted,
+                node,
+                source: source.clone(),
+                previous_node: None,
+                playbook_context: None,
+                write_context,
+            });
+        }
 
         Ok(Ok(LeafDeleteOutcome::Deleted))
     }
@@ -1950,8 +2086,8 @@ impl SqliteStore {
     /// Delete all descendants of `parent_id` (the full child subtree) without touching the parent,
     /// against the caller's `tx` (ADR-069 §1a/S3, closing F4).
     ///
-    /// Uses a recursive CTE to collect all descendant IDs, then deletes them in one statement.
-    /// FK CASCADE cleans relationship and embedding rows automatically. No OCC check.
+    /// Collects every descendant id with the comments on them and their replies, then deletes
+    /// them. FK CASCADE cleans relationship and embedding rows automatically. No OCC check.
     /// Running inside the caller's `tx` is what lets `replace_description_subtree` compose the
     /// delete and the recreate that follows into one transaction, so a failure recreating the
     /// subtree rolls back the delete instead of leaving the schema's description gone with
@@ -1962,18 +2098,23 @@ impl SqliteStore {
         tx: &Tx<'_>,
         parent_id: &str,
     ) -> Result<()> {
-        tx.conn()
-            .execute(
-                r#"WITH RECURSIVE subtree(node_id) AS (
-                    SELECT out_node FROM relationship WHERE in_node = ?1 AND relationship_type = 'has_child'
-                    UNION ALL
-                    SELECT r.out_node FROM relationship r
-                    JOIN subtree s ON r.in_node = s.node_id
-                    WHERE r.relationship_type = 'has_child'
-                )
-                DELETE FROM node WHERE id IN (SELECT DISTINCT node_id FROM subtree)"#,
+        let conn = tx.conn();
+        let mut rows = conn
+            .query(
+                SUBTREE_DESCENDANTS_SQL,
                 libsql::params![parent_id.to_string()],
             )
+            .await
+            .context("Failed to collect the children subtree")?;
+        let mut ids: Vec<String> = Vec::new();
+        while let Some(row) = rows.next().await? {
+            ids.push(row.get(0)?);
+        }
+        drop(rows);
+        // The comments on the subtree and their replies go with it.
+        let threads = comment_threads_of(conn, &ids).await?;
+        ids.extend(threads);
+        delete_ids_on(conn, &ids)
             .await
             .context("Failed to delete children subtree")?;
         Ok(())
@@ -2150,13 +2291,13 @@ impl SqliteStore {
     /// Delete `id` only if its persisted version is `expected_version`, and
     /// return the rows deleted: 1, or 0 when the node is missing or at another
     /// version. The node's relationship and embedding rows go with it (FK
-    /// CASCADE).
+    /// CASCADE), and so do the comments on it with their replies.
     ///
     /// The reads before the write guard only fail fast. The version that
-    /// decides is read under the guard, and the `DELETE` itself carries it, so
-    /// an edit that commits while this call waits for the guard is never
-    /// deleted. One `NodeDeleted` notification follows, carrying the row read
-    /// under the guard, and only when a row was deleted.
+    /// decides is read under the guard, in the delete's transaction, so an
+    /// edit that commits while this call waits for the guard is never
+    /// deleted. A `NodeDeleted` notification follows for each node deleted,
+    /// carrying the row read under the guard.
     pub async fn delete_with_version_check(
         &self,
         id: &str,
@@ -2174,7 +2315,11 @@ impl SqliteStore {
         self.assert_schema_deletable(&node).await?;
 
         let db = self.write().await;
-        let mut rows = db
+        let tx = db
+            .transaction()
+            .await
+            .context("Failed to begin versioned delete transaction")?;
+        let mut rows = tx
             .query(
                 "SELECT * FROM node WHERE id = ?1 AND version = ?2",
                 libsql::params![id.to_string(), expected_version],
@@ -2186,26 +2331,32 @@ impl SqliteStore {
             None => return Ok(0),
         };
         drop(rows);
-        let deleted = db
-            .execute(
-                "DELETE FROM node WHERE id = ?1 AND version = ?2",
-                libsql::params![id.to_string(), expected_version],
-            )
+        // The comments on the node and their replies go with it.
+        let threads = comment_threads_of(&tx, &[id.to_string()]).await?;
+        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
+        delete_ids_on(&tx, &threads).await?;
+        tx.execute(
+            "DELETE FROM node WHERE id = ?1 AND version = ?2",
+            libsql::params![id.to_string(), expected_version],
+        )
+        .await
+        .context("Failed to delete node with version check")?;
+        tx.commit()
             .await
-            .context("Failed to delete node with version check")?;
+            .context("Failed to commit versioned delete transaction")?;
         drop(db);
-        if deleted == 0 {
-            return Ok(0);
-        }
+        deleted.push(node);
 
-        self.notify(StoreChange {
-            operation: StoreOperation::Deleted,
-            node,
-            source,
-            previous_node: None,
-            playbook_context: None,
-            write_context,
-        });
+        for node in deleted {
+            self.notify(StoreChange {
+                operation: StoreOperation::Deleted,
+                node,
+                source: source.clone(),
+                previous_node: None,
+                playbook_context: None,
+                write_context,
+            });
+        }
         Ok(1)
     }
 
@@ -4021,13 +4172,17 @@ impl SqliteStore {
         Ok(types)
     }
 
-    /// Delete the rows named by `ids` that exist, in the caller's `tx`, and
+    /// Delete the rows named by `ids` that exist, with the comments on them
+    /// and their replies, in the caller's `tx`, and
     /// return each deleted node's `(id, node_type)` so the caller can buffer
     /// its `Deleted` events. Does not notify, like every `_in_tx` store method.
     pub(crate) async fn delete_nodes_in_tx(
         tx: &Tx<'_>,
         ids: &[String],
     ) -> Result<Vec<(String, String)>> {
+        // The comments on the nodes and their replies go with them.
+        let mut ids = ids.to_vec();
+        ids.extend(comment_threads_of(tx.conn(), &ids).await?);
         const ID_CHUNK: usize = 900;
         let mut deleted = Vec::new();
         for chunk in ids.chunks(ID_CHUNK) {
@@ -6435,6 +6590,7 @@ mod large_subtree_chunking_tests {
                 root.version,
                 &subtree_ids,
                 None,
+                None,
                 crate::db::WriteContext::default(),
             )
             .await?
@@ -6470,6 +6626,7 @@ mod large_subtree_chunking_tests {
                 &root.id,
                 root.version,
                 &subtree_ids,
+                None,
                 None,
                 crate::db::WriteContext::default(),
             )
@@ -6551,6 +6708,7 @@ mod large_subtree_chunking_tests {
                 &root.id,
                 root.version,
                 &subtree_ids,
+                None,
                 None,
                 crate::db::WriteContext::default(),
             )
@@ -6897,6 +7055,7 @@ mod subtree_walk_cycle_tests {
                         &a,
                         version,
                         &subtree_ids,
+                        None,
                         None,
                         crate::db::WriteContext::default(),
                     )

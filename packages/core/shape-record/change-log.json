@@ -493,6 +493,20 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "comment-and-comment-reply-types",
+      "after": "0.3.15",
+      "covers": [
+        "registry.comment",
+        "registry.comment-reply",
+        "schemas.comment",
+        "schemas.comment-reply"
+      ],
+      "area": "core_schema",
+      "class": "additive",
+      "summary": "Two core types are added: comment, a root that is on one node through its required comment_on relationship (cardinality one, any target type, with optional start, end and quote edge fields), and comment-reply, a child of a comment with no children. Neither is embedded, mentionable or in default queries. No existing node has either type and no existing edge is named comment_on, so an existing database takes them as they are; a build without them reads a comment it receives as a node of an unknown type.",
+      "userProducible": false
     }
   ]
 }

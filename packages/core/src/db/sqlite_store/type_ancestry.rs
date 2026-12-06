@@ -120,6 +120,22 @@ impl SqliteStore {
             .is_none_or(CoreNodeType::accepts_inbound_references))
     }
 
+    /// Whether a comment may be on a node of `node_type`: any type another
+    /// node may reference, except a comment, a reply and their subtypes.
+    pub async fn accepts_comments(&self, node_type: &str) -> Result<bool> {
+        Ok(self
+            .core_type_of(node_type)
+            .await?
+            .is_none_or(CoreNodeType::accepts_comments))
+    }
+
+    /// `_in_tx` twin of [`Self::accepts_comments`].
+    pub(crate) async fn accepts_comments_in_tx(tx: &Tx<'_>, node_type: &str) -> Result<bool> {
+        Ok(Self::core_type_of_in_tx(tx, node_type)
+            .await?
+            .is_none_or(CoreNodeType::accepts_comments))
+    }
+
     /// Whether `node_type` is `base` or extends it, however far down the
     /// chain.
     pub async fn type_is_a(&self, node_type: &str, base: CoreNodeType) -> Result<bool> {

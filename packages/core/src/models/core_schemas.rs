@@ -24,6 +24,8 @@
 //! - **ai-chat-pty** - An external coding agent in a terminal
 //! - **ai-chat-acp** - An external agent driven over the Agent Client Protocol
 //! - **ai-chat-message** - One message of a native or ACP chat, a child of its chat
+//! - **comment** - A comment on a node, tied to it by its one `comment_on` edge
+//! - **comment-reply** - A reply to a comment, a child of it
 //! - **collection** - Collection containers
 //! - **horizontal-line** - Horizontal rule / thematic break
 //! - **table** - GFM markdown table
@@ -1893,6 +1895,83 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             properties_header_summary_template: None,
             context_paths: Vec::new(),
         },
+        // Comment: a comment on a node, seen only through that node. Its
+        // text is its content and its replies are its `comment-reply`
+        // children. Its one `comment_on` edge is written only by the comment
+        // operations, and moved only by a merge.
+        SchemaNode {
+            envelope: envelope("comment", "Comment"),
+            extends: None,
+            is_core: true,
+            is_abstract: false,
+            children: Default::default(),
+            parent: Default::default(),
+            schema_version: 1,
+            custom_fields: Vec::new(),
+            fields: vec![],
+            relationships: vec![SchemaRelationship {
+                name: nodespace_types::COMMENT_ON.to_string(),
+                target_type: None,
+                direction: RelationshipDirection::Out,
+                cardinality: RelationshipCardinality::One,
+                required: Some(true),
+                reverse_name: "commented_by".to_string(),
+                reverse_cardinality: RelationshipCardinality::Many,
+                edge_fields: Some(vec![
+                        EdgeField {
+                            name: "start".to_string(),
+                            field_type: crate::models::SchemaFieldType::Number,
+                            core_values: None,
+                            indexed: None,
+                            required: Some(false),
+                            default: None,
+                            target_type: None,
+                            description: Some("Where the commented range starts in the node's displayed text, in UTF-16 code units; absent for a comment on the whole node".to_string()),
+                        },
+                        EdgeField {
+                            name: "end".to_string(),
+                            field_type: crate::models::SchemaFieldType::Number,
+                            core_values: None,
+                            indexed: None,
+                            required: Some(false),
+                            default: None,
+                            target_type: None,
+                            description: Some("Where the commented range ends in the node's displayed text, in UTF-16 code units; absent for a comment on the whole node".to_string()),
+                        },
+                        EdgeField {
+                            name: "quote".to_string(),
+                            field_type: crate::models::SchemaFieldType::Text,
+                            core_values: None,
+                            indexed: None,
+                            required: Some(false),
+                            default: None,
+                            target_type: None,
+                            description: Some("The displayed text the range covered when the comment was made; absent for a comment on the whole node".to_string()),
+                        },
+                ]),
+                description: Some("The node the comment is on".to_string()),
+            }],
+            title_template: None,
+            properties_header_summary_template: None,
+            context_paths: Vec::new(),
+        },
+        // Comment reply: a reply to a comment, a child of it. Its text is its
+        // content.
+        SchemaNode {
+            envelope: envelope("comment-reply", "Comment Reply"),
+            extends: None,
+            is_core: true,
+            is_abstract: false,
+            children: Default::default(),
+            parent: Default::default(),
+            schema_version: 1,
+            custom_fields: Vec::new(),
+            fields: vec![],
+            relationships: vec![],
+            title_template: None,
+            properties_header_summary_template: None,
+            context_paths: Vec::new(),
+        },
         // Query schema - saved query definitions
         SchemaNode {
             envelope: envelope("query", "Query"),
@@ -2925,6 +3004,8 @@ mod tests {
                 "checkbox",
                 "code-block",
                 "collection",
+                "comment",
+                "comment-reply",
                 "database-settings",
                 "date",
                 "decision",

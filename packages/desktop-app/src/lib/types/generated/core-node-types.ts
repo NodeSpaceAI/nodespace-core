@@ -287,6 +287,32 @@ export const CORE_NODE_TYPES = [
     }
   },
   {
+    id: 'comment',
+    parent: null,
+    abstract: false,
+    category: 'primitive',
+    mentionable: false,
+    excludedFromDefaultQueries: true,
+    typedUpdate: false,
+    structure: {
+      children: { rule: 'any_except', types: ['comment'] },
+      parent: { rule: 'must_be_root' }
+    }
+  },
+  {
+    id: 'comment-reply',
+    parent: null,
+    abstract: false,
+    category: 'primitive',
+    mentionable: false,
+    excludedFromDefaultQueries: true,
+    typedUpdate: false,
+    structure: {
+      children: { rule: 'none' },
+      parent: { rule: 'must_have_parent_of', types: ['comment'] }
+    }
+  },
+  {
     id: 'tool',
     parent: null,
     abstract: true,

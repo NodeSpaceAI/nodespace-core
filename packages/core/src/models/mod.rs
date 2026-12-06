@@ -35,6 +35,7 @@ pub use nodespace_types::{
     AiChatTurnStatus, AiChatWrite, AiChatWroteEdge, AI_CHAT_PENDING_DELETE, AI_CHAT_PINS,
     AI_CHAT_RESOLVED, AI_CHAT_WROTE, NODESPACE_AGENT,
 };
+pub use nodespace_types::{CommentRange, COMMENT_ON};
 pub use schema::{
     LinkValue, RelationshipDirection, SchemaField, SchemaFieldType, SchemaProtectionLevel,
 };

@@ -1971,6 +1971,61 @@ impl NodeBehavior for AgentGuidanceNodeBehavior {
     }
 }
 
+/// Behavior for comments on a node.
+///
+/// A comment's text is its content, written in markdown. A comment is seen
+/// only through the node it is on, so it is not embedded and adds nothing to
+/// any embedding.
+pub struct CommentNodeBehavior;
+
+impl NodeBehavior for CommentNodeBehavior {
+    fn type_name(&self) -> &'static str {
+        "comment"
+    }
+
+    fn validate(&self, _node: &Node) -> Result<(), NodeValidationError> {
+        Ok(())
+    }
+
+    fn supports_markdown(&self) -> bool {
+        true
+    }
+
+    fn get_embeddable_content(&self, _node: &Node) -> Option<String> {
+        None
+    }
+
+    fn get_parent_contribution(&self, _node: &Node) -> Option<String> {
+        None
+    }
+}
+
+/// Behavior for replies to a comment: as a comment, its text is its content,
+/// and it is not embedded and adds nothing to its comment's embedding.
+pub struct CommentReplyNodeBehavior;
+
+impl NodeBehavior for CommentReplyNodeBehavior {
+    fn type_name(&self) -> &'static str {
+        "comment-reply"
+    }
+
+    fn validate(&self, _node: &Node) -> Result<(), NodeValidationError> {
+        Ok(())
+    }
+
+    fn supports_markdown(&self) -> bool {
+        true
+    }
+
+    fn get_embeddable_content(&self, _node: &Node) -> Option<String> {
+        None
+    }
+
+    fn get_parent_contribution(&self, _node: &Node) -> Option<String> {
+        None
+    }
+}
+
 /// Built-in behavior for play nodes (workflow definitions).
 ///
 /// A play's rules are validated by the play engine's own pipeline on every
@@ -2962,6 +3017,8 @@ impl NodeBehaviorRegistry {
         registry.register_core(Arc::new(AiChatPtyNodeBehavior));
         registry.register_core(Arc::new(AiChatAcpNodeBehavior));
         registry.register_core(Arc::new(AiChatMessageNodeBehavior));
+        registry.register_core(Arc::new(CommentNodeBehavior));
+        registry.register_core(Arc::new(CommentReplyNodeBehavior));
         registry.register_core(Arc::new(AgentGuidanceNodeBehavior));
         registry.register_core(Arc::new(SkillNodeBehavior));
         registry.register_core(Arc::new(ToolNodeBehavior));
