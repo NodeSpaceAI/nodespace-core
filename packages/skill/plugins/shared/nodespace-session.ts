@@ -528,6 +528,18 @@ function contextRead(words: readonly string[]): Target | null {
   return id ? { id, paths: paths.filter(path => path !== '') } : null
 }
 
+/**
+ * Whether a `node get` makes the node it read the item being worked on. Taking
+ * one item from a queue always does. A `node get` also reads pages, decisions
+ * and skills, so it does when no item is held, when it read the held item
+ * again (with the paths it named this time), or when the node is work: it
+ * carries a `status`, as a task does. Reading a design page leaves the watch
+ * on the task, and reading the next task moves it there.
+ */
+function adopts(held: { id: string } | null, read: { id: string; fields: Record<string, string> }): boolean {
+  return held === null || held.id === read.id || 'status' in read.fields
+}
+
 /** The one item a `query run --with-context` printed, when it printed one. */
 function singleQueueItem(words: readonly string[], output: string): string | null {
   if (words[0] !== 'query' || words[1] !== 'run' || !words.includes('--with-context')) {
@@ -1221,22 +1233,27 @@ export function createSession(
           fetched = [...new Set([...fetched, ...skillsIn(output, skills)])]
         }
 
-        // The item the session works on. Taking one item from a queue picks it
-        // up, and replaces any item held. A `node get` is also how any page,
-        // decision or skill is read, so it becomes the item only while none is
-        // held: a read of a design page never moves the watch off the task.
+        // The item the session works on: the latest read, by the rule of
+        // `adopts`.
         let target: Target | null = null
+        let isPickUp = false
 
         for (const words of invocations) {
           const queued = singleQueueItem(words, output)
-          const named = item === null ? contextRead(words) : null
+          const named = contextRead(words)
 
-          target = (queued ? { id: queued, paths: [] } : null) ?? named ?? target
+          if (queued) {
+            target = { id: queued, paths: [] }
+            isPickUp = true
+          } else if (named) {
+            target = named
+            isPickUp = false
+          }
         }
 
         const read = target ? await readItem(target) : null
 
-        if (read) {
+        if (read && (isPickUp || adopts(item, read))) {
           item = read
           lastCheckedAt = host.now()
         }

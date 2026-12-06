@@ -717,6 +717,18 @@ function contextRead(words: readonly string[]): { id: string; paths: string[] } 
   return id ? { id, paths: paths.filter(path => path !== '') } : null
 }
 
+/**
+ * Whether a `node get` makes the node it read the item being worked on. Taking
+ * one item from a queue always does. A `node get` also reads pages, decisions
+ * and skills, so it does when no item is held, when it read the held item
+ * again (with the paths it named this time), or when the node is work: it
+ * carries a `status`, as a task does. Reading a design page leaves the watch
+ * on the task, and reading the next task moves it there.
+ */
+function adopts(held: { id: string } | null, read: { id: string; fields: Record<string, string> }): boolean {
+  return held === null || held.id === read.id || 'status' in read.fields
+}
+
 /** The one item a `query run --with-context` printed, when it printed one. */
 function singleQueueItem(words: readonly string[], output: string): string | null {
   if (words[0] !== 'query' || words[1] !== 'run' || !words.includes('--with-context')) {
@@ -1315,10 +1327,8 @@ export const register: Register = (on, options) => {
 
 /**
  * What the session's own NodeSpace commands say about its work: an item taken
- * from a queue is the one it is working on, and so is the node a `node get`
- * read while no item is held (a `node get` also reads pages, decisions and
- * skills, which must not move the watch off the task); and a skill printed in
- * full has been fetched.
+ * from a queue is the one it is working on, and so is a node a `node get`
+ * read by the rule of `adopts`; and a skill printed in full has been fetched.
  * Which commands wrote is not read here: the CLI's journal says so.
  */
 async function learn(
@@ -1342,14 +1352,20 @@ async function learn(
     }
   }
 
-  const isHolding = (await read($, watch)).item !== null
   let target: { id: string; paths: readonly string[] } | null = null
+  let isPickUp = false
 
   for (const words of invocations) {
     const queued = singleQueueItem(words, output)
-    const named = isHolding ? null : contextRead(words)
+    const named = contextRead(words)
 
-    target = (queued ? { id: queued, paths: [] } : null) ?? named ?? target
+    if (queued) {
+      target = { id: queued, paths: [] }
+      isPickUp = true
+    } else if (named) {
+      target = named
+      isPickUp = false
+    }
   }
 
   if (!target) {
@@ -1358,7 +1374,7 @@ async function learn(
 
   const item = await readItem($, held.database, target)
 
-  if (item) {
+  if (item && (isPickUp || adopts((await read($, watch)).item, item))) {
     const now = await $.clock.now()
 
     await update($, watch, kept => ({ ...kept, item, lastCheckedAt: now }))

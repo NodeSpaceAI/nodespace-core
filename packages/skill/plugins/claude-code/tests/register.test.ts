@@ -143,6 +143,15 @@ function answer(w: World, argv: readonly string[]) {
       return failed('node not found')
     }
 
+    // The next task, which never changes here.
+    if (args[2] === 't2') {
+      if (args.includes('--version-only')) {
+        return ok({ version: 'n' })
+      }
+
+      return ok({ node: { id: 't2', version: 1, title: 'Add the dial', properties: { status: 'open' }, children: [] }, paths: [], attached_skills: { skills: [] }, version: 'n' })
+    }
+
     // A design page: a node that is read, never worked on.
     if (args[2] === 'd1') {
       return ok({ node: { id: 'd1', version: 1, title: 'The data layer', children: [] }, paths: [], attached_skills: { skills: [] }, version: 'd' })
@@ -806,6 +815,49 @@ describe('the item being worked on', () => {
     await clock.advance(60_000)
 
     expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('the task read after a design page is watched, not the page', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get d1'))
+    await $.tool.call(bash('nodespace node get t1'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c2'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('reading the next task moves the watch to it', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(bash('nodespace node get t2'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c2'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toBeUndefined()
+    expect(nodespaceCalls(w).map(argv => argv.join(' ')).filter(line => line.includes('--version-only')).slice(-1)[0]).toContain('node get t2')
+  })
+
+  test('a read by id prefix watches the whole id', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get 6e696a07'))
+    await clock.advance(60_000)
+    await $.tool.call(bash('ls'))
+
+    expect(nodespaceCalls(w).map(argv => argv.join(' ')).filter(line => line.includes('--version-only')).slice(-1)[0]).toContain('node get t1')
   })
 
   test('the id of a node get is read past the values of its flags', async ($, on) => {

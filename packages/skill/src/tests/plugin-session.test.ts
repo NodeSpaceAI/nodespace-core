@@ -119,6 +119,11 @@ function answer(w: World, argv: readonly string[]): Ran {
     if (args[2] === DESIGN_PAGE) {
       return ok({ node: { id: DESIGN_PAGE, version: 1, title: 'The data layer', children: [] }, paths: [], attached_skills: { skills: [] }, version: 'd' });
     }
+    // The next task, which never changes here.
+    if (args[2] === NEXT_TASK) {
+      if (args.includes('--version-only')) return ok({ version: 'n' });
+      return ok({ node: { id: NEXT_TASK, version: 1, title: 'Add the dial', properties: { status: 'open' }, children: [] }, paths: [], attached_skills: { skills: [] }, version: 'n' });
+    }
     if (!w.item) return failed('node not found');
     if (args.includes('--version-only')) return ok({ version: w.contextVersion });
     return ok({
@@ -197,6 +202,7 @@ function commands(w: World): string[] {
 
 const CONTEXT_READ = 'nodespace node get t1';
 const DESIGN_PAGE = 'd1';
+const NEXT_TASK = 't2';
 
 /** Each harness file reads the time from `Date.now`: under test, it is the world's clock. */
 function clockOf(w: World): void {
@@ -428,7 +434,7 @@ describe('a session, whichever harness it runs in', () => {
     expect(await session.prompt()).not.toContain('You fetched this skill earlier');
   });
 
-  it('watches the item of the latest context read, and checks it at most once in the interval', async () => {
+  it('watches the task a context read names, and checks it at most once in the interval', async () => {
     const w = world();
     const session = createSession(hostOf(w), 60_000);
     await session.start('/work/widgets', { sessionId: 'ses_1' });
@@ -944,6 +950,42 @@ describe('a session, whichever harness it runs in', () => {
     expect(commands(w)).toContain('node get t1 --version-only');
     expect(commands(w)).not.toContain(`node get ${DESIGN_PAGE} --version-only`);
     expect(verdict).toMatchObject({ deny: expect.stringContaining('changed under it') });
+  });
+
+  it('watches the task read after a design page, not the page', async () => {
+    const w = world();
+    const session = createSession(hostOf(w), 60_000);
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+    await session.afterTool(`nodespace node get ${DESIGN_PAGE}`, '');
+    await session.afterTool(CONTEXT_READ, '');
+    w.now += 61_000;
+    await session.beforeTool();
+
+    expect(commands(w).slice(-1)).toEqual(['node get t1 --version-only']);
+  });
+
+  it('moves the watch to the next task the session reads', async () => {
+    const w = world();
+    const session = createSession(hostOf(w), 60_000);
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+    await session.afterTool(CONTEXT_READ, '');
+    await session.afterTool(`nodespace node get ${NEXT_TASK}`, '');
+    w.now += 61_000;
+    await session.beforeTool();
+
+    expect(commands(w).slice(-1)).toEqual([`node get ${NEXT_TASK} --version-only`]);
+  });
+
+  it('takes the paths of a read of the held item again', async () => {
+    const w = world({ item: { id: 't1', version: 3, title: 'A note', properties: {} } });
+    const session = createSession(hostOf(w), 60_000);
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+    await session.afterTool(CONTEXT_READ, '');
+    await session.afterTool(`${CONTEXT_READ} --follow project`, '');
+    w.now += 61_000;
+    await session.beforeTool();
+
+    expect(commands(w).slice(-1)).toEqual(['node get t1 --follow project --version-only']);
   });
 
   it('reads the id of a node get past the values of its flags', async () => {
