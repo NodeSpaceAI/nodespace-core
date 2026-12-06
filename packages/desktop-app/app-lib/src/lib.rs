@@ -423,7 +423,9 @@ fn parse_relaunch_database_arg(argv: &[String]) -> Option<String> {
 /// hands it to Tauri, registers core's own plugins, applies `extensions` with
 /// [`assemble`], then adds core's setup, menu handler and commands, builds the
 /// app with `context` and runs the event loop. Core's setup adds core's window
-/// capability before anything else. All of that after the runtime is set
+/// capability before anything else, then builds the windows `context`'s config
+/// lists, so a window such as `main` exists only from that point of core's
+/// setup on, and not in a plugin's setup. All of that after the runtime is set
 /// happens inside the runtime, so the main thread stays inside it while the
 /// event loop runs. An app with no extension passes [`AppExtensions::none`] and
 /// behaves exactly as core alone does.
@@ -539,7 +541,7 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             webview_bridge::grant(app)?;
 
             // The config's windows, built here on their data store.
-            webview_store::create_windows(app, &config_windows)?;
+            webview_store::create_windows(app, &config_windows, webview_store::store_identifier())?;
 
             // Create menu items
             let toggle_sidebar = MenuItemBuilder::new("Toggle Sidebar")
@@ -1743,7 +1745,7 @@ mod run_wiring_tests {
         let taken = position(run, "webview_store::take_windows(context.config_mut());");
         let builder_created = position(run, "tauri::Builder::default()");
         let capability = position(run, "window_capability::add(app)?;");
-        let created = position(run, "webview_store::create_windows(app, &config_windows)?;");
+        let created = position(run, "webview_store::create_windows(");
 
         assert!(
             taken < builder_created,

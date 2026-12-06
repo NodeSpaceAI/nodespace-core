@@ -3,9 +3,10 @@
 //! WKWebView keeps `localStorage`, IndexedDB and its caches under the account's
 //! `~/Library/WebKit/<app>/` and `~/Library/Caches/<app>/`, found from the
 //! account database and not from `HOME`, so neither a scratch `HOME` nor
-//! `NODESPACE_HOME` moves them. A run with its state redirected by
-//! `NODESPACE_HOME` therefore restored the tabs and the remembered database of
-//! the user's own install. A data store identifier gives each redirected home a
+//! `NODESPACE_HOME` moves them. On the default store, a run with its state
+//! redirected by `NODESPACE_HOME` would start with the tabs and the remembered
+//! database of the user's own install. A data store identifier gives each
+//! redirected home a
 //! store of its own (`WKWebsiteDataStore dataStoreForIdentifier:`, macOS 14 and
 //! later; other platforms ignore it). The store still lives under the account's
 //! `~/Library/WebKit/<app>/`, beside the default one, but shares none of its
@@ -18,7 +19,7 @@
 //! window (its conversion from a window config into webview attributes does not
 //! copy the field), so the app builds its config windows itself: [`take_windows`]
 //! stops Tauri creating them and [`create_windows`] builds them in setup with
-//! the identifier set on the builder.
+//! the identifier from [`store_identifier`] set on the builder.
 
 use std::ffi::OsString;
 
@@ -39,21 +40,26 @@ pub fn take_windows(config: &mut tauri::Config) -> Vec<WindowConfig> {
         .iter_mut()
         .filter(|window| window.create)
         .map(|window| {
+            let taken = window.clone();
             window.create = false;
-            let mut taken = window.clone();
-            taken.create = true;
             taken
         })
         .collect()
 }
 
-/// Builds `windows`, each on the data store of this process's `NODESPACE_HOME`,
-/// or on the default store when it is unset.
+/// The data store this process's windows use: one named by its
+/// `NODESPACE_HOME`, or `None` for the default store when it is unset.
+pub fn store_identifier() -> Option<[u8; 16]> {
+    identifier_for(std::env::var_os("NODESPACE_HOME"))
+}
+
+/// Builds `windows`, each on the data store `identifier` names, or on the
+/// default store when it is `None`.
 pub fn create_windows<R: tauri::Runtime, M: tauri::Manager<R>>(
     manager: &M,
     windows: &[WindowConfig],
+    identifier: Option<[u8; 16]>,
 ) -> tauri::Result<()> {
-    let identifier = identifier_for(std::env::var_os("NODESPACE_HOME"));
     for window in windows {
         let mut builder = tauri::WebviewWindowBuilder::from_config(manager, window)?;
         if let Some(identifier) = identifier {
@@ -66,7 +72,9 @@ pub fn create_windows<R: tauri::Runtime, M: tauri::Manager<R>>(
 
 /// The data store identifier for a `NODESPACE_HOME` value: a name-based UUID of
 /// its bytes, or `None` (the default store) when it is unset or empty. An empty
-/// value is unset, as it is for every other reader of the variable.
+/// value is unset, as it is for every other reader of the variable. The bytes
+/// are taken as given, so `/tmp/nsh`, `/tmp/nsh/` and `/private/tmp/nsh` name
+/// three different stores.
 fn identifier_for(nodespace_home: Option<OsString>) -> Option<[u8; 16]> {
     let home = nodespace_home.filter(|value| !value.is_empty())?;
     Some(*Uuid::new_v5(&STORE_NAMESPACE, home.as_encoded_bytes()).as_bytes())
@@ -128,9 +136,19 @@ mod tests {
     }
 
     #[test]
-    fn the_taken_windows_are_built() {
+    fn the_taken_windows_are_built_on_the_default_store() {
         let app = tauri::test::mock_app();
-        create_windows(app.handle(), &[window("main", true)]).expect("windows are built");
+        create_windows(app.handle(), &[window("main", true)], None).expect("windows are built");
+
+        assert!(app.get_webview_window("main").is_some());
+    }
+
+    #[test]
+    fn the_taken_windows_are_built_on_a_store_of_their_own() {
+        let app = tauri::test::mock_app();
+        let identifier = identifier_for(Some(OsString::from("/tmp/nsh")));
+        create_windows(app.handle(), &[window("main", true)], identifier)
+            .expect("windows are built");
 
         assert!(app.get_webview_window("main").is_some());
     }

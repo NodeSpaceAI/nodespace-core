@@ -89,7 +89,9 @@ identifier derived from that path (`packages/desktop-app/app-lib/src/webview_sto
 macOS 14 and later). The webview then uses
 `~/Library/WebKit/<app>/WebsiteDataStore/<uuid>/`, a store of its own that holds
 its cache too, and starts with empty storage. The same `NODESPACE_HOME` always
-names the same store, so a second launch with it finds the first one's storage. A
+names the same store, so a second launch with it finds the first one's storage.
+The path is taken as spelled: `/tmp/nsh`, `/tmp/nsh/` and `/private/tmp/nsh` name
+three stores, so launch, and compute the uuid to delete, with one spelling. A
 launch without `NODESPACE_HOME` uses the default store shared with the user's own
 dev runs, and starts with their tab state, active database id and theme.
 
