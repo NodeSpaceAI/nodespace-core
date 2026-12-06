@@ -6,7 +6,10 @@
 //! `nodespace skill find` is the surface for external agents.
 
 use crate::behaviors::ToolOrigin;
-use crate::models::{CoreNodeType, Node, SchemaNode, SkillFields, SkillRole, SKILL_APPLIES_TO};
+use crate::models::{
+    CoreNodeType, Node, SchemaNode, SkillFields, SkillRole, SKILL_APPLIES_TO,
+    SKILL_APPLIES_TO_OFFERED,
+};
 use crate::services::{render_subtree_markdown, NodeEmbeddingService, NodeService};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -95,6 +98,10 @@ const LEXICAL_SCHEMA_MATCH_CONFIDENCE: f64 = 1.0;
 /// returned skill is linked to the type or the request names it.
 const GUIDANCE_SCHEMA_SCORE_BAR: f64 = 0.85;
 
+/// The most skills one request is given through the types it brings into
+/// play (nodespace://71e8891f-4c8a-427c-811e-692c10e82b6f).
+const MAX_TYPE_OFFERED_SKILLS: usize = 2;
+
 /// Input for find_skills operation.
 #[derive(Debug)]
 pub struct FindSkillsInput {
@@ -106,6 +113,12 @@ pub struct FindSkillsInput {
 #[derive(Debug)]
 pub struct FindSkillsOutput {
     pub skills: Vec<Value>,
+    /// The skills the types in play offer through a marked `applies_to`
+    /// link, best fit first, each in the shape of a matched skill with an
+    /// `offered_for` key naming the type. None of them is in `skills`, and
+    /// they are kept apart from it so that an added skill never ranks among
+    /// the matched ones.
+    pub offered: Vec<Value>,
     pub query: String,
     pub total_results: usize,
 }
@@ -488,16 +501,15 @@ fn not_for_penalized_score(score: f64, not_for_score: f64) -> f64 {
 }
 
 /// Apply each skill's `not_for` (see [`not_for_penalized_score`]) to the
-/// raw similarity ranking, then re-rank and truncate to `limit`.
+/// raw similarity ranking and re-rank the whole pool, best first.
 ///
 /// A `not_for` that fails to embed leaves that skill's score unchanged: a
 /// missing penalty degrades to the ranking retrieval had before `not_for`
 /// existed, rather than failing the whole search.
-fn rerank_with_not_for(
+fn rank_with_not_for(
     embedding_service: &NodeEmbeddingService,
     query_vector: &[f32],
     pool: Vec<(crate::models::Node, f64)>,
-    limit: usize,
 ) -> Vec<(crate::models::Node, f64)> {
     let mut scored: Vec<(crate::models::Node, f64)> = pool
         .into_iter()
@@ -555,7 +567,7 @@ fn rerank_with_not_for(
         .filter(|(_, score)| *score > f64::from(SKILL_SEARCH_THRESHOLD))
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    in_lanes(scored, limit)
+    scored
 }
 
 /// Whether a skill is ranked in the procedure lane. A skill whose fields do
@@ -636,7 +648,7 @@ pub async fn find_skills(
     // indexed by this query).
     //
     // The query is embedded once and shared by the skill search, the schema
-    // search below, and the `not_for` scoring in `rerank_with_not_for`.
+    // search below, and the `not_for` scoring in `rank_with_not_for`.
     let query_vector = embedding_service
         .embed_query_text(&input.query)
         .map_err(|e| OpsError::Internal(format!("Skill search failed: {}", e)))?;
@@ -649,7 +661,10 @@ pub async fn find_skills(
         )
         .await
         .map_err(|e| OpsError::Internal(format!("Skill search failed: {}", e)))?;
-    let skill_results = rerank_with_not_for(embedding_service, &query_vector, skill_pool, limit);
+    // The whole pool, ranked: the lanes take the matched skills from it, and
+    // the skills a type in play offers are ranked by the same scores.
+    let ranked_pool = rank_with_not_for(embedding_service, &query_vector, skill_pool);
+    let skill_results = in_lanes(ranked_pool.clone(), limit);
 
     // Fetch all schemas once; used to attach metadata to each matched skill
     // AND (below) to resolve and lexically backstop the schema search.
@@ -680,6 +695,31 @@ pub async fn find_skills(
         )
         .await
         .map_err(|e| OpsError::Internal(format!("Schema search failed: {}", e)))?;
+
+    // The types this request brings into play, core types included, and the
+    // skills offered for them through a marked `applies_to` link. A failed
+    // read of the marks offers nothing rather than failing the search.
+    let in_play = types_in_play(&schema_search_results, &all_schemas, &input.query);
+    let marked = if in_play.is_empty() {
+        HashMap::new()
+    } else {
+        node_service
+            .store()
+            .get_flagged_edge_targets(SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "find_skills: failed to read marked applies_to links");
+            })
+            .unwrap_or_default()
+    };
+    let offered = offered_skills(
+        &ranked_pool,
+        &skill_results,
+        &marked,
+        &in_play,
+        &all_schemas,
+    );
+
     let mut schema_hits = non_core_schema_hits_with_scores(schema_search_results, &all_schemas);
     schema_hits.truncate(limit);
 
@@ -697,7 +737,11 @@ pub async fn find_skills(
     // Every candidate's `applies_to` links, read together rather than once
     // per skill. A failed read degrades to the unlinked fallback for this
     // call instead of failing the search.
-    let skill_ids: Vec<String> = skill_results.iter().map(|(n, _)| n.id.clone()).collect();
+    let skill_ids: Vec<String> = skill_results
+        .iter()
+        .map(|(n, _)| n.id.clone())
+        .chain(offered.iter().map(|o| o.node.id.clone()))
+        .collect();
     let applies_to = node_service
         .store()
         .get_edge_targets_by_source(&skill_ids, SKILL_APPLIES_TO)
@@ -715,7 +759,7 @@ pub async fn find_skills(
     let mut schema_description_cache: HashMap<String, String> = HashMap::new();
 
     for (node, confidence) in &skill_results {
-        // `not_for` was spent on ranking in `rerank_with_not_for`; it is
+        // `not_for` was spent on ranking in `rank_with_not_for`; it is
         // retrieval-only and never reaches the model.
         let fields = match SkillFields::from_node(node) {
             Ok(skill) => skill,
@@ -787,6 +831,43 @@ pub async fn find_skills(
         ));
     }
 
+    // A skill offered through a type has a marked link, so it carries its
+    // linked schemas and never the unlinked fallback.
+    let mut offered_entries = Vec::with_capacity(offered.len());
+    for offer in &offered {
+        let Some(fields) = skill_fields(offer.node) else {
+            continue;
+        };
+        let linked = applies_to
+            .get(&offer.node.id)
+            .map(|targets| linked_schemas(targets, &all_schemas))
+            .unwrap_or_default();
+        let schemas_linked = !linked.is_empty();
+        let mut schema_metadata = Vec::with_capacity(linked.len());
+        for schema in linked {
+            schema_metadata.push(
+                schema_definition(
+                    node_service.as_ref(),
+                    schema,
+                    &all_schemas,
+                    &mut schema_description_cache,
+                )
+                .await,
+            );
+        }
+        let instructions = render_skill_instructions(node_service.as_ref(), &offer.node.id).await;
+        let mut entry = skill_entry(
+            offer.node,
+            &fields,
+            offer.confidence,
+            schema_metadata,
+            schemas_linked,
+            instructions,
+        );
+        entry["offered_for"] = json!(offer.type_id);
+        offered_entries.push(entry);
+    }
+
     // Schema-typed hits: a shape distinguishable from a skill's ("kind":
     // "schema", no `tools`, no `instructions` — a schema owns neither a
     // tool_whitelist nor a guidance subtree). `schema_metadata` carries
@@ -846,6 +927,16 @@ pub async fn find_skills(
         .collect::<Vec<_>>()
         .join(", ");
     let top_score = skills.first().map(confidence_of).unwrap_or(0.0);
+    let types_in_play_scores = in_play
+        .iter()
+        .map(|(schema, score)| format!("{}={:.3}", schema.envelope.id, score))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let offered_for = offered
+        .iter()
+        .map(|o| format!("{}->{}", o.node.content, o.type_id))
+        .collect::<Vec<_>>()
+        .join(", ");
 
     tracing::info!(
         query = %input.query,
@@ -854,14 +945,101 @@ pub async fn find_skills(
         all_scores = %all_scores,
         schema_candidates_found = schema_candidates.len(),
         schema_scores = %schema_scores,
+        types_in_play = %types_in_play_scores,
+        offered = %offered_for,
         "find_skills executed"
     );
 
     Ok(FindSkillsOutput {
         skills,
+        offered: offered_entries,
         query: input.query,
         total_results,
     })
+}
+
+/// A skill a type in play offers: see [`offered_skills`].
+#[derive(Debug)]
+struct OfferedSkill<'a> {
+    node: &'a Node,
+    /// The skill's score for the request, as the matched skills are scored.
+    confidence: f64,
+    /// The type in play the skill is offered for: one its marked link names,
+    /// or a subtype of one.
+    type_id: String,
+}
+
+/// The types a request brings into play: every schema, core types included,
+/// that the request names by id or name (see [`mentions_phrase`]) or that the
+/// schema search matched at or above [`GUIDANCE_SCHEMA_SCORE_BAR`], each with
+/// its score (a named type scores [`LEXICAL_SCHEMA_MATCH_CONFIDENCE`]), best
+/// first.
+///
+/// `hits` is the schema search over every schema. A type that is in play
+/// brings what is marked for it and for every type it extends, which
+/// [`offered_skills`] resolves through [`linked_schemas`].
+fn types_in_play<'a>(
+    hits: &[(nodespace_types::Node, f64)],
+    all_schemas: &'a [SchemaNode],
+    query: &str,
+) -> Vec<(&'a SchemaNode, f64)> {
+    let query_lower = query.to_lowercase();
+    let mut in_play: Vec<(&SchemaNode, f64)> = all_schemas
+        .iter()
+        .filter_map(|schema| {
+            let named = mentions_phrase(&query_lower, &schema.envelope.id.to_lowercase())
+                || mentions_phrase(&query_lower, &schema.envelope.content.to_lowercase());
+            if named {
+                return Some((schema, LEXICAL_SCHEMA_MATCH_CONFIDENCE));
+            }
+            hits.iter()
+                .find(|(node, _)| node.id == schema.envelope.id)
+                .map(|(_, score)| *score)
+                .filter(|score| *score >= GUIDANCE_SCHEMA_SCORE_BAR)
+                .map(|score| (schema, score))
+        })
+        .collect();
+    in_play.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    in_play
+}
+
+/// The skills the types in play offer, best fit first, at most
+/// [`MAX_TYPE_OFFERED_SKILLS`]: each a skill of `ranked` with a marked
+/// `applies_to` link (`marked`, keyed by skill) to a type in play or to a
+/// type one of them extends, and not among the `matched` skills already
+/// returned. A skill is offered for the best scoring type in play its marks
+/// cover.
+///
+/// Fit is the skill's own score for the request, in the order `ranked`
+/// holds it: the same ranking the matched skills come from, so a skill is
+/// offered only from the pool the search scored. The pool covers the whole
+/// registry up to [`SKILL_RERANK_POOL`] skills.
+fn offered_skills<'a>(
+    ranked: &'a [(Node, f64)],
+    matched: &[(Node, f64)],
+    marked: &HashMap<String, Vec<String>>,
+    in_play: &[(&SchemaNode, f64)],
+    all_schemas: &[SchemaNode],
+) -> Vec<OfferedSkill<'a>> {
+    if in_play.is_empty() || marked.is_empty() {
+        return Vec::new();
+    }
+    ranked
+        .iter()
+        .filter(|(node, _)| !matched.iter().any(|(m, _)| m.id == node.id))
+        .filter_map(|(node, confidence)| {
+            let covered = linked_schemas(marked.get(&node.id)?, all_schemas);
+            let (schema, _) = in_play
+                .iter()
+                .find(|(schema, _)| covered.iter().any(|c| c.envelope.id == schema.envelope.id))?;
+            Some(OfferedSkill {
+                node,
+                confidence: *confidence,
+                type_id: schema.envelope.id.clone(),
+            })
+        })
+        .take(MAX_TYPE_OFFERED_SKILLS)
+        .collect()
 }
 
 /// A skill as [`find_skills`] and [`skills_by_id`] return it.
@@ -964,6 +1142,10 @@ pub struct GuidanceSkill {
     /// The retrieval score the skill search gave it. `None` in a listing,
     /// which ranks nothing, and in a fetch by name.
     pub confidence: Option<f64>,
+    /// The type in play the skill was added for, through its marked
+    /// `applies_to` link, when the request's own match did not return it.
+    /// `None` for a matched skill, in a listing and in a fetch by name.
+    pub offered_for: Option<String>,
     /// The skill's stored procedure, as markdown. Empty in a listing.
     pub instructions: String,
     /// The CLI command of each registry tool the skill lists in its
@@ -1032,6 +1214,7 @@ fn guidance_skill(node: &Node, fields: &SkillFields, confidence: Option<f64>) ->
         use_for: fields.use_for.clone(),
         modified_at: node.modified_at.to_rfc3339(),
         confidence,
+        offered_for: None,
         instructions: String::new(),
         tool_commands: Vec::new(),
     }
@@ -1459,7 +1642,8 @@ pub(crate) async fn fetch_skills(
 /// same query: what an agent outside the app fetches before an operation.
 ///
 /// Ranked by [`find_skills`], so a request gets the skills the in-app agent
-/// would get for it, in the same order.
+/// would get for it, in the same order. The skills the types in play offer
+/// follow the matched ones, each with the type it was offered for.
 ///
 /// A schema is returned when the request is about its type, by one of three
 /// signs:
@@ -1481,13 +1665,14 @@ pub async fn find_skill_guidance(
 ) -> Result<SkillGuidance, OpsError> {
     let query = input.query.clone();
     let found = find_skills(embedding_service, node_service, input).await?;
+    let entries: Vec<Value> = found.skills.into_iter().chain(found.offered).collect();
     let mut guidance = SkillGuidance {
         skills: Vec::new(),
-        schemas: guidance_schemas(&found.skills, &query),
+        schemas: guidance_schemas(&entries, &query),
     };
     let registry = registry_tool_commands(node_service).await;
 
-    for entry in found.skills.iter().filter(|entry| !is_schema_entry(entry)) {
+    for entry in entries.iter().filter(|entry| !is_schema_entry(entry)) {
         let Some(id) = entry.get("id").and_then(Value::as_str) else {
             continue;
         };
@@ -1508,13 +1693,14 @@ pub async fn find_skill_guidance(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        guidance.skills.push(fetched_skill(
-            &node,
-            &fields,
-            confidence,
-            instructions,
-            &registry,
-        ));
+        let offered_for = entry
+            .get("offered_for")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        guidance.skills.push(GuidanceSkill {
+            offered_for,
+            ..fetched_skill(&node, &fields, confidence, instructions, &registry)
+        });
     }
 
     Ok(guidance)
@@ -1806,6 +1992,128 @@ mod tests {
         let all = vec![extending("a", "b", false), extending("b", "a", false)];
         assert!(linked_ids(&["task"], &all).is_empty());
         assert_eq!(linked_ids(&["a"], &all), ["a", "b"]);
+    }
+
+    fn schema_hit(id: &str, score: f64) -> (Node, f64) {
+        (
+            Node::new_with_id(id.into(), "schema".into(), id.into(), json!({})),
+            score,
+        )
+    }
+
+    fn in_play_ids(in_play: &[(&SchemaNode, f64)]) -> Vec<String> {
+        in_play.iter().map(|(s, _)| s.envelope.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_type_is_in_play_when_named_or_matched_at_the_bar_core_types_included() {
+        let all = vec![
+            make_schema("decision", "Decision", true),
+            make_schema("task", "Task", true),
+            make_schema("invoice", "Invoice", false),
+            make_schema("venue", "Venue", false),
+        ];
+        let hits = vec![
+            schema_hit("task", GUIDANCE_SCHEMA_SCORE_BAR),
+            schema_hit("venue", GUIDANCE_SCHEMA_SCORE_BAR - 0.01),
+            schema_hit("decision", 0.95),
+        ];
+        let in_play = types_in_play(&hits, &all, "bill the client for the march invoice");
+        // Named first (it scores the lexical confidence), then by score; a
+        // match below the bar is not in play.
+        assert_eq!(in_play_ids(&in_play), ["invoice", "decision", "task"]);
+        assert_eq!(in_play[0].1, LEXICAL_SCHEMA_MATCH_CONFIDENCE);
+        assert!(types_in_play(&[], &all, "what is the weather").is_empty());
+    }
+
+    fn marks(entries: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        entries
+            .iter()
+            .map(|(skill, types)| {
+                (
+                    skill.to_string(),
+                    types.iter().map(|t| t.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn offered_names(
+        ranked: &[(Node, f64)],
+        matched: &[(Node, f64)],
+        marked: &HashMap<String, Vec<String>>,
+        in_play: &[(&SchemaNode, f64)],
+        all: &[SchemaNode],
+    ) -> Vec<(String, String)> {
+        offered_skills(ranked, matched, marked, in_play, all)
+            .into_iter()
+            .map(|o| (o.node.content.clone(), o.type_id))
+            .collect()
+    }
+
+    #[test]
+    fn offered_skills_are_the_best_unmatched_marked_skills_for_a_type_in_play() {
+        let all = vec![
+            make_schema("task", "Task", true),
+            extending("issue", "task", true),
+            make_schema("decision", "Decision", true),
+            make_schema("venue", "Venue", false),
+        ];
+        let ranked: Vec<(Node, f64)> = ["Matched", "Venue", "Task A", "Decision", "Task B"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ranked_skill(name, SkillRole::Tool, 0.9 - i as f64 * 0.01))
+            .collect();
+        let id = |name: &str| {
+            ranked
+                .iter()
+                .find(|(n, _)| n.content == name)
+                .unwrap()
+                .0
+                .id
+                .clone()
+        };
+        let marked = marks(&[
+            (&id("Matched"), &["task"]),
+            (&id("Venue"), &["venue"]),
+            (&id("Task A"), &["task"]),
+            (&id("Decision"), &["decision"]),
+            (&id("Task B"), &["task"]),
+        ]);
+        let matched = vec![ranked[0].clone()];
+        let issue = make_schema("issue", "Issue", true);
+        let decision = make_schema("decision", "Decision", true);
+
+        // An issue in play offers what is marked for task, its base, best
+        // fit first and capped, and never a skill already matched.
+        let in_play = vec![(&issue, 0.9)];
+        assert_eq!(
+            offered_names(&ranked, &matched, &marked, &in_play, &all),
+            [
+                ("Task A".to_string(), "issue".to_string()),
+                ("Task B".to_string(), "issue".to_string())
+            ]
+        );
+
+        // Two types in play: each skill is offered for the type its mark
+        // covers, in the order of its own fit, at most two in all.
+        let in_play = vec![(&decision, 0.95), (&issue, 0.9)];
+        assert_eq!(
+            offered_names(&ranked, &matched, &marked, &in_play, &all),
+            [
+                ("Task A".to_string(), "issue".to_string()),
+                ("Decision".to_string(), "decision".to_string())
+            ]
+        );
+
+        // A base type in play does not bring what is marked for a subtype.
+        let task = make_schema("task", "Task", true);
+        let only_issue = marks(&[(&id("Task A"), &["issue"])]);
+        assert!(offered_names(&ranked, &matched, &only_issue, &[(&task, 0.9)], &all).is_empty());
+
+        // Nothing in play, or nothing marked, offers nothing.
+        assert!(offered_names(&ranked, &matched, &marked, &[], &all).is_empty());
+        assert!(offered_names(&ranked, &matched, &HashMap::new(), &in_play, &all).is_empty());
     }
 
     #[test]

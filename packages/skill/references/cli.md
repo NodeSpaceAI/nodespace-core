@@ -1372,6 +1372,13 @@ Manage typed relationship edges between nodes (distinct from mentions)
 - `--type <RELATIONSHIP_NAME>` — Relationship name the edge was created with (required)
 - `--to <TO>` — Target node ID (required)
 
+**`nodespace relationship update`** — Replace the edge properties of an existing relationship edge, such as the `offered` mark of a skill's `applies_to` link. Neither node and neither end of the edge changes
+
+- `--from <FROM>` — Source node ID, as it was given to `relationship create` (required)
+- `--type <RELATIONSHIP_NAME>` — Relationship name the edge was created with (required)
+- `--to <TO>` — Target node ID (required)
+- `--edge-data <EDGE_DATA>` — JSON-encoded edge properties. They replace the edge's stored properties whole, so `'{}'` clears every one (required)
+
 **`nodespace relationship get`** — List nodes related to a given node via a named relationship
 
 - `<ID>` — Node ID to query relationships for (required)
@@ -1561,7 +1568,7 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 **`nodespace skill list`** — List every skill by name and what it is for, with the list's version. Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
 
-**`nodespace skill find`** — Find the skills that match what you are about to do, each with its instructions, the commands of the tools it names, and the schemas of the types it touches. Provenance-marked the same way as `list`
+**`nodespace skill find`** — Find the skills that match what you are about to do, each with its instructions, the commands of the tools it names, and the schemas of the types it touches. Provenance-marked the same way as `list`. After the matches come up to two skills offered for a type the request brings into play, beyond the limit, each with `offered_for` naming that type: follow one when the request is that type's work
 
 - `<INTENT>` — What you are about to do, in your own words (e.g. "add a ticket to the current sprint", "define a new type with an enum field"). Matched by meaning against every skill's name and `use_for`, ranked the way the in-app agent ranks skills. To see every skill, use `skill list` (required)
 - `--limit <LIMIT>` — Maximum number of skills to return. The daemon returns at most 10 whatever is asked for

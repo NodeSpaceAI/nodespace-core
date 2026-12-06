@@ -115,7 +115,8 @@ pub use schema_ops::{
 };
 pub use skill::{
     SkillFields, SkillNode, SkillNodeUpdate, SkillRole, DEFAULT_SKILL_MAX_ITERATIONS,
-    SKILL_APPLIES_TO, SKILL_ATTACHED_SKILLS, SKILL_ATTACHED_TO, SKILL_NODE_TYPE,
+    SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED, SKILL_ATTACHED_SKILLS, SKILL_ATTACHED_TO,
+    SKILL_NODE_TYPE,
 };
 pub use software_project::{SoftwareProjectNode, SoftwareProjectNodeUpdate};
 pub use spec::{SpecNode, SpecNodeUpdate, SpecStatus};

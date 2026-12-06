@@ -2418,7 +2418,24 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     required: None,
                     reverse_name: "skills".to_string(),
                     reverse_cardinality: RelationshipCardinality::Many,
-                    edge_fields: None,
+                    // The mark that offers the skill for the linked type
+                    // (nodespace://915b668f-932b-488b-bb2f-9f37a2b910f7).
+                    // Unmarked, the link only says what the skill works on.
+                    edge_fields: Some(vec![EdgeField {
+                        name: crate::models::SKILL_APPLIES_TO_OFFERED.to_string(),
+                        field_type: crate::models::SchemaFieldType::Boolean,
+                        core_values: None,
+                        indexed: None,
+                        required: Some(false),
+                        default: Some(serde_json::json!(false)),
+                        target_type: None,
+                        description: Some(
+                            "Offer the skill when a request brings this type, or a subtype of \
+                             it, into play, even when the skill's own text does not match the \
+                             request"
+                                .to_string(),
+                        ),
+                    }]),
                     description: Some(
                         "Schemas this skill is about; a matched skill carries their definitions"
                             .to_string(),
@@ -4136,6 +4153,13 @@ mod tests {
         assert_eq!(applies_to.name, "applies_to");
         assert_eq!(applies_to.target_type.as_deref(), Some("schema"));
         assert_eq!(applies_to.reverse_name, "skills");
+        // The link carries one field, the mark that offers the skill for the
+        // type, and a link starts unmarked.
+        let edge_fields = applies_to.edge_fields.as_deref().unwrap();
+        assert_eq!(edge_fields.len(), 1);
+        assert_eq!(edge_fields[0].name, crate::models::SKILL_APPLIES_TO_OFFERED);
+        assert_eq!(edge_fields[0].field_type, SchemaFieldType::Boolean);
+        assert_eq!(edge_fields[0].default, Some(serde_json::json!(false)));
         // A skill is attached to a node of any type, so the link names none.
         let attached_to = &skill.relationships[1];
         assert_eq!(attached_to.name, "attached_to");

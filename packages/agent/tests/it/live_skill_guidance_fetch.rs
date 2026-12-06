@@ -312,7 +312,8 @@ async fn writing_a_spec_and_implementing_a_ready_task_fetch_their_procedures() {
 }
 
 /// The fetch ranks skills exactly as the in-app skill search does for the
-/// same query: same skills, same order, same scores.
+/// same query: same skills, same order, same scores, with the skills the
+/// types in play offer after them, as the search offers them.
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn a_fetch_ranks_skills_as_the_in_app_skill_search_does() {
@@ -329,14 +330,16 @@ async fn a_fetch_ranks_skills_as_the_in_app_skill_search_does() {
         let in_app = find_skills(&embedding_service, &node_service, input(task, 5))
             .await
             .expect("find_skills must succeed");
-        let expected: Vec<(String, f64)> = in_app
+        let expected: Vec<(String, f64, Option<String>)> = in_app
             .skills
             .iter()
+            .chain(&in_app.offered)
             .filter(|s| s["kind"] == "skill")
             .map(|s| {
                 (
                     s["name"].as_str().unwrap_or_default().to_string(),
                     s["confidence"].as_f64().unwrap_or_default(),
+                    s["offered_for"].as_str().map(str::to_string),
                 )
             })
             .collect();
@@ -344,10 +347,16 @@ async fn a_fetch_ranks_skills_as_the_in_app_skill_search_does() {
         let fetched = find_skill_guidance(&embedding_service, &node_service, input(task, 5))
             .await
             .expect("the fetch must succeed");
-        let actual: Vec<(String, f64)> = fetched
+        let actual: Vec<(String, f64, Option<String>)> = fetched
             .skills
             .iter()
-            .map(|s| (s.name.clone(), s.confidence.unwrap_or_default()))
+            .map(|s| {
+                (
+                    s.name.clone(),
+                    s.confidence.unwrap_or_default(),
+                    s.offered_for.clone(),
+                )
+            })
             .collect();
 
         assert!(!actual.is_empty(), "{task:?} returned no skill");

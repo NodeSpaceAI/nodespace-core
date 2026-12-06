@@ -2492,6 +2492,35 @@ impl SqliteStore {
         Ok(types)
     }
 
+    /// The targets of every `relationship_type` edge whose `flag` edge field
+    /// is JSON `true`, keyed by source, in edge order. Any other value of the
+    /// field, or its absence, leaves the edge out.
+    pub async fn get_flagged_edge_targets(
+        &self,
+        relationship_type: &str,
+        flag: &str,
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let mut rows = self
+            .read()
+            .await?
+            .query(
+                "SELECT in_node, out_node FROM relationship \
+                 WHERE relationship_type = ?1 \
+                   AND json_type(properties, '$.' || ?2) = 'true' \
+                 ORDER BY rowid",
+                libsql::params![relationship_type.to_string(), flag.to_string()],
+            )
+            .await
+            .context("Failed to query flagged edges")?;
+        let mut targets: HashMap<String, Vec<String>> = HashMap::new();
+        while let Some(row) = rows.next().await? {
+            let source: String = row.get(0)?;
+            let target: String = row.get(1)?;
+            targets.entry(source).or_default().push(target);
+        }
+        Ok(targets)
+    }
+
     /// The targets of every `relationship_type` edge leaving one of
     /// `source_ids`, keyed by source, in edge order. One query for the whole
     /// set of sources (chunked under SQLite's variable limit), so a caller

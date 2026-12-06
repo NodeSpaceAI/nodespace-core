@@ -538,6 +538,17 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "skill-applies-to-offered-mark",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.skill.relationships.applies_to->schema/out"
+      ],
+      "area": "core_schema",
+      "class": "additive",
+      "summary": "The skill's applies_to relationship gains an optional boolean edge field, offered (default false), that offers the skill when a request brings the linked type into play. An existing link has no such field and reads as unmarked, keeping its meaning, so an existing database takes the change as it is; a build without the field keeps the mark in the edge's properties and ignores it.",
+      "userProducible": false
     }
   ]
 }

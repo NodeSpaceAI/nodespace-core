@@ -2987,7 +2987,8 @@ fn forward_endpoints<'a>(
 }
 
 /// Validate edge attribute values against the relationship's declared
-/// `edgeFields`, rejecting anything an `enum` field does not admit.
+/// `edgeFields`, rejecting anything an `enum` field does not admit and
+/// anything but a JSON boolean for a `boolean` field.
 ///
 /// This is the edge-side counterpart to `validate_node_with_fields` (node
 /// properties) and runs on every write path — `create_relationship` and
@@ -2995,11 +2996,14 @@ fn forward_endpoints<'a>(
 /// the Tauri commands and the agent tools are all covered by one check rather
 /// than each boundary validating (or forgetting to validate) on its own.
 ///
-/// Scope is deliberately limited to enum membership. Broader edge-value typing
-/// (numbers, dates, required-ness) is not enforced anywhere today; adding it
-/// here would change the acceptance of existing callers well beyond an enum
-/// value set. An enum is the case where an unconstrained value is actively
-/// harmful: a role of `"onwer"` is a permission that silently grants nothing.
+/// Scope is deliberately limited to enum membership and boolean type. Broader
+/// edge-value typing (numbers, dates, required-ness) is not enforced on a core
+/// relationship's declared edge fields;
+/// adding it here would change the acceptance of existing callers well beyond
+/// these two. They are the cases where an unconstrained value is actively
+/// harmful: a role of `"onwer"` is a permission that silently grants nothing,
+/// and a skill link's `offered` of `"true"` is a mark that silently offers
+/// nothing, since only a JSON `true` is read as set.
 ///
 /// Keys with no declared edge field are left alone — undeclared edge attributes
 /// are an existing, supported shape (the viewer renders them as free text).
@@ -3013,15 +3017,25 @@ fn validate_edge_data_against_fields(
     };
 
     for field in edge_fields {
-        if field.field_type != crate::models::SchemaFieldType::Enum {
-            continue;
-        }
         let Some(value) = obj.get(&field.name) else {
             continue;
         };
         // An explicit null clears the attribute rather than setting an illegal
         // value, matching how a null enum is treated on node properties.
         if value.is_null() {
+            continue;
+        }
+        if field.field_type == crate::models::SchemaFieldType::Boolean {
+            if !value.is_boolean() {
+                return Err(NodeServiceError::invalid_update(format!(
+                    "Edge field '{}' on relationship '{}' is a boolean, so its value must be \
+                     true, false or null, got {}",
+                    field.name, relationship_name, value
+                )));
+            }
+            continue;
+        }
+        if field.field_type != crate::models::SchemaFieldType::Enum {
             continue;
         }
 

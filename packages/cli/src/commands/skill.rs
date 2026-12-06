@@ -74,7 +74,10 @@ pub enum SkillAction {
     List,
     /// Find the skills that match what you are about to do, each with its
     /// instructions, the commands of the tools it names, and the schemas of
-    /// the types it touches. Provenance-marked the same way as `list`.
+    /// the types it touches. Provenance-marked the same way as `list`. After
+    /// the matches come up to two skills offered for a type the request
+    /// brings into play, beyond the limit, each with `offered_for` naming
+    /// that type: follow one when the request is that type's work.
     Find(FindArgs),
     /// Fetch one skill by its exact name or its id, with what `find`
     /// returns for a matched skill: its instructions, the commands of the
@@ -690,6 +693,9 @@ fn skill_json(skill: &SkillGuidanceEntry, with_commands: bool) -> serde_json::Va
         "confidence": skill.confidence,
         "content": skill.instructions,
     });
+    if let Some(type_id) = &skill.offered_for {
+        entry["offered_for"] = serde_json::json!(type_id);
+    }
     if with_commands {
         entry["tool_commands"] = skill
             .tool_commands
@@ -727,6 +733,9 @@ fn write_skill_block(
         "modified_at: {}",
         sanitize_for_terminal(&skill.modified_at)
     )?;
+    if let Some(type_id) = &skill.offered_for {
+        writeln!(w, "offered_for: {}", sanitize_for_terminal(type_id))?;
+    }
     if !attached_to.is_empty() {
         let ids: Vec<String> = attached_to
             .iter()
@@ -1592,6 +1601,7 @@ mod tests {
             instructions: markdown.to_string(),
             confidence: Some(0.9),
             tool_commands: Vec::new(),
+            offered_for: None,
         }
     }
 
@@ -1692,6 +1702,29 @@ mod tests {
         );
         // A fetch carries no list version.
         assert!(value.get("version").is_none(), "{value}");
+    }
+
+    /// A skill a type in the request offered names that type, in the text
+    /// block and in `--json`; a matched skill names none.
+    #[test]
+    fn print_guidance_names_the_type_an_offered_skill_came_through() {
+        let matched = fake_skill_node("n1", "Node Creation", "Create a node", "Create it.");
+        let mut offered = fake_skill_node("n2", "Recording a Decision", "Record it", "Record.");
+        offered.offered_for = Some("decision".to_string());
+        let skills = [matched, offered];
+
+        let mut buf = Vec::new();
+        print_skills(&mut buf, &skills, "record that", false, "tag1").expect("must succeed");
+        let out = String::from_utf8(buf).expect("utf8 output");
+        assert_eq!(out.matches("offered_for:").count(), 1, "{out}");
+        let offered_line = out.find("offered_for: decision").expect("named");
+        assert!(out.find("skill/n2").unwrap() < offered_line, "{out}");
+
+        let mut buf = Vec::new();
+        print_skills(&mut buf, &skills, "record that", true, "tag1").expect("must succeed");
+        let value: serde_json::Value = serde_json::from_slice(&buf).expect("valid JSON");
+        assert!(value["skills"][0].get("offered_for").is_none(), "{value}");
+        assert_eq!(value["skills"][1]["offered_for"], "decision");
     }
 
     /// A skill that names no tool with a command prints no commands section,
