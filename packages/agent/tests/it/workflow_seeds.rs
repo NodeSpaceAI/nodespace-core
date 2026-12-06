@@ -17,6 +17,7 @@ use nodespace_agent::skill_pipeline::{
 };
 use nodespace_agent::skill_rules::{rule_text, RuleForm};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
+use nodespace_core::behaviors::NodeBehaviorRegistry;
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
 use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SKILL_ATTACHED_TO};
@@ -1826,6 +1827,152 @@ async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
         .ok("run_query", json!({ "query": "Awaiting review" }))
         .await;
     assert_eq!(awaiting["count"], 0, "the queue lists issues: {awaiting}");
+}
+
+/// What the decision guidance tells an agent about a status, in both forms:
+/// a task is linked before a decision is accepted, a decision with nothing
+/// left to do goes straight to in effect, and a refusal is read and followed.
+#[test]
+fn the_decision_guidance_states_the_two_status_paths() {
+    let rendered = |title: &str| {
+        let seed = SKILL_SEEDS.iter().find(|s| s.title == title).unwrap();
+        [seed.template().markdown_content, seed.external_body()]
+    };
+
+    for text in rendered("Recording a Decision") {
+        assert!(
+            text.contains("link or file the task that carries it out first"),
+            "{text}"
+        );
+        assert!(
+            text.contains("straight from `proposed` to `in_effect`, and needs no task"),
+            "{text}"
+        );
+        assert!(
+            text.contains("read the refusal message and follow it"),
+            "{text}"
+        );
+        // Following a refusal never costs real work without the user.
+        assert!(text.contains("needs the user's agreement"), "{text}");
+    }
+
+    // A declined request files no work, so its decision is never accepted.
+    for text in rendered(CREATING) {
+        assert!(
+            text.contains("straight from `proposed` to `in_effect`"),
+            "{text}"
+        );
+        assert!(!text.contains("decision_status=accepted"), "{text}");
+        assert!(!text.contains(r#""decision_status": "accepted""#), "{text}");
+    }
+
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        let accept = rule_text("decision-accept", form).unwrap();
+        let link = accept.find("decisions").expect("it links the task");
+        let status = accept.find("accepted").expect("it accepts");
+        assert!(link < status, "the task is linked first: {accept}");
+        assert!(accept.contains("only then"), "{accept}");
+    }
+    // The link runs from the task to the decision.
+    let accept = rule_text("decision-accept", RuleForm::Agent).unwrap();
+    assert!(
+        accept.contains(r#"from_id the task's id, relationship_type "decisions""#),
+        "{accept}"
+    );
+    let accept = rule_text("decision-accept", RuleForm::SkillMd).unwrap();
+    assert!(
+        accept.contains("--from <task-id> --type decisions --to <decision-id>"),
+        "{accept}"
+    );
+
+    // Existing work is found by title, which lists issues with the tasks.
+    for rule in [
+        "decision-task-find",
+        "task-create-find-built",
+        "task-question-create",
+    ] {
+        let text = rule_text(rule, RuleForm::SkillMd).unwrap();
+        assert!(
+            text.contains("nodespace node query --type task --title-contains"),
+            "{text}"
+        );
+    }
+}
+
+/// `nodespace search` with a query ranks by meaning, so it never returns a
+/// node of a type that is not embedded. No built-in skill sends an agent
+/// outside the app to look for one that way.
+#[test]
+fn no_skill_searches_by_meaning_for_a_type_that_is_not_embedded() {
+    let behaviors = NodeBehaviorRegistry::new();
+    let mut searched = 0;
+    for seed in SKILL_SEEDS {
+        let body = seed.external_body();
+        for command in body.split("`nodespace search \"").skip(1) {
+            let command = command.split('`').next().unwrap();
+            let (query, flags) = command.split_once('"').expect("the query is closed");
+            if query.is_empty() || query == "*" {
+                continue;
+            }
+            for node_type in flags
+                .split("--type ")
+                .skip(1)
+                .filter_map(|f| f.split_whitespace().next())
+                .filter(|t| !t.starts_with('<'))
+            {
+                searched += 1;
+                let node = Node::new(node_type.to_string(), "Title".to_string(), json!({}));
+                let behavior = behaviors
+                    .get(node_type)
+                    .unwrap_or_else(|| panic!("{}: no type {node_type}", seed.title));
+                assert!(
+                    behavior.get_embeddable_content(&node).is_some(),
+                    "{}: `nodespace search` never returns a {node_type}",
+                    seed.title
+                );
+            }
+        }
+    }
+    assert!(searched > 0, "no search command was read");
+}
+
+/// The status values the decision guidance names pass core's rules in the
+/// order it gives them: accepted needs a linked open task, and a standing
+/// rule goes in effect with none.
+#[tokio::test]
+async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_gives() {
+    let h = start().await;
+    let accepted = recipe("decision-accept");
+    let in_effect = recipe("decision-in-effect");
+    let set = |id: &str, values: &Value| json!({ "id": uri(id), "field_values": values });
+
+    let rule = h
+        .create("decision", "Sessions are server-side", json!({}))
+        .await;
+    let refusal = h.refused("update_node", set(&rule, &accepted)).await;
+    assert!(refusal.contains("Link the task"), "{refusal}");
+    h.ok("update_node", set(&rule, &in_effect)).await;
+
+    let pending = h
+        .create("decision", "Exports are streamed", json!({}))
+        .await;
+    let task = h.create("issue", "Stream the export", json!({})).await;
+    // The in-app search the guidance gives for the task finds an issue too.
+    let found = h
+        .ok(
+            "search_nodes",
+            json!({ "query": "Stream the export", "node_type": "task" }),
+        )
+        .await;
+    assert!(found.to_string().contains(&task), "{found}");
+    h.ok(
+        "create_relationship",
+        json!({ "from_id": uri(&task), "relationship_type": "decisions", "to_id": uri(&pending) }),
+    )
+    .await;
+    let refusal = h.refused("update_node", set(&pending, &in_effect)).await;
+    assert!(refusal.contains("not finished"), "{refusal}");
+    h.ok("update_node", set(&pending, &accepted)).await;
 }
 
 /// What each delivery procedure must say, read from the body an agent gets

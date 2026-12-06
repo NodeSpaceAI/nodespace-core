@@ -1,1 +1,1 @@
-Once they agree, call update_node with the decision's id and field_values {"decision_status": "accepted"}.
+Call create_relationship with from_id the task's id, relationship_type "decisions" and to_id the decision's id, and only then call update_node with the decision's id and field_values {"decision_status": "accepted"}.

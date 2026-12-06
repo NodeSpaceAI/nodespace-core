@@ -1,6 +1,6 @@
 WHICH COMMAND:
 - A record you know by name (a task, a company, any typed record): `nodespace node query --title-contains "<name>"`. It matches the title exactly. `nodespace search` also returns near-misses by meaning, so it cannot tell you a record is absent.
-- Documents and records by topic: `nodespace search "<query>"`. It matches on meaning and on title keywords, and returns whole documents and records, never a line from inside one.
+- Documents and records by topic: `nodespace search "<query>"`. It matches on meaning, and returns whole documents and records, never a line from inside one. It does not find tasks, projects or people: look those up by name.
 - Every node of a type: `nodespace search "" --type <type>`.
 - By property value or comparison (status, due_date, priority): `nodespace query --type <type> --filters '<json>'`.
 - One node by id: `nodespace node get <id>`. A document's whole subtree as markdown: `nodespace node export <id>`.
