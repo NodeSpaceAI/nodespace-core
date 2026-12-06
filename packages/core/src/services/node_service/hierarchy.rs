@@ -103,7 +103,8 @@ impl NodeService {
         parent_id: &str,
     ) -> Result<serde_json::Value, NodeServiceError> {
         // Use shared subtree data fetching
-        let (root_node, node_map, adjacency_list) = self.get_subtree_data(parent_id).await?;
+        let ((root_node, node_map, adjacency_list), sibling_orders) =
+            self.get_subtree_data_with_orders(parent_id).await?;
 
         // Checked before the mention lookup and tree build/serialization below,
         // so an oversized subtree fails fast without paying for that remaining
@@ -141,7 +142,7 @@ impl NodeService {
                 // Recursively build tree structure. Errors on cyclic or
                 // pathologically deep hierarchy data rather than recursing
                 // until the stack aborts the process.
-                build_node_tree_recursive(&root, &node_map, &adjacency_list)
+                build_node_tree_recursive(&root, &node_map, &adjacency_list, &sibling_orders)
             }
             None => {
                 // Root node not found, return empty object
@@ -152,6 +153,15 @@ impl NodeService {
 
     /// Fetch all data needed to traverse a subtree efficiently
     pub async fn get_subtree_data(&self, root_id: &str) -> Result<SubtreeData, NodeServiceError> {
+        Ok(self.get_subtree_data_with_orders(root_id).await?.0)
+    }
+
+    /// [`Self::get_subtree_data`] plus each child's stored sibling order key,
+    /// by child id (a node has one parent, so one key).
+    async fn get_subtree_data_with_orders(
+        &self,
+        root_id: &str,
+    ) -> Result<(SubtreeData, std::collections::HashMap<String, f64>), NodeServiceError> {
         use std::collections::HashMap;
 
         // Single consolidated query fetches root + all descendants + all relationships
@@ -175,7 +185,9 @@ impl NodeService {
         // Create adjacency list: parent_id → Vec of child_ids (sorted by order)
         // RelationshipRecord now stores order in properties, accessed via order() method
         let mut adjacency_with_order: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut sibling_orders: HashMap<String, f64> = HashMap::new();
         for rel in relationships {
+            sibling_orders.insert(rel.out_node.clone(), rel.order());
             adjacency_with_order
                 .entry(rel.in_node.clone())
                 .or_default()
@@ -189,7 +201,7 @@ impl NodeService {
             adjacency_list.insert(parent_id, children.into_iter().map(|(id, _)| id).collect());
         }
 
-        Ok((root_node, node_map, adjacency_list))
+        Ok(((root_node, node_map, adjacency_list), sibling_orders))
     }
 
     /// Check if a node is a root node (has no parent)
@@ -372,8 +384,8 @@ impl NodeService {
     /// Returns the updated node and, when the node landed under a parent, the
     /// store's [`crate::db::ChildPlacement`] for the written edge. The caller
     /// that made the write needs it: echo suppression keeps this write's own
-    /// `RelationshipUpdated` events from reaching it, so the reply is the only
-    /// place it learns the authoritative order keys (including any re-spread).
+    /// relationship events from reaching it, so the reply is the only place it
+    /// learns the authoritative order keys (including any re-spread).
     ///
     /// # Arguments
     ///
@@ -536,8 +548,7 @@ impl NodeService {
     /// siblings and the NEW-parent edge first, so a consumer that
     /// inserts-then-deletes never sees the node parentless mid-move, then the
     /// removal of the OLD parent edge when the parent actually changed
-    /// (move-to-root or reparent), so the detach propagates to other devices
-    /// rather than leaving a stale edge there.
+    /// (move-to-root or reparent), so a consumer holding that edge drops it.
     fn emit_move_events(
         &self,
         tx: &NodeServiceTx<'_>,
@@ -545,22 +556,40 @@ impl NodeService {
         new_parent: Option<&str>,
         moved: &crate::db::NodeMove,
     ) {
+        let former_parent = moved.former_parent.as_deref();
         if let Some(parent_id) = new_parent {
             self.emit_respread_events(tx, parent_id, &moved.placement.respread);
-            self.emit_event_in_tx(
-                tx,
-                DomainEvent::RelationshipUpdated {
-                    relationship: crate::db::events::RelationshipEvent::new(
-                        format!("relationship:{}:{}", parent_id, node_id),
-                        parent_id,
-                        node_id,
-                        "has_child",
-                        serde_json::json!({"order": moved.placement.order}),
-                    ),
-                },
-            );
+            self.emit_moved_edge(tx, parent_id, node_id, moved.placement.order, former_parent);
         }
-        self.emit_former_parent_deleted(tx, node_id, new_parent, moved);
+        self.emit_former_parent_deleted(tx, node_id, new_parent, former_parent);
+    }
+
+    /// Announce the `has_child` edge a committed move wrote under
+    /// `parent_id`: `RelationshipCreated` when the node was not under that
+    /// parent before, `RelationshipUpdated` when it only changed position
+    /// there. A consumer applies an update only to an edge it already holds,
+    /// so a new edge announced as an update is never added.
+    fn emit_moved_edge(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        parent_id: &str,
+        node_id: &str,
+        order: f64,
+        former_parent: Option<&str>,
+    ) {
+        let relationship = crate::db::events::RelationshipEvent::new(
+            format!("relationship:{}:{}", parent_id, node_id),
+            parent_id,
+            node_id,
+            "has_child",
+            serde_json::json!({"order": order}),
+        );
+        let event = if former_parent == Some(parent_id) {
+            DomainEvent::RelationshipUpdated { relationship }
+        } else {
+            DomainEvent::RelationshipCreated { relationship }
+        };
+        self.emit_event_in_tx(tx, event);
     }
 
     /// Emit `RelationshipDeleted` for the `has_child` edge a committed move
@@ -571,9 +600,9 @@ impl NodeService {
         tx: &NodeServiceTx<'_>,
         node_id: &str,
         new_parent: Option<&str>,
-        moved: &crate::db::NodeMove,
+        former_parent: Option<&str>,
     ) {
-        if let Some(old_id) = moved.former_parent.as_deref() {
+        if let Some(old_id) = former_parent {
             if new_parent != Some(old_id) {
                 self.emit_event_in_tx(
                     tx,
@@ -687,9 +716,9 @@ impl NodeService {
     /// The edge swap, each child's title refresh and version bump all run in ONE
     /// transaction. If any child has a version mismatch — at the edge swap or at
     /// the bump — the entire batch is rolled back: nothing moves, nothing is
-    /// bumped. Each child's `RelationshipUpdated` event (for the frontend
-    /// hierarchy-sync path to reconcile order idempotently) is buffered and
-    /// flushed only after that transaction commits (ADR-069 §2).
+    /// bumped. Each child's relationship events (the ones a single move
+    /// emits) are buffered and flushed only after that transaction commits
+    /// (ADR-069 §2).
     ///
     /// # Arguments
     ///
@@ -698,8 +727,8 @@ impl NodeService {
     ///
     /// Returns each child with its bumped version and the order key the store
     /// gave its new edge. The caller that made the write needs those keys: echo
-    /// suppression keeps this write's own `RelationshipUpdated` events from
-    /// reaching it.
+    /// suppression keeps this write's own relationship events from reaching
+    /// it.
     pub async fn move_children_to_parent(
         &self,
         new_parent_id: &str,
@@ -819,17 +848,19 @@ impl NodeService {
                             .update_node_with_version_bump_in_tx(tx, &node.id, node.version)
                             .await?;
 
-                        service.emit_event_in_tx(
+                        let former_parent = Some(former_parent.as_str());
+                        service.emit_moved_edge(
                             tx,
-                            crate::db::events::DomainEvent::RelationshipUpdated {
-                                relationship: crate::db::events::RelationshipEvent::new(
-                                    format!("relationship:{}:{}", new_parent_id, node.id),
-                                    &new_parent_id,
-                                    &node.id,
-                                    "has_child",
-                                    serde_json::json!({"order": order}),
-                                ),
-                            },
+                            &new_parent_id,
+                            &node.id,
+                            *order,
+                            former_parent,
+                        );
+                        service.emit_former_parent_deleted(
+                            tx,
+                            &node.id,
+                            Some(&new_parent_id),
+                            former_parent,
                         );
 
                         updated.push((updated_node, *order));
@@ -964,7 +995,12 @@ impl NodeService {
                 );
                 // A reparent also announces the edge it replaced, after the new
                 // one, exactly as `move_node` does.
-                service.emit_former_parent_deleted(tx, &child_id, Some(&parent_id), &moved);
+                service.emit_former_parent_deleted(
+                    tx,
+                    &child_id,
+                    Some(&parent_id),
+                    moved.former_parent.as_deref(),
+                );
                 Ok(())
             })
         })

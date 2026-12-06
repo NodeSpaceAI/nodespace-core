@@ -499,6 +499,7 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
         children: [
           {
             id: 'child-1',
+            siblingOrder: 1,
             nodeType: 'text',
             content: 'Child 1',
             version: 1,
@@ -508,6 +509,7 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
             children: [
               {
                 id: 'grandchild-1',
+                siblingOrder: 1,
                 nodeType: 'text',
                 content: 'Grandchild',
                 version: 1,
@@ -520,6 +522,7 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
           },
           {
             id: 'child-2',
+            siblingOrder: 2,
             nodeType: 'text',
             content: 'Child 2',
             version: 1,

@@ -119,8 +119,14 @@ export interface NodeWithChildren {
   /** Indexed title for @mention autocomplete search */
   title?: string | null;
 
-  // Nested children (recursive)
-  children?: NodeWithChildren[];
+  // Nested children (recursive), in sibling order
+  children?: ChildTreeNode[];
+}
+
+/** A node as a tree read returns it under its parent. */
+export interface ChildTreeNode extends NodeWithChildren {
+  /** The stored sibling order key, the one hierarchy events and placements name. */
+  siblingOrder: number;
 }
 
 // ============================================================================

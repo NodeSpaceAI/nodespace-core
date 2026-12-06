@@ -178,7 +178,7 @@ describe('aiChatsData', () => {
     });
 
     // Unlike every other cross-switch read in the codebase
-    // (loadChildrenForParent, doLoadChildrenTree, createChat,
+    // (doLoadChildrenTree, createChat,
     // createCollection), loadAiChats committed its fetched array into state
     // without re-checking the store generation after the await — a response
     // issued against the previous database could land after a switch and get

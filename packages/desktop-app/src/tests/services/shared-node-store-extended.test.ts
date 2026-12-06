@@ -773,16 +773,15 @@ describe('SharedNodeStore - Extended Coverage', () => {
       });
     });
 
-    describe('loadChildrenForParent', () => {
-      it('fetches backlinks in parallel with children and attaches them to a freshly-fetched parent', async () => {
+    describe('loadChildrenTree', () => {
+      it('fetches backlinks in parallel with the tree and attaches them to a freshly-fetched parent', async () => {
         const parentNode: Node = { ...targetNode, id: 'parent-not-cached' };
-        vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(parentNode);
-        vi.spyOn(backendAdapter, 'getChildren').mockResolvedValue([]);
+        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({ ...parentNode, children: [] });
         vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([
           { id: 'source-node-1', title: 'Source node', nodeType: 'text' }
         ]);
 
-        await store.loadChildrenForParent('parent-not-cached');
+        await store.loadChildrenTree('parent-not-cached');
 
         expect(store.getNode('parent-not-cached')?.mentionedIn).toEqual([
           { id: 'source-node-1', title: 'Source node', nodeType: 'text' }
@@ -793,12 +792,12 @@ describe('SharedNodeStore - Extended Coverage', () => {
         const parentNode: Node = { ...targetNode, id: 'parent-already-cached', content: 'kept' };
         store.setNode(parentNode, databaseSource);
 
-        vi.spyOn(backendAdapter, 'getChildren').mockResolvedValue([]);
+        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({ ...parentNode, children: [] });
         vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([
           { id: 'source-node-1', title: 'Source node', nodeType: 'text' }
         ]);
 
-        await store.loadChildrenForParent('parent-already-cached');
+        await store.loadChildrenTree('parent-already-cached');
 
         const updated = store.getNode('parent-already-cached');
         expect(updated?.content).toBe('kept');

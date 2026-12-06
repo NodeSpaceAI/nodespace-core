@@ -121,7 +121,7 @@ export type { CommandError } from './errors';
 export { isCommandError, toError, DatabaseInitializationError, NodeOperationError } from './errors';
 
 // Event types
-export type { NodeEventData, HierarchyRelationship, NodeWithChildren, PersistenceFailedEvent } from './event-types';
+export type { NodeEventData, HierarchyRelationship, NodeWithChildren, ChildTreeNode, PersistenceFailedEvent } from './event-types';
 
 // Re-export existing types for convenience
 export type { NodeViewerProps } from './node-viewers';

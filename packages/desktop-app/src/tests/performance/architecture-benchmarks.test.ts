@@ -580,7 +580,7 @@ describe('Multi-Tab Memory Eviction - Real Measurement (process.memoryUsage)', (
       // Open TAB_COUNT tabs, each its own distinct document (a root node plus
       // children), through the real addTab() path — mirrors a real multi-tab
       // session where BaseNodeViewer loads a node tree per tab and registers
-      // it with structureTree (loadChildrenForParent/loadChildrenTree).
+      // it with structureTree (loadChildrenTree).
       const tabIds: string[] = [];
       for (let t = 0; t < TAB_COUNT; t++) {
         const rootId = `evict-doc-${t}-root`;

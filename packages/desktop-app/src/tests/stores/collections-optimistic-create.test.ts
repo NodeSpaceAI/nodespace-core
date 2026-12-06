@@ -319,7 +319,7 @@ describe('optimistic collection creation', () => {
   });
 
   // Unlike every other cross-switch read in the codebase
-  // (loadChildrenForParent, doLoadChildrenTree, createChat, createCollection),
+  // (doLoadChildrenTree, createChat, createCollection),
   // loadCollections committed its fetched array into state without re-checking
   // the store generation after the await — a response issued against the
   // previous database could land after a switch and get committed as if it

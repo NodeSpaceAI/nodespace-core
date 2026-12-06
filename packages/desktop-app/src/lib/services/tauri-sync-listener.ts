@@ -304,6 +304,9 @@ interface HasChildOp {
 }
 
 let pendingHasChildOps: HasChildOp[] = [];
+// Nodes announced as created whose parent edge has not been applied yet. Their
+// subtrees need no read: everything under a new node is announced too.
+const createdAwaitingEdge = new Set<string>();
 let relationshipCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Reset all relationship-coalescer state. Called on (re)init so a stale
@@ -315,6 +318,7 @@ function resetRelationshipCoalescer(): void {
     relationshipCoalesceTimer = null;
   }
   pendingHasChildOps = [];
+  createdAwaitingEdge.clear();
 }
 
 /** Queue a has_child op for the next coalesced flush . Arrival
@@ -338,6 +342,7 @@ function flushPendingHasChildOps(): void {
 
   const epoch = sharedNodeStore.currentEpoch();
   let applied = 0;
+  const attached: { parentId: string; childId: string }[] = [];
   structureTree.runBatch(() => {
     for (const op of ops) {
       if (op.epoch !== epoch) continue;
@@ -347,6 +352,7 @@ function flushPendingHasChildOps(): void {
           childId: op.childId,
           order: op.order
         });
+        if (!createdAwaitingEdge.delete(op.childId)) attached.push(op);
       } else if (op.kind === 'updated') {
         applyHasChildUpdated(structureTree, {
           parentId: op.parentId,
@@ -363,6 +369,23 @@ function flushPendingHasChildOps(): void {
     queued: ops.length,
     applied
   });
+  for (const { parentId, childId } of attached) loadAttachedSubtree(parentId, childId);
+}
+
+/**
+ * Read the subtree of an existing node another writer attached under a node
+ * this window holds. The edge event names only that node: neither it nor what
+ * is nested in it has been read if it came from somewhere no view showed.
+ */
+function loadAttachedSubtree(parentId: string, childId: string): void {
+  // A later op in the same burst may have moved it on.
+  if (structureTree.getParent(childId) !== parentId) return;
+  const parentHeld = sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
+  // A node whose children are in the tree has been read already.
+  if (!parentHeld || structureTree.hasChildren(childId)) return;
+  sharedNodeStore
+    .loadChildrenTree(childId)
+    .catch((error) => log.error('failed to load an attached subtree', { nodeId: childId, error }));
 }
 
 /**
@@ -408,6 +431,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       // the race where a watch stream open across a switch delivers stale events).
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       log.debug(`Node created: ${event.payload.id} (type: ${event.payload.nodeType})`);
+      createdAwaitingEdge.add(event.payload.id);
 
       // If a collection node is created, refresh collections sidebar
       if (isA(event.payload.nodeType, 'collection')) {
@@ -445,6 +469,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       // Evict any coalesced re-fetch first so a delete racing an upsert in the
       // same window can't be clobbered by the queued fetch re-adding the node.
       cancelPendingNodeFetch(event.payload.id);
+      createdAwaitingEdge.delete(event.payload.id);
       sharedNodeStore.deleteNode(
         event.payload.id,
         { type: 'database', reason: 'domain-event' },

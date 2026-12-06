@@ -53,6 +53,8 @@ mod system_fields;
 #[cfg(test)]
 mod dry_run_tests;
 #[cfg(test)]
+mod hierarchy_event_tests;
+#[cfg(test)]
 mod inherited_behavior_rule_tests;
 
 pub use bulk::TrustedImportFollowUp;
@@ -3318,7 +3320,10 @@ const MAX_TREE_NODES: usize = 20_000;
 
 /// Recursively build a tree structure from flat node data
 ///
-/// Converts flat node map and adjacency list into nested JSON tree.
+/// Converts flat node map and adjacency list into nested JSON tree. Every
+/// child carries its stored sibling order key as `siblingOrder`, the key the
+/// hierarchy events and placement replies name, so a client that loads a tree
+/// can place a later change among the children it loaded.
 ///
 /// The adjacency list is built from relationship rows fetched separately from
 /// the depth-bounded SQL ID walk, so a `has_child` back-edge in that set is not
@@ -3332,8 +3337,16 @@ fn build_node_tree_recursive(
     node: &Node,
     node_map: &HashMap<String, Node>,
     adjacency_list: &HashMap<String, Vec<String>>,
+    sibling_orders: &HashMap<String, f64>,
 ) -> Result<serde_json::Value, NodeServiceError> {
-    build_node_tree_guarded(node, node_map, adjacency_list, 0, &mut HashSet::new())
+    build_node_tree_guarded(
+        node,
+        node_map,
+        adjacency_list,
+        sibling_orders,
+        0,
+        &mut HashSet::new(),
+    )
 }
 
 /// Depth- and cycle-guarded body of [`build_node_tree_recursive`].
@@ -3345,6 +3358,7 @@ fn build_node_tree_guarded(
     node: &Node,
     node_map: &HashMap<String, Node>,
     adjacency_list: &HashMap<String, Vec<String>>,
+    sibling_orders: &HashMap<String, f64>,
     depth: usize,
     visited: &mut HashSet<String>,
 ) -> Result<serde_json::Value, NodeServiceError> {
@@ -3386,13 +3400,20 @@ fn build_node_tree_guarded(
     if let Some(children_ids) = adjacency_list.get(&node.id) {
         for child_id in children_ids {
             if let Some(child_node) = node_map.get(child_id) {
-                children.push(build_node_tree_guarded(
+                let mut child = build_node_tree_guarded(
                     child_node,
                     node_map,
                     adjacency_list,
+                    sibling_orders,
                     depth + 1,
                     visited,
-                )?);
+                )?;
+                if let (Some(order), Some(obj)) =
+                    (sibling_orders.get(child_id), child.as_object_mut())
+                {
+                    obj.insert("siblingOrder".to_string(), serde_json::json!(order));
+                }
+                children.push(child);
             }
         }
     }
@@ -6651,12 +6672,12 @@ mod tests {
 
     /// ADR-069 §2/S4 regression test: `move_node` must bump the node's
     /// version BEFORE emitting any relationship event, not after. Before
-    /// this fix, `RelationshipUpdated`/`RelationshipDeleted` were emitted
+    /// this fix, the move's relationship events were emitted
     /// first and the version bump — the write that makes the move
     /// OCC-safe — ran last, so a consumer could observe "the node moved"
     /// before that was durably true. Asserts the events arrive on the
     /// broadcast channel in the corrected order: `NodeUpdated` (the bump,
-    /// emitted by the store notifier) before `RelationshipUpdated`.
+    /// emitted by the store notifier) before `RelationshipCreated`.
     #[tokio::test]
     async fn test_move_node_bumps_version_before_emitting_relationship_event() {
         let (service, _temp) = create_test_service().await;
@@ -6681,21 +6702,21 @@ mod tests {
             .unwrap();
 
         // Drain events in arrival order and record their kinds up to the
-        // RelationshipUpdated we care about.
+        // new edge's event.
         let mut saw_node_updated_first = false;
-        let mut saw_relationship_updated = false;
+        let mut saw_new_edge = false;
         while let Ok(envelope) = rx.try_recv() {
             match envelope.event {
                 DomainEvent::NodeUpdated { node_id, .. }
-                    if node_id == child_id && !saw_relationship_updated =>
+                    if node_id == child_id && !saw_new_edge =>
                 {
                     saw_node_updated_first = true;
                 }
-                DomainEvent::RelationshipUpdated { .. } => {
-                    saw_relationship_updated = true;
+                DomainEvent::RelationshipCreated { .. } => {
+                    saw_new_edge = true;
                     assert!(
                         saw_node_updated_first,
-                        "RelationshipUpdated must not arrive before the version-bump \
+                        "RelationshipCreated must not arrive before the version-bump \
                          NodeUpdated event — the move must be OCC-safe before it is announced"
                     );
                 }
@@ -6703,8 +6724,8 @@ mod tests {
             }
         }
         assert!(
-            saw_relationship_updated,
-            "expected a RelationshipUpdated event for the move"
+            saw_new_edge,
+            "expected a RelationshipCreated event for the move"
         );
     }
 
@@ -6948,7 +6969,8 @@ mod tests {
             assert!(
                 !matches!(
                     envelope.event,
-                    DomainEvent::RelationshipUpdated { .. }
+                    DomainEvent::RelationshipCreated { .. }
+                        | DomainEvent::RelationshipUpdated { .. }
                         | DomainEvent::RelationshipDeleted { .. }
                 ),
                 "no relationship event may escape a rolled-back move, got {:?}",
@@ -8650,7 +8672,7 @@ mod tests {
     /// Race a real concurrent write against `move_children_to_parent` on the
     /// same child and version: exactly one wins, and the backend must always
     /// agree with what the call reported. A failed move leaves the child
-    /// under its old parent with no `RelationshipUpdated`; a successful one
+    /// under its old parent with no `RelationshipCreated`; a successful one
     /// leaves it under the new parent with one.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn test_move_children_to_parent_result_matches_backend_under_concurrent_write() {
@@ -8707,7 +8729,7 @@ mod tests {
             let parent = service.get_parent(&child_id).await.unwrap().map(|p| p.id);
             let mut relationship_events = 0;
             while let Ok(envelope) = rx.try_recv() {
-                if let DomainEvent::RelationshipUpdated { relationship } = envelope.event {
+                if let DomainEvent::RelationshipCreated { relationship } = envelope.event {
                     if relationship.id == format!("relationship:{new_parent_id}:{child_id}") {
                         relationship_events += 1;
                     }
@@ -15355,7 +15377,7 @@ mod tests {
             tree_fixture(&[("a", &["b"]), ("b", &["c"]), ("c", &["a"])]);
         let root = node_map.get("a").unwrap();
 
-        let err = build_node_tree_recursive(root, &node_map, &adjacency_list)
+        let err = build_node_tree_recursive(root, &node_map, &adjacency_list, &HashMap::new())
             .expect_err("a cyclic adjacency list must return an error, not recurse");
 
         assert!(
@@ -15374,7 +15396,7 @@ mod tests {
         let (node_map, adjacency_list) = tree_fixture(&[("a", &["a"])]);
         let root = node_map.get("a").unwrap();
 
-        let err = build_node_tree_recursive(root, &node_map, &adjacency_list)
+        let err = build_node_tree_recursive(root, &node_map, &adjacency_list, &HashMap::new())
             .expect_err("a self-referential edge must return an error, not recurse");
 
         assert!(
@@ -15397,7 +15419,7 @@ mod tests {
 
         let (node_map, adjacency_list) = tree_fixture(&spec);
         let root = node_map.get("n0").unwrap().clone();
-        build_node_tree_recursive(&root, &node_map, &adjacency_list)
+        build_node_tree_recursive(&root, &node_map, &adjacency_list, &HashMap::new())
     }
 
     /// The ceiling must line up exactly with the SQL walk that feeds this
@@ -15453,7 +15475,7 @@ mod tests {
             tree_fixture(&[("a", &["b", "c"]), ("b", &["d"]), ("c", &[])]);
         let root = node_map.get("a").unwrap();
 
-        let tree = build_node_tree_recursive(root, &node_map, &adjacency_list)
+        let tree = build_node_tree_recursive(root, &node_map, &adjacency_list, &HashMap::new())
             .expect("a well-formed tree must build successfully");
 
         assert_eq!(tree["id"], "a");
@@ -15492,7 +15514,7 @@ mod tests {
         ]);
         let root = node_map.get("a").unwrap();
 
-        let tree = build_node_tree_recursive(root, &node_map, &adjacency_list)
+        let tree = build_node_tree_recursive(root, &node_map, &adjacency_list, &HashMap::new())
             .expect("a node reachable via two sibling branches is not a cycle");
 
         let children = tree["children"].as_array().unwrap();

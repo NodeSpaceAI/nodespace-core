@@ -14,6 +14,32 @@ pub struct TrustedImportFollowUp {
     pub prune_ids: Vec<String>,
 }
 
+/// The `has_child` edges a bulk insert adds under a node that existed before
+/// it, as `(parent, child, order)` in row order: the edges that attach rows to
+/// an existing node, and every edge below those rows. Rows come parents first,
+/// which the store's foreign key already requires.
+///
+/// These are the edges someone may already be looking at, so they are
+/// announced like any other new edge. A tree the insert creates from its own
+/// root is left to its `NodeCreated` events: nothing holds that root yet, and
+/// an event per edge of a large import would double what the bounded event
+/// channel has to carry.
+fn edges_attached_to_existing_nodes(rows: &[crate::db::BulkNodeRow]) -> Vec<(String, String, f64)> {
+    let new_ids: std::collections::HashSet<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+    let mut attached_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut attached = Vec::new();
+    for (id, _, _, parent_id, order, _, _) in rows {
+        let Some(parent) = parent_id.as_deref() else {
+            continue;
+        };
+        if !new_ids.contains(parent) || attached_ids.contains(parent) {
+            attached_ids.insert(id);
+            attached.push((parent.to_string(), id.clone(), *order));
+        }
+    }
+    attached
+}
+
 impl NodeService {
     /// Attach each bulk row's title, derived by the same rule as single-node
     /// creation ([`Self::derive_title`]), with one schema lookup per type
@@ -394,6 +420,8 @@ impl NodeService {
             .map(|(_, node_type, ..)| node_type.clone())
             .collect();
 
+        let attached = edges_attached_to_existing_nodes(&rows);
+
         let ids = self
             .store
             .bulk_create_hierarchy_in_tx(tx.store_tx(), rows)
@@ -406,6 +434,21 @@ impl NodeService {
                 DomainEvent::NodeCreated {
                     node_id: id.clone(),
                     node_type,
+                },
+            );
+        }
+
+        for (parent_id, child_id, order) in attached {
+            self.emit_event_in_tx(
+                tx,
+                DomainEvent::RelationshipCreated {
+                    relationship: crate::db::events::RelationshipEvent::new(
+                        format!("relationship:{}:{}", parent_id, child_id),
+                        &parent_id,
+                        &child_id,
+                        "has_child",
+                        serde_json::json!({ "order": order }),
+                    ),
                 },
             );
         }

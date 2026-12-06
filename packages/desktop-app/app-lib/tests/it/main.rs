@@ -23,6 +23,7 @@ mod extension_hooks_test;
 mod indent_outdent_rapid_ordering_test;
 mod model_download_terminal_state_test;
 mod node_crud_tauri_seam_test;
+mod open_page_hierarchy_events_test;
 mod optimistic_echo_race_test;
 mod out_of_band_write_echo_test;
 mod schema_read_tauri_seam_test;

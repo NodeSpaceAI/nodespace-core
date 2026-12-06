@@ -151,7 +151,7 @@ describe('AiChatNativeNodeViewer message nodes', () => {
   });
 
   it('loads the chat children when it mounts', async () => {
-    const load = vi.spyOn(sharedNodeStore, 'loadChildrenForParent').mockResolvedValue([]);
+    const load = vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
     const { findByText } = render(AiChatNativeNodeViewer, { props: { nodeId: CHAT_ID } });
 
     await findByText('Start a conversation');
@@ -187,7 +187,7 @@ describe('AiChatNativeNodeViewer message nodes', () => {
   });
 
   it('sends a turn by creating a user message child, then setting turn_status', async () => {
-    vi.spyOn(sharedNodeStore, 'loadChildrenForParent').mockResolvedValue([]);
+    vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
     vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: 'ignored', placement: null });
     const calls: string[] = [];
     const setNode = vi.spyOn(sharedNodeStore, 'setNode').mockImplementation((node) => {
@@ -222,7 +222,7 @@ describe('AiChatNativeNodeViewer message nodes', () => {
   });
 
   it('asks the backend for the turn only after the message is stored', async () => {
-    vi.spyOn(sharedNodeStore, 'loadChildrenForParent').mockResolvedValue([]);
+    vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
     const calls: string[] = [];
     let storeMessage: (() => void) | undefined;
     vi.spyOn(backendAdapter, 'createNode').mockImplementation(async (node) => {
@@ -258,7 +258,7 @@ describe('AiChatNativeNodeViewer message nodes', () => {
   });
 
   it('does not ask for a turn when the message cannot be stored', async () => {
-    vi.spyOn(sharedNodeStore, 'loadChildrenForParent').mockResolvedValue([]);
+    vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
     vi.spyOn(backendAdapter, 'createNode').mockRejectedValue(new Error('disk full'));
     const updateNode = vi.spyOn(backendAdapter, 'updateNode');
 
