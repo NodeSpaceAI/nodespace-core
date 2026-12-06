@@ -337,6 +337,162 @@
         "editedUsersAffected": false,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "plan-type-removed",
+      "after": "0.3.15",
+      "covers": [
+        "registry.plan",
+        "schemas.plan"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The plan type is removed from the registry and the core schemas, with its wire type, typed update and the UpdatePlanNode call. A spec's approach and risks are written as sections under the spec, and there is one approval, the spec's.",
+      "userProducible": true,
+      "migrate": {
+        "affectedData": "Every plan node in a database created by an earlier build, its plan_status, approach and risks, and its spec and tasks edges, and the stored plan schema node. A plan node stays in the database with a node type no schema declares until it is converted.",
+        "transformation": "Delete each plan node with its subtree and its edges, and the plan schema node; a plan that holds text worth keeping first becomes sections under its spec."
+      }
+    },
+    {
+      "id": "spec-work-is-issues",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.spec.relationships.issues->issue/out",
+        "schemas.spec.relationships.tasks->task/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "A spec's work is its issues: the spec's tasks relationship (target task, reverse spec) becomes issues (target issue, reverse spec). Linking a plain task to a spec is refused.",
+      "userProducible": true,
+      "migrate": {
+        "affectedData": "The spec --tasks--> task edges in every database created by an earlier build, and the stored spec schema node's declaration. An edge whose target is a plain task has no issue to point at.",
+        "transformation": "Rename each spec --tasks--> edge to issues where its target is an issue; turn a plain task that a spec links into an issue, or drop the edge."
+      }
+    },
+    {
+      "id": "spec-status-description",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.spec.fields.spec_status"
+      ],
+      "area": "core_schema",
+      "class": "additive",
+      "summary": "The description of spec_status says an approved spec lets its issues start, where it said it let a plan be approved. Only the text changes; the values and the default do not.",
+      "userProducible": false
+    },
+    {
+      "id": "issue-carries-decisions",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.issue.relationships.decisions->decision/out",
+        "schemas.task.relationships.decisions->decision/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The decisions relationship (reverse issues on a decision, was tasks) is declared on issue and no longer on task. Linking a plain task to a decision is refused.",
+      "userProducible": true,
+      "migrate": {
+        "affectedData": "The task --decisions--> decision edges in every database created by an earlier build, and the stored task and issue schema nodes' declarations. An edge whose source is a plain task has no issue to start from.",
+        "transformation": "Keep each decisions edge whose source is an issue; turn a plain task that links a decision into an issue, or drop the edge."
+      }
+    },
+    {
+      "id": "issue-context-paths",
+      "after": "0.3.15",
+      "covers": [
+        "schemas.issue.contextPaths",
+        "schemas.task.contextPaths"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "Reading an issue with its context returns its spec, its decisions and its spec's decisions; a task's context is its project alone, with the spec, plan and decisions paths moved or removed.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "context_paths",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
+    },
+    {
+      "id": "plan-plays-removed",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.9390871a-fcf9-49d6-82ac-947696933cb3",
+        "seeded.70cfa06c-883d-4a9b-be3f-069d7a1df8f3"
+      ],
+      "area": "seeded_content",
+      "class": "migrate",
+      "summary": "The Plays \"Require an approved spec before approving a plan\" and \"Require an approved plan and its spec before advancing a planned task\" stop shipping, with the plan type they guard.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      },
+      "migrate": {
+        "affectedData": "The two play nodes under their fixed ids in every database created by an earlier build. They stay and stay enabled; with no plan node to select and no task carrying a plan, neither rule fires.",
+        "transformation": "Delete each of the two play nodes the user did not edit; keep an edited one as the user's own Play."
+      }
+    },
+    {
+      "id": "plans-by-status-query-removed",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.ae79002e-913c-448d-8cc1-95912f2ab2f8"
+      ],
+      "area": "seeded_content",
+      "class": "migrate",
+      "summary": "The saved query \"Plans by status\" stops shipping with the plan type, and the skills attached to it attach to \"Specs by status\" or to nothing.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      },
+      "migrate": {
+        "affectedData": "The query node under its fixed id in every database created by an earlier build; it stays and lists no plans. The attached_to links from the skills Reviewing a Plan, Splitting a Plan into Tasks, Asking the User and Deprecating and Migrating to it.",
+        "transformation": "Delete the query node where the user did not edit it, and move the surviving skills' links to \"Specs by status\"."
+      }
+    },
+    {
+      "id": "spec-gate-play-reads-issues",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.c4a8e1b6-2f73-4d95-a0b8-7e5d3c91f2a4.configVersion",
+        "seeded.c4a8e1b6-2f73-4d95-a0b8-7e5d3c91f2a4.key"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The Play that refuses starting work whose spec is not approved is registered for issue, titled \"Require an issue's spec to be approved before starting it\", and reads the issue's spec. A task links no spec, so it is no longer checked. A user who edited the Play keeps the edit and the shipped change is recorded for them to decide on.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
+    },
+    {
+      "id": "model-plays-read-issues",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.configVersion",
+        "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.key",
+        "seeded.9fa3608f-d872-4dff-b721-0c984c00d29c.configVersion",
+        "seeded.9fa3608f-d872-4dff-b721-0c984c00d29c.key",
+        "seeded.54159daf-f37d-47f9-a337-bf644d1f0db2.configVersion",
+        "seeded.54159daf-f37d-47f9-a337-bf644d1f0db2.key",
+        "seeded.95796b4d-f078-44f8-807b-8a2e92167a2d.configVersion"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The two decision Plays read the issues linked to a decision, not its tasks. The superseded lock covers specs and decisions only, and the checklist Play asks an issue under a spec, not a task under a plan or spec, for a checklist. A user who edited one of them keeps the edit and the shipped change is recorded for them to decide on.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

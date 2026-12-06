@@ -352,14 +352,14 @@ async fn test_queue_for_embedding_non_embeddable() -> Result<()> {
     Ok(())
 }
 
-/// A decision, a spec and a plan are embedding roots: queueing a line of the
+/// A decision and a spec are embedding roots: queueing a line of the
 /// body marks the root stale. A decision under a parent is not a root, so the
 /// parent is queued and the decision is not.
 #[tokio::test]
-async fn test_decision_spec_plan_are_queued_as_roots() -> Result<()> {
+async fn test_decision_and_spec_are_queued_as_roots() -> Result<()> {
     let (embedding_service, node_service, store, _temp_dir) = create_unified_test_env().await?;
 
-    for node_type in ["decision", "spec", "plan"] {
+    for node_type in ["decision", "spec"] {
         let root = create_root_node(&node_service, node_type, "Storage choice").await?;
         let body = create_child_node(&node_service, &root.id, "text", "Portability wins").await?;
         embedding_service.queue_for_embedding(&body.id).await?;
@@ -2976,7 +2976,7 @@ async fn test_queue_unembedded_roots_queues_each_once() -> Result<()> {
     let (embedding_service, node_service, store, _temp_dir) = create_unified_test_env().await?;
 
     let mut expected = Vec::new();
-    for node_type in ["decision", "spec", "plan"] {
+    for node_type in ["decision", "spec"] {
         expected.push(
             create_root_node(&node_service, node_type, "Storage choice")
                 .await?
@@ -2990,7 +2990,7 @@ async fn test_queue_unembedded_roots_queues_each_once() -> Result<()> {
     let task = create_root_node(&node_service, "task", "Do something").await?;
     let already = create_root_node(&node_service, "text", "Already queued").await?;
 
-    // The decision, spec and plan are in the database with no embedding row,
+    // The decision and spec are in the database with no embedding row,
     // whatever created them.
     for id in &expected {
         store.delete_embeddings(id).await?;
@@ -3003,7 +3003,7 @@ async fn test_queue_unembedded_roots_queues_each_once() -> Result<()> {
     assert_eq!(marker_before.len(), 1);
 
     let queued = embedding_service.queue_unembedded_roots().await?;
-    assert_eq!(queued, 3, "exactly the three unembedded roots are queued");
+    assert_eq!(queued, 2, "exactly the two unembedded roots are queued");
 
     let stale = store.get_stale_embedding_root_ids(None, 0, 3).await?;
     for id in expected.iter().chain([&already.id]) {

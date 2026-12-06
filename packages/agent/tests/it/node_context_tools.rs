@@ -142,13 +142,7 @@ async fn get_node_context_returns_the_node_what_its_paths_reach_and_the_attached
 
     // The path asked for is one `task` ships with as a context path, so it
     // is followed once, and a read given no path is the same read.
-    let shipped = [
-        json!(["spec"]),
-        json!(["plan"]),
-        json!(["decisions"]),
-        json!(["spec", "decisions"]),
-        json!(["project"]),
-    ];
+    let shipped = [json!(["project"])];
     assert_eq!(paths_followed(context), shipped);
     let unasked = call(&executor, "get_node_context", json!({ "id": fixture.task })).await;
     assert_eq!(paths_followed(&unasked.result), shipped);
@@ -322,7 +316,7 @@ async fn get_node_context_follows_the_types_context_paths_and_returns_a_version(
     let read = call(&executor, "get_node_context", json!({ "id": fixture.task })).await;
     assert!(!read.is_error, "{}", read.result);
     // The paths it ships with, then the one declared here.
-    assert_eq!(paths_followed(&read.result).len(), 6);
+    assert_eq!(paths_followed(&read.result).len(), 2);
     assert_eq!(
         path_entry(&read.result, &["project", "tasks"])["nodes"][0]["id"],
         format!("nodespace://{}", fixture.task)

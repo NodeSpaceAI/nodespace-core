@@ -32,7 +32,6 @@ pub enum CoreNodeType {
     Project,
     SoftwareProject,
     Spec,
-    Plan,
     Decision,
     Person,
     Collection,
@@ -277,7 +276,7 @@ pub struct CoreTypeInfo {
 
 impl CoreNodeType {
     /// Every core type, in registry order.
-    pub const ALL: [CoreNodeType; 34] = [
+    pub const ALL: [CoreNodeType; 33] = [
         CoreNodeType::Text,
         CoreNodeType::Header,
         CoreNodeType::CodeBlock,
@@ -293,7 +292,6 @@ impl CoreNodeType {
         CoreNodeType::Project,
         CoreNodeType::SoftwareProject,
         CoreNodeType::Spec,
-        CoreNodeType::Plan,
         CoreNodeType::Decision,
         CoreNodeType::Person,
         CoreNodeType::Collection,
@@ -436,7 +434,6 @@ impl CoreNodeType {
             // content is the title; a spec's criteria are its checkbox
             // children and a decision's body is its children.
             Self::Spec => entry("spec", Flat, Name, EMBEDDED, TYPED),
-            Self::Plan => entry("plan", Flat, Name, EMBEDDED, TYPED),
             Self::Decision => entry("decision", Flat, Name, EMBEDDED, TYPED),
             Self::Person => CoreTypeInfo {
                 title_template: Some("{first_name} {last_name}"),
@@ -814,7 +811,6 @@ mod tests {
                 | CoreNodeType::Project
                 | CoreNodeType::SoftwareProject
                 | CoreNodeType::Spec
-                | CoreNodeType::Plan
                 | CoreNodeType::Decision
                 | CoreNodeType::Person
                 | CoreNodeType::Collection

@@ -57,7 +57,6 @@ describe('createSchemaInstance', () => {
     const cases: Array<[string, string]> = [
       ['project', 'Untitled Project'],
       ['spec', 'Untitled Spec'],
-      ['plan', 'Untitled Plan'],
       ['decision', 'Untitled Decision'],
       ['skill', 'Untitled Skill'],
       ['collection', 'Untitled Collection'],

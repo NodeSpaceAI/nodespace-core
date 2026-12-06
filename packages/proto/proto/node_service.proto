@@ -111,7 +111,6 @@ service NodeService {
   rpc UpdateProjectNode(UpdateProjectNodeRequest) returns (NodeResponse);
   rpc UpdateSoftwareProjectNode(UpdateSoftwareProjectNodeRequest) returns (NodeResponse);
   rpc UpdateSpecNode(UpdateSpecNodeRequest) returns (NodeResponse);
-  rpc UpdatePlanNode(UpdatePlanNodeRequest) returns (NodeResponse);
   rpc UpdateDecisionNode(UpdateDecisionNodeRequest) returns (NodeResponse);
   rpc UpdateQueryNode(UpdateQueryNodeRequest) returns (NodeResponse);
   rpc UpdatePlayNode(UpdatePlayNodeRequest) returns (NodeResponse);
@@ -1411,14 +1410,6 @@ message UpdateSoftwareProjectNodeRequest {
 // UpdateQueryNodeRequest: an absent key is no change, `null` clears a text
 // field, a value sets. `specStatus` can be set but not cleared.
 message UpdateSpecNodeRequest {
-  string node_id = 1;
-  int64 version = 2;
-  string update_json = 3;
-}
-
-// The JSON-encoded PlanNodeUpdate (camelCase keys), as for
-// UpdateSpecNodeRequest. `planStatus` can be set but not cleared.
-message UpdatePlanNodeRequest {
   string node_id = 1;
   int64 version = 2;
   string update_json = 3;

@@ -25,15 +25,11 @@ use serde_json::json;
 /// id (ADR-086 §10).
 pub const PARENT_TASK_COMPLETION_PLAY_ID: &str = "5dc9b580-8840-4d02-b89d-9aa16ac552fd";
 
-// The rules of the spec, plan and decision model (ADR-092 §6). Each id is a
+// The rules of the spec and decision model (ADR-092 §6). Each id is a
 // fixed literal UUID for the reason given on
 // [`PARENT_TASK_COMPLETION_PLAY_ID`].
 /// Node id of the spec approval Play.
 pub const SPEC_APPROVAL_PLAY_ID: &str = "3d139d11-c3b7-42d5-b638-f2a2b41e1674";
-/// Node id of the plan approval Play.
-pub const PLAN_APPROVAL_PLAY_ID: &str = "9390871a-fcf9-49d6-82ac-947696933cb3";
-/// Node id of the task lineage Play.
-pub const TASK_LINEAGE_PLAY_ID: &str = "70cfa06c-883d-4a9b-be3f-069d7a1df8f3";
 /// Node id of the task blockers Play.
 pub const TASK_BLOCKERS_PLAY_ID: &str = "d9ea23d8-9e20-4cfa-9abe-6c86f2164765";
 /// Node id of the task criteria Play.
@@ -63,8 +59,6 @@ pub const ISSUE_PULL_REQUEST_PLAY_ID: &str = "68127907-e726-4e81-81bb-446c6565e0
 pub const CORE_PLAY_IDS: &[&str] = &[
     PARENT_TASK_COMPLETION_PLAY_ID,
     SPEC_APPROVAL_PLAY_ID,
-    PLAN_APPROVAL_PLAY_ID,
-    TASK_LINEAGE_PLAY_ID,
     TASK_BLOCKERS_PLAY_ID,
     TASK_CRITERIA_PLAY_ID,
     SUPERSEDED_LOCK_PLAY_ID,
@@ -202,7 +196,7 @@ fn parent_task_completion_play() -> NodeTemplate {
 }
 
 // ---------------------------------------------------------------------------
-// The spec, plan and decision rules (ADR-092 §6)
+// The spec and decision rules (ADR-092 §6)
 // ---------------------------------------------------------------------------
 //
 // Every rule here is an invariant that rejects: it runs inside the write's
@@ -264,9 +258,9 @@ pub(crate) fn has_no_criterion() -> String {
     )
 }
 
-/// Whether a task is linked into the model: it carries out a plan, or is
-/// governed by at least one spec.
-const HAS_PLAN_OR_SPEC: &str = "has(node.plan) || (has(node.spec) && size(node.spec) > 0)";
+/// Whether an issue is linked into the model: it is governed by at least one
+/// spec.
+const HAS_SPEC: &str = "has(node.spec) && size(node.spec) > 0";
 
 /// One invariant rule that rejects a property change.
 fn reject_change(
@@ -327,15 +321,15 @@ pub fn spec_approval_rules() -> serde_json::Value {
 
 /// Refuse to accept a decision that has no unfinished work linked to it.
 ///
-/// `accepted` means agreed with work outstanding, so at least one task linked
-/// to the decision (its `tasks` reverse edge) must be neither done nor
-/// cancelled. Specs take no part: the condition reads directly linked tasks
+/// `accepted` means agreed with work outstanding, so at least one issue linked
+/// to the decision (its `issues` reverse edge) must be neither done nor
+/// cancelled. Specs take no part: the condition reads directly linked issues
 /// only. It fires on a status change, not on a link change, so unlinking the
-/// last task of an accepted decision is not caught.
+/// last issue of an accepted decision is not caught.
 pub fn decision_acceptance_rules() -> serde_json::Value {
     json!([reject_change(
         "reject-accepting-a-decision-without-open-work",
-        "Refuse to accept a decision that has no unfinished task linked to it",
+        "Refuse to accept a decision that has no unfinished issue linked to it",
         "decision",
         "decision_status",
         json!([
@@ -345,28 +339,28 @@ pub fn decision_acceptance_rules() -> serde_json::Value {
             },
             {
                 "expr":
-                    "!has(node.tasks) || !node.tasks.exists(t, t.status != 'done' && t.status != 'cancelled')",
-                "description": "No linked task is open",
+                    "!has(node.issues) || !node.issues.exists(i, i.status != 'done' && i.status != 'cancelled')",
+                "description": "No linked issue is open",
             },
         ]),
-        "Refuse the change and say a task must be linked first",
-        "This decision cannot be accepted until a task that carries it out is linked to it \
-         and not finished. Link the task from the task (its decisions link), then accept the \
+        "Refuse the change and say an issue must be linked first",
+        "This decision cannot be accepted until an issue that carries it out is linked to it \
+         and not finished. Link an issue to it (the issue's decisions link), then accept the \
          decision. A decision that is already built or a rule in force goes straight from \
          proposed to in_effect.",
     )])
 }
 
-/// Refuse to put a decision in effect while a linked task is open.
+/// Refuse to put a decision in effect while a linked issue is open.
 ///
-/// A decision with no linked task may go from `proposed` straight to
+/// A decision with no linked issue may go from `proposed` straight to
 /// `in_effect`: that is the path for a standing rule. It can go back to
-/// `accepted` when more work is filed. Reads directly linked tasks only, and
+/// `accepted` when more work is filed. Reads directly linked issues only, and
 /// fires on a status change, not on a link change.
 pub fn decision_in_effect_rules() -> serde_json::Value {
     json!([reject_change(
         "reject-putting-a-decision-in-effect-with-open-work",
-        "Refuse to put a decision in effect while a task linked to it is unfinished",
+        "Refuse to put a decision in effect while an issue linked to it is unfinished",
         "decision",
         "decision_status",
         json!([
@@ -376,13 +370,13 @@ pub fn decision_in_effect_rules() -> serde_json::Value {
             },
             {
                 "expr":
-                    "has(node.tasks) && node.tasks.exists(t, t.status != 'done' && t.status != 'cancelled')",
-                "description": "At least one linked task is open",
+                    "has(node.issues) && node.issues.exists(i, i.status != 'done' && i.status != 'cancelled')",
+                "description": "At least one linked issue is open",
             },
         ]),
         "Refuse the change and say the linked work must be finished first",
-        "This decision cannot be put in effect while a task linked to it is not finished. \
-         Finish or cancel the task, or unlink it, then set the decision in effect.",
+        "This decision cannot be put in effect while an issue linked to it is not finished. \
+         Finish or cancel the issue, or unlink it, then set the decision in effect.",
     )])
 }
 
@@ -471,119 +465,19 @@ pub fn issue_pull_request_rules() -> serde_json::Value {
     )])
 }
 
-/// Refuse to approve a plan whose spec is not approved.
+/// Refuse to start an issue whose spec is not approved.
 ///
-/// Two rules, because a plan can reach `approved` two ways. Approving an
-/// existing plan is a `plan_status` change, checked against the linked spec.
-/// Creating a plan already approved can never pass, since at `node_created`
-/// it has no `spec` link yet, so that rule rejects outright and says why.
-pub fn plan_approval_rules() -> serde_json::Value {
-    json!([
-        reject_change(
-            "reject-approving-a-plan-without-an-approved-spec",
-            "Refuse to approve a plan whose spec is not approved",
-            "plan",
-            "plan_status",
-            json!([
-                {
-                    "expr": "node.plan_status == 'approved'",
-                    "description": "The plan is being approved",
-                },
-                {
-                    "expr":
-                        "!has(node.spec) || !has(node.spec.spec_status) \
-                         || node.spec.spec_status != 'approved'",
-                    "description": "The plan has no spec, or its spec is not approved",
-                },
-            ]),
-            "Refuse the approval and say the plan needs an approved spec first",
-            "This plan cannot be approved until it is linked to an approved spec. Link it to \
-             the spec it implements, and approve that spec first.",
-        ),
-        {
-            "name": "reject-creating-an-approved-plan",
-            "description": "Refuse to create a plan that is already approved",
-            "class": "invariant",
-            "trigger": {
-                "type": "graph_event",
-                "on": "node_created",
-                "select": { "target_type": "plan" },
-            },
-            "conditions": [{
-                "expr": "node.plan_status == 'approved'",
-                "description": "The new plan is already approved",
-            }],
-            "actions": [{
-                "action_type": "reject",
-                "description": "Refuse the create and say a plan starts as a draft",
-                "params": {
-                    "message":
-                        "A plan cannot be created already approved: approval requires a link \
-                         to an approved spec, and a new plan has none yet. Create it as draft, \
-                         link it to its spec, then approve it.",
-                },
-            }],
-        },
-    ])
-}
-
-/// Refuse to advance a planned task whose lineage is incomplete.
+/// An issue that links at least one spec cannot move to `in_progress` until
+/// one of them has `spec_status` `approved` (ADR-097 §1). An issue that links
+/// no spec is ordinary work and is not touched (ADR-097 §6); a plain task
+/// links no spec at all.
 ///
-/// Fires on the move into `in_progress`, `in_review` or `done`. A task in
-/// review has been started, so the move to `in_review` is guarded like the
-/// move to `in_progress` (ADR-092 §5). `cancelled` is always allowed:
-/// abandoning work needs no approval.
-///
-/// Scoped to tasks with a `plan`: a task with none is never checked. A
-/// planned task's plan must be approved, and the task must link the spec
-/// that plan implements, not merely some spec.
-pub fn task_lineage_rules() -> serde_json::Value {
-    json!([reject_change(
-        "reject-advancing-a-planned-task-without-lineage",
-        "Refuse to start, review or finish a planned task until its plan is approved and it \
-         links the plan's spec",
-        "task",
-        "status",
-        json!([
-            {
-                "expr":
-                    "node.status == 'in_progress' || node.status == 'in_review' \
-                     || node.status == 'done'",
-                "description": "The task is being started, put in review or finished",
-            },
-            {
-                "expr": "has(node.plan)",
-                "description": "The task carries out a plan",
-            },
-            {
-                "expr":
-                    "!has(node.plan.plan_status) || node.plan.plan_status != 'approved' \
-                     || !has(node.plan.spec) || !has(node.spec) \
-                     || !node.spec.exists(s, s == node.plan.spec)",
-                "description":
-                    "The plan is not approved, or the task is not linked to the spec the plan \
-                     implements",
-            },
-        ]),
-        "Refuse the change and say the plan must be approved and the task linked to its spec",
-        "This task carries out a plan, so it cannot be started, put in review or finished \
-         until that plan is approved and the task is linked to the plan's spec as well. \
-         Approve the plan, and link the task to the spec the plan implements.",
-    )])
-}
-
-/// Refuse to start a task whose spec is not approved.
-///
-/// The lineage rule above only looks at a task that has a plan, so a task
-/// with a draft spec and no plan would start without objection. This rule
-/// closes that: a task that links at least one spec cannot move to
-/// `in_progress` until one of them has `spec_status` `approved` (ADR-097 §1).
-/// A task that links no spec is an ordinary to-do and is not touched
-/// (ADR-097 §6).
-///
-/// Only `in_progress` is guarded. That is the move that claims the work
-/// (ADR-097 §2); a task already started is not re-checked when it later moves
-/// to review or done.
+/// Only the moves that put the work back in hand are guarded: `in_progress`,
+/// which claims it (ADR-097 §2), and `changes_requested`, which sends it back
+/// from review. An issue is not re-checked when it later moves to review or
+/// done. An issue in review whose spec is no longer approved (superseded, or
+/// sent back to draft) therefore cannot be sent back until a spec is approved
+/// again: its reviewer is held by the same rule that held its author.
 ///
 /// The `spec_status` read is `has()`-guarded: a spec that has none is not
 /// approved, and a missing key would otherwise fail the condition and allow.
@@ -591,36 +485,36 @@ pub fn task_lineage_rules() -> serde_json::Value {
 /// checked in order, and the one before it has established the link.
 pub fn task_spec_rules() -> serde_json::Value {
     json!([reject_change(
-        "reject-starting-a-task-whose-spec-is-not-approved",
-        "Refuse to start a task that links a spec while none of its specs is approved",
-        "task",
+        "reject-starting-an-issue-whose-spec-is-not-approved",
+        "Refuse to start an issue that links a spec while none of its specs is approved",
+        "issue",
         "status",
         json!([
             {
-                "expr": "node.status == 'in_progress'",
-                "description": "The task is being started",
+                "expr": "node.status == 'in_progress' || node.status == 'changes_requested'",
+                "description": "The issue is being started or sent back from review",
             },
             {
-                "expr": "has(node.spec) && size(node.spec) > 0",
-                "description": "The task links at least one spec",
+                "expr": HAS_SPEC,
+                "description": "The issue links at least one spec",
             },
             {
                 "expr":
                     "!node.spec.exists(s, has(s.spec_status) && s.spec_status == 'approved')",
-                "description": "None of the task's specs is approved",
+                "description": "None of the issue's specs is approved",
             },
         ]),
-        "Refuse the change and say the task's spec must be approved first",
-        "This task was not started: it links a spec, and none of its specs is approved. \
+        "Refuse the change and say the issue's spec must be approved first",
+        "This issue was not started: it links a spec, and none of its specs is approved. \
          Nothing was changed, so do not retry the same change. Follow the Writing a Spec \
          skill: read the spec with `nodespace node get <spec-id>`, ask the user to approve \
-         it, and start the task again once it is approved.",
+         it, and start the issue again once it is approved.",
     )])
 }
 
 /// Refuse to start a task while something blocking it is unfinished.
 ///
-/// Applies to every task, with or without a plan or spec. Uses the
+/// Applies to every task, with or without a spec. Uses the
 /// `blocked_by` reverse edge of the task schema's `blocks` declaration. A
 /// cancelled blocker no longer blocks. The move to `in_review` is guarded
 /// like the move to `in_progress` (ADR-092 §5); a blocked task may sit in
@@ -655,8 +549,8 @@ pub fn task_blockers_rules() -> serde_json::Value {
 ///
 /// - A task with an unchecked checkbox child cannot be done. This applies to
 ///   every task: one that has a checklist finishes it before it closes.
-/// - A task linked to a plan or a spec cannot be done with no checklist at
-///   all. A task outside the model needs none.
+/// - An issue linked to a spec cannot be done with no checklist at all. A
+///   task or issue outside the model needs none.
 pub fn task_criteria_rules() -> serde_json::Value {
     json!([
         reject_change(
@@ -681,7 +575,7 @@ pub fn task_criteria_rules() -> serde_json::Value {
         ),
         reject_change(
             "reject-done-without-criteria",
-            "Refuse to mark a task under a plan or spec done when it has no checklist",
+            "Refuse to mark an issue under a spec done when it has no checklist",
             "task",
             "status",
             json!([
@@ -690,8 +584,8 @@ pub fn task_criteria_rules() -> serde_json::Value {
                     "description": "The task is being marked done",
                 },
                 {
-                    "expr": HAS_PLAN_OR_SPEC,
-                    "description": "The task is linked to a plan or a spec",
+                    "expr": HAS_SPEC,
+                    "description": "The issue is linked to a spec",
                 },
                 {
                     "expr": has_no_criterion(),
@@ -699,7 +593,7 @@ pub fn task_criteria_rules() -> serde_json::Value {
                 },
             ]),
             "Refuse the change and say the task needs a checklist first",
-            "This task is linked to a plan or a spec, so it cannot be marked done without \
+            "This issue is linked to a spec, so it cannot be marked done without \
              acceptance criteria. Add each criterion as a checkbox under an `## Acceptance \
              Criteria` heading of the task (or directly under it) and check it once it is \
              met.",
@@ -794,13 +688,12 @@ pub fn issue_findings_rules() -> serde_json::Value {
 
 /// The fields a superseded node may no longer change, per type, beside its
 /// status field. A decision's status is its only field.
-const LOCKED_FIELDS: [(&str, &str, &[&str]); 3] = [
+const LOCKED_FIELDS: [(&str, &str, &[&str]); 2] = [
     ("spec", "spec_status", &["objective", "boundaries"]),
-    ("plan", "plan_status", &["approach", "risks"]),
     ("decision", "decision_status", &[]),
 ];
 
-/// Freeze a superseded spec, plan or decision.
+/// Freeze a superseded spec or decision.
 ///
 /// One rule per field, because a trigger names one property. The field rules
 /// do not trigger on the status field itself: the change INTO `superseded`
@@ -873,21 +766,6 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
             spec_approval_rules(),
         ),
         seeded_play(
-            PLAN_APPROVAL_PLAY_ID,
-            "Require an approved spec before approving a plan",
-            "Rejects approving a plan unless it is linked to an approved spec, and rejects \
-             creating a plan that is already approved.",
-            plan_approval_rules(),
-        ),
-        seeded_play(
-            TASK_LINEAGE_PLAY_ID,
-            "Require an approved plan and its spec before advancing a planned task",
-            "Rejects moving a task that carries out a plan to in_progress, in_review or done \
-             unless that plan is approved and the task is also linked to the plan's spec. A \
-             task with no plan is never checked.",
-            task_lineage_rules(),
-        ),
-        seeded_play(
             TASK_BLOCKERS_PLAY_ID,
             "Block starting a task that is blocked",
             "Rejects moving a task to in_progress or in_review while a task it is blocked by \
@@ -899,25 +777,24 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
             "Require a completed checklist before finishing a task",
             "Rejects marking a task done while a checkbox directly under it, or under its \
              Acceptance Criteria (or AC) heading, is unchecked, and rejects marking a task \
-             that is linked to a plan or a spec done when it has no checkbox in either place. \
-             A checkbox under any other heading is not counted. A task with no plan, no spec \
+             that is linked to a spec done when it has no checkbox in either place. \
+             A checkbox under any other heading is not counted. A task with no spec \
              and no checklist is never checked.",
             task_criteria_rules(),
         ),
         seeded_play(
             SUPERSEDED_LOCK_PLAY_ID,
-            "Lock superseded specs, plans and decisions",
-            "Rejects edits to the fields of a superseded spec, plan or decision, and rejects \
+            "Lock superseded specs and decisions",
+            "Rejects edits to the fields of a superseded spec or decision, and rejects \
              moving it back out of superseded. A revision is a new node, so anything that \
              referenced the old one still reads what it was built against.",
             superseded_lock_rules(),
         ),
         seeded_play(
             TASK_SPEC_PLAY_ID,
-            "Require a task's spec to be approved before starting it",
-            "Rejects moving a task to in_progress when it is linked to a spec and none of its \
-             specs is approved. A task linked to no spec is never checked. Applies with or \
-             without a plan.",
+            "Require an issue's spec to be approved before starting it",
+            "Rejects moving an issue to in_progress when it is linked to a spec and none of \
+             its specs is approved. An issue linked to no spec is never checked.",
             task_spec_rules(),
         ),
         seeded_play(
@@ -932,16 +809,16 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
         ),
         seeded_play(
             DECISION_ACCEPTANCE_PLAY_ID,
-            "Require a linked open task before accepting a decision",
-            "Rejects accepting a decision unless at least one task linked to it is neither \
-             done nor cancelled. Reads directly linked tasks only.",
+            "Require a linked open issue before accepting a decision",
+            "Rejects accepting a decision unless at least one issue linked to it is neither \
+             done nor cancelled. Reads directly linked issues only.",
             decision_acceptance_rules(),
         ),
         seeded_play(
             DECISION_IN_EFFECT_PLAY_ID,
-            "Require linked tasks to be finished before a decision is in effect",
-            "Rejects putting a decision in effect while a task linked to it is open. A \
-             decision with no linked task may go straight from proposed to in_effect.",
+            "Require linked issues to be finished before a decision is in effect",
+            "Rejects putting a decision in effect while an issue linked to it is open. A \
+             decision with no linked issue may go straight from proposed to in_effect.",
             decision_in_effect_rules(),
         ),
         seeded_play(
@@ -992,17 +869,15 @@ mod tests {
         for (rules, count) in [
             (parent_task_completion_rules(), 1),
             (spec_approval_rules(), 1),
-            (plan_approval_rules(), 2),
             (decision_acceptance_rules(), 1),
             (decision_in_effect_rules(), 1),
             (issue_project_rules(), 1),
             (issue_pull_request_rules(), 1),
-            (task_lineage_rules(), 1),
             (task_blockers_rules(), 1),
             (task_criteria_rules(), 2),
-            // Two fields and a status for a spec and for a plan, and a
+            // Two fields and a status for a spec, and a
             // status for a decision.
-            (superseded_lock_rules(), 7),
+            (superseded_lock_rules(), 4),
             (task_spec_rules(), 1),
             (issue_findings_rules(), 2),
         ] {
@@ -1041,7 +916,7 @@ mod tests {
         }
     }
 
-    /// The spec, plan and decision rules veto a write, which only an
+    /// The spec and decision rules veto a write, which only an
     /// invariant can do: a reject on a reactive rule is refused at save time.
     #[test]
     fn every_model_rule_is_an_invariant_reject() {
@@ -1076,13 +951,13 @@ mod tests {
                 );
             }
         }
-        assert_eq!(status_rules, 3, "one status rule per locked type");
+        assert_eq!(status_rules, 2, "one status rule per locked type");
     }
 
-    /// The lock covers every field the three schemas declare: a field added
+    /// The lock covers every field the two schemas declare: a field added
     /// to one of them without a lock rule fails here.
     #[test]
-    fn the_lock_covers_every_field_of_the_three_types() {
+    fn the_lock_covers_every_field_of_the_two_types() {
         let schemas = crate::models::core_schemas::get_core_schemas();
         let locked: std::collections::HashSet<String> = superseded_lock_rules()
             .as_array()
@@ -1107,15 +982,14 @@ mod tests {
         }
     }
 
-    /// The lineage and blocker rules guard the move to `in_review` as well
-    /// as `in_progress` (ADR-092 §5).
+    /// The blocker rule guards the move to `in_review` as well as
+    /// `in_progress` (ADR-092 §5).
     #[test]
     fn starting_rules_guard_in_review_too() {
-        for rules in [task_lineage_rules(), task_blockers_rules()] {
-            let expr = rules[0]["conditions"][0]["expr"].as_str().unwrap();
-            assert!(expr.contains("'in_progress'"), "{expr}");
-            assert!(expr.contains("'in_review'"), "{expr}");
-        }
+        let rules = task_blockers_rules();
+        let expr = rules[0]["conditions"][0]["expr"].as_str().unwrap();
+        assert!(expr.contains("'in_progress'"), "{expr}");
+        assert!(expr.contains("'in_review'"), "{expr}");
     }
 
     /// The spec rule guards only the move that claims the work, applies only
@@ -1180,8 +1054,6 @@ mod tests {
             [
                 "5dc9b580-8840-4d02-b89d-9aa16ac552fd",
                 "3d139d11-c3b7-42d5-b638-f2a2b41e1674",
-                "9390871a-fcf9-49d6-82ac-947696933cb3",
-                "70cfa06c-883d-4a9b-be3f-069d7a1df8f3",
                 "d9ea23d8-9e20-4cfa-9abe-6c86f2164765",
                 "95796b4d-f078-44f8-807b-8a2e92167a2d",
                 "54159daf-f37d-47f9-a337-bf644d1f0db2",

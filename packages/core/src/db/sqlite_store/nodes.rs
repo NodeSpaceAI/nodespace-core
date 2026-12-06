@@ -144,7 +144,6 @@ fn is_record_type_word(token: &str) -> bool {
         "task",
         "project",
         "spec",
-        "plan",
         "decision",
         "person",
         "people",
@@ -4776,9 +4775,9 @@ impl SqliteStore {
         }
         let found = self.title_search(&tokens, limit).await?;
 
-        // A record-type word ("task", "plan") names a kind, not a record, so a
+        // A record-type word ("task", "spec") names a kind, not a record, so a
         // title that shares only such words with the message is not mentioned
-        // by it. A title made wholly of type words ("Project plan") is the
+        // by it. A title made wholly of type words ("Project spec") is the
         // exception: those words are its name.
         let name_tokens: Vec<String> = tokens
             .iter()
@@ -6746,16 +6745,16 @@ mod knowledge_listing_tests {
         Ok(())
     }
 
-    /// A decision, a spec and a plan are knowledge: the default listing returns
+    /// A decision and a spec are knowledge: the default listing returns
     /// each root and the body line under it, as it does for a text document,
     /// and still leaves a system node out.
     #[tokio::test]
-    async fn knowledge_listing_returns_decision_spec_plan_roots_and_their_body() -> Result<()> {
+    async fn knowledge_listing_returns_decision_spec_roots_and_their_body() -> Result<()> {
         let temp_dir = TempDir::new()?;
         let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
 
         let mut expected = Vec::new();
-        for node_type in ["decision", "spec", "plan"] {
+        for node_type in ["decision", "spec"] {
             let root = Node::new(
                 node_type.to_string(),
                 "Storage choice".to_string(),

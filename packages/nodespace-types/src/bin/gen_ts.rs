@@ -105,13 +105,10 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         ProjectStatus,
         SoftwareProjectNode,
         SoftwareProjectNodeUpdate,
-        // spec, plan, decision
+        // spec, decision
         SpecStatus,
         SpecNode,
         SpecNodeUpdate,
-        PlanStatus,
-        PlanNode,
-        PlanNodeUpdate,
         DecisionStatus,
         DecisionNode,
         DecisionNodeUpdate,

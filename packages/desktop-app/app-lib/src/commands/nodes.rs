@@ -7,9 +7,8 @@ use crate::types::{
     node_to_typed_value as types_node_to_typed_value,
     nodes_to_typed_values as types_nodes_to_typed_values, CollectionNodeUpdate,
     DatabaseSettingsNodeUpdate, DecisionNodeUpdate, DeleteResult, IssueNodeUpdate, Node, NodeQuery,
-    NodeReference, NodeUpdate, PersonNodeUpdate, PlanNodeUpdate, PlayNodeUpdate, Priority,
-    ProjectNodeUpdate, QueryNodeUpdate, SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate,
-    TaskNodeUpdate,
+    NodeReference, NodeUpdate, PersonNodeUpdate, PlayNodeUpdate, Priority, ProjectNodeUpdate,
+    QueryNodeUpdate, SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate, TaskNodeUpdate,
 };
 use chrono::{DateTime, Utc};
 use nodespace_proto::nodespace::{
@@ -21,7 +20,7 @@ use nodespace_proto::nodespace::{
     NodeSortOrder, OptionalStringClear, OptionalTimestampClear, QueryNodesSimpleRequest,
     ReorderNodeRequest, UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest,
     UpdateDecisionNodeRequest, UpdateIssueNodeRequest, UpdateNodeRequest, UpdatePersonNodeRequest,
-    UpdatePlanNodeRequest, UpdatePlayNodeRequest, UpdateProjectNodeRequest, UpdateQueryNodeRequest,
+    UpdatePlayNodeRequest, UpdateProjectNodeRequest, UpdateQueryNodeRequest,
     UpdateRelationshipPropertiesRequest, UpdateSkillNodeRequest, UpdateSoftwareProjectNodeRequest,
     UpdateSpecNodeRequest, UpdateTaskNodeRequest,
 };
@@ -1356,29 +1355,6 @@ pub async fn update_spec_node(
     };
     let resp = c
         .update_spec_node(Request::new(req))
-        .await
-        .map_err(status_to_command_error)?;
-
-    let node = proto_node_response_to_node(resp.into_inner())?;
-    node_to_typed_value(node)
-}
-
-/// Update a plan's core fields (approach, risks, plan status).
-#[tauri::command]
-pub async fn update_plan_node(
-    client: State<'_, GrpcClient>,
-    id: String,
-    version: i64,
-    update: PlanNodeUpdate,
-) -> Result<Value, CommandError> {
-    let mut c = client.echo_suppressed_client().await;
-    let req = UpdatePlanNodeRequest {
-        node_id: id,
-        version,
-        update_json: typed_update_json(&update, "plan")?,
-    };
-    let resp = c
-        .update_plan_node(Request::new(req))
         .await
         .map_err(status_to_command_error)?;
 

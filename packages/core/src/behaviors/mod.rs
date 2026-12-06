@@ -654,7 +654,7 @@ impl NodeBehavior for IssueNodeBehavior {
     }
 }
 
-/// A spec, plan or decision is titled by its content, so it needs some.
+/// A spec or decision is titled by its content, so it needs some.
 fn require_title(node: &Node, what: &str) -> Result<(), NodeValidationError> {
     if node.content.trim().is_empty() {
         return Err(NodeValidationError::MissingField(format!(
@@ -679,36 +679,6 @@ impl NodeBehavior for SpecNodeBehavior {
 
     fn validate(&self, node: &Node) -> Result<(), NodeValidationError> {
         require_title(node, "spec")
-    }
-
-    fn supports_markdown(&self) -> bool {
-        false
-    }
-
-    /// The title is the default embeddable content; the body is the subtree
-    /// below it, aggregated the way a text document root's is.
-    fn get_aggregated_content<'a>(
-        &'a self,
-        node: &'a Node,
-        accessor: &'a dyn NodeAccessor,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
-        Box::pin(aggregate_children_content(node, accessor))
-    }
-}
-
-/// Built-in behavior for plan nodes (ADR-092).
-///
-/// A plan says how one spec will be built. Its content is its title and its
-/// fields are the schema's to check.
-pub struct PlanNodeBehavior;
-
-impl NodeBehavior for PlanNodeBehavior {
-    fn type_name(&self) -> &'static str {
-        "plan"
-    }
-
-    fn validate(&self, node: &Node) -> Result<(), NodeValidationError> {
-        require_title(node, "plan")
     }
 
     fn supports_markdown(&self) -> bool {
@@ -2976,7 +2946,6 @@ impl NodeBehaviorRegistry {
         registry.register_core(Arc::new(ProjectNodeBehavior));
         registry.register_core(Arc::new(SoftwareProjectNodeBehavior));
         registry.register_core(Arc::new(SpecNodeBehavior));
-        registry.register_core(Arc::new(PlanNodeBehavior));
         registry.register_core(Arc::new(DecisionNodeBehavior));
         registry.register_core(Arc::new(CodeBlockNodeBehavior));
         registry.register_core(Arc::new(QuoteBlockNodeBehavior));
@@ -5659,9 +5628,9 @@ mod tests {
             "schema nodes with content should be embeddable"
         );
 
-        // decision, spec, plan: the record people search by what it says. The
+        // decision, spec: the record people search by what it says. The
         // title is the own content; the body is the subtree below it.
-        for node_type in ["decision", "spec", "plan"] {
+        for node_type in ["decision", "spec"] {
             let node = Node::new(
                 node_type.to_string(),
                 "Use libsql for the local store".to_string(),

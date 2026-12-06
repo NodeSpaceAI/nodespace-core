@@ -264,23 +264,6 @@ impl NodeService {
             .await
     }
 
-    /// Update a plan's core fields (`approach`, `risks`, `plan_status`) with
-    /// optimistic concurrency control. See [`Self::update_spec_node`].
-    pub async fn update_plan_node(
-        &self,
-        id: &str,
-        expected_version: i64,
-        update: crate::models::PlanNodeUpdate,
-    ) -> Result<Node, NodeServiceError> {
-        if update.is_empty() {
-            return Err(NodeServiceError::invalid_update(
-                "PlanNodeUpdate contains no changes",
-            ));
-        }
-        self.update_typed_fields(id, "plan", expected_version, update.to_properties_patch())
-            .await
-    }
-
     /// Update a decision's core field (`decision_status`) with optimistic
     /// concurrency control. See [`Self::update_spec_node`].
     pub async fn update_decision_node(

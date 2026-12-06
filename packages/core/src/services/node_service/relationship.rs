@@ -1569,9 +1569,17 @@ impl NodeService {
                     .type_satisfies(&target.node_type, expected_type)
                     .await?
                 {
+                    // The declaration's own description says what the
+                    // relationship is for, which is what a caller who
+                    // picked the wrong type needs to read.
+                    let purpose = relationship
+                        .description
+                        .as_deref()
+                        .map(|d| format!(": {d}"))
+                        .unwrap_or_default();
                     return Err(NodeServiceError::invalid_update(format!(
-                        "Target node type '{}' doesn't match expected type '{}' for relationship '{}'",
-                        target.node_type, expected_type, relationship_name
+                        "Target node type '{}' doesn't match expected type '{}' for relationship '{}'{}",
+                        target.node_type, expected_type, relationship_name, purpose
                     )));
                 }
             }

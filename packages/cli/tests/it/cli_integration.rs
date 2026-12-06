@@ -3157,7 +3157,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     // the path to its project, it carries the project's skill too. `task`
     // ships with that path as one of its context paths, so it is followed
     // once, in its place among them.
-    let task_paths = ["spec", "plan", "decisions", "spec.decisions", "project"];
+    let task_paths = ["project"];
     let context = read(&task, serde_json::json!([["project"]]))
         .await
         .expect("read the task");
@@ -3167,7 +3167,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     let followed: Vec<&str> = context.paths.iter().map(|p| p.path.as_str()).collect();
     assert_eq!(followed, task_paths);
     assert_eq!(
-        context.paths[4].nodes[0].node.as_ref().expect("reached").id,
+        context.paths[0].nodes[0].node.as_ref().expect("reached").id,
         project
     );
     assert_eq!(context.skills.len(), 2);
@@ -3282,22 +3282,15 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     .expect("a typed schema");
     assert_eq!(
         nodespace_cli::output::schema_to_json(&schema)["context_paths"],
-        serde_json::json!([
-            "spec",
-            "plan",
-            "decisions",
-            "spec.decisions",
-            "project",
-            "project.tasks"
-        ])
+        serde_json::json!(["project", "project.tasks"])
     );
 
     let by_default = read(&task, serde_json::json!([])).await.expect("read");
-    assert_eq!(by_default.paths.len(), 6);
-    assert_eq!(by_default.paths[4].path, "project");
-    assert_eq!(by_default.paths[5].path, "project.tasks");
+    assert_eq!(by_default.paths.len(), 2);
+    assert_eq!(by_default.paths[0].path, "project");
+    assert_eq!(by_default.paths[1].path, "project.tasks");
     assert_eq!(
-        by_default.paths[5].nodes[0]
+        by_default.paths[1].nodes[0]
             .node
             .as_ref()
             .expect("reached")
@@ -3357,7 +3350,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     let item = &run.items[0];
     assert_eq!(item.node.as_ref().unwrap().node.as_ref().unwrap().id, task);
     assert_eq!(item.node.as_ref().unwrap().checkboxes.len(), 1);
-    assert_eq!(item.paths[4].path, "project");
+    assert_eq!(item.paths[0].path, "project");
     assert_eq!(item.version, by_default.version);
     let item_skills: Vec<&str> = item.skills.iter().map(|s| s.skill_id.as_str()).collect();
     assert_eq!(item_skills, [procedure.as_str(), standards.as_str()]);
@@ -3451,7 +3444,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     let context = read(&task, serde_json::json!([["project"]]))
         .await
         .expect("read the task again");
-    assert_eq!(context.paths[4].nodes.len(), 1);
+    assert_eq!(context.paths[0].nodes.len(), 1);
     let names: Vec<&str> = context
         .skills
         .iter()
@@ -6254,8 +6247,8 @@ async fn seed_pending_context_paths_update_is_listed_kept_and_taken_end_to_end()
     use nodespace_core::models::core_schemas::get_core_schemas;
 
     let (sock, shutdown, _tempdir, node_service) = spawn_test_daemon_with_seeded_skills().await;
-    let shipped = ["spec", "plan", "decisions", "spec.decisions", "project"];
-    let theirs = ["spec", "decisions", "spec.decisions", "project"];
+    let shipped = ["project"];
+    let theirs = ["project", "blocked_by"];
     let stored = || async {
         node_service
             .get_schema_node("task")
@@ -6272,7 +6265,7 @@ async fn seed_pending_context_paths_update_is_listed_kept_and_taken_end_to_end()
     // database: what its reconciliation does.
     nodespace_core::schema::handle_update_schema(
         &node_service,
-        serde_json::json!({ "schema_id": "task", "remove_context_paths": ["plan"] }),
+        serde_json::json!({ "schema_id": "task", "add_context_paths": ["blocked_by"] }),
     )
     .await
     .expect("user edit must succeed");
@@ -6286,7 +6279,7 @@ async fn seed_pending_context_paths_update_is_listed_kept_and_taken_end_to_end()
         schemas
     };
     node_service
-        .reconcile_core_context_paths(&other_build(&["project"]))
+        .reconcile_core_context_paths(&other_build(&["spec"]))
         .await
         .expect("reconcile");
 

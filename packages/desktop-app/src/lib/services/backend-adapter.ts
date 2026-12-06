@@ -34,8 +34,6 @@ import type {
   ChildTreeNode,
   PersonNode,
   PersonNodeUpdate,
-  PlanNode,
-  PlanNodeUpdate,
   PlayNode,
   PlayNodeUpdate,
   ProjectNode,
@@ -217,14 +215,6 @@ class TauriAdapter implements BackendAdapter {
     return withDiagnosticLogging(
       'updateSpecNode',
       () => invoke<SpecNode>('update_spec_node', { id, version, update }),
-      [id, version, update]
-    );
-  }
-
-  async updatePlanNode(id: string, version: number, update: PlanNodeUpdate): Promise<PlanNode> {
-    return withDiagnosticLogging(
-      'updatePlanNode',
-      () => invoke<PlanNode>('update_plan_node', { id, version, update }),
       [id, version, update]
     );
   }
@@ -672,13 +662,6 @@ class MockAdapter implements BackendAdapter {
     _update: SpecNodeUpdate
   ): Promise<SpecNode> {
     return {} as SpecNode;
-  }
-  async updatePlanNode(
-    _id: string,
-    _version: number,
-    _update: PlanNodeUpdate
-  ): Promise<PlanNode> {
-    return {} as PlanNode;
   }
   async updateDecisionNode(
     _id: string,

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "f8f737bae1b14f6df54f867f9a4a196a201e6386bdeefe6b5f6cb94318f22556",
+  "hash": "5712953914f0793e818a66bd1d9518d963ef5410fd1cfb93f9dc78f46537f7e1",
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -421,32 +421,6 @@
         "parent": "any"
       },
       "titleTemplate": "{first_name} {last_name}",
-      "wire": {
-        "typed": {
-          "update": true
-        }
-      }
-    },
-    "plan": {
-      "abstract": false,
-      "alwaysTitled": false,
-      "ancestry": [
-        "plan"
-      ],
-      "category": "flat",
-      "contentRole": "name",
-      "derived": [],
-      "parent": null,
-      "participation": {
-        "embedded": true,
-        "excludedFromDefaultQueries": false,
-        "mentionable": true
-      },
-      "structure": {
-        "children": "any",
-        "parent": "any"
-      },
-      "titleTemplate": null,
       "wire": {
         "typed": {
           "update": true
@@ -1708,7 +1682,18 @@
     },
     "issue": {
       "abstract": false,
-      "contextPaths": [],
+      "contextPaths": [
+        [
+          "spec"
+        ],
+        [
+          "decisions"
+        ],
+        [
+          "spec",
+          "decisions"
+        ]
+      ],
       "customFields": {},
       "extends": "task",
       "fields": {
@@ -1758,7 +1743,17 @@
       },
       "isCore": true,
       "name": "Issue",
-      "relationships": {},
+      "relationships": {
+        "decisions->decision/out": {
+          "cardinality": "many",
+          "description": "Decisions are carried out by issues, not by plain tasks: the decisions that govern how this issue is done",
+          "direction": "out",
+          "name": "decisions",
+          "reverseCardinality": "many",
+          "reverseName": "issues",
+          "targetType": "decision"
+        }
+      },
       "schemaVersion": 1
     },
     "ordered-list": {
@@ -1833,80 +1828,6 @@
       },
       "schemaVersion": 1,
       "titleTemplate": "{first_name} {last_name}"
-    },
-    "plan": {
-      "abstract": false,
-      "contextPaths": [],
-      "customFields": {},
-      "fields": {
-        "approach": {
-          "description": "Major components, dependencies and sequencing, tied to the spec's success criteria by name.",
-          "friendlyName": "Approach",
-          "indexed": false,
-          "name": "approach",
-          "protection": "user",
-          "required": false,
-          "type": "text"
-        },
-        "plan_status": {
-          "coreValues": [
-            {
-              "label": "Draft",
-              "value": "draft"
-            },
-            {
-              "label": "Approved",
-              "value": "approved"
-            },
-            {
-              "label": "Superseded",
-              "value": "superseded"
-            }
-          ],
-          "default": "draft",
-          "description": "draft while being written; approved once the requester has confirmed it, which requires its spec to be approved and is what lets its tasks start; superseded once a newer plan replaces it, which locks its fields.",
-          "extensible": false,
-          "friendlyName": "Plan status",
-          "indexed": true,
-          "name": "plan_status",
-          "protection": "core",
-          "required": true,
-          "type": "enum",
-          "userValues": []
-        },
-        "risks": {
-          "description": "What could go wrong with this particular approach.",
-          "friendlyName": "Risks",
-          "indexed": false,
-          "name": "risks",
-          "protection": "user",
-          "required": false,
-          "type": "text"
-        }
-      },
-      "isCore": true,
-      "name": "Plan",
-      "relationships": {
-        "spec->spec/out": {
-          "cardinality": "one",
-          "description": "The spec this plan implements. One per plan; a spec accumulates plans as they are revised and superseded.",
-          "direction": "out",
-          "name": "spec",
-          "reverseCardinality": "many",
-          "reverseName": "plans",
-          "targetType": "spec"
-        },
-        "tasks->task/out": {
-          "cardinality": "many",
-          "description": "Tasks that carry out this plan. A task belongs to one plan.",
-          "direction": "out",
-          "name": "tasks",
-          "reverseCardinality": "one",
-          "reverseName": "plan",
-          "targetType": "task"
-        }
-      },
-      "schemaVersion": 1
     },
     "play": {
       "abstract": false,
@@ -2389,7 +2310,7 @@
             }
           ],
           "default": "draft",
-          "description": "draft while being written; approved once the requester has confirmed it, which needs at least one checkbox child as a success criterion and is what lets a plan against it be approved; superseded once a newer spec replaces it, which locks its fields.",
+          "description": "draft while being written; approved once the requester has confirmed it, which needs at least one checkbox child as a success criterion and is what lets its issues start; superseded once a newer spec replaces it, which locks its fields.",
           "extensible": false,
           "friendlyName": "Spec status",
           "indexed": true,
@@ -2412,14 +2333,14 @@
           "reverseName": "specs",
           "targetType": "decision"
         },
-        "tasks->task/out": {
+        "issues->issue/out": {
           "cardinality": "many",
-          "description": "Tasks this spec governs, linked directly so a task's spec is one hop away. A task may serve more than one spec.",
+          "description": "A spec's work is an issue, not a plain task: the issues that carry out this spec, linked directly so an issue's spec is one hop away. An issue may serve more than one spec.",
           "direction": "out",
-          "name": "tasks",
+          "name": "issues",
           "reverseCardinality": "many",
           "reverseName": "spec",
-          "targetType": "task"
+          "targetType": "issue"
         }
       },
       "schemaVersion": 1
@@ -2440,19 +2361,6 @@
     "task": {
       "abstract": false,
       "contextPaths": [
-        [
-          "spec"
-        ],
-        [
-          "plan"
-        ],
-        [
-          "decisions"
-        ],
-        [
-          "spec",
-          "decisions"
-        ],
         [
           "project"
         ]
@@ -2565,15 +2473,6 @@
           "reverseCardinality": "many",
           "reverseName": "blocked_by",
           "targetType": "task"
-        },
-        "decisions->decision/out": {
-          "cardinality": "many",
-          "description": "Decisions that govern how this task is done",
-          "direction": "out",
-          "name": "decisions",
-          "reverseCardinality": "many",
-          "reverseName": "tasks",
-          "targetType": "decision"
         },
         "duplicates->task/out": {
           "cardinality": "many",
@@ -3131,9 +3030,9 @@
   },
   "seeded": {
     "1da5e58f-64e4-414e-ab36-029da3931b09": {
-      "configVersion": "24d8e0a129bf0cab5a11ac927dfd5662002dbc49fed4546de4c20cabfe8a1f38",
+      "configVersion": "f08b85ec202c822c49538c96f9721688ab1c932e4d616d01cd7224f0658ff23f",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require linked tasks to be finished before a decision is in effect",
+      "key": "Require linked issues to be finished before a decision is in effect",
       "nodeType": "play",
       "tier": "system"
     },
@@ -3159,9 +3058,9 @@
       "tier": "system"
     },
     "54159daf-f37d-47f9-a337-bf644d1f0db2": {
-      "configVersion": "2cf9184b2dd5af890943092b538d1a1eb3d8eec6a8036feed4865632f57b8cec",
+      "configVersion": "f8155692e288694543cb9660a57dc97ae8d89994fb05a5e628480a70836902a7",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Lock superseded specs, plans and decisions",
+      "key": "Lock superseded specs and decisions",
       "nodeType": "play",
       "tier": "system"
     },
@@ -3186,39 +3085,18 @@
       "nodeType": "query",
       "tier": "system"
     },
-    "70cfa06c-883d-4a9b-be3f-069d7a1df8f3": {
-      "configVersion": "4c8a6e255f9239a6397cc5b4e44133a6d58bb63eec5dda039084badfdbdf50a7",
-      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require an approved plan and its spec before advancing a planned task",
-      "nodeType": "play",
-      "tier": "system"
-    },
-    "9390871a-fcf9-49d6-82ac-947696933cb3": {
-      "configVersion": "47d97e4448b1d2773f2310e57abe8bec3df9d21f009e4ec080c12ae6b631099b",
-      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require an approved spec before approving a plan",
-      "nodeType": "play",
-      "tier": "system"
-    },
     "95796b4d-f078-44f8-807b-8a2e92167a2d": {
-      "configVersion": "fdb152c989c094a302d46586e459a43ad4601865c5a56f163ce0070ae13c11cf",
+      "configVersion": "ec6869982c418ff0ee4d8420c8176ac23b182cdaa98c9a93726c2f04c6347921",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Require a completed checklist before finishing a task",
       "nodeType": "play",
       "tier": "system"
     },
     "9fa3608f-d872-4dff-b721-0c984c00d29c": {
-      "configVersion": "25eedbf6a0f46fec2d475b776c8bab7deed8af1bea2bb50a4757c9373cc5159d",
+      "configVersion": "58b7c3747bf51d1e85cfc978618c3acb0566720f4fe05c8a722eedb7d1195fd1",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require a linked open task before accepting a decision",
+      "key": "Require a linked open issue before accepting a decision",
       "nodeType": "play",
-      "tier": "system"
-    },
-    "ae79002e-913c-448d-8cc1-95912f2ab2f8": {
-      "configVersion": "3edbb3739a2824b189109a24932caf51ea6a17f57695c60e45608a2bd02e9134",
-      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Plans by status",
-      "nodeType": "query",
       "tier": "system"
     },
     "b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20": {
@@ -3229,9 +3107,9 @@
       "tier": "system"
     },
     "c4a8e1b6-2f73-4d95-a0b8-7e5d3c91f2a4": {
-      "configVersion": "28acb66b8531bae24eecb2b60a486c49164e47485a6f67ff0643da46602734f7",
+      "configVersion": "6d7d07e5f7d3b7d09b5dab7f2d9d79d63bca4e0f4e593627489401abd1618243",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require a task's spec to be approved before starting it",
+      "key": "Require an issue's spec to be approved before starting it",
       "nodeType": "play",
       "tier": "system"
     },

@@ -21,8 +21,6 @@ import type {
   NodeWithChildren,
   PersonNode,
   PersonNodeUpdate,
-  PlanNode,
-  PlanNodeUpdate,
   PlayNode,
   PlayNodeUpdate,
   ProjectNode,
@@ -170,7 +168,6 @@ export interface BackendAdapter {
   ): Promise<CollectionNode>;
   updateSkillNode(id: string, version: number, update: SkillNodeUpdate): Promise<SkillNode>;
   updateSpecNode(id: string, version: number, update: SpecNodeUpdate): Promise<SpecNode>;
-  updatePlanNode(id: string, version: number, update: PlanNodeUpdate): Promise<PlanNode>;
   updateDecisionNode(
     id: string,
     version: number,

@@ -70,7 +70,7 @@ function rows(container: HTMLElement): string[] {
 describe('NavigationSidebar — saved queries under Types and Views', () => {
   beforeEach(() => {
     focusOrOpenNode.mockClear();
-    backend.schemas = [makeSchema('spec', 'Spec'), makeSchema('plan', 'Plan')];
+    backend.schemas = [makeSchema('spec', 'Spec'), makeSchema('decision', 'Decision')];
     backend.queries = [];
     savedQueriesData.reset();
     expandNodeTypes();
@@ -85,7 +85,7 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
 
   it('lists each query directly under the type it targets, ordered by name', async () => {
     setBackendQueries([
-      ['q-plan', 'Plans by Status', 'plan'],
+      ['q-decision', 'Decisions by Status', 'decision'],
       ['q-spec-b', 'Specs by Status', 'spec'],
       ['q-spec-a', 'Open specs', 'spec']
     ]);
@@ -97,15 +97,14 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
       'Spec',
       'Open specs',
       'Specs by Status',
-      'Plan',
-      'Plans by Status'
+      'Decision',
+      'Decisions by Status'
     ]);
   });
 
   it('lists every seeded query under its type, with a user query beside them', async () => {
     setBackendQueries([
       ['3b9c304f-f480-4f1d-8653-5876bb005f7c', 'Specs by status', 'spec'],
-      ['ae79002e-913c-448d-8cc1-95912f2ab2f8', 'Plans by status', 'plan'],
       ['d0200c59-7df9-4bc0-bc78-b06d205b085c', 'Decisions by status', 'decision'],
       ['3eff80e8-9672-4896-ac0b-76a169062511', 'Awaiting review', 'issue'],
       ['6a1f0c52-8b47-4d3e-9a15-c2e07d4b8f13', 'Changes requested', 'issue'],
@@ -114,7 +113,6 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
     ]);
     backend.schemas = [
       makeSchema('spec', 'Spec', true),
-      makeSchema('plan', 'Plan', true),
       makeSchema('decision', 'Decision', true),
       makeSchema('issue', 'Issue', true)
     ];
@@ -125,8 +123,6 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
       expect(rows(container)).toEqual([
         'Spec',
         'Specs by status',
-        'Plan',
-        'Plans by status',
         'Decision',
         'Decisions by status',
         'Issue',
@@ -154,25 +150,25 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
     const { container } = render(NavigationSidebar);
 
     await waitFor(() => expect(rows(container)).toHaveLength(3));
-    expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Plan']);
+    expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Decision']);
   });
 
   it('collapses and expands a type\'s views from its chevron, and remembers it', async () => {
     setBackendQueries([
       ['q-spec', 'Specs by Status', 'spec'],
-      ['q-plan', 'Plans by Status', 'plan']
+      ['q-decision', 'Decisions by Status', 'decision']
     ]);
     const { container, getByLabelText } = render(NavigationSidebar);
     await waitFor(() => expect(rows(container)).toHaveLength(4));
 
     await fireEvent.click(getByLabelText('Collapse Spec views'));
-    expect(rows(container)).toEqual(['Spec', 'Plan', 'Plans by Status']);
+    expect(rows(container)).toEqual(['Spec', 'Decision', 'Decisions by Status']);
     expect(layoutStore.state.collapsedTypeViews).toEqual(['spec']);
 
     const toggle = getByLabelText('Expand Spec views');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await fireEvent.click(toggle);
-    expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Plan', 'Plans by Status']);
+    expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Decision', 'Decisions by Status']);
     expect(layoutStore.state.collapsedTypeViews).toEqual([]);
   });
 
@@ -198,22 +194,22 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
     setBackendQueries([['q-x', 'Orphan', 'unknown-type']]);
     const { container, queryByText } = render(NavigationSidebar);
 
-    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Plan']));
+    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Decision']));
     expect(queryByText('Orphan')).toBeNull();
   });
 
   it('updates without a remount when queries are added, renamed and removed', async () => {
     const { container, queryByText } = render(NavigationSidebar);
-    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Plan']));
+    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Decision']));
 
     await seedQueries([['q1', 'Specs by Status', 'spec']]);
-    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Plan']));
+    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Specs by Status', 'Decision']));
 
     await seedQueries([['q1', 'Renamed', 'spec']]);
     await waitFor(() => expect(queryByText('Renamed')).not.toBeNull());
     expect(queryByText('Specs by Status')).toBeNull();
 
     await seedQueries([]);
-    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Plan']));
+    await waitFor(() => expect(rows(container)).toEqual(['Spec', 'Decision']));
   });
 });

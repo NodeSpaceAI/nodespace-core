@@ -333,8 +333,7 @@ mod tests {
     use super::*;
     use crate::services::query_service::core_queries::{
         core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID,
-        DECISIONS_BY_STATUS_QUERY_ID, PLANS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID,
-        SPECS_BY_STATUS_QUERY_ID,
+        DECISIONS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
     };
     use serde_json::json;
 
@@ -639,10 +638,6 @@ mod tests {
             "Lists specs. Shown as a board with a column per spec_status."
         );
         assert_eq!(
-            sentence(PLANS_BY_STATUS_QUERY_ID),
-            "Lists plans. Shown as a board with a column per plan_status."
-        );
-        assert_eq!(
             sentence(DECISIONS_BY_STATUS_QUERY_ID),
             "Lists decisions. Shown as a board with a column per decision_status."
         );
@@ -688,7 +683,6 @@ mod tests {
                 "Lists tasks whose status is open, \
                  that have a node through child where checked is set, \
                  that have no node through blocked_by where status is none of done, cancelled, \
-                 that have no node through plan where plan_status is not approved, \
                  and for which setting status to in_progress would not be refused by a rule. \
                  {by_priority}"
             )

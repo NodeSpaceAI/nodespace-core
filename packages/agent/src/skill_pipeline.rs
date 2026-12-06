@@ -30,7 +30,7 @@ use nodespace_core::markdown::{NodeTemplate, SeedTier};
 use nodespace_core::models::{CoreNodeType, SkillFields, SkillRole, SKILL_APPLIES_TO};
 use nodespace_core::services::query_service::core_queries::{
     AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, DECISIONS_BY_STATUS_QUERY_ID,
-    PLANS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
+    READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
 };
 use nodespace_core::services::{NodeService, NodeServiceError, ShippedLinks};
 
@@ -50,8 +50,8 @@ pub const REVIEWING_A_TASK_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1
 /// "Changes requested" queue.
 pub const ADDRESSING_REVIEW_FINDINGS_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a";
 
-/// The Asking the User skill's fixed id: the procedures that write a spec, a
-/// plan and issues name it.
+/// The Asking the User skill's fixed id: the procedures that write a spec and
+/// its issues name it.
 pub const ASKING_THE_USER_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c15";
 
 /// The Explaining skill's fixed id: Asking the User names it.
@@ -828,7 +828,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/organization.md"),
     },
-    // The procedures of the spec, plan, task and decision model (ADR-092 §8).
+    // The procedures of the spec, task and decision model (ADR-092 §8).
     //
     // Each links to the types its steps read and write, so a turn routed to
     // it alone is held to them. That includes the content types a step
@@ -866,42 +866,14 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         body: include_str!("seeds/skills/writing-a-spec.md"),
     },
     SkillSeed {
-        // Reviewing a Plan
-        //
-        // Writes the plan and reviews it before any work is split. Adapted
-        // from `plan-eng-review` (garrytan/gstack, MIT): the procedure and
-        // the rubric only. Replaces Writing a Plan, so there is one
-        // procedure for the plan step. Attached to "Plans by status".
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0e",
-        title: "Reviewing a Plan",
-        use_for: "Write the implementation plan for an approved spec: the approach that meets the spec's criteria and the risks of that approach, reviewed before any work is split. Use when the user wants an implementation plan drafted, reviewed, approved, or superseded.",
-        tools: &["create_node", "update_node", "create_relationship", "get_related_nodes", "get_node_context", "get_node", "search_nodes", "route_clarify"],
-        // Two reads, the plan, its link, its two sections with their items,
-        // and a decision each with its link, and the questions put to the
-        // user.
-        max_iterations: 30,
-        not_for: None,
-        applies_to: &[
-            CoreNodeType::Plan.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        attached_to: &[PLANS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/reviewing-a-plan.md"),
-    },
-    SkillSeed {
-        // Splitting a Plan into Tasks
+        // Splitting a Spec into Issues
         //
         // Adapted from `to-tickets` and the agent brief of `triage`
-        // (mattpocock/skills, MIT). Replaces Breaking a Plan into Tasks. It
-        // is also the skill for the small change that needs neither a spec
-        // nor a plan (ADR-092 §7). Attached to "Plans by status".
+        // (mattpocock/skills, MIT). It is also the skill for the small change
+        // that needs no spec (ADR-092 §7). Attached to "Specs by status".
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0f",
-        title: "Splitting a Plan into Tasks",
-        use_for: "Split an implementation plan into tasks, issues for a code change, each with an acceptance checklist, a brief and blocking links. Use when the user wants an approved plan broken down into tasks.",
+        title: "Splitting a Spec into Issues",
+        use_for: "Split an approved spec into issues, each with an acceptance checklist, a brief and blocking links. Use when the user wants a spec broken down into issues.",
         tools: &["create_node", "create_relationship", "get_related_nodes", "get_node_context", "get_node", "search_nodes", "route_clarify"],
         // An issue, its brief's sections, its checklist and its links, for
         // several. A call is an iteration.
@@ -910,14 +882,13 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         applies_to: &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Task.as_str(),
-            CoreNodeType::Plan.as_str(),
             CoreNodeType::Spec.as_str(),
             CoreNodeType::Project.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
-        attached_to: &[PLANS_BY_STATUS_QUERY_ID],
+        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/splitting-into-issues.md"),
     },
@@ -925,8 +896,8 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Asking the User
         //
         // Adapted from `grilling` (mattpocock/skills, MIT) with the decision
-        // brief of gstack (MIT). Attached to the two boards the planning
-        // procedures are attached to, so a spec or a plan carries it, and
+        // brief of gstack (MIT). Attached to the board the planning
+        // procedures are attached to, so a spec carries it, and
         // named by those procedures. Its description finds it with no task.
         id: ASKING_THE_USER_SKILL_ID,
         title: "Asking the User",
@@ -937,7 +908,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Separates it from Explaining on the request that is not a decision.
         not_for: Some("The user does not understand something or asks what it means."),
         applies_to: &[],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID, PLANS_BY_STATUS_QUERY_ID],
+        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/asking-the-user.md"),
     },
@@ -1065,8 +1036,8 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Answering a Question
         //
         // The procedure for a question put to the user (ADR-099). Its first
-        // step carries the search for what is waiting. It, and the spec and
-        // plan approvals, are where an agent puts a question to the
+        // step carries the search for what is waiting. It, and the spec
+        // approval, are where an agent puts a question to the
         // user and waits: it records their answer and never gives one.
         id: ANSWERING_A_QUESTION_SKILL_ID,
         title: "Answering a Question",
@@ -1086,7 +1057,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // It ticks nothing: an item is ticked by whoever met it.
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
         title: "Completing a Task",
-        use_for: "Close out a task whose checklist is complete, and resolve a task that cannot be marked done because its checklist, its plan or a blocker stops it. Use when the user wants a task closed out, or says it won't let them mark a task done.",
+        use_for: "Close out a task whose checklist is complete, and resolve a task that cannot be marked done because its checklist or a blocker stops it. Use when the user wants a task closed out, or says it won't let them mark a task done.",
         tools: &["get_node_context", "update_task_status", "get_node", "search_nodes"],
         max_iterations: 4,
         not_for: Some("Continue, resume or pick up work on a task."),
@@ -1201,8 +1172,8 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
     SkillSeed {
         // Deprecating and Migrating
         //
-        // Attached to "Plans by status": the sequence it writes is a plan's
-        // to carry, and Splitting a Plan into Tasks, attached there too,
+        // Attached to "Specs by status": the sequence it writes is a spec's
+        // to carry, and Splitting a Spec into Issues, attached there too,
         // slices it. Adapted from `deprecation-and-migration`
         // (addyosmani/agent-skills, MIT).
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1f",
@@ -1213,11 +1184,10 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         not_for: Some("Supersede a recorded decision, or merge or delete a record. Ask which tasks or records depend on something."),
         applies_to: &[
             CoreNodeType::Decision.as_str(),
-            CoreNodeType::Plan.as_str(),
             CoreNodeType::Spec.as_str(),
             CoreNodeType::Text.as_str(),
         ],
-        attached_to: &[PLANS_BY_STATUS_QUERY_ID],
+        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/deprecating-and-migrating.md"),
     },
@@ -1781,7 +1751,7 @@ mod tests {
     #[test]
     fn seed_skills_have_valid_properties() {
         let seeds = seed_skill_nodes();
-        assert_eq!(seeds.len(), 33, "Should have 33 seed skills");
+        assert_eq!(seeds.len(), 32, "Should have 32 seed skills");
 
         for seed in &seeds {
             assert!(!seed.title.is_empty());

@@ -23,7 +23,7 @@ use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTi
 use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SKILL_ATTACHED_TO};
 use nodespace_core::services::query_service::core_queries::{
     AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, DECISIONS_BY_STATUS_QUERY_ID,
-    PLANS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
+    READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
 };
 use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
 use nodespace_core::PlaybookEngine;
@@ -267,50 +267,35 @@ fn recipe(rule: &str) -> Value {
 struct Work {
     project: String,
     spec: String,
-    plan: String,
     task_decision: String,
     spec_decision: String,
     task: String,
 }
 
-/// A project's task under an approved spec and plan, with a decision linked
-/// from the task and another from its spec, and a two-item checklist.
-async fn planned_task(h: &Harness) -> Work {
-    planned_work(h, "project", "task").await
-}
-
-/// [`planned_task`] for a code change: an issue of a software project.
+/// An issue of a software project under an approved spec, with a decision
+/// linked from the issue and another from its spec, and a two-item checklist.
 async fn planned_issue(h: &Harness) -> Work {
-    planned_work(h, "software-project", "issue").await
-}
-
-async fn planned_work(h: &Harness, project_type: &str, task_type: &str) -> Work {
-    let project = h.create(project_type, "Apollo", json!({})).await;
+    let project = h.create("software-project", "Apollo", json!({})).await;
     let spec = h.create("spec", "Export", json!({})).await;
     h.child(&spec, "checkbox", "- [ ] Exports finish in a second")
         .await;
-    let plan = h.create("plan", "Streamed export", json!({})).await;
-    h.link(&plan, "spec", &spec).await;
     h.set(&spec, json!({ "spec_status": "approved" })).await;
-    h.set(&plan, json!({ "plan_status": "approved" })).await;
 
     let task_decision = h.create("decision", "Rows are streamed", json!({})).await;
     let spec_decision = h.create("decision", "CSV only", json!({})).await;
     h.link(&spec, "decisions", &spec_decision).await;
 
-    let task = h.create(task_type, "Stream the rows", json!({})).await;
+    let task = h.create("issue", "Stream the rows", json!({})).await;
     h.child(&task, "checkbox", "- [ ] Rows are streamed").await;
     h.child(&task, "checkbox", "- [ ] A test covers 10,000 rows")
         .await;
     h.link(&project, "tasks", &task).await;
-    h.link(&plan, "tasks", &task).await;
-    h.link(&spec, "tasks", &task).await;
+    h.link(&spec, "issues", &task).await;
     h.link(&task, "decisions", &task_decision).await;
 
     Work {
         project,
         spec,
-        plan,
         task_decision,
         spec_decision,
         task,
@@ -367,8 +352,7 @@ async fn the_procedures_are_seeded_with_their_links() {
 
     let titles = [
         "Writing a Spec",
-        "Reviewing a Plan",
-        "Splitting a Plan into Tasks",
+        "Splitting a Spec into Issues",
         "Asking the User",
         "Explaining",
         IMPLEMENTING,
@@ -435,15 +419,11 @@ async fn the_procedures_are_seeded_with_their_links() {
     assert_eq!(attached(REVIEWING), [AWAITING_REVIEW_QUERY_ID]);
     assert_eq!(attached(ADDRESSING), [CHANGES_REQUESTED_QUERY_ID]);
     assert_eq!(attached("Writing a Spec"), [SPECS_BY_STATUS_QUERY_ID]);
-    assert_eq!(attached("Reviewing a Plan"), [PLANS_BY_STATUS_QUERY_ID]);
     assert_eq!(
-        attached("Splitting a Plan into Tasks"),
-        [PLANS_BY_STATUS_QUERY_ID]
+        attached("Splitting a Spec into Issues"),
+        [SPECS_BY_STATUS_QUERY_ID]
     );
-    assert_eq!(
-        attached("Asking the User"),
-        [SPECS_BY_STATUS_QUERY_ID, PLANS_BY_STATUS_QUERY_ID]
-    );
+    assert_eq!(attached("Asking the User"), [SPECS_BY_STATUS_QUERY_ID]);
     assert!(attached(CREATING).is_empty());
     assert!(attached(ANSWERING).is_empty());
     // A design question comes up while a spec is written, and a proposed
@@ -452,11 +432,11 @@ async fn the_procedures_are_seeded_with_their_links() {
     assert!(attached("Diagnosing a Bug").is_empty());
     assert_eq!(attached("Prototyping"), [SPECS_BY_STATUS_QUERY_ID]);
     assert_eq!(attached("Researching"), [DECISIONS_BY_STATUS_QUERY_ID]);
-    // Deprecating hands its sequence to the plan, where Splitting a Plan into
-    // Tasks slices it, and Shipping starts where the review ends.
+    // Deprecating hands its sequence to the spec, where Splitting a Spec into
+    // Issues slices it, and Shipping starts where the review ends.
     assert_eq!(
         attached("Deprecating and Migrating"),
-        [PLANS_BY_STATUS_QUERY_ID]
+        [SPECS_BY_STATUS_QUERY_ID]
     );
     assert_eq!(attached("Shipping a Change"), [READY_TO_MERGE_QUERY_ID]);
     assert!(attached("Instrumenting a Change").is_empty());
@@ -465,8 +445,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         REVIEWING,
         ADDRESSING,
         "Writing a Spec",
-        "Reviewing a Plan",
-        "Splitting a Plan into Tasks",
+        "Splitting a Spec into Issues",
         "Asking the User",
         "Prototyping",
         "Researching",
@@ -502,8 +481,7 @@ fn every_planning_skill_arrives_with_the_work() {
     };
     for title in [
         "Writing a Spec",
-        "Reviewing a Plan",
-        "Splitting a Plan into Tasks",
+        "Splitting a Spec into Issues",
         "Prototyping",
         "Researching",
     ] {
@@ -542,8 +520,7 @@ fn every_planning_skill_arrives_with_the_work() {
 fn the_planning_skills_name_no_harness_tracker_or_link() {
     let planning = [
         "Writing a Spec",
-        "Reviewing a Plan",
-        "Splitting a Plan into Tasks",
+        "Splitting a Spec into Issues",
         "Asking the User",
         "Explaining",
         IMPLEMENTING,
@@ -594,6 +571,8 @@ fn the_planning_skills_name_no_harness_tracker_or_link() {
             for gone in [
                 "Writing a Plan",
                 "Breaking a Plan into Tasks",
+                "Splitting a Plan into Tasks",
+                "Reviewing a Plan",
                 "Splitting into Issues",
             ] {
                 assert!(!text.contains(gone), "{title} ({form}) names {gone:?}");
@@ -604,20 +583,20 @@ fn the_planning_skills_name_no_harness_tracker_or_link() {
     // The splitting steps name the relationships the tools write.
     let splitting = SKILL_SEEDS
         .iter()
-        .find(|seed| seed.title == "Splitting a Plan into Tasks")
+        .find(|seed| seed.title == "Splitting a Spec into Issues")
         .unwrap();
     let rendered = splitting.template().markdown_content;
-    for needle in ["\"tasks\"", "\"blocks\"", "\"issue\"", "\"header\""] {
+    for needle in ["\"issues\"", "\"blocks\"", "\"issue\"", "\"header\""] {
         assert!(rendered.contains(needle), "splitting never names {needle}");
     }
 }
 
-/// A spec and a plan each carry the procedure for working them, and the
-/// splitting procedure's steps can be followed through the tools: issues
-/// that link the plan and the spec, each with a brief and its own checklist,
-/// the later one blocked by the first, and only the first one ready.
+/// A spec carries the procedures for working it, and the splitting
+/// procedure's steps can be followed through the tools: issues that link the
+/// spec, each with a brief and its own checklist, the later one blocked by
+/// the first, and only the first one ready.
 #[tokio::test]
-async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
+async fn a_spec_is_split_into_linked_issues_with_briefs_and_checklists() {
     let h = start().await;
     let spec = h.create("spec", "Export", json!({})).await;
     h.child(&spec, "checkbox", "- [ ] Exports finish in a second")
@@ -627,26 +606,16 @@ async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
     on_spec.sort_unstable();
     assert_eq!(
         on_spec,
-        ["Asking the User", "Prototyping", "Writing a Spec"],
-        "a spec carries the spec-writing procedure, asking the user and prototyping"
-    );
-    let plan = h.create("plan", "Streamed export", json!({})).await;
-    h.link(&plan, "spec", &spec).await;
-    let plan_read = h.context(&plan).await;
-    let mut on_plan = skill_names(&plan_read);
-    on_plan.sort_unstable();
-    assert_eq!(
-        on_plan,
         [
             "Asking the User",
             "Deprecating and Migrating",
-            "Reviewing a Plan",
-            "Splitting a Plan into Tasks"
+            "Prototyping",
+            "Splitting a Spec into Issues",
+            "Writing a Spec"
         ],
-        "a plan carries the review, the splitting, asking the user and deprecating"
+        "a spec carries the spec-writing and splitting procedures, asking the user, prototyping and deprecating"
     );
     h.set(&spec, json!({ "spec_status": "approved" })).await;
-    h.set(&plan, json!({ "plan_status": "approved" })).await;
 
     // An issue starts only against a software project, so the slices belong
     // to one.
@@ -685,12 +654,12 @@ async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
             json!({ "node_type": "checkbox", "parent_id": uri(&issue), "content": criterion }),
         )
         .await;
-        for owner in [&plan, &spec, &repository] {
+        for (owner, relationship) in [(&spec, "issues"), (&repository, "tasks")] {
             h.ok(
                 "create_relationship",
                 json!({
                     "from_id": uri(owner),
-                    "relationship_type": "tasks",
+                    "relationship_type": relationship,
                     "to_id": uri(&issue)
                 }),
             )
@@ -709,7 +678,7 @@ async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
     .await;
 
     // Each issue is its own checklist beneath a brief, and is linked to the
-    // spec and the plan.
+    // spec.
     for issue in &issues {
         let children = h.ns.get_children(issue).await.unwrap();
         assert_eq!(
@@ -734,16 +703,12 @@ async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
         let read = h
             .ok(
                 "get_node_context",
-                json!({ "id": uri(issue), "paths": [["spec"], ["plan"]] }),
+                json!({ "id": uri(issue), "paths": [["spec"]] }),
             )
             .await;
         let paths = reached(&read["paths"]);
         assert!(
             paths.contains(&("spec".to_string(), vec![uri(&spec)])),
-            "{read}"
-        );
-        assert!(
-            paths.contains(&("plan".to_string(), vec![uri(&plan)])),
             "{read}"
         );
     }
@@ -765,27 +730,27 @@ async fn a_plan_is_split_into_linked_issues_with_briefs_and_checklists() {
 #[tokio::test]
 async fn a_ready_task_is_read_whole_and_no_stage_carries_the_implementing_procedure() {
     let h = start().await;
-    let work = planned_task(&h).await;
+    let work = planned_issue(&h).await;
 
     let run = h.with_context(&h.ready_tasks(1).await).await;
     assert_eq!(run["count"], 1, "{run}");
     let item = &run["items"][0];
     assert_eq!(item["id"], uri(&work.task));
 
-    // Its governing nodes: the paths the task schema is seeded with.
+    // Its governing nodes: the paths the task and issue schemas are seeded
+    // with, the task's first.
     assert_eq!(
         reached(&item["paths"]),
         [
+            ("project".to_string(), vec![uri(&work.project)]),
             ("spec".to_string(), vec![uri(&work.spec)]),
-            ("plan".to_string(), vec![uri(&work.plan)]),
             ("decisions".to_string(), vec![uri(&work.task_decision)]),
             ("spec.decisions".to_string(), vec![uri(&work.spec_decision)]),
-            ("project".to_string(), vec![uri(&work.project)]),
         ]
     );
     // The spec comes with its criteria.
     assert_eq!(
-        item["paths"][0]["nodes"][0]["checkboxes"][0]["content"],
+        item["paths"][1]["nodes"][0]["checkboxes"][0]["content"],
         "- [ ] Exports finish in a second"
     );
     // The implementing procedure is not handed over with it: it is found by
@@ -802,14 +767,14 @@ async fn a_ready_task_is_read_whole_and_no_stage_carries_the_implementing_proced
     let started = h.context(&work.task).await;
     assert!(skill_names(&started).is_empty(), "{started}");
 
-    // In review, a plain task is in no queue: Awaiting review lists issues,
-    // so it carries no procedure and is reviewed when the user names it.
+    // In review, an issue is in the Awaiting review queue, so it carries the
+    // review procedure.
     h.ok(
         "update_task_status",
         json!({ "id": uri(&work.task), "status": "in_review" }),
     )
     .await;
-    assert!(skill_names(&h.context(&work.task).await).is_empty());
+    assert_eq!(skill_names(&h.context(&work.task).await), [REVIEWING]);
 }
 
 /// A team's standard is a skill the user attaches to a project. Every task
@@ -817,7 +782,7 @@ async fn a_ready_task_is_read_whole_and_no_stage_carries_the_implementing_proced
 #[tokio::test]
 async fn a_skill_attached_to_a_project_comes_with_each_of_its_tasks() {
     let h = start().await;
-    let work = planned_task(&h).await;
+    let work = planned_issue(&h).await;
     // A small change: ready with a checklist of its own and no spec.
     let second = h.create("task", "Document the export", json!({})).await;
     h.child(&second, "checkbox", "- [ ] The guide covers it")
@@ -1185,7 +1150,7 @@ async fn a_specs_sections_are_read_back_with_the_markdown_read() {
 }
 
 /// A real spec is several kilobytes of sections. The markdown read returns
-/// all of it, the last section and a gap in a plan's failure modes included,
+/// all of it, the last section and a gap in a spec's failure modes included,
 /// and an issue's brief reads back the same way.
 #[tokio::test]
 async fn a_long_record_is_read_back_whole_with_its_last_section() {
@@ -1222,9 +1187,8 @@ async fn a_long_record_is_read_back_whole_with_its_last_section() {
     }
     assert!(!text.contains("[truncated]"), "{text}");
 
-    let plan = h.create("plan", "Streamed export", json!({})).await;
     let failures = h
-        .section(&plan, "Failure modes", &["A write fails half way"])
+        .section(&spec, "Failure modes", &["A write fails half way"])
         .await;
     h.child(&failures, "checkbox", "- [ ] GAP: wide rows are untested")
         .await;
@@ -1233,7 +1197,7 @@ async fn a_long_record_is_read_back_whole_with_its_last_section() {
         .await;
     for (id, needles) in [
         (
-            &plan,
+            &spec,
             [
                 "## Failure modes",
                 "A write fails half way",
@@ -1259,72 +1223,12 @@ async fn a_long_record_is_read_back_whole_with_its_last_section() {
     }
 }
 
-/// A plan's review is ordinary nodes beneath it: a Not in scope and a Failure
-/// modes section, with a gap as a checkbox until it is closed. None of it is
-/// a criterion, so the plan is approved on its spec alone.
-#[tokio::test]
-async fn a_plans_review_is_ordinary_nodes_and_gates_nothing() {
-    let h = start().await;
-    let spec = h.create("spec", "Export", json!({})).await;
-    h.child(&spec, "checkbox", "- [ ] Exports finish in a second")
-        .await;
-    h.set(&spec, json!({ "spec_status": "approved" })).await;
-    let plan = h
-        .ok(
-            "create_node",
-            json!({
-                "node_type": "plan",
-                "content": "Streamed export",
-                "field_values": {
-                    "approach": "Stream rows to the file as they are read",
-                    "risks": "A very wide row exhausts the buffer"
-                }
-            }),
-        )
-        .await["id"]
-        .as_str()
-        .unwrap()
-        .trim_start_matches("nodespace://")
-        .to_string();
-    h.link(&plan, "spec", &spec).await;
-
-    h.section(&plan, "Not in scope", &["Other formats: CSV is the ask"])
-        .await;
-    let failures = h
-        .section(
-            &plan,
-            "Failure modes",
-            &["A write fails half way: handled, a test covers it, the user sees it"],
-        )
-        .await;
-    h.ok(
-        "create_node",
-        json!({
-            "node_type": "checkbox",
-            "parent_id": uri(&failures),
-            "content": "- [ ] GAP: a wide row has no test and no handling"
-        }),
-    )
-    .await;
-
-    // The gap is a checkbox beneath a section, not a direct child, so it
-    // is not a criterion of anything; the plan is approved on its spec.
-    let sections = h.ns.get_children(&plan).await.unwrap();
-    assert_eq!(sections.len(), 2);
-    assert!(sections.iter().all(|c| c.node_type == "header"));
-    h.set(&plan, json!({ "plan_status": "approved" })).await;
-    assert_eq!(
-        h.ns.get_node(&plan).await.unwrap().unwrap().properties["plan"]["plan_status"],
-        "approved"
-    );
-}
-
 /// A review that finds an item unmet unticks it, says why beneath it, and
 /// sends the task back, where it carries the implementing procedure again.
 #[tokio::test]
 async fn a_review_that_fails_sends_the_task_back_to_the_implementer() {
     let h = start().await;
-    let work = planned_task(&h).await;
+    let work = planned_issue(&h).await;
     let task = uri(&work.task);
     for checkbox in h.ns.get_children(&work.task).await.unwrap() {
         let ticked = checkbox.content.replacen("- [ ] ", "- [x] ", 1);
@@ -1432,11 +1336,7 @@ async fn a_detached_procedure_stays_detached_and_a_reset_restores_it() {
             targets
         }
     };
-    let mut shipped = vec![
-        SPECS_BY_STATUS_QUERY_ID.to_string(),
-        PLANS_BY_STATUS_QUERY_ID.to_string(),
-    ];
-    shipped.sort();
+    let shipped = vec![SPECS_BY_STATUS_QUERY_ID.to_string()];
     assert_eq!(attached(&h).await, shipped);
 
     h.ns.delete_relationship(
@@ -1461,7 +1361,7 @@ async fn a_detached_procedure_stays_detached_and_a_reset_restores_it() {
     .await
     .unwrap();
     seed_agent_tables(&h.ns).await;
-    assert_eq!(attached(&h).await, [PLANS_BY_STATUS_QUERY_ID]);
+    assert!(attached(&h).await.is_empty());
 
     let links = shipped_attached_to_for(ASKING_THE_USER_SKILL_ID).unwrap();
     assert!(h.ns.reset_links(links).await.unwrap());
@@ -1602,7 +1502,12 @@ const FIXED: &str =
 
 /// Tick both checklist items of a planned work item and move it into review.
 async fn into_review(h: &Harness, work: &Work) {
-    for checkbox in h.ns.get_children(&work.task).await.unwrap() {
+    into_review_node(h, &work.task).await;
+}
+
+/// Tick every checklist item of `id` and move it into review.
+async fn into_review_node(h: &Harness, id: &str) {
+    for checkbox in h.ns.get_children(id).await.unwrap() {
         let ticked = checkbox.content.replacen("- [ ] ", "- [x] ", 1);
         h.ns.update_node(
             &checkbox.id,
@@ -1612,8 +1517,8 @@ async fn into_review(h: &Harness, work: &Work) {
         .await
         .unwrap();
     }
-    h.set(&work.task, json!({ "status": "in_progress" })).await;
-    h.set(&work.task, json!({ "status": "in_review" })).await;
+    h.set(id, json!({ "status": "in_progress" })).await;
+    h.set(id, json!({ "status": "in_review" })).await;
 }
 
 /// Move `id` to `status`, and return the refusal when a rule stops it.
@@ -1807,7 +1712,12 @@ async fn an_unfixed_finding_cannot_reach_done() {
 #[tokio::test]
 async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
     let h = start().await;
-    let work = planned_task(&h).await;
+    let plain = h.create("task", "Stream the rows", json!({})).await;
+    h.child(&plain, "checkbox", "- [ ] Rows are streamed").await;
+    let work = Work {
+        task: plain,
+        ..planned_issue(&h).await
+    };
     into_review(&h, &work).await;
 
     h.child(&work.task, "checkbox", TO_FIX).await;
@@ -1950,7 +1860,7 @@ async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_give
         .create("decision", "Sessions are server-side", json!({}))
         .await;
     let refusal = h.refused("update_node", set(&rule, &accepted)).await;
-    assert!(refusal.contains("Link the task"), "{refusal}");
+    assert!(refusal.contains("Link an issue"), "{refusal}");
     h.ok("update_node", set(&rule, &in_effect)).await;
 
     let pending = h
@@ -2146,8 +2056,8 @@ fn the_rules_carry_the_removed_lists_as_exact_json() {
 }
 
 /// On a seeded fixture the search the rule carries returns the nodes the
-/// removed "Ready tasks" returned, in the same order: a blocked task, a task
-/// with an unapproved plan and a task the rules would refuse are left out.
+/// removed "Ready tasks" returned, in the same order: a blocked task and an
+/// issue the rules would refuse are left out.
 #[tokio::test]
 async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     let h = start().await;
@@ -2166,39 +2076,28 @@ async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     let first_high = ready("first high", json!({ "priority": "high" })).await;
     let highest = ready("highest", json!({ "priority": "highest" })).await;
     let second_high = ready("second high", json!({ "priority": "high" })).await;
-    // Ready: its only blocker is finished, and its plan is approved.
+    // Ready: its only blocker is finished.
     let finished = ready("finished blocker", json!({ "priority": "low" })).await;
     let freed = ready("freed", json!({ "priority": "low" })).await;
     h.link(&finished, "blocks", &freed).await;
     h.set(&finished, json!({ "status": "cancelled" })).await;
-    let planned = ready("planned", json!({ "priority": "low" })).await;
-    let approved_spec = h.create("spec", "Approved", json!({})).await;
-    h.child(&approved_spec, "checkbox", "- [ ] It works").await;
-    let approved_plan = h.create("plan", "Approved plan", json!({})).await;
-    h.link(&approved_plan, "spec", &approved_spec).await;
-    h.link(&approved_plan, "tasks", &planned).await;
-    h.link(&approved_spec, "tasks", &planned).await;
-    h.set(&approved_spec, json!({ "spec_status": "approved" }))
-        .await;
-    h.set(&approved_plan, json!({ "plan_status": "approved" }))
-        .await;
 
     // Not ready: a blocker that is unfinished.
     let blocker = ready("blocker", json!({ "priority": "low" })).await;
     let blocked = ready("blocked", json!({ "priority": "highest" })).await;
     h.link(&blocker, "blocks", &blocked).await;
-    // Not ready: a plan that is not approved.
-    let drafted = ready("drafted plan", json!({ "priority": "highest" })).await;
-    let draft_spec = h.create("spec", "Draft", json!({})).await;
-    h.child(&draft_spec, "checkbox", "- [ ] It works").await;
-    let draft_plan = h.create("plan", "Draft plan", json!({})).await;
-    h.link(&draft_plan, "spec", &draft_spec).await;
-    h.link(&draft_plan, "tasks", &drafted).await;
-    // Not ready: the rules would refuse the start, because the task links a
+    // Not ready: the rules would refuse the start, because the issue links a
     // spec that is only a draft.
-    let refused = ready("refused by a rule", json!({ "priority": "highest" })).await;
+    let refused = h
+        .create(
+            "issue",
+            "refused by a rule",
+            json!({ "priority": "highest" }),
+        )
+        .await;
+    h.child(&refused, "checkbox", "- [ ] It works").await;
     let refusing_spec = h.create("spec", "Not approved", json!({})).await;
-    h.link(&refusing_spec, "tasks", &refused).await;
+    h.link(&refusing_spec, "issues", &refused).await;
     // Not ready: started, and with no checklist.
     let started = ready("started", json!({ "priority": "highest" })).await;
     h.set(&started, json!({ "status": "in_progress" })).await;
@@ -2216,22 +2115,12 @@ async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     // Most urgent first, and within one priority the oldest first. A task
     // that blocks another is itself ready, and one whose blocker was
     // cancelled is ready; the cancelled blocker is not.
-    let expected: Vec<String> = [
-        &highest,
-        &first_high,
-        &second_high,
-        &low,
-        &freed,
-        &planned,
-        &blocker,
-    ]
-    .iter()
-    .map(|id| uri(id))
-    .collect();
+    let expected: Vec<String> = [&highest, &first_high, &second_high, &low, &freed, &blocker]
+        .iter()
+        .map(|id| uri(id))
+        .collect();
     assert_eq!(by_search, expected);
-    for left_out in [
-        &finished, &blocked, &drafted, &refused, &started, &bare_task,
-    ] {
+    for left_out in [&finished, &blocked, &refused, &started, &bare_task] {
         assert!(!by_search.contains(&uri(left_out)), "{left_out} is listed");
     }
 }

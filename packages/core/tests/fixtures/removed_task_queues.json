@@ -15,13 +15,6 @@
           "value": ["done", "cancelled"], "negate": true
         }
       },
-      {
-        "type": "related", "operator": "exists", "path": ["plan"], "negate": true,
-        "filter": {
-          "type": "property", "operator": "equals", "property": "plan_status",
-          "value": "approved", "negate": true
-        }
-      },
       { "type": "permitted", "operator": "equals", "property": "status", "value": "in_progress" }
     ],
     "sorting": [

@@ -38,11 +38,6 @@ export const TYPED_CORE_FIELDS: Readonly<Record<string, readonly TypedCoreField[
     { storage: 'boundaries', wire: 'boundaries' },
     { storage: 'spec_status', wire: 'specStatus' }
   ],
-  plan: [
-    { storage: 'approach', wire: 'approach' },
-    { storage: 'risks', wire: 'risks' },
-    { storage: 'plan_status', wire: 'planStatus' }
-  ],
   decision: [{ storage: 'decision_status', wire: 'decisionStatus' }],
   person: [
     { storage: 'first_name', wire: 'firstName' },
@@ -144,7 +139,6 @@ export const TYPED_CORE_DEFAULTS: Readonly<Record<string, Readonly<Record<string
   project: { status: 'planning' },
   'software-project': { status: 'planning' },
   spec: { specStatus: 'draft' },
-  plan: { planStatus: 'draft' },
   decision: { decisionStatus: 'proposed' },
   skill: { maxIterations: 2, role: 'tool', toolWhitelist: [], useFor: '' },
   'database-settings': {

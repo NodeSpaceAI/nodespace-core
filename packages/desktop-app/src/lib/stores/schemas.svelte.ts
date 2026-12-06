@@ -28,7 +28,6 @@ const SIDENAV_CORE_TYPES = new Set([
   'project',
   'software-project',
   'spec',
-  'plan',
   'decision',
   'skill',
   'person',

@@ -125,7 +125,7 @@ pub struct CreateArgs {
     /// `header`, `- [ ] x` a `checkbox`, a bullet line a `text` without its
     /// marker, a plain line stays `text`); another document type keeps its type
     /// and takes the line as its title. For a document type (`text`, `task`,
-    /// `project`, `spec`, `plan`, `decision`) given more than one block, the
+    /// `project`, `spec`, `decision`) given more than one block, the
     /// first line is the node's content (a leading `#` marker is dropped) and
     /// the rest is parsed into child nodes, as `import file` parses it; a
     /// leading `---` front matter block becomes properties of the node. The

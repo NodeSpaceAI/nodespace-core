@@ -8,7 +8,6 @@ use crate::decision::DecisionNode;
 use crate::issue::{IssueNode, IssueStatus};
 use crate::node::{Node, NodeEnvelope};
 use crate::person::PersonNode;
-use crate::plan::PlanNode;
 use crate::play::{PlayFields, PlayNode};
 use crate::priority::priority_prop;
 use crate::project::{ProjectNode, ProjectStatus};
@@ -72,7 +71,6 @@ pub fn node_to_typed_value(node: Node) -> Result<serde_json::Value, String> {
         Some(CoreNodeType::Project) => project_node_to_value(node),
         Some(CoreNodeType::SoftwareProject) => software_project_node_to_value(node),
         Some(CoreNodeType::Spec) => spec_node_to_value(node),
-        Some(CoreNodeType::Plan) => plan_node_to_value(node),
         Some(CoreNodeType::Decision) => decision_node_to_value(node),
         Some(CoreNodeType::Collection) => collection_node_to_value(node),
         Some(CoreNodeType::Skill) => skill_node_to_value(node),
@@ -397,15 +395,6 @@ pub fn core_promoted_fields(core: CoreNodeType) -> &'static [PromotedField] {
                 ]
             }
         }
-        CoreNodeType::Plan => {
-            const {
-                &[
-                    F::text("approach", "approach"),
-                    F::text("risks", "risks"),
-                    F::text("plan_status", "planStatus"),
-                ]
-            }
-        }
         CoreNodeType::Decision => const { &[F::text("decision_status", "decisionStatus")] },
         CoreNodeType::Collection => const { &[F::text("description", "description")] },
         CoreNodeType::Skill => {
@@ -724,22 +713,6 @@ fn spec_node_to_value(node: Node) -> Result<serde_json::Value, String> {
     };
 
     serde_json::to_value(&spec).map_err(|e| format!("Failed to serialize spec node: {}", e))
-}
-
-fn plan_node_to_value(node: Node) -> Result<serde_json::Value, String> {
-    let props = &node.properties;
-    let approach = string_prop(props, "approach");
-    let risks = string_prop(props, "risks");
-    let plan_status = closed_enum_prop(props, "plan_status");
-
-    let plan = PlanNode {
-        envelope: extension_envelope(node, CoreNodeType::Plan),
-        approach,
-        risks,
-        plan_status,
-    };
-
-    serde_json::to_value(&plan).map_err(|e| format!("Failed to serialize plan node: {}", e))
 }
 
 fn decision_node_to_value(node: Node) -> Result<serde_json::Value, String> {

@@ -154,16 +154,6 @@ export const CORE_NODE_TYPES = [
     structure: { children: { rule: 'any' }, parent: { rule: 'any' } }
   },
   {
-    id: 'plan',
-    parent: null,
-    abstract: false,
-    category: 'flat',
-    mentionable: true,
-    excludedFromDefaultQueries: false,
-    typedUpdate: true,
-    structure: { children: { rule: 'any' }, parent: { rule: 'any' } }
-  },
-  {
     id: 'decision',
     parent: null,
     abstract: false,

@@ -6,7 +6,7 @@
 
 | Kind | Types |
 |---|---|
-| Concrete core types | text, header, code-block, quote-block, ordered-list, checkbox, horizontal-line, table, date, agent-guidance, task, project, spec, plan, decision, person, collection, skill, database-settings, query, schema, play, ai-chat-message |
+| Concrete core types | text, header, code-block, quote-block, ordered-list, checkbox, horizontal-line, table, date, agent-guidance, task, project, spec, decision, person, collection, skill, database-settings, query, schema, play, ai-chat-message |
 | Abstract bases | ai-chat, tool |
 | Core subtypes | issue, software-project, ai-chat-native, ai-chat-pty, ai-chat-acp, tool-native, tool-mcp, tool-rest, tool-cli |
 
@@ -93,14 +93,6 @@ No fields of its own.
 | `objective` | `spec.objective` | text | |
 | `boundaries` | `spec.boundaries` | text | |
 | `spec_status` | `spec.spec_status` | enum, closed | `draft`, `approved`, `superseded` |
-
-### `plan`
-
-| Field | Storage | Type | Values |
-|---|---|---|---|
-| `approach` | `plan.approach` | text | |
-| `risks` | `plan.risks` | text | |
-| `plan_status` | `plan.plan_status` | enum, closed | `draft`, `approved`, `superseded` |
 
 ### `decision`
 

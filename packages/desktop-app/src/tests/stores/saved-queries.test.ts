@@ -51,14 +51,14 @@ describe('savedQueriesData', () => {
   it('groups queries under the type they target', async () => {
     mockQueryNodes.mockResolvedValue([
       makeQuery('q1', 'Specs by Status', 'spec'),
-      makeQuery('q2', 'Plans by Status', 'plan'),
+      makeQuery('q2', 'Decisions by Status', 'decision'),
       makeQuery('q3', 'Open specs', 'spec')
     ]);
 
     await savedQueriesData.loadSavedQueries();
 
     expect(savedQueriesData.forType('spec').map((q) => q.id)).toEqual(['q3', 'q1']);
-    expect(savedQueriesData.forType('plan').map((q) => q.id)).toEqual(['q2']);
+    expect(savedQueriesData.forType('decision').map((q) => q.id)).toEqual(['q2']);
     expect(savedQueriesData.forType('task')).toEqual([]);
   });
 
@@ -94,10 +94,10 @@ describe('savedQueriesData', () => {
     await savedQueriesData.loadSavedQueries();
     expect(savedQueriesData.forType('spec').map((q) => q.name)).toEqual(['Old']);
 
-    mockQueryNodes.mockResolvedValue([makeQuery('q1', 'New', 'plan')]);
+    mockQueryNodes.mockResolvedValue([makeQuery('q1', 'New', 'decision')]);
     await savedQueriesData.loadSavedQueries();
     expect(savedQueriesData.forType('spec')).toEqual([]);
-    expect(savedQueriesData.forType('plan').map((q) => q.name)).toEqual(['New']);
+    expect(savedQueriesData.forType('decision').map((q) => q.name)).toEqual(['New']);
 
     mockQueryNodes.mockResolvedValue([]);
     await savedQueriesData.loadSavedQueries();
@@ -142,9 +142,9 @@ describe('savedQueriesData', () => {
       if (!m) throw new Error(`Could not parse the literal id of ${name} in core_queries.rs.`);
       return m[1];
     });
-    // The three boards and the three issue queues.
-    expect(ids).toHaveLength(6);
-    const targets = ['spec', 'plan', 'decision', 'issue', 'issue', 'issue'];
+    // The two boards and the three issue queues.
+    expect(ids).toHaveLength(5);
+    const targets = ['spec', 'decision', 'issue', 'issue', 'issue'];
     mockQueryNodes.mockResolvedValue([
       ...ids.map((id, i) => makeQuery(id, `Seeded ${i}`, targets[i])),
       makeQuery('user-q', 'My issues', 'issue')
@@ -152,7 +152,7 @@ describe('savedQueriesData', () => {
 
     await savedQueriesData.loadSavedQueries();
 
-    expect(savedQueriesData.queries).toHaveLength(7);
+    expect(savedQueriesData.queries).toHaveLength(6);
     for (const [i, id] of ids.entries()) {
       expect(savedQueriesData.has(id), `seeded query ${id} is listed`).toBe(true);
       expect(savedQueriesData.forType(targets[i]).map((q) => q.id)).toContain(id);

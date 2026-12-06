@@ -5,10 +5,9 @@
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::{
     node_to_typed_value, CollectionNodeUpdate, DatabaseSettingsNodeUpdate, DecisionNodeUpdate,
-    DecisionStatus, IssueNodeUpdate, IssueStatus, LinkValue, Node, NodeUpdate, PlanNodeUpdate,
-    PlanStatus, Priority, ProjectNodeUpdate, ProjectStatus, QueryNodeUpdate, SkillFields,
-    SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate, SpecStatus, TaskNodeUpdate,
-    TaskStatus,
+    DecisionStatus, IssueNodeUpdate, IssueStatus, LinkValue, Node, NodeUpdate, Priority,
+    ProjectNodeUpdate, ProjectStatus, QueryNodeUpdate, SkillFields, SkillNodeUpdate,
+    SoftwareProjectNodeUpdate, SpecNodeUpdate, SpecStatus, TaskNodeUpdate, TaskStatus,
 };
 use nodespace_core::services::{NodeService, NodeServiceError};
 use serde_json::json;
@@ -741,7 +740,7 @@ async fn a_task_takes_in_review_and_refuses_an_undeclared_status() {
 }
 
 // ---------------------------------------------------------------------------
-// spec, plan, decision
+// spec, decision
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -828,71 +827,16 @@ async fn a_spec_update_conflicts_on_a_stale_version_and_refuses_another_type() {
         spec.version + 1,
     );
 
-    let plan = create(&svc, "plan", "Queue writes", json!({})).await;
+    let decision = create(&svc, "decision", "Queue writes", json!({})).await;
     assert_wrong_type(
-        svc.update_spec_node(&plan.id, plan.version, update()).await,
+        svc.update_spec_node(&decision.id, decision.version, update())
+            .await,
         "spec",
     );
     assert!(svc
         .update_spec_node(&spec.id, spec.version + 1, SpecNodeUpdate::default())
         .await
         .is_err());
-}
-
-#[tokio::test]
-async fn a_plan_update_writes_clears_conflicts_and_refuses_another_type() {
-    let (svc, _tmp) = test_service().await;
-    let plan = create(&svc, "plan", "Queue writes", json!({ "risks": "Ordering" })).await;
-    assert_eq!(typed(&svc, &plan.id).await["planStatus"], "draft");
-
-    let updated = svc
-        .update_plan_node(
-            &plan.id,
-            plan.version,
-            PlanNodeUpdate {
-                approach: Some(Some("A local log, replayed on reconnect".to_string())),
-                risks: Some(None),
-                plan_status: None,
-            },
-        )
-        .await
-        .expect("writing a plan's fields succeeds");
-    assert!(updated.properties["plan"]["risks"].is_null());
-    let wire = typed(&svc, &plan.id).await;
-    assert_eq!(wire["approach"], "A local log, replayed on reconnect");
-    assert_eq!(wire["planStatus"], "draft");
-    assert!(wire.get("risks").is_none());
-    assert_eq!(wire["properties"], json!({}));
-
-    // The status is written on its own, as for a spec.
-    let other = create(&svc, "plan", "Batch writes", json!({})).await;
-    svc.update_plan_node(
-        &other.id,
-        other.version,
-        PlanNodeUpdate {
-            plan_status: Some(PlanStatus::Superseded),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("writing a plan's status succeeds");
-    assert_eq!(typed(&svc, &other.id).await["planStatus"], "superseded");
-
-    let stale = || PlanNodeUpdate {
-        approach: Some(Some("Something else".to_string())),
-        ..Default::default()
-    };
-    assert_conflict(
-        svc.update_plan_node(&plan.id, plan.version, stale()).await,
-        &plan.id,
-        plan.version,
-        plan.version + 1,
-    );
-    let spec = create(&svc, "spec", "Offline mode", json!({})).await;
-    assert_wrong_type(
-        svc.update_plan_node(&spec.id, spec.version, stale()).await,
-        "plan",
-    );
 }
 
 #[tokio::test]
@@ -943,8 +887,6 @@ async fn the_model_types_refuse_undeclared_keys_and_values() {
     for (node_type, patch) in [
         ("spec", json!({ "success_criteria": "It works" })),
         ("spec", json!({ "spec_status": "in_review" })),
-        ("plan", json!({ "owner": "ada" })),
-        ("plan", json!({ "plan_status": "accepted" })),
         ("decision", json!({ "rationale": "Because" })),
         ("decision", json!({ "decision_status": "approved" })),
         ("task", json!({ "verification_method": "Ran the tests" })),
@@ -961,8 +903,8 @@ async fn the_model_types_refuse_undeclared_keys_and_values() {
         assert_eq!(stored(&svc, &node.id).await.version, node.version);
     }
 
-    // A title is required: each of the three is named by its content.
-    for node_type in ["spec", "plan", "decision"] {
+    // A title is required: each of the two is named by its content.
+    for node_type in ["spec", "decision"] {
         let result = svc
             .create_node(Node::new(
                 node_type.to_string(),

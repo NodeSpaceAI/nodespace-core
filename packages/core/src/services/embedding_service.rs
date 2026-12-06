@@ -50,7 +50,6 @@ pub const KNOWLEDGE_CORE_TYPES: &[crate::models::CoreNodeType] = &[
     crate::models::CoreNodeType::Task,
     crate::models::CoreNodeType::Issue,
     crate::models::CoreNodeType::Spec,
-    crate::models::CoreNodeType::Plan,
     crate::models::CoreNodeType::Decision,
     crate::models::CoreNodeType::Date,
     crate::models::CoreNodeType::Project,
@@ -1369,8 +1368,7 @@ mod tests {
         };
 
         for t in [
-            "text", "header", "task", "date", "project", "person", "company", "spec", "plan",
-            "decision",
+            "text", "header", "task", "date", "project", "person", "company", "spec", "decision",
         ] {
             assert!(knowledge(&of_type(t)), "{t} must be in the default scope");
         }
@@ -1912,11 +1910,11 @@ mod tests {
         assert_eq!(batch.len(), 2, "Should return only existing nodes");
     }
 
-    /// A decision, a spec and a plan embed their body: the phrase in a nested
+    /// A decision and a spec embed their body: the phrase in a nested
     /// child is in the text that is embedded for the root.
     #[tokio::test]
-    async fn test_decision_spec_plan_aggregate_their_body() {
-        for node_type in ["decision", "spec", "plan"] {
+    async fn test_decision_and_spec_aggregate_their_body() {
+        for node_type in ["decision", "spec"] {
             let mut accessor = MockNodeAccessor::new();
             let root = Node::new(
                 node_type.to_string(),
