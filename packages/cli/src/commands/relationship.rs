@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use nodespace_daemon::nodespace::{
     CreateRelationshipRequest, DeleteRelationshipRequest, GetRelatedNodesRequest,
+    UpdateRelationshipPropertiesRequest,
 };
 use serde_json::json;
 
@@ -36,6 +37,10 @@ pub enum RelationshipAction {
     /// Delete a typed relationship edge between two nodes. Neither node is
     /// changed. Deleting an edge that does not exist succeeds.
     Delete(DeleteArgs),
+    /// Replace the edge properties of an existing relationship edge, such as
+    /// the `offered` mark of a skill's `applies_to` link. Neither node and
+    /// neither end of the edge changes.
+    Update(UpdateArgs),
     /// List nodes related to a given node via a named relationship.
     Get(GetArgs),
 }
@@ -72,6 +77,23 @@ pub struct DeleteArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct UpdateArgs {
+    /// Source node ID, as it was given to `relationship create`.
+    #[arg(long)]
+    pub from: String,
+    /// Relationship name the edge was created with.
+    #[arg(long = "type")]
+    pub relationship_name: String,
+    /// Target node ID.
+    #[arg(long)]
+    pub to: String,
+    /// JSON-encoded edge properties. They replace the edge's stored
+    /// properties whole, so `'{}'` clears every one.
+    #[arg(long)]
+    pub edge_data: String,
+}
+
+#[derive(Args, Debug)]
 pub struct GetArgs {
     /// Node ID to query relationships for.
     pub id: String,
@@ -88,6 +110,7 @@ pub async fn run(client: &mut NodeClient, action: RelationshipAction, json: bool
     match action {
         RelationshipAction::Create(args) => create(client, args, json).await,
         RelationshipAction::Delete(args) => delete(client, args, json).await,
+        RelationshipAction::Update(args) => update(client, args, json).await,
         RelationshipAction::Get(args) => get(client, args, json).await,
     }
 }
@@ -138,6 +161,45 @@ async fn create(client: &mut NodeClient, args: CreateArgs, json_out: bool) -> Re
                 edge.source_id, edge.relationship_name, edge.target_id
             );
         }
+    }
+    Ok(())
+}
+
+async fn update(client: &mut NodeClient, args: UpdateArgs, json_out: bool) -> Result<()> {
+    let properties: serde_json::Value =
+        serde_json::from_str(&args.edge_data).context("--edge-data is not valid JSON")?;
+    client
+        .update_relationship_properties(UpdateRelationshipPropertiesRequest {
+            source_id: args.from.clone(),
+            relationship_name: args.relationship_name.clone(),
+            target_id: args.to.clone(),
+            properties_json: args.edge_data,
+        })
+        .await
+        .map_err(|status| match status.code() {
+            // The daemon's message says why the edge may not be updated, such
+            // as an edge that does not exist.
+            tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => {
+                anyhow::anyhow!("{}", status.message())
+            }
+            _ => anyhow::Error::new(status).context("UpdateRelationshipProperties RPC failed"),
+        })?;
+
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "source_id": args.from,
+                "relationship_name": args.relationship_name,
+                "target_id": args.to,
+                "edge_data": properties,
+            }))?
+        );
+    } else {
+        println!(
+            "Updated relationship: {} --[{}]--> {} {}",
+            args.from, args.relationship_name, args.to, properties
+        );
     }
     Ok(())
 }

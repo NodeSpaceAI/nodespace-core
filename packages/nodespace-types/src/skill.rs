@@ -11,6 +11,12 @@ pub const SKILL_NODE_TYPE: &str = "skill";
 /// search carries those schemas' definitions with a matched skill.
 pub const SKILL_APPLIES_TO: &str = "applies_to";
 
+/// The edge field of a [`SKILL_APPLIES_TO`] link that marks the skill as
+/// offered for the linked type: a request that brings that type into play is
+/// given the skill even when the skill's own text does not match the request.
+/// An unmarked link only says which types the skill works on.
+pub const SKILL_APPLIES_TO_OFFERED: &str = "offered";
+
 /// The relationship from a skill to a node of any type it is handed over
 /// with: a read of that node returns the skill (ADR-094 §3). It delivers the
 /// skill and does not scope it.

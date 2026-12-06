@@ -3639,6 +3639,7 @@ fn skill_guidance_entry(skill: GuidanceSkill) -> SkillGuidanceEntry {
         modified_at: skill.modified_at,
         instructions,
         confidence: skill.confidence.map(wire_confidence),
+        offered_for: skill.offered_for,
         tool_commands,
     }
 }
@@ -9019,6 +9020,7 @@ mod tests {
             use_for: "What it is for".to_string(),
             modified_at: "2026-10-01T00:00:00+00:00".to_string(),
             confidence: Some(0.8),
+            offered_for: None,
             instructions: instructions.to_string(),
             tool_commands: Vec::new(),
         }

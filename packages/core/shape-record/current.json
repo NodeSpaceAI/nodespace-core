@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "7e5444a4cdc0ecffce4afa346fc3d3b6661e040fc07f443ef22c26fa03e954a8",
+  "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -2331,6 +2331,15 @@
           "cardinality": "many",
           "description": "Schemas this skill is about; a matched skill carries their definitions",
           "direction": "out",
+          "edgeFields": [
+            {
+              "default": false,
+              "description": "Offer the skill when a request brings this type, or a subtype of it, into play, even when the skill's own text does not match the request",
+              "name": "offered",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
           "name": "applies_to",
           "reverseCardinality": "many",
           "reverseName": "skills",

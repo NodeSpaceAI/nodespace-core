@@ -28,9 +28,9 @@ use nodespace_cli::{commands, connect, connect_database, DatabaseIdInterceptor, 
 use nodespace_core::{NodeService as CoreNodeService, SqliteStore};
 use nodespace_daemon::nodespace::{
     ConflictsForNodeRequest, CreateDatabaseRequest, CreateNodeRequest, GetConflictRequest,
-    GetNodeRequest, GetRelatedNodesRequest, GetSchemaDefinitionRequest, GetSkillRequest,
-    ListDatabasesRequest, NodeSortOrder, QueryNodesSimpleRequest, RunSavedQueryRequest,
-    SkillGuidanceRequest,
+    GetNodeRelationshipsRequest, GetNodeRequest, GetRelatedNodesRequest,
+    GetSchemaDefinitionRequest, GetSkillRequest, ListDatabasesRequest, NodeSortOrder,
+    QueryNodesSimpleRequest, RunSavedQueryRequest, SkillGuidanceRequest,
 };
 use nodespace_daemon::{
     DatabaseManager, DatabaseServiceImpl, DatabaseServiceServer, DbManagerLayer, NodeServiceImpl,
@@ -3303,6 +3303,138 @@ fn node_get_parses_dotted_paths_and_its_read_flags() {
     ])
     .is_ok());
     assert!(parse(&["nodespace", "relationship", "delete", "--from", "a"]).is_err());
+    assert!(parse(&[
+        "nodespace",
+        "relationship",
+        "update",
+        "--from",
+        "a",
+        "--type",
+        "applies_to",
+        "--to",
+        "b",
+        "--edge-data",
+        "{}"
+    ])
+    .is_ok());
+    // The properties replace the edge's stored properties whole, so they are
+    // never implied.
+    assert!(parse(&[
+        "nodespace",
+        "relationship",
+        "update",
+        "--from",
+        "a",
+        "--type",
+        "applies_to",
+        "--to",
+        "b"
+    ])
+    .is_err());
+}
+
+/// The edge properties of `skill`'s `applies_to` link to `decision`, as the
+/// daemon serves the skill's relationships.
+async fn applies_to_decision_edge(client: &mut NodeClient, skill: &str) -> serde_json::Value {
+    let response = client
+        .get_node_relationships(GetNodeRelationshipsRequest {
+            node_id: skill.to_string(),
+        })
+        .await
+        .expect("relationships")
+        .into_inner();
+    let view: serde_json::Value =
+        serde_json::from_str(&response.relationships_json).expect("relationships json");
+    view["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .filter(|group| group["relationshipName"] == "applies_to" && group["direction"] == "out")
+        .flat_map(|group| group["related"].as_array().expect("related").iter())
+        .find(|related| related["id"] == "decision")
+        .unwrap_or_else(|| panic!("no applies_to link to decision in {view}"))["edgeProperties"]
+        .clone()
+}
+
+/// A skill author marks a new link to a type with `relationship create
+/// --edge-data`, and removes or sets the mark on an existing link with
+/// `relationship update`, which refuses a link that does not exist.
+#[tokio::test]
+async fn relationship_update_sets_and_removes_a_skill_links_offered_mark() {
+    use nodespace_core::models::SKILL_APPLIES_TO_OFFERED;
+
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let skill = client
+        .create_node(CreateNodeRequest {
+            compare_skills: false,
+            node_type: "skill".into(),
+            content: "Recording a Decision".into(),
+            parent_id: None,
+            properties: serde_json::json!({ "use_for": "Record a decision the team made." })
+                .to_string(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: None,
+            position: None,
+            relationships: Vec::new(),
+        })
+        .await
+        .expect("create skill")
+        .into_inner()
+        .node_id;
+    let mark = serde_json::json!({ SKILL_APPLIES_TO_OFFERED: true });
+
+    commands::relationship::run(
+        &mut client,
+        commands::relationship::RelationshipAction::Create(commands::relationship::CreateArgs {
+            from: skill.clone(),
+            relationship_name: "applies_to".into(),
+            to: "decision".into(),
+            edge_data: Some(mark.to_string()),
+        }),
+        true,
+    )
+    .await
+    .expect("create the marked link");
+    assert_eq!(applies_to_decision_edge(&mut client, &skill).await, mark);
+
+    let update = |to: &str, edge_data: &serde_json::Value| {
+        commands::relationship::RelationshipAction::Update(commands::relationship::UpdateArgs {
+            from: skill.clone(),
+            relationship_name: "applies_to".into(),
+            to: to.to_string(),
+            edge_data: edge_data.to_string(),
+        })
+    };
+    let unmarked = serde_json::json!({});
+    commands::relationship::run(&mut client, update("decision", &unmarked), true)
+        .await
+        .expect("remove the mark");
+    assert_eq!(
+        applies_to_decision_edge(&mut client, &skill).await,
+        unmarked
+    );
+
+    // The link now exists unmarked, the case `relationship create` leaves
+    // unchanged: `update` marks it.
+    commands::relationship::run(&mut client, update("decision", &mark), true)
+        .await
+        .expect("mark the existing link");
+    assert_eq!(applies_to_decision_edge(&mut client, &skill).await, mark);
+
+    let missing = commands::relationship::run(&mut client, update("spec", &unmarked), true)
+        .await
+        .expect_err("a link that does not exist is refused");
+    assert!(
+        missing.to_string().contains("does not exist"),
+        "the daemon's reason reaches the user: {missing}"
+    );
+
+    let _ = shutdown.send(());
 }
 
 /// A skill attached with `relationship create` comes back from `node get`

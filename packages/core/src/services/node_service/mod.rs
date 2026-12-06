@@ -15961,6 +15961,53 @@ mod tests {
         assert!(err.to_string().contains("must be a string"), "got: {err}");
     }
 
+    /// A skill link's `offered` mark is read only as a JSON `true`, so any
+    /// other value is refused on create and on update rather than stored as a
+    /// mark that offers nothing.
+    #[tokio::test]
+    async fn a_boolean_edge_field_takes_only_a_boolean_or_null() {
+        let (service, _temp) = create_test_service().await;
+        let skill = crate::models::SkillFields::new("Record a decision.", &[], 2)
+            .into_node("Recording a Decision");
+        service.create_node(skill.clone()).await.unwrap();
+        let link = |data: serde_json::Value| {
+            service.create_relationship(
+                &skill.id,
+                crate::models::SKILL_APPLIES_TO,
+                "decision",
+                data,
+            )
+        };
+
+        let err = link(serde_json::json!({ "offered": "true" }))
+            .await
+            .expect_err("a string is not a boolean");
+        assert!(err.to_string().contains("is a boolean"), "got: {err}");
+
+        link(serde_json::json!({ "offered": true })).await.unwrap();
+        for value in [serde_json::json!(false), serde_json::Value::Null] {
+            service
+                .update_relationship_properties(
+                    &skill.id,
+                    crate::models::SKILL_APPLIES_TO,
+                    "decision",
+                    serde_json::json!({ "offered": value }),
+                )
+                .await
+                .unwrap();
+        }
+        let err = service
+            .update_relationship_properties(
+                &skill.id,
+                crate::models::SKILL_APPLIES_TO,
+                "decision",
+                serde_json::json!({ "offered": 1 }),
+            )
+            .await
+            .expect_err("a number is not a boolean");
+        assert!(err.to_string().contains("is a boolean"), "got: {err}");
+    }
+
     /// End-to-end coverage for the person→task `assignee` relationship:
     /// assignment and clearing both work through the generic
     /// relationship API, with no task-specific or assignee-specific code path.
