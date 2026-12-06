@@ -475,7 +475,9 @@ pub fn issue_pull_request_rules() -> serde_json::Value {
 /// Only the moves that put the work back in hand are guarded: `in_progress`,
 /// which claims it (ADR-097 §2), and `changes_requested`, which sends it back
 /// from review. An issue is not re-checked when it later moves to review or
-/// done.
+/// done. An issue in review whose spec is no longer approved (superseded, or
+/// sent back to draft) therefore cannot be sent back until a spec is approved
+/// again: its reviewer is held by the same rule that held its author.
 ///
 /// The `spec_status` read is `has()`-guarded: a spec that has none is not
 /// approved, and a missing key would otherwise fail the condition and allow.

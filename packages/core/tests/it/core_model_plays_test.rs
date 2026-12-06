@@ -1710,7 +1710,11 @@ async fn a_plain_task_cannot_be_linked_to_a_spec_or_a_decision() -> Result<()> {
             .create_relationship(from, name, to, json!({}))
             .await
             .expect_err("a plain task declares neither link");
-        assert!(refused.to_string().contains(name), "{refused}");
+        let message = refused.to_string();
+        assert!(
+            message.contains(&format!("'{name}' not defined in schema 'task'")),
+            "{message}"
+        );
     }
 
     // The same links from an issue are accepted.
