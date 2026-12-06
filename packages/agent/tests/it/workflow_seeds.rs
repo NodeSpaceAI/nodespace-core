@@ -1809,6 +1809,24 @@ fn the_decision_guidance_states_the_two_status_paths() {
     }
 }
 
+/// When nobody is named to answer a question, the procedure turns to the
+/// person the stopped task is `created_by`, and asks the user when that link
+/// is blank, as it is in every database with no author. It never names the
+/// task creator relationship, which no schema declares.
+#[test]
+fn a_question_with_no_named_owner_goes_to_created_by_or_the_user() {
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        let text = rule_text("task-question-create", form).unwrap();
+        assert!(text.contains("created_by"), "{text}");
+        assert!(text.contains("ask the user who owes the answer"), "{text}");
+        assert!(!text.contains("creator"), "{text}");
+    }
+    let skill = include_str!("../../src/seeds/skills/creating-a-task.md");
+    assert!(skill.contains("created_by"), "{skill}");
+    assert!(skill.contains("ask the user who owes it"), "{skill}");
+    assert!(!skill.contains("creator"), "{skill}");
+}
+
 /// `nodespace search` with a query ranks by meaning, so it never returns a
 /// node of a type that is not embedded. No built-in skill sends an agent
 /// outside the app to look for one that way.

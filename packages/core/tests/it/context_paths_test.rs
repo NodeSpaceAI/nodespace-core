@@ -387,14 +387,14 @@ async fn a_subtype_follows_its_ancestors_paths_and_its_own() -> Result<()> {
 async fn a_core_schemas_context_paths_survive_a_restart() -> Result<()> {
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("test.db");
-    let theirs = ["project", "creator"];
+    let theirs = ["project", "assignee"];
     {
         let mut store = Arc::new(SqliteStore::new(db_path.clone()).await?);
         let service = Arc::new(NodeService::new(&mut store).await?);
         assert_eq!(declared_paths(&service, "task").await, ["project"]);
         update_schema(
             &service,
-            json!({ "schema_id": "task", "add_context_paths": ["creator", "blocked_by"] }),
+            json!({ "schema_id": "task", "add_context_paths": ["assignee", "blocked_by"] }),
         )
         .await
         .map_err(anyhow::Error::msg)?;

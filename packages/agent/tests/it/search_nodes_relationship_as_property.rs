@@ -136,8 +136,8 @@ async fn a_property_filter_naming_the_assignee_runs_as_the_relationship_filter()
 async fn an_invented_name_and_a_misplaced_id_resolve_to_the_relationship_meant() {
     let (executor, _tmp) = executor_with_assigned_tasks().await;
 
-    // `task` reaches a person through `assignee` and `creator`; `assigned_to`
-    // begins as only one of them does.
+    // `task` reaches a person through `assignee`, and `assigned_to` begins as
+    // it does.
     let invented = executor
         .execute(
             "search_nodes",
@@ -173,7 +173,7 @@ async fn an_invented_name_and_a_misplaced_id_resolve_to_the_relationship_meant()
         .expect("search_nodes must run");
     assert_eq!(ids(&misplaced.result), [TASK_A, TASK_B]);
 
-    // A name that begins like neither relationship is not guessed at, and the
+    // A name that begins like no relationship is not guessed at, and the
     // empty result names the relationships a filter can follow.
     let unreadable = executor
         .execute(

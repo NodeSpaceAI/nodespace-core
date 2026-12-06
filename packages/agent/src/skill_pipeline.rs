@@ -1016,7 +1016,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         id: CREATING_A_TASK_SKILL_ID,
         title: "Creating a Task",
         use_for: "Record newly found work that has no spec: a bug report, a chore, or a follow-up found in the middle of other work. Check it is not already built or declined, reproduce the bug, and write its brief and checklist so it is ready the moment it exists.",
-        tools: &["search_nodes", "get_node", "create_node", "update_node", "create_relationship", "update_task_status", "create_question_task", "create_task", "route_clarify"],
+        tools: &["search_nodes", "get_node", "get_related_nodes", "create_node", "update_node", "create_relationship", "update_task_status", "create_question_task", "create_task", "route_clarify"],
         // Two finds, the task, its brief and checklist, the project link, and
         // the question that settles its size.
         max_iterations: 14,
