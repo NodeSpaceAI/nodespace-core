@@ -43,6 +43,8 @@ pub struct QueryArgs {
     /// `node_id` to reach the person using the database, resolved each time
     /// the query runs, e.g.
     /// `[{"type":"relationship","operator":"equals","path":["assignee"],"anchor":"current_person"}]`.
+    /// The path `["created_by"]` or `["modified_by"]` with that anchor is the
+    /// nodes you created or last modified.
     /// Any filter takes `"negate": true` to keep the nodes it does not hold
     /// for; on a related filter that is "the path reaches no node matching
     /// the nested filter". A property may be a path into an object field's
