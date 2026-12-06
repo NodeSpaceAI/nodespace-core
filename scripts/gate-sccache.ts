@@ -93,6 +93,20 @@ exec "${sccache}" "$@"
 }
 
 /**
+ * Keeps llama.cpp's cmake build from looking for OpenSSL, so no machine needs
+ * a particular OpenSSL, or any. llama.cpp would use it for HTTPS in its
+ * vendored cpp-httplib, which nothing links into NodeSpace, yet the library is
+ * still compiled and does not compile against OpenSSL 4, which cmake finds
+ * when it is Homebrew's default. llama-cpp-sys-2 hands every `CMAKE_*`
+ * environment variable to cmake as a definition, which is how this reaches it,
+ * but only when cmake configures: a build directory that already has a cache
+ * keeps what it was configured with (setup-rust-tooling.ts removes those).
+ * The release workflow, where a job may build without `bun install`, sets the
+ * same variable itself.
+ */
+export const CMAKE_NO_OPENSSL_VAR = "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL";
+
+/**
  * The checkout's `.cargo/config.toml` (gitignored): every cargo command in
  * the checkout — including a bare `cargo check` — compiles through the
  * wrapper. Across checkouts that shares llama.cpp's C/C++ objects; Rust
@@ -105,12 +119,14 @@ exec "${sccache}" "$@"
 export function devCargoConfig(wrapper: string): string {
   return `# ${GENERATED_MARKER} on \`bun install\`; rewritten there, so don't edit.
 # Every cargo build here goes through the repository's sccache, which shares
-# llama.cpp's C/C++ build across checkouts. Opt out with
+# llama.cpp's C/C++ build across checkouts, and builds llama.cpp without
+# OpenSSL (see scripts/gate-sccache.ts). Opt out with
 # NODESPACE_SKIP_RUST_TOOLING=1 and delete this file.
 [build]
 rustc-wrapper = "${wrapper}"
 
 [env]
+${CMAKE_NO_OPENSSL_VAR} = "TRUE"
 CMAKE_C_COMPILER_LAUNCHER = "${wrapper}"
 CMAKE_CXX_COMPILER_LAUNCHER = "${wrapper}"
 `;

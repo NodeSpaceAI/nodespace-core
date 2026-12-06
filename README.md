@@ -79,6 +79,8 @@ Team synchronization is in active development. To try it, contact [developer@nod
 - [Bun 1.3+](https://bun.sh) — `curl -fsSL https://bun.sh/install | bash`
 - [rustup](https://rustup.rs) — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`. It installs the Rust toolchain `rust-toolchain.toml` pins on the first build (see "Rust toolchain" in `AGENTS.md`).
 
+No OpenSSL is needed, in any version. On macOS `bun install` writes a cargo config that builds llama.cpp without it. Where no such config is written (Linux, Windows, or `NODESPACE_SKIP_RUST_TOOLING=1`) and llama.cpp's build fails on OpenSSL 4, set `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE` in the environment and delete the `llama-cpp-sys-2-*` build directories under `target/`: cmake does not reconfigure a directory it has already configured.
+
 ```bash
 git clone https://github.com/NodeSpaceAI/nodespace-core
 cd nodespace-core

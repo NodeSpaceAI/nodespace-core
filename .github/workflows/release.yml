@@ -46,6 +46,14 @@ permissions:
   contents: write
   issues: write
 
+env:
+  # llama.cpp's vendored cpp-httplib does not compile against OpenSSL 4, which
+  # cmake finds on the macOS runner image, and nothing links it, so cmake is
+  # told not to look for OpenSSL (scripts/gate-sccache.ts). Set for the whole
+  # workflow: a job that runs no `bun install` gets no generated cargo config,
+  # and the Rust cache key has to see it.
+  CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: "TRUE"
+
 jobs:
   # macOS ARM is a standalone job so downstream sync jobs (sync-homebrew-cask,
   # sync-skill-repo) can depend on it alone, without being blocked by the
@@ -86,13 +94,6 @@ jobs:
           export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
           brew untap aws/tap azure/bicep 2>/dev/null || true
           brew install protobuf
-          # The macos-latest image now ships Homebrew openssl@4, which cmake finds
-          # for llama.cpp's vendored cpp-httplib; that httplib does not compile
-          # against OpenSSL 4 (X509_NAME const mismatch). Point cmake's FindOpenSSL
-          # at openssl@3 for every later step. (Removing openssl@4 breaks tools
-          # linked against it, e.g. the esbuild postinstall aborts.)
-          brew install openssl@3
-          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -459,15 +460,6 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # Same runner-image issue as the Tauri and headless jobs: cmake would find
-      # Homebrew openssl@4, which llama.cpp's vendored cpp-httplib cannot compile
-      # against. Point FindOpenSSL at openssl@3 for the binary build below.
-      - name: Point cmake at openssl@3
-        run: |
-          export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
-          brew install openssl@3
-          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-
       - name: Import Apple Developer certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -820,13 +812,6 @@ jobs:
           export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
           brew untap aws/tap azure/bicep 2>/dev/null || true
           brew install protobuf
-          # The macos-latest image now ships Homebrew openssl@4, which cmake finds
-          # for llama.cpp's vendored cpp-httplib; that httplib does not compile
-          # against OpenSSL 4 (X509_NAME const mismatch). Point cmake's FindOpenSSL
-          # at openssl@3 for every later step. (Removing openssl@4 breaks tools
-          # linked against it, e.g. the esbuild postinstall aborts.)
-          brew install openssl@3
-          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
       - name: Install Protobuf (Linux)
         if: steps.filter.outputs.skip != 'true' && matrix.os == 'ubuntu-22.04'

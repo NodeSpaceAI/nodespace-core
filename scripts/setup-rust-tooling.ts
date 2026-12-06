@@ -16,6 +16,10 @@
 //   checkout hashes differently (measured: 0 of 374 hit across two fresh
 //   target dirs) — which is why the gate keeps one persistent checkout.
 //
+// The same generated config keeps llama.cpp's cmake build off OpenSSL
+// (CMAKE_NO_OPENSSL_VAR, ./gate-sccache.ts), so it is written with or without
+// sccache.
+//
 // Everything lives in `.tools/` in the primary checkout (gitignored), and
 // each worktree gets a `.tools` link to it: one download per machine, shared
 // by every worktree. Nothing is written outside the repository — no
@@ -33,7 +37,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
-import { devCargoConfig, devRustcWrapper, GENERATED_MARKER } from "./gate-sccache";
+import { CMAKE_NO_OPENSSL_VAR, devCargoConfig, devRustcWrapper, GENERATED_MARKER } from "./gate-sccache";
 
 export const SKIP_ENV_VAR = "NODESPACE_SKIP_RUST_TOOLING";
 
@@ -184,23 +188,58 @@ function writeIfChanged(path: string, content: string, mode: number): void {
 }
 
 /**
- * Points this checkout's cargo builds at the shared sccache: a rustc wrapper
- * and a `.cargo/config.toml` naming it, both in the checkout's own gitignored
- * `.cargo/`. The wrapper lives there rather than in the shared `.tools/` so a
- * `.tools/` removed by a clean leaves it in place to fall back to a plain
- * compile. A config file this script didn't write is left alone, with a
- * warning. Returns whether the checkout is set up.
+ * Removes the cmake cache of every llama.cpp build under `targetDir` that was
+ * configured without CMAKE_NO_OPENSSL_VAR. llama-cpp-sys-2 configures a build
+ * directory only while it has no cache, so such a directory would ignore the
+ * variable, and one that found OpenSSL 4 would keep failing. The next run of
+ * its build script configures afresh. Returns the caches removed.
  */
-export function setUpDevCache(checkoutRoot: string, primaryTools: string): boolean {
+export function dropStaleLlamaCaches(targetDir: string): string[] {
+  if (!existsSync(targetDir)) return [];
+  const configured = new RegExp(`^${CMAKE_NO_OPENSSL_VAR}:[A-Z]+=TRUE$`, "m");
+  const removed: string[] = [];
+  // target/<profile>/ and, for an explicit --target, target/<triple>/<profile>/.
+  for (const depth of ["*", "*/*"]) {
+    const pattern = new Bun.Glob(`${depth}/build/llama-cpp-sys-2-*/out/build/CMakeCache.txt`);
+    for (const found of pattern.scanSync({ cwd: targetDir, absolute: true })) {
+      if (configured.test(readFileSync(found, "utf8"))) continue;
+      rmSync(found, { force: true });
+      removed.push(found);
+    }
+  }
+  return removed;
+}
+
+/**
+ * Writes this checkout's cargo setup into its own gitignored `.cargo/`: a
+ * rustc wrapper for the shared sccache, and a `.cargo/config.toml` naming it
+ * and keeping llama.cpp's build off OpenSSL (CMAKE_NO_OPENSSL_VAR). The wrapper
+ * lives there rather than in the shared `.tools/` so that without sccache (a
+ * platform with no release, a failed download, a cleaned `.tools/`) it is
+ * still there to fall back to a plain compile. A config file this script
+ * didn't write is left alone, with a warning. With the config in place, stale
+ * llama.cpp caches in the checkout's `target/` are removed
+ * (dropStaleLlamaCaches). Returns whether the checkout is set up.
+ */
+export function setUpCargoConfig(checkoutRoot: string, primaryTools: string): boolean {
   const config = join(checkoutRoot, ".cargo", "config.toml");
   if (existsSync(config) && !readFileSync(config, "utf8").includes(GENERATED_MARKER)) {
     console.warn(`⚠ ${config} wasn't written by bun install; development builds won't share the compiler cache.`);
+    console.warn(`  llama.cpp doesn't compile against OpenSSL 4: add ${CMAKE_NO_OPENSSL_VAR} = "TRUE" under its [env],`);
+    console.warn("  then delete the llama-cpp-sys-2-* build directories under target/, which cmake won't reconfigure.");
     return false;
   }
   mkdirSync(dirname(config), { recursive: true });
   const wrapper = join(checkoutRoot, ".cargo", "rustc-wrapper");
   writeIfChanged(wrapper, devRustcWrapper(primaryTools, checkoutRoot), 0o755);
   writeIfChanged(config, devCargoConfig(wrapper), 0o644);
+  try {
+    const stale = dropStaleLlamaCaches(join(checkoutRoot, "target"));
+    if (stale.length > 0) console.log(`▶ Removed ${stale.length} llama.cpp cmake cache(s) configured without ${CMAKE_NO_OPENSSL_VAR}`);
+  } catch (err) {
+    console.warn(`⚠ Couldn't remove stale llama.cpp cmake caches: ${err instanceof Error ? err.message : String(err)}`);
+    console.warn("  If llama.cpp fails on OpenSSL, delete the llama-cpp-sys-2-* build directories under target/.");
+  }
   return true;
 }
 
@@ -231,7 +270,7 @@ async function main(): Promise<void> {
       console.warn(`  Re-run \`bun install\` once it's fixed. Set ${SKIP_ENV_VAR}=1 to silence this.`);
     }
   }
-  if (existsSync(join(primaryTools, "bin", SCCACHE.name))) setUpDevCache(checkoutRoot, primaryTools);
+  setUpCargoConfig(checkoutRoot, primaryTools);
 }
 
 if (import.meta.main) {
