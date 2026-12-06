@@ -409,7 +409,7 @@ nodespace query --type task --filters '[{"type":"property","operator":"gte","pro
 - `--limit <n>` — max results (0 = server default of 50; server caps at 500 regardless of the value passed)
 
 Worked examples:
-- "the tasks I created" → `nodespace query --type task --filters '[{"type":"relationship","operator":"equals","path":["created_by"],"anchor":"current_person"}]'` (`modified_by` for the ones you changed last. A database records authors only where the app supplies one, so in a database that records none a query by author finds nothing)
+- "the tasks I created" → `nodespace query --type task --filters '[{"type":"relationship","operator":"equals","path":["created_by"],"anchor":"current_person"}]'` (`modified_by` for the ones you changed last; a database records authors only where the app supplies one, so in a database that records none a query by author finds nothing)
 - "what Grace changed last" → `nodespace query --type '*' --filters '[{"type":"relationship","operator":"equals","path":["modified_by"],"node_id":"<grace-person-id>"}]'`
 - "the tasks of this project" → `nodespace query --type task --filters '[{"type":"relationship","operator":"equals","path":["project"],"node_id":"<project-id>"}]'`
 - "find all my open tasks" → `nodespace query --type task --filters '[{"type":"property","operator":"equals","property":"status","value":"open"}]'`

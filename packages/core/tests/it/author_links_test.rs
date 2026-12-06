@@ -360,3 +360,30 @@ async fn a_merge_keeps_one_creator_and_one_modifier_on_the_survivor() -> Result<
     );
     Ok(())
 }
+
+/// A merge of any two nodes keeps one creator and one last modifier on the
+/// survivor, its own, and counts the loser's as dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_of_two_tasks_keeps_the_survivors_authors() -> Result<()> {
+    let f = fixture().await?;
+    let grace = person(&f.svc, "Grace").await?;
+
+    f.signed_in.sign_in(&f.me);
+    let survivor = task(&f.svc, "the task").await?;
+    f.signed_in.sign_in(&grace);
+    let loser = task(&f.svc, "the same task").await?;
+
+    let outcome = f.svc.merge_nodes(&survivor, &loser, None).await?;
+
+    assert_eq!(
+        related(&f.svc, &survivor, "created_by").await?,
+        std::slice::from_ref(&f.me)
+    );
+    assert_eq!(
+        related(&f.svc, &survivor, "modified_by").await?,
+        std::slice::from_ref(&f.me)
+    );
+    assert_eq!(outcome.edges_dropped, 2, "the loser's two author links");
+    assert_eq!(outcome.edges_repointed, 0);
+    Ok(())
+}

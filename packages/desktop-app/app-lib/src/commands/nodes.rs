@@ -1512,8 +1512,8 @@ pub async fn update_database_settings_node(
 /// the relationship cache), each related node carrying its connecting edge's
 /// properties. The daemon serializes the well-typed Rust struct to JSON; this
 /// command parses it back into a `serde_json::Value` for the frontend (matching
-/// `get_children_tree`). Built-in structural relationships (`has_child`,
-/// `mentions`, `member_of`, `has_role`) are excluded by the aggregation.
+/// `get_children_tree`). Every built-in relationship, the author links
+/// `created_by` and `modified_by` included, is excluded by the aggregation.
 #[tauri::command]
 pub async fn get_node_relationships(
     client: State<'_, GrpcClient>,
