@@ -399,6 +399,11 @@ describe('matchesFilter', () => {
     const permitted: QueryFilter = { type: 'permitted', operator: 'equals', property: 'status' };
     expect(matchesFilter(invoice, { ...permitted, value: 'open' })).toBe(false);
     expect(matchesFilter(invoice, { ...permitted, value: 'paid', negate: true })).toBe(false);
+    // A checklist filter is a condition on the node's children, which the
+    // node does not carry: neither it nor its negation is answered here.
+    const checklist: QueryFilter = { type: 'checklist', operator: 'exists' };
+    expect(matchesFilter(invoice, checklist)).toBe(false);
+    expect(matchesFilter(invoice, { ...checklist, negate: true })).toBe(false);
     // A single mentions hop is answered from the node, so its negation is too.
     const mentioning = node('n4', { mentions: ['m1'] });
     const mentionsM1: QueryFilter = {

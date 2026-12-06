@@ -1324,8 +1324,8 @@ fn def_search_nodes() -> ToolDefinition {
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["property", "content", "metadata", "relationship", "related", "permitted"],
-                                "description": "Filter category: 'property' for ANY schema/node field (status, due_date, priority, and all custom schema fields) — use this for status. 'content' for node text. 'metadata' ONLY for the 4 built-in fields created_at, modified_at, node_type, content — NEVER use 'metadata' for status or any schema field, it will fail with 'Invalid metadata field'. 'relationship' for graph edges. 'related' for the nodes a path reaches: it needs a 'path' and a nested 'filter'. 'permitted' keeps the nodes for which setting 'property' to 'value' would not be refused by a rule."
+                                "enum": ["property", "content", "metadata", "relationship", "related", "permitted", "checklist"],
+                                "description": "Filter category: 'property' for ANY schema/node field (status, due_date, priority, and all custom schema fields) — use this for status. 'content' for node text. 'metadata' ONLY for the 4 built-in fields created_at, modified_at, node_type, content — NEVER use 'metadata' for status or any schema field, it will fail with 'Invalid metadata field'. 'relationship' for graph edges. 'related' for the nodes a path reaches: it needs a 'path' and a nested 'filter'. 'permitted' keeps the nodes for which setting 'property' to 'value' would not be refused by a rule. 'checklist' (operator 'exists') keeps the nodes with a checkbox directly under them or under their Acceptance Criteria heading."
                             },
                             "operator": {
                                 "type": "string",
@@ -3182,8 +3182,8 @@ fn def_create_task() -> ToolDefinition {
         name: "create_task".into(),
         description: "Create a task that is ready the moment it exists: its title, its brief, its \
              checklist and its project, in one call. The brief becomes text under the task, one \
-             paragraph per entry, and the checklist becomes unticked checkboxes under it, one \
-             per entry. Use it to record newly found work (a bug, a chore, a follow-up) once \
+             paragraph per entry, and the checklist becomes unticked checkboxes under its \
+             '## Acceptance Criteria' heading, one per entry. Use it to record newly found work (a bug, a chore, a follow-up) once \
              you know what it is. Do not build a task from create_node and create_relationship \
              calls. A project is named by id or exact title; no search is needed first."
             .into(),
@@ -6616,10 +6616,30 @@ impl GraphToolExecutor {
                 return Err(rollback("writing the brief".to_string(), e.to_string()).await);
             }
         }
+        // The checklist goes under the task's Acceptance Criteria heading,
+        // where the rules for finishing it and the search for ready tasks
+        // read it.
+        let heading_id = match node_ops::create_node(
+            &ns,
+            create(
+                "## Acceptance Criteria".to_string(),
+                "header",
+                Some(task_id.clone()),
+            ),
+        )
+        .await
+        {
+            Ok(heading) => heading.node_id,
+            Err(e) => {
+                return Err(rollback("writing the checklist".to_string(), e.to_string()).await)
+            }
+        };
         for item in &checklist {
-            if let Err(e) =
-                node_ops::create_node(&ns, create(item.clone(), "checkbox", Some(task_id.clone())))
-                    .await
+            if let Err(e) = node_ops::create_node(
+                &ns,
+                create(item.clone(), "checkbox", Some(heading_id.clone())),
+            )
+            .await
             {
                 return Err(rollback("writing the checklist".to_string(), e.to_string()).await);
             }

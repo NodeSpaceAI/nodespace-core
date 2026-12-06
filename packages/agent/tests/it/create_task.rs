@@ -1,8 +1,8 @@
 //! `create_task`: a task that is ready the moment it exists, in one call.
 //!
-//! The task, a text node for each paragraph of its brief, an unticked
-//! checkbox for each checklist item and the link from its project are one
-//! write. A bad project refuses before anything is created, so a model that
+//! The task, a text node for each paragraph of its brief, its Acceptance
+//! Criteria heading with an unticked checkbox under it for each checklist
+//! item, and the link from its project are one write. A bad project refuses before anything is created, so a model that
 //! mixes up an id leaves nothing behind.
 
 use std::sync::Arc;
@@ -68,10 +68,33 @@ async fn children(ns: &NodeService, id: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// How many nodes of any of the three types the call writes exist.
+/// The children of `id` as [`children`] lists them, and then the children of
+/// its one `## Acceptance Criteria` header, which holds the checklist.
+async fn brief_and_checklist(
+    ns: &NodeService,
+    id: &str,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let under = children(ns, id).await;
+    let headings: Vec<_> = ns
+        .get_children(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|n| n.node_type == "header")
+        .collect();
+    assert_eq!(
+        headings.len(),
+        1,
+        "one heading holds the checklist: {under:?}"
+    );
+    assert_eq!(headings[0].content, "## Acceptance Criteria");
+    (under, children(ns, &headings[0].id).await)
+}
+
+/// How many nodes of any of the types the call writes exist.
 async fn written_count(ns: &NodeService) -> usize {
     let mut total = 0;
-    for node_type in ["task", "issue", "text", "checkbox"] {
+    for node_type in ["task", "issue", "text", "header", "checkbox"] {
         total += ns
             .query_nodes_by_type(node_type, false)
             .await
@@ -120,9 +143,9 @@ async fn one_call_writes_the_task_its_brief_its_checklist_and_its_project_link()
         "A done task with an unticked checklist item is reopened"
     );
 
-    // The brief first, then the checklist, in the order they were given, and
-    // every box unticked.
-    let under = children(&ns, &task).await;
+    // The brief first, then the Acceptance Criteria heading holding the
+    // checklist, in the order they were given, and every box unticked.
+    let (under, checklist) = brief_and_checklist(&ns, &task).await;
     assert_eq!(
         under,
         vec![
@@ -134,6 +157,12 @@ async fn one_call_writes_the_task_its_brief_its_checklist_and_its_project_link()
                 "text".to_string(),
                 "Out of scope: tasks with no checklist.".to_string()
             ),
+            ("header".to_string(), "## Acceptance Criteria".to_string()),
+        ]
+    );
+    assert_eq!(
+        checklist,
+        vec![
             (
                 "checkbox".to_string(),
                 "- [ ] Marking a task done with an unticked box is refused".to_string()
@@ -167,8 +196,8 @@ async fn one_call_writes_the_task_its_brief_its_checklist_and_its_project_link()
         .collect();
     assert_eq!(ids, std::slice::from_ref(&task));
 
-    // One task, two paragraphs, two boxes: five new nodes.
-    assert_eq!(written_count(&ns).await, before + 5);
+    // One task, two paragraphs, one heading, two boxes: six new nodes.
+    assert_eq!(written_count(&ns).await, before + 6);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -217,7 +246,7 @@ async fn a_brief_and_checklist_sent_as_text_are_split_and_unmarked() {
     assert!(!result.is_error, "{:?}", result.result);
     assert!(result.result["project"].is_null());
 
-    let under = children(&ns, &bare(&result.result, "id")).await;
+    let (under, checklist) = brief_and_checklist(&ns, &bare(&result.result, "id")).await;
     assert_eq!(
         under,
         vec![
@@ -229,6 +258,12 @@ async fn a_brief_and_checklist_sent_as_text_are_split_and_unmarked() {
                 "text".to_string(),
                 "Out of scope: ordering by value.".to_string()
             ),
+            ("header".to_string(), "## Acceptance Criteria".to_string()),
+        ]
+    );
+    assert_eq!(
+        checklist,
+        vec![
             (
                 "checkbox".to_string(),
                 "- [ ] An export lists columns in table order".to_string()

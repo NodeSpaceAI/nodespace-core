@@ -30,7 +30,8 @@ pub struct QueryArgs {
     pub target_type: Option<String>,
     /// JSON array of filter conditions, e.g.
     /// `[{"type":"property","operator":"equals","property":"status","value":"open"}]`.
-    /// Supported types: property, content, metadata, relationship, related, permitted.
+    /// Supported types: property, content, metadata, relationship, related, permitted,
+    /// checklist.
     /// A relationship filter names a `path` of relationship names and the
     /// `node_id` it must reach, e.g.
     /// `[{"type":"relationship","operator":"equals","path":["child_of"],"node_id":"<id>"}]`.
@@ -57,6 +58,9 @@ pub struct QueryArgs {
     /// `[{"type":"permitted","operator":"equals","property":"status","value":"in_progress"}]`.
     /// It is evaluated after the other filters, and sort and limit apply to
     /// what it keeps.
+    /// A checklist filter keeps the nodes with a checkbox directly under
+    /// them or under their Acceptance Criteria heading, e.g.
+    /// `[{"type":"checklist","operator":"exists"}]`.
     #[arg(long)]
     pub filters: Option<String>,
     /// JSON array of sort configs, e.g. `[{"field":"due_date","direction":"desc"}]`.
