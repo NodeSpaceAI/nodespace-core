@@ -1028,6 +1028,8 @@ impl NodeService {
         T: Send,
     {
         let batch_state = Arc::clone(&self.batch_state);
+        let write_author = self.write_author.clone();
+        let database = self.store.path().to_path_buf();
         self.store
             .with_transaction(move |store_tx| {
                 Box::pin(async move {
@@ -1041,16 +1043,27 @@ impl NodeService {
                         .scope((), f(&ns_tx))
                         .await
                         .map_err(|e| anyhow::anyhow!(NodeServiceTxError(e)))?;
+                    let events = ns_tx.events.into_inner().unwrap_or_else(|e| e.into_inner());
+                    // In the transaction that made the writes, so a node is
+                    // never committed without the author its write had.
+                    if let Some(hook) = &write_author {
+                        let (created, modified) = authored_writes(&events);
+                        if !created.is_empty() || !modified.is_empty() {
+                            if let Some(author) = hook.author(&database) {
+                                crate::db::SqliteStore::record_authors_in_tx(
+                                    store_tx, &author, &created, &modified,
+                                )
+                                .await?;
+                            }
+                        }
+                    }
                     // Reserved here, while the write guard that serializes
                     // commits is held, so sequence order is commit order.
                     let seq = batch_state
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .next_seq();
-                    let committed = CommittedEvents {
-                        events: ns_tx.events.into_inner().unwrap_or_else(|e| e.into_inner()),
-                        seq,
-                    };
+                    let committed = CommittedEvents { events, seq };
                     let deferred = DeferredWork {
                         embedding_refreshes: ns_tx
                             .deferred_embedding_refreshes
@@ -1098,6 +1111,30 @@ impl NodeService {
             &self.emitted_event_tx,
         );
     }
+}
+
+/// The nodes a transaction's events say it created and updated, each once and
+/// in the order first written, leaving out the writes made with
+/// `WriteContext::skip_author_links`. A node created and then updated in the
+/// one transaction is only in the first list.
+fn authored_writes(events: &[EmittedEvent]) -> (Vec<String>, Vec<String>) {
+    let mut created: Vec<String> = Vec::new();
+    let mut modified: Vec<String> = Vec::new();
+    for event in events.iter().filter(|e| !e.write_context.skip_author_links) {
+        match &event.envelope.event {
+            DomainEvent::NodeCreated { node_id, .. } if !created.contains(node_id) => {
+                modified.retain(|id| id != node_id);
+                created.push(node_id.clone());
+            }
+            DomainEvent::NodeUpdated { node_id, .. }
+                if !created.contains(node_id) && !modified.contains(node_id) =>
+            {
+                modified.push(node_id.clone());
+            }
+            _ => {}
+        }
+    }
+    (created, modified)
 }
 
 /// Wraps a `NodeServiceError` so it can round-trip through
@@ -1392,6 +1429,11 @@ pub struct NodeService {
     /// every edge write (ADR-082 §2.2). Empty unless one registered some.
     pub(crate) edge_fields: Arc<crate::extensions::EdgeFieldRegistry>,
 
+    /// Who this database's writes are by (see
+    /// [`crate::extensions::WriteAuthor`]). `None` unless another build set
+    /// one, and then no write records an author.
+    pub(crate) write_author: Option<Arc<dyn crate::extensions::WriteAuthor>>,
+
     /// Broadcast channel for domain events (buffers
     /// `DOMAIN_EVENT_CHANNEL_CAPACITY` events)
     /// Changed from DomainEvent to EventEnvelope
@@ -1547,6 +1589,7 @@ impl Clone for NodeService {
             store: self.store.clone(),
             behaviors: self.behaviors.clone(),
             edge_fields: self.edge_fields.clone(),
+            write_author: self.write_author.clone(),
             event_tx: self.event_tx.clone(),
             origin_filtered_event_tx: self.origin_filtered_event_tx.clone(),
             emitted_event_tx: self.emitted_event_tx.clone(),
@@ -1746,6 +1789,7 @@ impl NodeService {
             store: Arc::clone(store),
             behaviors: Arc::new(behaviors),
             edge_fields: Arc::new(edge_fields),
+            write_author: extensions.write_author_hook(),
             event_tx,
             origin_filtered_event_tx,
             emitted_event_tx,
@@ -1762,12 +1806,19 @@ impl NodeService {
             write_verification_fault: Arc::new(RwLock::new(None)),
         };
 
+        // What NodeSpace seeds into a database is built in and has no author,
+        // whoever's database it is.
+        let seeding = service.with_write_context(crate::db::events::WriteContext {
+            skip_author_links: true,
+            ..crate::db::events::WriteContext::default()
+        });
+
         // A core schema's context paths follow the shipped ones unless the
         // user changed them (ADR-072, ADR-094 §8). Before anything reads a
         // context path.
         // A failure leaves the paths as they were, which is recoverable, so
         // it does not stop the database opening, as for plays and queries.
-        if let Err(e) = service
+        if let Err(e) = seeding
             .reconcile_core_context_paths(&crate::models::core_schemas::get_core_schemas())
             .await
         {
@@ -1775,24 +1826,24 @@ impl NodeService {
         }
 
         // ADR-037: every install has exactly one local PersonNode (the user).
-        service.seed_local_person_if_needed().await?;
+        seeding.seed_local_person_if_needed().await?;
 
         // ADR-037: seed the DatabaseSettingsNode singleton and its owner has_role
         // edge. Must run AFTER the local person seed — the owner edge attaches to it.
-        service.seed_database_settings_if_needed().await?;
+        seeding.seed_database_settings_if_needed().await?;
 
         // ADR-079: Plays that ship with the product. After the core schemas,
         // which a play node's own type and its rules' `task` trigger depend on.
         // Non-fatal, like the daemon's own seed tables: reconciling a play
         // must never be what keeps a database from opening.
-        if let Err(e) = crate::playbook::core_plays::seed_core_plays(&service).await {
+        if let Err(e) = crate::playbook::core_plays::seed_core_plays(&seeding).await {
             tracing::warn!(error = %e, "Failed to reconcile core plays (non-fatal)");
         }
 
         // ADR-092 §8: the saved queries that ship with the product, queues
         // included. Non-fatal for the same reason.
         if let Err(e) =
-            crate::services::query_service::core_queries::seed_core_queries(&service).await
+            crate::services::query_service::core_queries::seed_core_queries(&seeding).await
         {
             tracing::warn!(error = %e, "Failed to reconcile core saved queries (non-fatal)");
         }
@@ -2196,7 +2247,24 @@ impl NodeService {
     /// the aspect is current again. The only paths that discard a
     /// user-modified aspect are the ones a user asks for: taking a pending
     /// update, and an explicit reset (see `reset_seed_node`).
+    ///
+    /// A built-in item has no author: seeding writes with
+    /// `WriteContext::skip_author_links`, so it records no `created_by` or
+    /// `modified_by` link whoever's database it seeds.
     pub async fn seed_nodes_from_templates(
+        &self,
+        template_groups: Vec<Vec<crate::markdown::PreparedNode>>,
+    ) -> Result<(), NodeServiceError> {
+        self.with_write_context(crate::db::events::WriteContext {
+            skip_author_links: true,
+            ..self.write_context
+        })
+        .seed_templates(template_groups)
+        .await
+    }
+
+    /// [`Self::seed_nodes_from_templates`], with the write context it sets.
+    async fn seed_templates(
         &self,
         template_groups: Vec<Vec<crate::markdown::PreparedNode>>,
     ) -> Result<(), NodeServiceError> {
@@ -2881,6 +2949,7 @@ impl NodeService {
     /// let apply = service.with_client("apply").with_write_context(WriteContext {
     ///     skip_playbook_triggers: true,
     ///     skip_invariant_rules: true,
+    ///     skip_author_links: true,
     /// });
     /// # Ok(())
     /// # }
@@ -2894,6 +2963,27 @@ impl NodeService {
     /// The write context this instance's writes are made with.
     pub fn write_context(&self) -> crate::db::events::WriteContext {
         self.write_context
+    }
+
+    /// Moves `node_id`'s `modified_by` link to the author of this instance's
+    /// writes, for an update made outside [`Self::with_transaction`], which
+    /// records the authors of the writes made inside it. Does nothing when
+    /// the database has no author or the write context records none.
+    pub(crate) async fn record_modified_by(&self, node_id: &str) -> Result<(), NodeServiceError> {
+        if self.write_context.skip_author_links {
+            return Ok(());
+        }
+        let Some(author) = self
+            .write_author
+            .as_ref()
+            .and_then(|hook| hook.author(self.store.path()))
+        else {
+            return Ok(());
+        };
+        self.store
+            .record_modified_by(node_id, &author)
+            .await
+            .map_err(NodeServiceError::from_store)
     }
 
     /// Whether this instance's writes run no invariant rule inside their
@@ -11309,6 +11399,7 @@ mod tests {
     const SKIP_RULES: crate::db::events::WriteContext = crate::db::events::WriteContext {
         skip_playbook_triggers: true,
         skip_invariant_rules: true,
+        skip_author_links: false,
     };
 
     /// `with_write_context` and `with_client` each set one thing and keep the

@@ -814,6 +814,7 @@ impl SqliteStore {
         reverse_name: Option<&str>,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        super::refuse_author_link(rel_type)?;
         match rel_type {
             "member_of" => Self::assert_root_only_membership_in_tx(tx, &[source_id]).await?,
             "has_child" => {
@@ -861,6 +862,7 @@ impl SqliteStore {
         target_id: &str,
         rel_type: &str,
     ) -> Result<()> {
+        super::refuse_author_link(rel_type)?;
         // Removing a parent edge leaves the child a root, which its type may
         // not allow (ADR-089). No trigger sees a missing edge.
         if rel_type == "has_child" {
@@ -1961,6 +1963,7 @@ impl SqliteStore {
         // same tree guards as `move_node` and `append_child_edge`. They run
         // under the write guard (they read through reader connections), so no
         // other writer can invalidate them before the INSERT.
+        super::refuse_author_link(rel_type)?;
         let db = self.write().await;
         match rel_type {
             "member_of" => self.assert_root_only_membership(&[source_id]).await?,
@@ -2047,6 +2050,7 @@ impl SqliteStore {
     ) -> Result<()> {
         // See the `_in_tx` twin. Read under the write guard, so no other
         // writer changes the node's type before the delete.
+        super::refuse_author_link(rel_type)?;
         let db = self.write().await;
         if rel_type == "has_child" {
             self.assert_node_may_be_root(target_id).await?;
@@ -2075,6 +2079,7 @@ impl SqliteStore {
         rel_type: &str,
         properties: &serde_json::Value,
     ) -> Result<Option<String>> {
+        super::refuse_author_link(rel_type)?;
         let rel_id = self
             .get_relationship_id(source_id, target_id, rel_type)
             .await?;

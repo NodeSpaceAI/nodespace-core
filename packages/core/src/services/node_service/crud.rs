@@ -1570,6 +1570,7 @@ impl NodeService {
             .update_node(id, node_update, self.client_id.clone(), self.write_context)
             .await
             .map_err(NodeServiceError::from_store)?;
+        self.record_modified_by(id).await?;
 
         // NOTE: NodeUpdated event is now automatically emitted by store notifier
 

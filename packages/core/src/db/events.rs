@@ -313,6 +313,14 @@ pub struct WriteContext {
     /// event matches and repairs a violation with an ordinary write that it
     /// logs (ADR-060 §7, repair-and-log).
     pub skip_invariant_rules: bool,
+    /// Core records no author for the write: it links no node the write
+    /// creates or updates with `created_by` or `modified_by`, whatever the
+    /// database's [`WriteAuthor`](crate::extensions::WriteAuthor) says. A
+    /// change applied from another device is written with it, so the node
+    /// keeps the authors it arrived with and the receiving user is recorded
+    /// as neither; core's seeding of built-in items is too, so they have no
+    /// author.
+    pub skip_author_links: bool,
 }
 
 /// Metadata for cross-cutting concerns on domain events

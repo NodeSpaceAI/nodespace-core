@@ -924,6 +924,9 @@ fn edge_order(row: &libsql::Row, idx: i32) -> Result<Option<f64>> {
 // The remaining `impl SqliteStore` methods are split by concern into these
 // child modules; each is an additional `impl SqliteStore` block over the same
 // struct. See ADR-053 groundwork (node CRUD / relationships / embeddings / search).
+mod authors;
+pub(crate) use authors::refuse_author_link;
+pub use authors::AuthorLinkRefused;
 mod conflicts;
 mod connections;
 mod embedding_roots;
