@@ -14,7 +14,7 @@ use nodespace_core::ops::node_context_ops::{
 use nodespace_core::ops::query_ops::{run_saved_query_nodes, RunSavedQueryInput};
 use nodespace_core::ops::OpsError;
 use nodespace_core::schema::{handle_create_schema, handle_update_schema};
-use nodespace_core::services::NodeService;
+use nodespace_core::services::{CommentCount, NodeService};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -1105,5 +1105,39 @@ async fn a_reads_mention_list_stops_at_the_cap_and_says_so() -> Result<()> {
         .map(|m| m.title.clone().unwrap_or_default())
         .collect();
     assert_eq!(titles, expected);
+    Ok(())
+}
+
+/// A read carries how many comments are on the node and how many replies
+/// they have, never their text, and the count is part of the read's version.
+#[tokio::test]
+async fn a_read_counts_the_nodes_comments_and_replies() -> Result<()> {
+    let (service, _tmp) = test_service().await?;
+    let task = create(&service, "task", "Ship it", json!({})).await;
+
+    let context = read(&service, &task, &[]).await;
+    assert_eq!(context.comments, CommentCount::default());
+
+    let comment = service.create_comment(&task, "Looks good", None).await?;
+    let counted = read(&service, &task, &[]).await;
+    assert_eq!(
+        counted.comments,
+        CommentCount {
+            comments: 1,
+            replies: 0
+        }
+    );
+    assert_ne!(counted.version, context.version);
+
+    service.reply_to_comment(&comment, "Agreed").await?;
+    let replied = read(&service, &task, &[]).await;
+    assert_eq!(
+        replied.comments,
+        CommentCount {
+            comments: 1,
+            replies: 1
+        }
+    );
+    assert_ne!(replied.version, counted.version);
     Ok(())
 }

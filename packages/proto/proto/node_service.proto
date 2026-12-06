@@ -207,6 +207,22 @@ service NodeService {
   // FAILED_PRECONDITION tree-invariant refusal it would return.
   rpc PreviewMerge(PreviewMergeRequest) returns (PreviewMergeResponse);
 
+  // Comments on a node. A comment is read only through the node it is on;
+  // these are the only writers of a comment, its replies and its comment_on
+  // edge, and none of them changes the node commented on. A refusal by a
+  // comment rule (a missing target, a target that takes no comments, a reply
+  // to a reply) is INVALID_ARGUMENT, FAILED_PRECONDITION or NOT_FOUND with a
+  // message naming it.
+  rpc CreateComment(CreateCommentRequest) returns (CommentResponse);
+  rpc ReplyToComment(ReplyToCommentRequest) returns (CommentResponse);
+  // Replace the text of a comment or a reply.
+  rpc EditComment(EditCommentRequest) returns (CommentResponse);
+  // Delete a comment with its replies, or one reply.
+  rpc DeleteComment(DeleteCommentRequest) returns (DeleteCommentResponse);
+  // Every comment on a node, oldest first and then by id, each with its
+  // replies in order.
+  rpc GetComments(GetCommentsRequest) returns (GetCommentsResponse);
+
   // Streaming
   rpc WatchNodes(WatchRequest) returns (stream NodeEvent);
 }
@@ -465,6 +481,9 @@ message GetNodeContextResponse {
   bool mentions_limit_reached = 7;
   // The node's body, unless a depth of 0 was asked for.
   NodeBody body = 8;
+  // How many comments are on the node and how many replies they have,
+  // never their text.
+  CommentCount comments = 9;
 }
 
 // What one item of a saved query run carries of a skill: the skill is in the
@@ -1813,4 +1832,79 @@ message BatchEmbeddingFailure {
 message BatchQueueEmbeddingsResponse {
   int32 success_count = 1;
   repeated BatchEmbeddingFailure failures = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Comments
+// ---------------------------------------------------------------------------
+
+message CreateCommentRequest {
+  // The node the comment is on.
+  string target_id = 1;
+  string content = 2;
+}
+
+message ReplyToCommentRequest {
+  // The comment replied to; a reply cannot be replied to.
+  string comment_id = 1;
+  string content = 2;
+}
+
+message EditCommentRequest {
+  // A comment or a reply.
+  string id = 1;
+  string content = 2;
+  // unset = the current version.
+  optional int64 version = 3;
+}
+
+message DeleteCommentRequest {
+  // A comment or a reply.
+  string id = 1;
+  // unset = the current version.
+  optional int64 version = 2;
+}
+
+message DeleteCommentResponse {
+  string id = 1;
+  // The comment and its replies, or the one reply.
+  uint64 deleted_count = 2;
+}
+
+// A comment or a reply as a write returns it.
+message CommentResponse {
+  NodeData node = 1;
+}
+
+message GetCommentsRequest {
+  string node_id = 1;
+}
+
+// The part of a node's text a range comment covers: start and end count the
+// node's displayed text in UTF-16 code units, and quote is the text they
+// covered when the comment was made.
+message CommentRange {
+  uint64 start = 1;
+  uint64 end = 2;
+  string quote = 3;
+}
+
+message CommentThreadData {
+  NodeData comment = 1;
+  // Unset for a comment on the whole node.
+  CommentRange range = 2;
+  repeated NodeData replies = 3;
+  // Who wrote the comment and each reply: the person its created_by names,
+  // keyed by the comment's or the reply's id. One with no author, as in a
+  // database that records none, is absent.
+  map<string, NodeReference> authors = 4;
+}
+
+message GetCommentsResponse {
+  repeated CommentThreadData comments = 1;
+}
+
+message CommentCount {
+  uint64 comments = 1;
+  uint64 replies = 2;
 }

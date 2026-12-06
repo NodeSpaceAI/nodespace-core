@@ -1939,6 +1939,39 @@ impl SqliteStore {
         Ok(comments)
     }
 
+    /// How many comments are on `node_id`, and how many replies those
+    /// comments have, read without their text.
+    pub async fn count_comments_on(&self, node_id: &str) -> Result<(u64, u64)> {
+        let conn = self.read().await?;
+        let mut rows = conn
+            .query(
+                &format!(
+                    "WITH comments AS ( \
+                         SELECT r.in_node AS id FROM relationship r JOIN node n ON n.id = r.in_node \
+                         WHERE r.out_node = ?1 AND r.relationship_type = ?2 AND {} \
+                     ) \
+                     SELECT (SELECT COUNT(*) FROM comments), \
+                            (SELECT COUNT(*) FROM relationship c \
+                             WHERE c.relationship_type = 'has_child' \
+                               AND c.in_node IN (SELECT id FROM comments))",
+                    crate::db::schema::is_a_sql(
+                        "n.node_type",
+                        &[crate::models::CoreNodeType::Comment]
+                    )
+                ),
+                libsql::params![node_id.to_string(), crate::models::COMMENT_ON],
+            )
+            .await
+            .context("Failed to count the comments on a node")?;
+        let row = rows
+            .next()
+            .await?
+            .context("Counting the comments on a node returned no row")?;
+        let comments: i64 = row.get(0).context("Failed to read the comment count")?;
+        let replies: i64 = row.get(1).context("Failed to read the reply count")?;
+        Ok((comments as u64, replies as u64))
+    }
+
     /// Atomically delete a node and its entire `has_child` subtree in a single transaction.
     ///
     /// **OCC contract:** Version-checks only the target node at `expected_version`. Descendants

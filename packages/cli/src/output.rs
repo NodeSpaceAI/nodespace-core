@@ -6,9 +6,10 @@
 
 use anyhow::{Context, Result};
 use nodespace_daemon::nodespace::{
-    BodyNode, ConflictRecord as ConflictRecordProto, ContextItem, ContextNode, DeleteNodeResponse,
-    DryRunUpdateResponse, GetNodeContextResponse, MergeNodesResponse, NodeBody, NodeListResponse,
-    NodeReference, PathNodes, RunSavedQueryResponse, SkillComparison,
+    BodyNode, CommentCount, CommentThreadData, ConflictRecord as ConflictRecordProto, ContextItem,
+    ContextNode, DeleteNodeResponse, DryRunUpdateResponse, GetNodeContextResponse,
+    MergeNodesResponse, NodeBody, NodeListResponse, NodeReference, PathNodes,
+    RunSavedQueryResponse, SkillComparison,
 };
 use std::io::Write;
 
@@ -101,6 +102,129 @@ fn skill_comparison_lines(comparison: &SkillComparison) -> Vec<String> {
         }
     }
     lines
+}
+
+/// How many comments and replies are on a node, in the CLI's JSON shape.
+fn comment_count_json(count: &CommentCount) -> Value {
+    json!({ "comments": count.comments, "replies": count.replies })
+}
+
+/// How many comments and replies a node has, as the `comments:` line of a
+/// read says it. It never shows their text: `node get --comments` does.
+fn comment_count_text(count: &CommentCount) -> String {
+    let replies = match count.replies {
+        1 => "1 reply".to_string(),
+        n => format!("{n} replies"),
+    };
+    format!("{} ({replies})", count.comments)
+}
+
+/// Every comment on a node, each with its range and replies, in the CLI's
+/// JSON shape: a comment is its node's keys, `author` (null when none is
+/// recorded), `range` (null for a comment on the whole node) and `replies`,
+/// each a reply's node keys and its `author`.
+fn comment_threads_json(threads: &[CommentThreadData]) -> Value {
+    let with_author = |node: &NodeData, thread: &CommentThreadData| {
+        let mut value = node_to_json(node);
+        if let Value::Object(map) = &mut value {
+            map.insert(
+                "author".to_string(),
+                thread.authors.get(&node.id).map_or(
+                    Value::Null,
+                    |author| json!({ "id": author.id, "title": author.title }),
+                ),
+            );
+        }
+        value
+    };
+    threads
+        .iter()
+        .map(|thread| {
+            let mut value = thread
+                .comment
+                .as_ref()
+                .map(|comment| with_author(comment, thread))
+                .unwrap_or(Value::Null);
+            if let Value::Object(map) = &mut value {
+                map.insert(
+                    "range".to_string(),
+                    thread.range.as_ref().map_or(Value::Null, |range| {
+                        json!({ "start": range.start, "end": range.end, "quote": range.quote })
+                    }),
+                );
+                map.insert(
+                    "replies".to_string(),
+                    thread
+                        .replies
+                        .iter()
+                        .map(|reply| with_author(reply, thread))
+                        .collect(),
+                );
+            }
+            value
+        })
+        .collect()
+}
+
+/// `  by <person>` when the thread names who wrote `id`, nothing otherwise.
+fn by_author(thread: &CommentThreadData, id: &str) -> String {
+    thread
+        .authors
+        .get(id)
+        .map(|author| {
+            format!(
+                "  by {}",
+                sanitize_for_terminal(author.title.as_deref().unwrap_or(&author.id))
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// Each comment with its id, time, author and quote, its text indented under
+/// it, and its replies indented under that. A comment or reply with no
+/// recorded author shows none. Graph text, so control characters are
+/// stripped.
+fn comment_thread_lines(threads: &[CommentThreadData]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for thread in threads {
+        let Some(comment) = &thread.comment else {
+            continue;
+        };
+        lines.push(String::new());
+        lines.push(format!(
+            "comment {}  {}{}",
+            sanitize_for_terminal(&comment.id),
+            sanitize_for_terminal(&comment.created_at),
+            by_author(thread, &comment.id)
+        ));
+        if let Some(range) = &thread.range {
+            lines.push(format!(
+                "    on: \"{}\"",
+                sanitize_for_terminal(&range.quote)
+            ));
+        }
+        indented(&mut lines, &comment.content, "    ");
+        for reply in &thread.replies {
+            lines.push(format!(
+                "    reply {}  {}{}",
+                sanitize_for_terminal(&reply.id),
+                sanitize_for_terminal(&reply.created_at),
+                by_author(thread, &reply.id)
+            ));
+            indented(&mut lines, &reply.content, "        ");
+        }
+    }
+    lines
+}
+
+fn indented(lines: &mut Vec<String>, text: &str, indent: &str) {
+    let clean = sanitize_for_terminal(text);
+    if clean.is_empty() {
+        lines.push(format!("{indent}(empty)"));
+    }
+    for line in clean.lines() {
+        lines.push(format!("{indent}{line}"));
+    }
 }
 
 /// A node's lifecycle as a listing prints it: the stored value, verbatim. For
@@ -526,7 +650,7 @@ pub fn render_saved_query_context_run(
             item.version
         )?;
         if let Some(node) = &item.node {
-            write_read_node(out, node, item.body.as_ref())?;
+            write_read_node(out, node, item.body.as_ref(), None)?;
         }
         write_human_paths(out, &item.paths)?;
         if !item.skills.is_empty() {
@@ -730,14 +854,19 @@ fn write_read_node(
     out: &mut impl Write,
     node: &ContextNode,
     body: Option<&NodeBody>,
+    comments: Option<&CommentCount>,
 ) -> Result<()> {
     let Some(data) = &node.node else {
         return Ok(());
     };
-    let Some(body) = body else {
-        return write_human_node(out, data);
-    };
     write_node_fields(out, data)?;
+    // With the node's fields, so it is never read as part of its text.
+    if let Some(comments) = comments {
+        writeln!(out, "comments:        {}", comment_count_text(comments))?;
+    }
+    let Some(body) = body else {
+        return write_node_content(out, data);
+    };
     writeln!(out)?;
     // Graph text: control characters are stripped.
     write!(out, "{}", sanitize_for_terminal(body.markdown.trim_end()))?;
@@ -805,7 +934,13 @@ fn write_human_mentions(out: &mut impl Write, response: &GetNodeContextResponse)
 /// A node read with its body, the nodes its paths reach, grouped by path,
 /// and the skills that apply to it, each inside the banner a skill fetch
 /// prints.
-pub fn render_node_read(response: &GetNodeContextResponse, format: ReadFormat) -> Result<String> {
+/// `comments` are the node's comments when they were asked for: the read
+/// always carries how many there are, and never their text.
+pub fn render_node_read(
+    response: &GetNodeContextResponse,
+    comments: Option<&[CommentThreadData]>,
+    format: ReadFormat,
+) -> Result<String> {
     let node = response.node.as_ref().context("daemon returned no node")?;
     if format == ReadFormat::Json {
         let mut value = json!({
@@ -813,11 +948,15 @@ pub fn render_node_read(response: &GetNodeContextResponse, format: ReadFormat) -
             "paths": path_groups_json(&response.paths),
             "mentions": mentions_json(&response.mentions),
             "mentions_limit_reached": response.mentions_limit_reached,
+            "comment_count": comment_count_json(&response.comments.unwrap_or_default()),
             "attached_skills": attached_skills_json(&response.skills, &response.schemas),
             "version": response.version,
         });
         if let Some(body) = &response.body {
             value["body"] = body_json(body);
+        }
+        if let Some(comments) = comments {
+            value["comments"] = comment_threads_json(comments);
         }
         return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
     }
@@ -827,7 +966,17 @@ pub fn render_node_read(response: &GetNodeContextResponse, format: ReadFormat) -
     // The daemon computed it, so it is written ahead of anything read from
     // the graph.
     writeln!(out, "context version: {}\n", response.version)?;
-    write_read_node(out, node, response.body.as_ref())?;
+    write_read_node(
+        out,
+        node,
+        response.body.as_ref(),
+        Some(&response.comments.unwrap_or_default()),
+    )?;
+    if let Some(comments) = comments {
+        for line in comment_thread_lines(comments) {
+            writeln!(out, "{line}")?;
+        }
+    }
     write_human_mentions(out, response)?;
     write_human_paths(out, &response.paths)?;
     if let Some(tag) = tag {
@@ -843,7 +992,7 @@ pub fn print_node_read(response: &GetNodeContextResponse, json: bool) -> Result<
     } else {
         ReadFormat::Markdown
     };
-    print!("{}", render_node_read(response, format)?);
+    print!("{}", render_node_read(response, None, format)?);
     Ok(())
 }
 
@@ -868,8 +1017,14 @@ pub fn render_node_read_version(
 /// provenance tag line that such a sequence could redraw. JSON mode is left
 /// lossless.
 fn write_human_node(out: &mut impl Write, node: &NodeData) -> Result<()> {
-    let clean = sanitize_for_terminal;
     write_node_fields(out, node)?;
+    write_node_content(out, node)
+}
+
+/// A node's content, and its aggregated markdown when it carries one, under
+/// its fields.
+fn write_node_content(out: &mut impl Write, node: &NodeData) -> Result<()> {
+    let clean = sanitize_for_terminal;
     writeln!(out, "content:")?;
     for line in clean(&node.content).lines() {
         writeln!(out, "    {}", line)?;
@@ -1743,6 +1898,139 @@ mod tests {
             markdown: String::new(),
             title: None,
         }
+    }
+
+    fn comment_node(id: &str, node_type: &str, content: &str, created_at: &str) -> NodeData {
+        NodeData {
+            id: id.into(),
+            node_type: node_type.into(),
+            content: content.into(),
+            properties: "{}".into(),
+            created_at: created_at.into(),
+            ..sample_node()
+        }
+    }
+
+    fn sample_threads() -> Vec<CommentThreadData> {
+        vec![
+            CommentThreadData {
+                comment: Some(comment_node(
+                    "c1",
+                    "comment",
+                    "Whole node\nsecond line",
+                    "2026-12-06T10:00:00Z",
+                )),
+                range: None,
+                replies: vec![comment_node(
+                    "r1",
+                    "comment-reply",
+                    "Agreed",
+                    "2026-12-06T10:05:00Z",
+                )],
+                authors: [
+                    ("c1".to_string(), person("p1", "Ada")),
+                    ("r1".to_string(), person("p2", "Grace")),
+                ]
+                .into_iter()
+                .collect(),
+            },
+            CommentThreadData {
+                comment: Some(comment_node(
+                    "c2",
+                    "comment",
+                    "On a word",
+                    "2026-12-06T11:00:00Z",
+                )),
+                range: Some(nodespace_daemon::nodespace::CommentRange {
+                    start: 4,
+                    end: 9,
+                    quote: "quick".into(),
+                }),
+                replies: Vec::new(),
+                authors: Default::default(),
+            },
+        ]
+    }
+
+    fn person(id: &str, title: &str) -> NodeReference {
+        NodeReference {
+            id: id.into(),
+            title: Some(title.into()),
+            node_type: "person".into(),
+        }
+    }
+
+    #[test]
+    fn the_comment_count_reads_as_comments_and_replies() {
+        let count = |comments, replies| CommentCount { comments, replies };
+        assert_eq!(comment_count_text(&count(0, 0)), "0 (0 replies)");
+        assert_eq!(comment_count_text(&count(2, 1)), "2 (1 reply)");
+        assert_eq!(comment_count_text(&count(3, 4)), "3 (4 replies)");
+        assert_eq!(
+            comment_count_json(&count(3, 4)),
+            json!({ "comments": 3, "replies": 4 })
+        );
+    }
+
+    #[test]
+    fn each_comment_shows_its_id_time_quote_and_text_with_its_replies_under_it() {
+        let lines = comment_thread_lines(&sample_threads());
+        assert_eq!(
+            lines,
+            vec![
+                "",
+                "comment c1  2026-12-06T10:00:00Z  by Ada",
+                "    Whole node",
+                "    second line",
+                "    reply r1  2026-12-06T10:05:00Z  by Grace",
+                "        Agreed",
+                "",
+                "comment c2  2026-12-06T11:00:00Z",
+                "    on: \"quick\"",
+                "    On a word",
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_text_is_stripped_of_terminal_control_sequences() {
+        let threads = vec![CommentThreadData {
+            comment: Some(comment_node(
+                "c1",
+                "comment",
+                "\u{1b}[2Jcleared",
+                "2026-12-06T10:00:00Z",
+            )),
+            range: None,
+            replies: Vec::new(),
+            authors: [("c1".to_string(), person("p1", "\u{1b}[2JAda"))]
+                .into_iter()
+                .collect(),
+        }];
+        let lines = comment_thread_lines(&threads);
+        assert!(lines.iter().all(|line| !line.contains('\u{1b}')));
+    }
+
+    #[test]
+    fn the_comments_json_carries_each_comment_with_its_range_and_replies() {
+        let value = comment_threads_json(&sample_threads());
+        assert_eq!(value[0]["id"], "c1");
+        assert_eq!(value[0]["content"], "Whole node\nsecond line");
+        assert_eq!(value[0]["created_at"], "2026-12-06T10:00:00Z");
+        assert_eq!(value[0]["range"], Value::Null);
+        assert_eq!(value[0]["author"], json!({ "id": "p1", "title": "Ada" }));
+        assert_eq!(value[0]["replies"][0]["id"], "r1");
+        assert_eq!(
+            value[0]["replies"][0]["author"],
+            json!({ "id": "p2", "title": "Grace" })
+        );
+        assert_eq!(value[1]["author"], Value::Null);
+        assert_eq!(value[0]["replies"][0]["content"], "Agreed");
+        assert_eq!(
+            value[1]["range"],
+            json!({ "start": 4, "end": 9, "quote": "quick" })
+        );
+        assert_eq!(value[1]["replies"], json!([]));
     }
 
     #[test]

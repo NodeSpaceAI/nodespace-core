@@ -14,7 +14,7 @@ use crate::ops::path_ops::{resolve_hop, undeclared_message, HopResolution};
 use crate::ops::query_ops::checked_definition;
 use crate::ops::skill_ops::{self, GuidanceSchema, GuidanceSkill, SkillGuidance};
 use crate::ops::OpsError;
-use crate::services::{NodeService, QueryDefinition};
+use crate::services::{CommentCount, NodeService, QueryDefinition};
 use nodespace_types::{RelationshipHop, RelationshipPath, ResolvedHop, ResolvedPath};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -156,6 +156,10 @@ pub struct NodeContext {
     /// Whether the node mentions more than `mentions` holds
     /// ([`MAX_NODES_PER_PATH`]).
     pub mentions_limit_reached: bool,
+    /// How many comments are on the node and how many replies they have,
+    /// never their text. Zero for the items of a saved query run, which are
+    /// read without it.
+    pub comments: CommentCount,
     /// The node's applicable skills: those attached to the node, to a saved
     /// query it currently matches, and to a node a path reached.
     pub attached: AttachedSkills,
@@ -457,7 +461,8 @@ async fn find_node(node_service: &NodeService, id: &str) -> Result<Node, OpsErro
 }
 
 /// The context of `root`: its body to `body_depth`; its type's context
-/// paths and then `asked`, followed; what it mentions when `with_mentions`;
+/// paths and then `asked`, followed; what it mentions and its comment
+/// count when `with_mentions`;
 /// its applicable skills; the version.
 async fn context_of(
     node_service: &NodeService,
@@ -510,10 +515,15 @@ async fn context_of(
         });
     }
 
-    let (mentions, mentions_limit_reached) = if with_mentions {
-        mentioned_by(node_service, &root.id).await?
+    let (mentions, mentions_limit_reached, comments) = if with_mentions {
+        let (mentions, limit_reached) = mentioned_by(node_service, &root.id).await?;
+        (
+            mentions,
+            limit_reached,
+            node_service.count_comments(&root.id).await?,
+        )
     } else {
-        (Vec::new(), false)
+        (Vec::new(), false, CommentCount::default())
     };
     let matched = queries.matching(node_service, &root).await?;
     let attached = applicable_skills(node_service, &returned_ids, &matched, cache).await?;
@@ -529,6 +539,7 @@ async fn context_of(
         &paths,
         &mentions,
         mentions_limit_reached,
+        comments,
         &attached,
     );
     Ok(NodeContext {
@@ -537,15 +548,16 @@ async fn context_of(
         paths,
         mentions,
         mentions_limit_reached,
+        comments,
         attached,
         version,
     })
 }
 
 /// The version of a read: a digest of the id and version of every node it
-/// returned, of the shape of its body, of what each path reached, and of
-/// every skill and schema it returned with what the skill was reached
-/// through.
+/// returned, of the shape of its body, of what each path reached, of its
+/// comment count, and of every skill and schema it returned with what the
+/// skill was reached through.
 ///
 /// A skill is digested by what it hands over, not by its node's version: its
 /// procedure is its child subtree, and an edit there leaves the skill node's
@@ -556,6 +568,7 @@ fn context_version(
     paths: &[PathNodes],
     mentions: &[NodeReference],
     mentions_limit_reached: bool,
+    comments: CommentCount,
     attached: &AttachedSkills,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -618,6 +631,8 @@ fn context_version(
         part(mention.title.as_deref().unwrap_or_default());
         part(&mention.node_type);
     }
+    part(&comments.comments.to_string());
+    part(&comments.replies.to_string());
     part(&attached.skills.len().to_string());
     for attached in &attached.skills {
         let skill = &attached.skill;
@@ -1112,6 +1127,7 @@ mod tests {
             &[],
             &[],
             false,
+            CommentCount::default(),
             &AttachedSkills::default(),
         )
     }

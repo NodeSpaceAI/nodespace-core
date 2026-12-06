@@ -58,8 +58,8 @@
 //! - **Graph commands only.** [`build_child_args`] applies an allow-list
 //!   ([`ALLOWED_SUBCOMMANDS`]), deny by default: only the graph-facing
 //!   subcommands (`node`, `search`, `query`, `mention`, `schema`,
-//!   `relationship`, `conflicts`, `playbook`, and `skill list`/`skill find`/`skill
-//!   get`) run. Everything that spawns processes (`session`), reads
+//!   `relationship`, `comment`, `conflicts`, `playbook`, and `skill list`/`skill
+//!   find`/`skill get`) run. Everything that spawns processes (`session`), reads
 //!   arbitrary paths (`import`), writes outside the graph (`skill install`,
 //!   `mcp`, `uninstall`, `seed`, `model`) or is telemetry (`logs`,
 //!   `diagnostics`) is refused with a message pointing at a shell-capable
@@ -720,8 +720,8 @@ fn extract_tool_call(params: &Value) -> Result<String, String> {
 ///
 /// Decisions, per subcommand:
 /// - `node`, `search`, `query`, `mention`, `schema`, `relationship`,
-///   `conflicts`, `playbook`: read and write the graph in the active database.
-///   Allowed.
+///   `comment`, `conflicts`, `playbook`: read and write the graph in the active
+///   database. Allowed.
 /// - `skill`: only `list`, `find` and `get` (read the graph's own skills, which
 ///   SKILL.md tells a bash-less surface to fetch); see [`ALLOWED_SKILL_ACTIONS`].
 /// - `session`: launches and attaches PTY agent sessions in an arbitrary folder
@@ -744,6 +744,7 @@ const ALLOWED_SUBCOMMANDS: &[&str] = &[
     "mention",
     "schema",
     "relationship",
+    "comment",
     "conflicts",
     "playbook",
     "skill",
@@ -1315,6 +1316,7 @@ mod tests {
             "mention list abc",
             "schema list",
             "relationship list abc",
+            "comment add abc --content hi",
             "conflicts list",
             "playbook list",
             "skill find \"add a task\"",

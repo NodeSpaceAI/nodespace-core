@@ -67,7 +67,7 @@ Date nodes make temporal retrieval reliable: if a finding is time-bound, attach 
 How you run a `nodespace` command depends on the tools you were given. Decide from your tool list:
 
 - **A shell tool**: run `nodespace <args>` on a shell line.
-- **No shell, but a `nodespace` tool** (one `args: string` parameter, the MCP passthrough): call it with the argument list that would follow `nodespace` on a shell line. `nodespace search "auth tokens"` becomes `args: "search \"auth tokens\""`. Every command in this skill, its references and the instructions you fetch works the same way through it. It acts on whichever database is active when you call it, so the calls below that use `--database`, and the `database` subcommand, are refused here (as is a `--socket` naming another daemon); ask the user to switch databases. The tool runs only the graph commands (`node`, `search`, `query`, `mention`, `schema`, `relationship`, `conflicts`, and `skill list` / `skill find` / `skill get`); everything else is refused, including `session launch` / `session attach`, `import`, `skill install`, `mcp`, `uninstall`, `seed`, `model`, `logs`, `diagnostics`, `wait` and `database`. Those need a shell; tell the user instead of retrying.
+- **No shell, but a `nodespace` tool** (one `args: string` parameter, the MCP passthrough): call it with the argument list that would follow `nodespace` on a shell line. `nodespace search "auth tokens"` becomes `args: "search \"auth tokens\""`. Every command in this skill, its references and the instructions you fetch works the same way through it. It acts on whichever database is active when you call it, so the calls below that use `--database`, and the `database` subcommand, are refused here (as is a `--socket` naming another daemon); ask the user to switch databases. The tool runs only the graph commands (`node`, `search`, `query`, `mention`, `schema`, `relationship`, `comment`, `conflicts`, and `skill list` / `skill find` / `skill get`); everything else is refused, including `session launch` / `session attach`, `import`, `skill install`, `mcp`, `uninstall`, `seed`, `model`, `logs`, `diagnostics`, `wait` and `database`. Those need a shell; tell the user instead of retrying.
 - **Neither**: NodeSpace is not reachable from this surface. Run nothing and guess at no result. Tell the user so, and point them at the NodeSpace desktop app or a shell- or MCP-capable agent.
 
 The CLI talks to the `nodespaced` daemon on this machine, and a command that cannot reach it says so. From a shell, `nodespace diagnostics` reports the database's health: when it lists `errors`, report them to the user before continuing (the `nodespace` tool refuses it).
@@ -186,6 +186,22 @@ to a node a path reached (a project's standards). Follow it as you follow one
 you fetched. Attach one with `nodespace relationship create --from <skill-id>
 --type attached_to --to <node-id>`; `relationship delete` with the same
 arguments detaches it.
+
+**Comments on a node.** A comment is a note on a node, kept apart from its
+content, and a reply answers one comment. `node get` prints a `comments:` line
+with how many comments and replies the node has, and never their text; when
+the number is not zero and what people said matters to the work, fetch them.
+Each comment and reply shows who wrote it when the database records authors.
+Commenting never changes the node or its version; a new comment or reply does
+change the version of a `node get` read, since the count is part of it.
+
+```bash
+nodespace node get <id> --comments                   # every comment, oldest first, each with its replies
+nodespace comment add <node-id> --content "..."      # a comment on the whole node
+nodespace comment reply <comment-id> --content "..." # a reply; a reply cannot be replied to
+nodespace comment edit <id> --content "..."          # a comment or a reply; --version <n> as for a node
+nodespace comment delete <id>                        # a comment goes with its replies; a reply alone
+```
 
 **Noticing that your work moved.** Keep the `version` of the read you work
 from. `nodespace node get <id> --version-only`, with the same `--follow`,

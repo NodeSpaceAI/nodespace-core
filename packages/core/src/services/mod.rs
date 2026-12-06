@@ -351,7 +351,7 @@ pub use embedding_processor::{
 pub use embedding_service::{NodeEmbeddingService, EMBEDDING_DIMENSION};
 pub use error::NodeServiceError;
 pub use node_service::{
-    normalize_schema_id, render_subtree_markdown, CommentThread, CompletenessResult,
+    normalize_schema_id, render_subtree_markdown, CommentCount, CommentThread, CompletenessResult,
     CreateNodeParams, CreatedRelationship, DryRunVerdict, NewNodeLink, NewRelationship,
     NodeService, ShippedLinks, StoredEdge, SubtreeData, TrustedImportFollowUp,
     WriteVerificationFault, DEFAULT_QUERY_LIMIT,
