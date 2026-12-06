@@ -51,10 +51,17 @@ export type NodespaceContextPart = {
   stamp: string
 }
 
+/**
+ * How the item being worked on was taken: the session was launched for it,
+ * took it from a queue, or read it with `node get`.
+ */
+export type NodespaceTaken = 'launch' | 'queue' | 'read'
+
 /** The item the session is working on, as its context last read. */
 export type NodespaceItem = {
   id: string
-  /** The `--path` flags of the read, repeated on every later one. */
+  taken: NodespaceTaken
+  /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
   contextVersion: string

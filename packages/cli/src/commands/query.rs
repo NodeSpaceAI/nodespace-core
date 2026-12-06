@@ -16,7 +16,8 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{ExecuteQueryRequest, RunSavedQueryRequest};
 
-use crate::output;
+use crate::commands::node::{emit, ReadArgs};
+use crate::output::{self, ReadFormat};
 use crate::NodeClient;
 
 #[derive(Args, Debug)]
@@ -91,29 +92,59 @@ pub struct RunArgs {
     /// lower the stored limit, never raise it.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..))]
     pub limit: u32,
-    /// Return each result with its context, as `node context` reads it: the
-    /// nodes its type's context paths reach, the skills that apply to it and
-    /// the version of that read. A skill several results share is printed
-    /// once. The limit applies to the results, and at most 50 come back.
+    /// Return each result as `node get` reads it: with its body, the nodes
+    /// its type's context paths reach, the skills that apply to it and the
+    /// version of that read. A skill several results share is printed once.
+    /// The limit applies to the results, and at most 50 come back. Takes
+    /// `node get`'s flags, which apply to each result.
     #[arg(long = "with-context")]
     pub with_context: bool,
+    #[command(flatten)]
+    pub read: ReadArgs,
 }
 
 pub async fn run(client: &mut NodeClient, args: QueryArgs, json: bool) -> Result<()> {
     let response = match args.command {
         Some(QueryCommand::Run(run)) => {
+            if !run.with_context && run.read.is_set() {
+                anyhow::bail!(
+                    "--depth, --no-children, --format, --follow, --version-only and --export \
+                     say how each result is read, so they take --with-context"
+                );
+            }
             let response = client
                 .run_saved_query(RunSavedQueryRequest {
                     query: run.query,
                     filters_json: run.filters,
                     limit: run.limit,
                     with_context: run.with_context,
+                    paths_json: run
+                        .with_context
+                        .then(|| run.read.paths_json())
+                        .transpose()?,
+                    depth: run.read.depth(),
                 })
                 .await
-                .context("RunSavedQuery RPC failed")?
+                .map_err(|status| match status.code() {
+                    // The message names the path or the depth at fault.
+                    tonic::Code::InvalidArgument | tonic::Code::NotFound => {
+                        anyhow::anyhow!("{}", status.message())
+                    }
+                    _ => anyhow::Error::new(status).context("RunSavedQuery RPC failed"),
+                })?
                 .into_inner();
             if run.with_context {
-                return output::print_saved_query_context_run(&response, json);
+                let format = ReadFormat::chosen(run.read.format, json)?;
+                if run.read.version_only {
+                    return emit(
+                        &output::render_saved_query_context_versions(&response, format)?,
+                        None,
+                    );
+                }
+                return emit(
+                    &output::render_saved_query_context_run(&response, format)?,
+                    run.read.export.as_deref(),
+                );
             }
             return output::print_saved_query_run(&response, json);
         }

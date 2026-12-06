@@ -298,6 +298,7 @@ async fn membership_of_a_view_follows_the_filter() -> Result<()> {
                 NodeContextInput {
                     node_id: task,
                     paths: Vec::new(),
+                    body_depth: 0,
                 },
             )
             .await

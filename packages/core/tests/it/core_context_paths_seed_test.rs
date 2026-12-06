@@ -154,6 +154,7 @@ async fn an_issue_read_reaches_its_project_spec_and_decisions() -> Result<()> {
         NodeContextInput {
             node_id: issue.clone(),
             paths: Vec::new(),
+            body_depth: 0,
         },
     )
     .await
@@ -206,6 +207,7 @@ async fn a_spec_read_reaches_its_decisions() -> Result<()> {
         NodeContextInput {
             node_id: spec,
             paths: Vec::new(),
+            body_depth: 0,
         },
     )
     .await

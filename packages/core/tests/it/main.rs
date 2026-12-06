@@ -45,6 +45,7 @@ mod markdown_document_create_test;
 mod mentioning_containers_test;
 mod merge_nodes_test;
 mod move_node_ordering_test;
+mod node_body_test;
 mod node_completeness_extends_chain_test;
 mod node_ops_extends_chain_test;
 mod object_field_type_validation_test;

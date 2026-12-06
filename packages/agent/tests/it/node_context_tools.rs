@@ -456,7 +456,7 @@ async fn run_query_with_context_returns_each_item_with_its_skills() {
 #[test]
 fn both_tools_are_registered_seeded_and_offered() {
     for (name, command, is_write) in [
-        ("get_node_context", "nodespace node context", false),
+        ("get_node_context", "nodespace node get", false),
         ("run_query", "nodespace query run", false),
         ("delete_relationship", "nodespace relationship delete", true),
     ] {

@@ -163,14 +163,18 @@ the saved query is not changed. Any filter, here or in `nodespace query`, takes
 `"negate": true` to keep the nodes it does not hold for ("status is not done",
 "has no unfinished blocker"). `references/cli.md` has the filter shapes.
 
-**Reading a node with what governs it.** `node context` returns a node with the
-nodes that govern it, the skills that apply to it and a `version`, in one call.
-It follows the context paths the node's type declares (`context_paths` in
-`schema get`); `--path` follows more:
+**Reading a node with its body and what governs it.** A node's body is its
+children: a task's Behaviour section and its acceptance criteria are nodes under
+the task, not its content. `node get` returns a node with its body, the nodes
+that govern it, the skills that apply to it and a `version`, in one call; read a
+task or a spec with it before you plan, since the node alone is only its
+title. It follows the context paths the node's type declares (`context_paths` in
+`schema get`); `--follow` follows more, `--depth` and `--no-children` set how
+much of the body comes back, and `--format json` returns it as nested nodes:
 
 ```bash
-nodespace node context <task-id>
-nodespace node context <task-id> --path project
+nodespace node get <task-id>
+nodespace node get <task-id> --follow project
 nodespace query run "Awaiting review" --with-context --limit 1   # the next item, read the same way
 ```
 
@@ -184,7 +188,7 @@ you fetched. Attach one with `nodespace relationship create --from <skill-id>
 arguments detaches it.
 
 **Noticing that your work moved.** Keep the `version` of the read you work
-from. `nodespace node context <id> --version-only`, with the same `--path`
-flags as that read, prints the current one; when it differs, the node,
-something it returned or one of its skills changed, so read it again before
-you write.
+from. `nodespace node get <id> --version-only`, with the same `--follow`,
+`--depth` and `--no-children` flags as that read, prints the current one; when
+it differs, the node, something it returned or one of its skills changed, so
+read it again before you write.

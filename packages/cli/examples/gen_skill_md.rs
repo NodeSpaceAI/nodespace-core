@@ -359,7 +359,7 @@ fn render_builtin_relationships_block() -> String {
          them itself, in the write that creates or changes the node, and only where the app \
          supplies an author for the database's writes: a database with no author, which is \
          every database of NodeSpace on its own, has none. Read them like any built-in name \
-         (`relationship get <id> --type created_by`, a `node context --path` or a query \
+         (`relationship get <id> --type created_by`, a `node get --follow` or a query \
          filter's `path`). `relationship create`, `relationship delete` and any other write \
          that names one is refused: an author link cannot be added, changed or removed by \
          hand, and a schema may not declare these names either."

@@ -2052,7 +2052,7 @@ fn the_rules_carry_the_removed_lists_as_exact_json() {
         .contains("get_node_context"));
     assert!(rule_text("task-question-take", RuleForm::SkillMd)
         .unwrap()
-        .contains("nodespace node context"));
+        .contains("nodespace node get"));
 }
 
 /// On a seeded fixture the search the rule carries returns the nodes the

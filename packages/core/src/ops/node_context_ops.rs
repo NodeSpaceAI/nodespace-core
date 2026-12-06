@@ -1,6 +1,6 @@
-//! Reading a node with what governs it (ADR-094 §2, §4 and §7): the nodes
-//! its relationship paths reach, the skills that apply to it, and a version
-//! of the whole read.
+//! Reading a node with its body and what governs it (ADR-094 §2, §4 and
+//! §7): the subtree under it, the nodes its relationship paths reach, the
+//! skills that apply to it, and a version of the whole read.
 //!
 //! The read knows no type. It follows the context paths the node's type
 //! declares and the paths it is given, whatever that node is. The skills it
@@ -33,12 +33,63 @@ pub const MAX_NODES_PER_PATH: usize = 50;
 /// is a context read of its own.
 pub const MAX_CONTEXT_ITEMS: usize = 50;
 
-/// A node to read, and the paths to follow from it besides the context paths
-/// its type declares.
+/// How many levels of a node's body a read returns when the caller names no
+/// depth. A node's body is its children, so a read with less than this
+/// misses the sections and checklists of a document; the cut is there so a
+/// node with a deep outline under it cannot flood a caller.
+pub const DEFAULT_BODY_DEPTH: usize = 10;
+
+/// The deepest body one read returns.
+pub const MAX_BODY_DEPTH: usize = 50;
+
+/// The most body nodes one read returns. A body that holds more is cut, in
+/// document order, and says so ([`NodeBody::limit_reached`]).
+pub const MAX_BODY_NODES: usize = 500;
+
+/// The shortest id prefix a read resolves to a node. A shorter one would
+/// match too many ids to be worth the lookup.
+pub const MIN_ID_PREFIX: usize = 8;
+
+/// The most nodes an ambiguous id prefix lists.
+const MAX_PREFIX_MATCHES: usize = 10;
+
+/// A node to read, the paths to follow from it besides the context paths its
+/// type declares, and how deep to read its body.
 #[derive(Debug)]
 pub struct NodeContextInput {
+    /// The node's id, or a unique prefix of it at least [`MIN_ID_PREFIX`]
+    /// characters long.
     pub node_id: String,
     pub paths: Vec<RelationshipPath>,
+    /// How many levels of the node's children to return, up to
+    /// [`MAX_BODY_DEPTH`]: 1 is its direct children, 0 none at all.
+    pub body_depth: usize,
+}
+
+/// One node of a body, with the children returned under it in sibling
+/// order.
+#[derive(Debug, Clone)]
+pub struct BodyNode {
+    pub node: Node,
+    pub children: Vec<BodyNode>,
+}
+
+/// The subtree under the node read: its children in sibling order, theirs
+/// under them, to the depth asked for. An archived node is left out with
+/// everything under it.
+#[derive(Debug, Clone)]
+pub struct NodeBody {
+    pub children: Vec<BodyNode>,
+    /// The node read and its body as markdown, each node's id and version in
+    /// an HTML comment above it.
+    pub markdown: String,
+    /// How many nodes `children` holds, at every level.
+    pub node_count: usize,
+    /// Whether a returned node has children below the depth asked for.
+    pub depth_reached: bool,
+    /// Whether the body holds more than [`MAX_BODY_NODES`]: `children` is
+    /// then the first of them in document order.
+    pub limit_reached: bool,
 }
 
 /// A node as a context read returns it: its fields, and its direct checkbox
@@ -92,6 +143,8 @@ pub struct AttachedSkills {
 #[derive(Debug, Clone)]
 pub struct NodeContext {
     pub node: ContextNode,
+    /// The node's body, when a depth above 0 was asked for.
+    pub body: Option<NodeBody>,
     /// One entry per path followed: the context paths the node's type
     /// declares, then the paths asked for that are not among them.
     pub paths: Vec<PathNodes>,
@@ -106,10 +159,11 @@ pub struct NodeContext {
     /// The node's applicable skills: those attached to the node, to a saved
     /// query it currently matches, and to a node a path reached.
     pub attached: AttachedSkills,
-    /// Changes when the node changes, when a node the read returned changes,
-    /// when the content of an applicable skill changes, and when the set of
-    /// nodes or skills returned changes. Two reads with no such change
-    /// between them carry the same version. Derived from what is stored.
+    /// Changes when the node changes, when a node the read returned (its
+    /// body included) changes, when the content of an applicable skill
+    /// changes, and when the set or order of nodes or skills returned
+    /// changes. Two reads with no such change between them carry the same
+    /// version. Derived from what is stored.
     pub version: String,
 }
 
@@ -235,9 +289,13 @@ impl SkillQueries {
     }
 }
 
-/// Read `input.node_id` with what governs it: the nodes its type's context
-/// paths and `input.paths` reach, its applicable skills, and the version of
-/// the read.
+/// Read `input.node_id` with its body and what governs it: the subtree under
+/// it to `input.body_depth`, the nodes its type's context paths and
+/// `input.paths` reach, its applicable skills, and the version of the read.
+///
+/// The id may be a prefix of at least [`MIN_ID_PREFIX`] characters that only
+/// one node's id starts with; a prefix several start with is refused with
+/// the nodes it matches.
 ///
 /// A path's names are resolved from the node the walk stands on: the first
 /// against the type of the node read, each later one against the types of the
@@ -258,38 +316,50 @@ pub async fn read_node_context(
     node_service: &NodeService,
     input: NodeContextInput,
 ) -> Result<NodeContext, OpsError> {
-    if input.paths.len() > MAX_CONTEXT_PATHS {
-        return Err(OpsError::InvalidParams(format!(
-            "{} paths were given; one read follows at most {MAX_CONTEXT_PATHS}",
-            input.paths.len()
-        )));
-    }
-    let root = node_service
-        .get_node(&input.node_id)
-        .await?
-        .ok_or_else(|| OpsError::NotFound {
-            id: input.node_id.clone(),
-        })?;
+    check_read(&input.paths, input.body_depth)?;
+    let root = find_node(node_service, &input.node_id).await?;
     let queries = SkillQueries::load(node_service).await?;
     let mut cache = ReadCache::default();
-    context_of(node_service, root, input.paths, true, &queries, &mut cache).await
+    context_of(
+        node_service,
+        root,
+        &input.paths,
+        input.body_depth,
+        true,
+        &queries,
+        &mut cache,
+    )
+    .await
 }
 
 /// Read each of `nodes`, the items a saved query run returned, with its
-/// context. `query_id` is the query that ran: the skills attached to it are
-/// returned whether or not an item is.
+/// context: its body to `body_depth`, its type's context paths and `paths`.
+/// `query_id` is the query that ran: the skills attached to it are returned
+/// whether or not an item is.
 pub async fn read_node_contexts(
     node_service: &NodeService,
     nodes: Vec<Node>,
     query_id: &str,
+    paths: &[RelationshipPath],
+    body_depth: usize,
 ) -> Result<ContextItems, OpsError> {
+    check_read(paths, body_depth)?;
     let queries = SkillQueries::load(node_service).await?;
     let mut cache = ReadCache::default();
     let mut attached =
         applicable_skills(node_service, &[query_id.to_string()], &[], &mut cache).await?;
     let mut items = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let item = context_of(node_service, node, Vec::new(), false, &queries, &mut cache).await?;
+        let item = context_of(
+            node_service,
+            node,
+            paths,
+            body_depth,
+            false,
+            &queries,
+            &mut cache,
+        )
+        .await?;
         for skill in &item.attached.skills {
             if !attached
                 .skills
@@ -313,13 +383,87 @@ pub async fn read_node_contexts(
     Ok(ContextItems { items, attached })
 }
 
-/// The context of `root`: its type's context paths and then `asked`,
-/// followed; what it mentions when `with_mentions`; its applicable skills;
-/// the version.
+/// Refuse a read that asks for more than one read returns.
+fn check_read(paths: &[RelationshipPath], body_depth: usize) -> Result<(), OpsError> {
+    if paths.len() > MAX_CONTEXT_PATHS {
+        return Err(OpsError::InvalidParams(format!(
+            "{} paths were given; one read follows at most {MAX_CONTEXT_PATHS}",
+            paths.len()
+        )));
+    }
+    if body_depth > MAX_BODY_DEPTH {
+        return Err(OpsError::InvalidParams(format!(
+            "a depth of {body_depth} was asked for; one read returns at most \
+             {MAX_BODY_DEPTH} levels of a body"
+        )));
+    }
+    Ok(())
+}
+
+/// The node `id` names: the node with that id, or else the one node whose id
+/// starts with it, when it is at least [`MIN_ID_PREFIX`] characters of an id.
+async fn find_node(node_service: &NodeService, id: &str) -> Result<Node, OpsError> {
+    if let Some(node) = node_service.get_node(id).await? {
+        return Ok(node);
+    }
+    let not_found = || OpsError::NotFound { id: id.to_string() };
+    // The ids worth abbreviating are UUIDs: hex digits and dashes, stored in
+    // lowercase.
+    let is_prefix =
+        id.len() >= MIN_ID_PREFIX && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !is_prefix {
+        return Err(not_found());
+    }
+    let prefix = id.to_ascii_lowercase();
+    let ids = node_service
+        .store()
+        .node_ids_with_prefix(&prefix, MAX_PREFIX_MATCHES + 1)
+        .await
+        .map_err(|e| OpsError::Internal(format!("Failed to look up the id prefix '{id}': {e}")))?;
+    match ids.as_slice() {
+        [] => Err(not_found()),
+        [only] => node_service.get_node(only).await?.ok_or_else(not_found),
+        _ => {
+            let more = ids.len() > MAX_PREFIX_MATCHES;
+            let shown = &ids[..ids.len().min(MAX_PREFIX_MATCHES)];
+            let nodes = node_service
+                .store()
+                .get_nodes_by_ids(shown)
+                .await
+                .map_err(|e| OpsError::Internal(format!("Failed to read the matches: {e}")))?;
+            let listed: Vec<String> = shown
+                .iter()
+                .map(|match_id| {
+                    let node = nodes.get(match_id);
+                    let title = node
+                        .and_then(|node| node.title.as_deref())
+                        .unwrap_or("(untitled)");
+                    let node_type = node.map(|node| node.node_type.as_str()).unwrap_or("?");
+                    format!("{match_id} [{node_type}] {title}")
+                })
+                .collect();
+            let count = if more {
+                format!("more than {MAX_PREFIX_MATCHES}")
+            } else {
+                ids.len().to_string()
+            };
+            Err(OpsError::InvalidParams(format!(
+                "the id prefix '{id}' matches {count} nodes; give more of the id:\n  {}{}",
+                listed.join("\n  "),
+                if more { "\n  ..." } else { "" }
+            )))
+        }
+    }
+}
+
+/// The context of `root`: its body to `body_depth`; its type's context
+/// paths and then `asked`, followed; what it mentions when `with_mentions`;
+/// its applicable skills; the version.
 async fn context_of(
     node_service: &NodeService,
     root: Node,
-    asked: Vec<RelationshipPath>,
+    asked: &[RelationshipPath],
+    body_depth: usize,
     with_mentions: bool,
     queries: &SkillQueries,
     cache: &mut ReadCache,
@@ -331,7 +475,7 @@ async fn context_of(
     let follow = declared
         .into_iter()
         .map(|(path, schema)| (path, Some(schema)))
-        .chain(asked.into_iter().map(|path| (path, None)));
+        .chain(asked.iter().cloned().map(|path| (path, None)));
     for (path, declared_by) in follow {
         if paths.iter().any(|followed| followed.path == path) {
             continue;
@@ -373,10 +517,23 @@ async fn context_of(
     };
     let matched = queries.matching(node_service, &root).await?;
     let attached = applicable_skills(node_service, &returned_ids, &matched, cache).await?;
+    let body = if body_depth == 0 {
+        None
+    } else {
+        Some(read_body(node_service, &root, body_depth).await?)
+    };
     let node = context_node(node_service, root).await?;
-    let version = context_version(&node, &paths, &mentions, mentions_limit_reached, &attached);
+    let version = context_version(
+        &node,
+        body.as_ref(),
+        &paths,
+        &mentions,
+        mentions_limit_reached,
+        &attached,
+    );
     Ok(NodeContext {
         node,
+        body,
         paths,
         mentions,
         mentions_limit_reached,
@@ -386,14 +543,16 @@ async fn context_of(
 }
 
 /// The version of a read: a digest of the id and version of every node it
-/// returned, of what each path reached, and of every skill and schema it
-/// returned with what the skill was reached through.
+/// returned, of the shape of its body, of what each path reached, and of
+/// every skill and schema it returned with what the skill was reached
+/// through.
 ///
 /// A skill is digested by what it hands over, not by its node's version: its
 /// procedure is its child subtree, and an edit there leaves the skill node's
 /// own version as it was.
 fn context_version(
     node: &ContextNode,
+    body: Option<&NodeBody>,
     paths: &[PathNodes],
     mentions: &[NodeReference],
     mentions_limit_reached: bool,
@@ -417,6 +576,28 @@ fn context_version(
     };
 
     node_parts(&mut part, node);
+    match body {
+        None => part("no body"),
+        Some(body) => {
+            part("body");
+            part(if body.depth_reached {
+                "deeper"
+            } else {
+                "whole"
+            });
+            part(if body.limit_reached { "more" } else { "all" });
+            // Pre-order, each node with its count of children, so a move
+            // or a reorder changes the digest as an edit does.
+            part(&body.children.len().to_string());
+            let mut stack: Vec<&BodyNode> = body.children.iter().rev().collect();
+            while let Some(child) = stack.pop() {
+                part(&child.node.id);
+                part(&child.node.version.to_string());
+                part(&child.children.len().to_string());
+                stack.extend(child.children.iter().rev());
+            }
+        }
+    }
     part(&paths.len().to_string());
     for reached in paths {
         part(&reached.path.to_string());
@@ -678,6 +859,97 @@ async fn mentioned_by(
     Ok((mentions, limit_reached))
 }
 
+/// The body of `root` to `depth` levels: its children in sibling order and
+/// theirs under them, at most [`MAX_BODY_NODES`] in document order, with an
+/// archived node left out along with everything under it.
+async fn read_body(
+    node_service: &NodeService,
+    root: &Node,
+    depth: usize,
+) -> Result<NodeBody, OpsError> {
+    // One level more than is kept, so the walk can tell a body that goes
+    // deeper than the read from one that ends at it.
+    let (_, node_map, adjacency) = node_service
+        .get_subtree_data_to_depth(&root.id, depth + 1)
+        .await
+        .map_err(|e| {
+            OpsError::Internal(format!("Failed to read the body of '{}': {e}", root.id))
+        })?;
+    let mut walk = BodyWalk {
+        node_map: &node_map,
+        adjacency: &adjacency,
+        depth,
+        count: 0,
+        depth_reached: false,
+        limit_reached: false,
+        kept: HashMap::new(),
+    };
+    let children = walk.children_of(&root.id, 1);
+    let (markdown, _) = crate::markdown::render_subtree_markdown(
+        root,
+        &node_map,
+        &walk.kept,
+        true,
+        usize::MAX,
+        true,
+    );
+    Ok(NodeBody {
+        children,
+        markdown,
+        node_count: walk.count,
+        depth_reached: walk.depth_reached,
+        limit_reached: walk.limit_reached,
+    })
+}
+
+/// A walk down a subtree already read, keeping what one read returns.
+struct BodyWalk<'a> {
+    node_map: &'a HashMap<String, Node>,
+    adjacency: &'a HashMap<String, Vec<String>>,
+    depth: usize,
+    count: usize,
+    depth_reached: bool,
+    limit_reached: bool,
+    /// The children kept under each parent, in sibling order: what the
+    /// markdown is rendered from.
+    kept: HashMap<String, Vec<String>>,
+}
+
+impl BodyWalk<'_> {
+    /// The children of `parent_id` that participate, `level` levels below
+    /// the node read, each with its own kept children.
+    fn children_of(&mut self, parent_id: &str, level: usize) -> Vec<BodyNode> {
+        let mut children = Vec::new();
+        for id in self.adjacency.get(parent_id).into_iter().flatten() {
+            let Some(node) = self.node_map.get(id) else {
+                continue;
+            };
+            if !governance::participates(node) {
+                continue;
+            }
+            if level > self.depth {
+                self.depth_reached = true;
+                break;
+            }
+            if self.count >= MAX_BODY_NODES {
+                self.limit_reached = true;
+                break;
+            }
+            self.count += 1;
+            self.kept
+                .entry(parent_id.to_string())
+                .or_default()
+                .push(id.clone());
+            let grandchildren = self.children_of(id, level + 1);
+            children.push(BodyNode {
+                node: node.clone(),
+                children: grandchildren,
+            });
+        }
+        children
+    }
+}
+
 /// `node` with its direct checkbox children.
 async fn context_node(node_service: &NodeService, node: Node) -> Result<ContextNode, OpsError> {
     let mut checkboxes = Vec::new();
@@ -801,5 +1073,91 @@ async fn resolve_from(
     {
         HopResolution::Resolved(resolved) => Ok(Some(resolved)),
         HopResolution::Undeclared | HopResolution::TypeUnknown => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str) -> Node {
+        let mut node = Node::new("text".to_string(), id.to_string(), serde_json::json!({}));
+        node.id = id.to_string();
+        node.version = 1;
+        node
+    }
+
+    fn leaf(id: &str) -> BodyNode {
+        BodyNode {
+            node: node(id),
+            children: Vec::new(),
+        }
+    }
+
+    fn version_of(children: Vec<BodyNode>) -> String {
+        let read = ContextNode {
+            node: node("root"),
+            checkboxes: Vec::new(),
+        };
+        let body = NodeBody {
+            children,
+            markdown: String::new(),
+            node_count: 3,
+            depth_reached: false,
+            limit_reached: false,
+        };
+        context_version(
+            &read,
+            Some(&body),
+            &[],
+            &[],
+            false,
+            &AttachedSkills::default(),
+        )
+    }
+
+    /// The same nodes at the same versions in another shape are another
+    /// read: a move or a reorder that left every version as it was still
+    /// changes the digest.
+    #[test]
+    fn the_version_covers_the_body_shape_and_not_only_its_nodes() {
+        let nested = version_of(vec![BodyNode {
+            node: node("a"),
+            children: vec![leaf("b"), leaf("c")],
+        }]);
+        let moved = version_of(vec![
+            BodyNode {
+                node: node("a"),
+                children: vec![leaf("b")],
+            },
+            leaf("c"),
+        ]);
+        // The same nodes in the same order, and two at the top as in
+        // `moved`: only the nesting differs.
+        let regrouped = version_of(vec![
+            leaf("a"),
+            BodyNode {
+                node: node("b"),
+                children: vec![leaf("c")],
+            },
+        ]);
+        let flat = version_of(vec![leaf("a"), leaf("b"), leaf("c")]);
+        let reordered = version_of(vec![BodyNode {
+            node: node("a"),
+            children: vec![leaf("c"), leaf("b")],
+        }]);
+
+        assert_ne!(nested, moved);
+        assert_ne!(nested, flat);
+        assert_ne!(moved, flat);
+        assert_ne!(moved, regrouped);
+        assert_ne!(nested, reordered);
+        assert_eq!(
+            nested,
+            version_of(vec![BodyNode {
+                node: node("a"),
+                children: vec![leaf("b"), leaf("c")],
+            }])
+        );
     }
 }

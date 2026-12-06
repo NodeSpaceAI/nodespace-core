@@ -1786,9 +1786,8 @@ async fn create_node(
 
 /// Parameters for get_markdown_from_node_id method.
 ///
-/// Both call sites (the agent's `get_node` tool with `format="markdown"`, and
-/// the daemon's `export_markdown` gRPC handler) build these params in Rust
-/// from already-validated fields — never deserialized directly from raw
+/// Its one call site, the agent's `get_node` tool with `format="markdown"`,
+/// builds these params in Rust from already-validated fields — never deserialized directly from raw
 /// model-supplied tool-call JSON. `deny_unknown_fields` is added anyway for
 /// consistency with the rest of this module and in case a future tool wires
 /// directly to it; it is a no-op today.
@@ -1860,41 +1859,14 @@ pub async fn handle_get_markdown_from_node_id(
 
     let root_node = root_node.ok_or_else(|| MarkdownError::node_not_found(&params.node_id))?;
 
-    // Build markdown by traversing hierarchy in memory (no database calls)
-    let mut markdown = String::new();
-    let mut node_count: usize = 1; // Start with root node
-
-    // Export the container node itself with version for OCC (if node IDs enabled)
-    if params.include_node_ids {
-        markdown.push_str(&format!(
-            "<!-- {} v{} -->\n",
-            root_node.id, root_node.version
-        ));
-    }
-    markdown.push_str(&root_node.content);
-    markdown.push_str("\n\n");
-
-    // Export children if requested
-    if params.include_children {
-        // Get direct children from adjacency list (already sorted by order)
-        if let Some(child_ids) = adjacency_list.get(&root_node.id) {
-            // Export each child and its descendants (children are already in correct order)
-            for child_id in child_ids {
-                if let Some(child) = node_map.get(child_id) {
-                    node_count += export_node_hierarchy(
-                        child,
-                        &node_map,
-                        &adjacency_list,
-                        &mut markdown,
-                        1, // Start at depth 1 (container is depth 0)
-                        params.max_depth,
-                        true, // Always include children when recursing
-                        params.include_node_ids,
-                    );
-                }
-            }
-        }
-    }
+    let (markdown, node_count) = render_subtree_markdown(
+        &root_node,
+        &node_map,
+        &adjacency_list,
+        params.include_children,
+        params.max_depth,
+        params.include_node_ids,
+    );
 
     // Return result with version for easy OCC reference
     Ok(json!({
@@ -1903,6 +1875,52 @@ pub async fn handle_get_markdown_from_node_id(
         "version": root_node.version,
         "node_count": node_count
     }))
+}
+
+/// `root` and, when `include_children`, the subtree `adjacency_list` holds
+/// under it, as markdown: each node's content in sibling order, a task as a
+/// checkbox line, and, when `include_node_ids`, each node's id and version
+/// in an HTML comment above it. Nodes deeper than `max_depth` below `root`
+/// are left out. Returns the markdown and the number of nodes it holds.
+///
+/// It reads nothing: `node_map` and `adjacency_list` are the nodes to
+/// render, as [`NodeService::get_subtree_data`] returns them or cut down from
+/// that.
+pub fn render_subtree_markdown(
+    root: &Node,
+    node_map: &std::collections::HashMap<String, Node>,
+    adjacency_list: &std::collections::HashMap<String, Vec<String>>,
+    include_children: bool,
+    max_depth: usize,
+    include_node_ids: bool,
+) -> (String, usize) {
+    let mut markdown = String::new();
+    let mut node_count: usize = 1;
+
+    if include_node_ids {
+        markdown.push_str(&format!("<!-- {} v{} -->\n", root.id, root.version));
+    }
+    markdown.push_str(&root.content);
+    markdown.push_str("\n\n");
+
+    if include_children {
+        // Children are in sibling order already.
+        for child_id in adjacency_list.get(&root.id).into_iter().flatten() {
+            if let Some(child) = node_map.get(child_id) {
+                node_count += export_node_hierarchy(
+                    child,
+                    node_map,
+                    adjacency_list,
+                    &mut markdown,
+                    1, // the root is depth 0
+                    max_depth,
+                    true,
+                    include_node_ids,
+                );
+            }
+        }
+    }
+    (markdown, node_count)
 }
 
 /// Whether a node is rendered as a task: a task, or a core subtype of one.

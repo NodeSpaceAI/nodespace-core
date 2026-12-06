@@ -104,7 +104,7 @@ impl NodeService {
     ) -> Result<serde_json::Value, NodeServiceError> {
         // Use shared subtree data fetching
         let ((root_node, node_map, adjacency_list), sibling_orders) =
-            self.get_subtree_data_with_orders(parent_id).await?;
+            self.get_subtree_data_with_orders(parent_id, 100).await?;
 
         // Checked before the mention lookup and tree build/serialization below,
         // so an oversized subtree fails fast without paying for that remaining
@@ -153,7 +153,21 @@ impl NodeService {
 
     /// Fetch all data needed to traverse a subtree efficiently
     pub async fn get_subtree_data(&self, root_id: &str) -> Result<SubtreeData, NodeServiceError> {
-        Ok(self.get_subtree_data_with_orders(root_id).await?.0)
+        Ok(self.get_subtree_data_with_orders(root_id, 100).await?.0)
+    }
+
+    /// [`Self::get_subtree_data`] for the nodes at most `max_depth` levels
+    /// below the root (its children are level 1): a read cut at a depth
+    /// fetches no deeper.
+    pub async fn get_subtree_data_to_depth(
+        &self,
+        root_id: &str,
+        max_depth: usize,
+    ) -> Result<SubtreeData, NodeServiceError> {
+        Ok(self
+            .get_subtree_data_with_orders(root_id, max_depth)
+            .await?
+            .0)
     }
 
     /// [`Self::get_subtree_data`] plus each child's stored sibling order key,
@@ -161,17 +175,18 @@ impl NodeService {
     async fn get_subtree_data_with_orders(
         &self,
         root_id: &str,
+        max_depth: usize,
     ) -> Result<(SubtreeData, std::collections::HashMap<String, f64>), NodeServiceError> {
         use std::collections::HashMap;
 
         // Single consolidated query fetches root + all descendants + all relationships
         let (all_nodes, relationships) = self
             .store
-            .get_subtree_with_relationships(root_id)
+            .get_subtree_with_relationships_to_depth(root_id, max_depth)
             .await
             .map_err(|e| {
-            NodeServiceError::query_failed(format!("Failed to fetch subtree: {}", e))
-        })?;
+                NodeServiceError::query_failed(format!("Failed to fetch subtree: {}", e))
+            })?;
 
         // Find root node from the results
         let root_node = all_nodes.iter().find(|n| n.id == root_id).cloned();

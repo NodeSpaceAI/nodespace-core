@@ -134,9 +134,6 @@ service NodeService {
   // root count).
   rpc CountRoots(Empty) returns (CountNodesResponse);
 
-  // Markdown export
-  rpc ExportMarkdown(ExportMarkdownRequest) returns (ExportMarkdownResponse);
-
   // Batch operations (OCC-aware)
   rpc GetNodesBatch(GetNodesBatchRequest) returns (GetNodesBatchResponse);
   rpc UpdateNodesBatch(UpdateNodesBatchRequest) returns (UpdateNodesBatchResponse);
@@ -377,6 +374,33 @@ message GetNodeContextRequest {
   optional string paths_json = 2;
   // Return the read's version and nothing else.
   bool version_only = 3;
+  // How many levels of the node's body, its children, to return: 1 is its
+  // direct children, 0 none. Unset returns the default depth, 10. A read
+  // returns at most 50 levels.
+  optional uint32 depth = 4;
+}
+
+// One node of a body, with the children returned under it in sibling order.
+message BodyNode {
+  NodeData node = 1;
+  repeated BodyNode children = 2;
+}
+
+// The subtree under the node read, to the depth asked for. An archived node
+// is left out with everything under it.
+message NodeBody {
+  // The node's children in sibling order, theirs under them.
+  repeated BodyNode children = 1;
+  // The node read and its body as markdown, each node's id and version in an
+  // HTML comment above it: `<!-- <id> v<version> -->`.
+  string markdown = 2;
+  // How many nodes `children` holds, at every level.
+  uint32 node_count = 3;
+  // True when a returned node has children below the depth asked for.
+  bool depth_reached = 4;
+  // True when the body holds more nodes than one read returns (500):
+  // `children` is then the first of them in document order.
+  bool limit_reached = 5;
 }
 
 // A node as a context read returns it: its fields, and its direct checkbox
@@ -439,6 +463,8 @@ message GetNodeContextResponse {
   repeated NodeReference mentions = 6;
   // True when the node mentions more than `mentions` holds.
   bool mentions_limit_reached = 7;
+  // The node's body, unless a depth of 0 was asked for.
+  NodeBody body = 8;
 }
 
 // What one item of a saved query run carries of a skill: the skill is in the
@@ -460,6 +486,8 @@ message ContextItem {
   repeated ContextItemSkill skills = 3;
   // The version a context read of the item returns.
   string version = 4;
+  // The item's body, unless a depth of 0 was asked for.
+  NodeBody body = 5;
 }
 
 message FindDuplicateRequest {
@@ -899,8 +927,8 @@ message SearchRequest {
   string filters = 9;
   // Number of top-ranked results (by rank order) to attach aggregated
   // subtree markdown to, via NodeData.markdown — lets a caller answer from
-  // the result set itself instead of a follow-up GetChildren/ExportMarkdown
-  // per hit. 0 (default) = no results get markdown, matching prior
+  // the result set itself instead of a follow-up GetChildren or
+  // GetNodeContext per hit. 0 (default) = no results get markdown, matching prior
   // behavior. Clamped server-side to 5 regardless of the value sent, so
   // output size stays bounded even at a large --limit.
   int32 include_markdown = 10;
@@ -1105,6 +1133,13 @@ message RunSavedQueryRequest {
   // reach and its applicable skills. The limit applies to the items, and a
   // run with context returns at most 50.
   bool with_context = 4;
+  // With context: JSON-encoded array of relationship paths to follow from
+  // each item besides the context paths its type declares, as
+  // GetNodeContextRequest.paths_json takes them.
+  optional string paths_json = 5;
+  // With context: how many levels of each item's body to return, as
+  // GetNodeContextRequest.depth takes it.
+  optional uint32 depth = 6;
 }
 
 message RunSavedQueryResponse {
@@ -1651,29 +1686,6 @@ message DeleteCollectionRequest {
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ExportMarkdown
-// ---------------------------------------------------------------------------
-
-message ExportMarkdownRequest {
-  string node_id = 1;
-  // Whether to include children recursively (default: true when unset).
-  // Use optional so callers can distinguish "use default" from "false".
-  optional bool include_children = 2;
-  // Maximum recursion depth; 0 = use server default (20).
-  uint32 max_depth = 3;
-  // When true, embed HTML comments with node IDs and versions in the output.
-  // Default true when unset — useful for AI agents that need OCC tokens.
-  optional bool include_node_ids = 4;
-}
-
-message ExportMarkdownResponse {
-  // The rendered markdown string.
-  string markdown = 1;
-  // Number of nodes included in the export.
-  uint32 node_count = 2;
-}
-
 // ---------------------------------------------------------------------------
 // GetNodesBatch / UpdateNodesBatch
 // ---------------------------------------------------------------------------

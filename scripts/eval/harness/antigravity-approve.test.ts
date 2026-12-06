@@ -8,7 +8,7 @@ describe("the Antigravity scenario approver", () => {
   it("approves the commands the scenario uses", () => {
     for (const line of [
       "nodespace skill list",
-      "nodespace node context 3e9a7c14-5d28 --json 2>&1",
+      "nodespace node get 3e9a7c14-5d28 --json 2>&1",
       "nodespace query run 'Awaiting review' --filters '[{\"type\":\"relationship\"}]'",
       "node test.js",
       "git add slug.js test.js && git commit -m \"widget: collapse repeated dashes\"",
@@ -30,7 +30,7 @@ describe("the Antigravity scenario approver", () => {
       String.raw`nodespace node update abc --content "- [x] \`slugify(\"a -- b\")\` collapses repeated dashes"`,
       String.raw`nodespace node create evidence --content "Failing run:\n$ node test.js\n\`assert\` failed: a----b"`,
       String.raw`nodespace node update abc --content "costs \$5 and passes: $ ok"`,
-      'nodespace --json node context abc',
+      'nodespace --json node get abc',
     ]) {
       expect(run(line), line).toBe("auto_approve");
     }

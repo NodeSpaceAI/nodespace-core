@@ -119,7 +119,7 @@ describe('the registered hook command', () => {
 
   function item(version: number, contextVersion: string, specVersion = 2): string {
     return JSON.stringify({
-      node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, checkboxes: [] },
+      node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, children: [] },
       paths: [{ path: 'spec', count: 1, nodes: [{ id: 'spec1', version: specVersion, title: 'Gauge spec' }] }],
       attached_skills: { skills: [] },
       version: contextVersion,
@@ -158,7 +158,7 @@ describe('the registered hook command', () => {
         `  *"report-harness-session"*) echo '{"node_id":"chat1"}' ;;`,
         `  *"query --type"*) echo '{"nodes":[{"id":"p1","title":"Widgets"}],"count":1}' ;;`,
         `  *"skill list"*) cat ${world}/skills ;;`,
-        `  *"node context"*) cat ${world}/item ;;`,
+        `  *"node get"*) cat ${world}/item ;;`,
         '  *) exit 1 ;;',
         'esac',
         '',
@@ -221,7 +221,7 @@ describe('the registered hook command', () => {
 
   it('refuses the next call once the task changed under the session, until the user speaks', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
 
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -243,7 +243,7 @@ describe('the registered hook command', () => {
 
   it('refuses nothing in a conversation whose prompt hook never ran, which could not lift it', () => {
     // Codex runs the hooks the user has trusted and skips the rest.
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
 
@@ -287,7 +287,7 @@ describe('the registered hook command', () => {
 
   it('carries a note found before a tool call onto that call\'s result', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
 
     // What governs the task moved; the task itself did not.
     set('item', item(3, 'c2', 3));
@@ -305,7 +305,7 @@ describe('the registered hook command', () => {
 
   it('continues a resumed thread from its saved state, and starts one with none', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
@@ -327,7 +327,7 @@ describe('the registered hook command', () => {
 
   it('does not prune the thread it is continuing, however long it was idle', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
