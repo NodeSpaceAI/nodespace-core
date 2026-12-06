@@ -17,6 +17,7 @@ use nodespace_agent::skill_pipeline::{
 };
 use nodespace_agent::skill_rules::{rule_text, RuleForm};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
+use nodespace_core::behaviors::NodeBehaviorRegistry;
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
 use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SKILL_ATTACHED_TO};
@@ -1884,16 +1885,55 @@ fn the_decision_guidance_states_the_two_status_paths() {
         "{accept}"
     );
 
-    // `nodespace search --type` matches the type exactly, so a search for the
-    // work that already exists names issues beside tasks.
+    // Existing work is found by title, which lists issues with the tasks.
     for rule in [
         "decision-task-find",
         "task-create-find-built",
         "task-question-create",
     ] {
         let text = rule_text(rule, RuleForm::SkillMd).unwrap();
-        assert!(text.contains("--type task --type issue"), "{text}");
+        assert!(
+            text.contains("nodespace node query --type task --title-contains"),
+            "{text}"
+        );
     }
+}
+
+/// `nodespace search` with a query ranks by meaning, so it never returns a
+/// node of a type that is not embedded. No built-in skill sends an agent
+/// outside the app to look for one that way.
+#[test]
+fn no_skill_searches_by_meaning_for_a_type_that_is_not_embedded() {
+    let behaviors = NodeBehaviorRegistry::new();
+    let mut searched = 0;
+    for seed in SKILL_SEEDS {
+        let body = seed.external_body();
+        for command in body.split("`nodespace search \"").skip(1) {
+            let command = command.split('`').next().unwrap();
+            let (query, flags) = command.split_once('"').expect("the query is closed");
+            if query.is_empty() || query == "*" {
+                continue;
+            }
+            for node_type in flags
+                .split("--type ")
+                .skip(1)
+                .filter_map(|f| f.split_whitespace().next())
+                .filter(|t| !t.starts_with('<'))
+            {
+                searched += 1;
+                let node = Node::new(node_type.to_string(), "Title".to_string(), json!({}));
+                let behavior = behaviors
+                    .get(node_type)
+                    .unwrap_or_else(|| panic!("{}: no type {node_type}", seed.title));
+                assert!(
+                    behavior.get_embeddable_content(&node).is_some(),
+                    "{}: `nodespace search` never returns a {node_type}",
+                    seed.title
+                );
+            }
+        }
+    }
+    assert!(searched > 0, "no search command was read");
 }
 
 /// The status values the decision guidance names pass core's rules in the
@@ -1917,7 +1957,7 @@ async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_give
         .create("decision", "Exports are streamed", json!({}))
         .await;
     let task = h.create("issue", "Stream the export", json!({})).await;
-    // The search the guidance gives for the task finds an issue too.
+    // The in-app search the guidance gives for the task finds an issue too.
     let found = h
         .ok(
             "search_nodes",
