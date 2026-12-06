@@ -540,6 +540,7 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       // Through the API rather than `gh pr merge --delete-branch`, which also
       // tries to delete the local branch — checked out in the PR's worktree.
       await $`gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`.quiet().nothrow();
+      // The tasks are read before reportLanded moves them: the lookup matches only tasks still waiting on the PR.
       const outcome: Outcome = await recordLandedCommit(pr, repo, undefined, undefined, await tasksWaitingOn(pr, repo)).catch((err) => ({
         recorded: [],
         failed: [{ id: "the issues the PR names", reason: err instanceof Error ? err.message : String(err) }],
@@ -732,7 +733,7 @@ async function pickReadyPullRequest(repo: string): Promise<number> {
       console.log(`Picked up #${candidate}, the pull request of a task that is ready to merge.`);
       return candidate;
     }
-    console.log(`Skipping #${candidate}: its task is ready to merge but the PR is not open.`);
+    console.log(`Skipping #${candidate}: its task is ready to merge but the PR is not open or could not be read.`);
   }
   return fail("No task that is ready to merge holds an open pull request.");
 }
