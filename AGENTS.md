@@ -148,6 +148,8 @@ IMPORTANT SUB-AGENT INSTRUCTIONS:
 
 The procedure is the skill "Working an Issue in nodespace-core" (steps from implementation through review, merge and cleanup); the commands and tiers are in "Testing a Change in nodespace-core" and "Setting Up nodespace-core and Finding Its Commands"; the rules for quality, comments and documentation are in "Code Quality Standards" and "Writing Documentation and Code Comments". Find each by title with `nodespace search "<title>"` or `nodespace node query --title-contains "<title>"`. Read them rather than relying on memory of this guide.
 
+**Merging:** the user has approved merging once `/pragmatic-code-review` and `/address-review` end with no re-review needed on the latest commit. Then the agent that owns the pull request runs `bun run merge <PR#>` itself, and does its own cleanup after it lands. If a re-review is needed, a finding needs the user's decision, or the user has said to hold, the agent stops and says so. A spec or decision to approve, a deletion in the workspace and any other real decision stay with the user. Before merging, the agent files the follow-ups that are real, scoped and not already covered, and skips nits and duplicates (the skill "Handling Scope Found While Implementing").
+
 ## Development Standards
 
 Linting, logging, runtime (Bun only) and the test command rules are in the pages "Code Quality Standards" and "Testing a Change in nodespace-core", and the documentation rules in the skill "Writing Documentation and Code Comments"; read them by title (`nodespace search "<title>"`). What they do not hold:
