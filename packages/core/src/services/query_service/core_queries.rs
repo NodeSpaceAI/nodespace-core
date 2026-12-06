@@ -1,6 +1,6 @@
 //! Saved queries that ship with the product (ADR-092 §8, ADR-094).
 //!
-//! Three list specs, plans and decisions by status, and three are queues of
+//! Two list specs and decisions by status, and three are queues of
 //! work: "Awaiting review", "Changes requested" and "Ready to merge". They
 //! follow an issue through review and are written against `issue`, which is
 //! the only scope that sees its own statuses (ADR-098 §6). A queue is not a

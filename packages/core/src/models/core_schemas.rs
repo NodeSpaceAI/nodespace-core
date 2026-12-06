@@ -817,7 +817,8 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                 RelationshipCardinality::Many,
                 "issues",
                 RelationshipCardinality::Many,
-                "Decisions that govern how this issue is done",
+                "Decisions are carried out by issues, not by plain tasks: the decisions that \
+                 govern how this issue is done",
             )],
             title_template: None,
             properties_header_summary_template: None,
@@ -920,8 +921,9 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     RelationshipCardinality::Many,
                     "spec",
                     RelationshipCardinality::Many,
-                    "Issues that carry out this spec, linked directly so an issue's spec is \
-                     one hop away. An issue may serve more than one spec.",
+                    "A spec's work is an issue, not a plain task: the issues that carry out \
+                     this spec, linked directly so an issue's spec is one hop away. An issue \
+                     may serve more than one spec.",
                 ),
                 relationship(
                     "decisions",

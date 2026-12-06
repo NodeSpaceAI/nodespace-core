@@ -1685,6 +1685,45 @@ async fn decisions_link_to_specs_issues_and_each_other() -> Result<()> {
     Ok(())
 }
 
+/// A spec's work is an issue and a decision is carried out by an issue: a
+/// plain task is refused at both links, and the refusal says why.
+#[tokio::test]
+async fn a_plain_task_cannot_be_linked_to_a_spec_or_a_decision() -> Result<()> {
+    let h = Harness::start().await?;
+    let spec = h.create("spec", json!({})).await?;
+    let decision = h.create("decision", json!({})).await?;
+    let task = h.task().await?;
+    let issue = h.issue().await?;
+
+    let refused = h
+        .service
+        .create_relationship(&spec, "issues", &task, json!({}))
+        .await
+        .expect_err("a spec's work is an issue");
+    let message = refused.to_string();
+    assert!(message.contains("A spec's work is an issue"), "{message}");
+
+    // The task has no `decisions` or `spec` link to write from its own side.
+    for (from, name, to) in [(&task, "decisions", &decision), (&task, "spec", &spec)] {
+        let refused = h
+            .service
+            .create_relationship(from, name, to, json!({}))
+            .await
+            .expect_err("a plain task declares neither link");
+        assert!(refused.to_string().contains(name), "{refused}");
+    }
+
+    // The same links from an issue are accepted.
+    h.service
+        .create_relationship(&spec, "issues", &issue, json!({}))
+        .await?;
+    h.service
+        .create_relationship(&issue, "decisions", &decision, json!({}))
+        .await?;
+    h.stop().await;
+    Ok(())
+}
+
 /// `started_at` is stamped on the first move to `in_progress` or
 /// `in_review`, and only then.
 #[tokio::test]

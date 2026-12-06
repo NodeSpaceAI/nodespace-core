@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "47368a13b53844294145f685e4de91dd6c28dd865f40d09eb8cfcb86b2bb84bc",
+  "hash": "5712953914f0793e818a66bd1d9518d963ef5410fd1cfb93f9dc78f46537f7e1",
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -1746,7 +1746,7 @@
       "relationships": {
         "decisions->decision/out": {
           "cardinality": "many",
-          "description": "Decisions that govern how this issue is done",
+          "description": "Decisions are carried out by issues, not by plain tasks: the decisions that govern how this issue is done",
           "direction": "out",
           "name": "decisions",
           "reverseCardinality": "many",
@@ -2335,7 +2335,7 @@
         },
         "issues->issue/out": {
           "cardinality": "many",
-          "description": "Issues that carry out this spec, linked directly so an issue's spec is one hop away. An issue may serve more than one spec.",
+          "description": "A spec's work is an issue, not a plain task: the issues that carry out this spec, linked directly so an issue's spec is one hop away. An issue may serve more than one spec.",
           "direction": "out",
           "name": "issues",
           "reverseCardinality": "many",

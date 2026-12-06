@@ -50,8 +50,8 @@ pub const REVIEWING_A_TASK_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1
 /// "Changes requested" queue.
 pub const ADDRESSING_REVIEW_FINDINGS_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a";
 
-/// The Asking the User skill's fixed id: the procedures that write a spec, a
-/// plan and issues name it.
+/// The Asking the User skill's fixed id: the procedures that write a spec and
+/// its issues name it.
 pub const ASKING_THE_USER_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c15";
 
 /// The Explaining skill's fixed id: Asking the User names it.
@@ -828,7 +828,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/organization.md"),
     },
-    // The procedures of the spec, plan, task and decision model (ADR-092 §8).
+    // The procedures of the spec, task and decision model (ADR-092 §8).
     //
     // Each links to the types its steps read and write, so a turn routed to
     // it alone is held to them. That includes the content types a step
@@ -1036,8 +1036,8 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Answering a Question
         //
         // The procedure for a question put to the user (ADR-099). Its first
-        // step carries the search for what is waiting. It, and the spec and
-        // plan approvals, are where an agent puts a question to the
+        // step carries the search for what is waiting. It, and the spec
+        // approval, are where an agent puts a question to the
         // user and waits: it records their answer and never gives one.
         id: ANSWERING_A_QUESTION_SKILL_ID,
         title: "Answering a Question",
@@ -1057,7 +1057,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // It ticks nothing: an item is ticked by whoever met it.
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
         title: "Completing a Task",
-        use_for: "Close out a task whose checklist is complete, and resolve a task that cannot be marked done because its checklist, its plan or a blocker stops it. Use when the user wants a task closed out, or says it won't let them mark a task done.",
+        use_for: "Close out a task whose checklist is complete, and resolve a task that cannot be marked done because its checklist or a blocker stops it. Use when the user wants a task closed out, or says it won't let them mark a task done.",
         tools: &["get_node_context", "update_task_status", "get_node", "search_nodes"],
         max_iterations: 4,
         not_for: Some("Continue, resume or pick up work on a task."),

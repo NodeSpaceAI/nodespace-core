@@ -21,10 +21,10 @@ file these under the Q3 folder	Organization	Window	2	0.834	Bulk Import	0.837	Bul
 put the roofing notes in with the house stuff	Organization	Window	7	0.748	Node Creation	0.817	Node Creation	-0.069	Node Creation
 The incident Rowan was on call for — mark it resolved	Graph Editing	Window	3	0.784	Answering a Question	0.825	Answering a Question	-0.041	Conflict Journal
 mark the incident as resolved	Graph Editing	Window	2	0.891	Answering a Question	0.912	Answering a Question	-0.021	Graph Editing
-mark incident resolved	Graph Editing	Window	3	0.821	Completing a Task	0.843	Completing a Task	-0.022	Conflict Journal
+mark incident resolved	Graph Editing	Window	3	0.821	Completing a Task	0.844	Completing a Task	-0.023	Conflict Journal
 set the incident's resolved field to true	Graph Editing	Window	1	0.879	Graph Editing	0.879	Splitting a Spec into Issues	+0.017	Graph Editing
 mark the invoice as paid	Graph Editing	Window	2	0.811	Answering a Question	0.839	Answering a Question	-0.028	Graph Editing
-close out the support ticket	Graph Editing	Window	2	0.835	Completing a Task	0.918	Completing a Task	-0.083	Graph Editing
+close out the support ticket	Graph Editing	Window	2	0.835	Completing a Task	0.916	Completing a Task	-0.081	Graph Editing
 mark the outage report done	Graph Editing	Window	2	0.837	Instrumenting a Change	0.886	Instrumenting a Change	-0.049	Graph Editing
 remove the due date from the launch task	Graph Editing	Window	3	0.791	Implementing a Task	0.863	Implementing a Task	-0.073	Node Deletion
 clear the assignee on the onboarding ticket	Graph Editing	Window	2	0.831	Shipping a Change	0.849	Shipping a Change	-0.018	Graph Editing
@@ -42,8 +42,8 @@ purge resolved alerts from last month	Node Deletion	Window	1	0.869	Node Deletion
 delete the incident, it's resolved	Node Deletion	Window	1	0.924	Node Deletion	0.924	Splitting a Spec into Issues	+0.036	Node Deletion
 remove the resolved tickets	Node Deletion	Window	2	0.841	Building and Changing a View	0.849	Building and Changing a View	-0.008	Node Deletion
 remove the closed tickets	Node Deletion	Window	2	0.807	Building and Changing a View	0.809	Building and Changing a View	-0.002	Node Deletion
-remove the done tasks	Node Deletion	Window	2	0.917	Completing a Task	0.972	Completing a Task	-0.055	Node Deletion
-remove the completed items	Node Deletion	Window	1	0.933	Node Deletion	0.933	Completing a Task	+0.032	Node Deletion
+remove the done tasks	Node Deletion	Window	2	0.917	Completing a Task	0.974	Completing a Task	-0.057	Node Deletion
+remove the completed items	Node Deletion	Window	1	0.933	Node Deletion	0.933	Completing a Task	+0.030	Node Deletion
 remove the paid invoices	Node Deletion	Window	1	0.800	Node Deletion	0.800	Play Authoring	+0.046	Node Deletion
 get rid of the paid invoices	Node Deletion	Window	1	0.814	Node Deletion	0.814	Answering a Question	+0.023	Node Deletion
 get rid of the duplicate customer record	Node Deletion	Window	5	0.850	Conflict Journal	0.895	Conflict Journal	-0.045	Conflict Journal
@@ -107,7 +107,7 @@ what's still missing before the rule runs for this ticket?	Play Workflow State	F
 turn off the rollover play	Play Authoring	First	1	0.880	Play Authoring	0.880	Shipping a Change	+0.063	Play Authoring
 change the play so it runs when a task is marked done	Play Authoring	First	1	1.071	Play Authoring	1.071	Implementing a Task	+0.112	Play Authoring
 add a rule that archives invoices once they're paid	Play Authoring	First	3	0.841	Answering a Question	0.865	Answering a Question	-0.024	Graph Editing
-make the automation skip cancelled tasks	Play Authoring	First	2	0.846	Completing a Task	0.903	Completing a Task	-0.057	Play Authoring
+make the automation skip cancelled tasks	Play Authoring	First	2	0.846	Completing a Task	0.897	Completing a Task	-0.051	Play Authoring
 import my notes folder	Bulk Import	First	1	0.894	Bulk Import	0.894	Organization	+0.083	Bulk Import
 bring in this markdown file as a document	Bulk Import	First	1	0.945	Bulk Import	0.945	Writing a Spec	+0.121	Bulk Import
 create nodes from this markdown outline	Bulk Import	First	1	1.002	Bulk Import	1.002	Node Creation	+0.010	Bulk Import
@@ -133,9 +133,9 @@ continue the task I was working on	Implementing a Task	First	1	0.985	Implementin
 review the task that is awaiting review	Reviewing a Task	First	1	1.140	Reviewing a Task	1.140	Graph Editing	+0.269	Graph Editing
 work the review queue	Reviewing a Task	First	1	1.055	Reviewing a Task	1.055	Research & Search	+0.203	Research & Search
 check the finished work on the export task	Reviewing a Task	First	1	1.033	Reviewing a Task	1.033	Play Workflow State	+0.182	Play Workflow State
-close out the export task	Completing a Task	First	1	1.024	Completing a Task	1.024	Graph Editing	+0.200	Graph Editing
-it won't let me mark this task done	Completing a Task	First	1	0.949	Completing a Task	0.949	Graph Editing	+0.082	Graph Editing
-mark the export task done	Completing a Task	Window	1	0.934	Completing a Task	0.934	Graph Editing	+0.082	Graph Editing
+close out the export task	Completing a Task	First	1	1.025	Completing a Task	1.025	Graph Editing	+0.201	Graph Editing
+it won't let me mark this task done	Completing a Task	First	1	0.947	Completing a Task	0.947	Graph Editing	+0.081	Graph Editing
+mark the export task done	Completing a Task	Window	1	0.943	Completing a Task	0.943	Graph Editing	+0.091	Graph Editing
 record the decision to use Postgres for sessions	Recording a Decision	First	1	0.998	Recording a Decision	0.998	Graph Editing	+0.133	Graph Editing
 log an architecture decision: we are going with gRPC	Recording a Decision	First	1	0.997	Recording a Decision	0.997	Bulk Import	+0.197	Node Creation
 supersede the old caching decision with this one	Recording a Decision	First	1	0.911	Recording a Decision	0.911	Node Deletion	+0.071	Node Deletion

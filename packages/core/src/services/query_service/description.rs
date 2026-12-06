@@ -683,7 +683,6 @@ mod tests {
                 "Lists tasks whose status is open, \
                  that have a node through child where checked is set, \
                  that have no node through blocked_by where status is none of done, cancelled, \
-                 that have no node through plan where plan_status is not approved, \
                  and for which setting status to in_progress would not be refused by a rule. \
                  {by_priority}"
             )

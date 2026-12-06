@@ -3290,7 +3290,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     assert_eq!(by_default.paths[0].path, "project");
     assert_eq!(by_default.paths[1].path, "project.tasks");
     assert_eq!(
-        by_default.paths[5].nodes[0]
+        by_default.paths[1].nodes[0]
             .node
             .as_ref()
             .expect("reached")
@@ -3350,7 +3350,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     let item = &run.items[0];
     assert_eq!(item.node.as_ref().unwrap().node.as_ref().unwrap().id, task);
     assert_eq!(item.node.as_ref().unwrap().checkboxes.len(), 1);
-    assert_eq!(item.paths[4].path, "project");
+    assert_eq!(item.paths[0].path, "project");
     assert_eq!(item.version, by_default.version);
     let item_skills: Vec<&str> = item.skills.iter().map(|s| s.skill_id.as_str()).collect();
     assert_eq!(item_skills, [procedure.as_str(), standards.as_str()]);
@@ -3444,7 +3444,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     let context = read(&task, serde_json::json!([["project"]]))
         .await
         .expect("read the task again");
-    assert_eq!(context.paths[4].nodes.len(), 1);
+    assert_eq!(context.paths[0].nodes.len(), 1);
     let names: Vec<&str> = context
         .skills
         .iter()
