@@ -56,7 +56,9 @@ pub struct NewRelationship {
     pub edge_data: serde_json::Value,
 }
 
-/// A link a node is created with. See [`NodeService::create_placed_node_in_collections`].
+/// A link a node is created with: a relationship to another node and which
+/// end of the stored edge the new node is. See
+/// [`NodeService::create_placed_node_in_collections`].
 #[derive(Debug, Clone)]
 pub struct NewNodeLink {
     pub relationship: NewRelationship,
@@ -1242,9 +1244,9 @@ impl NodeService {
     }
 
     /// Link `node_id` to each of `links` on the caller's transaction. The
-    /// first edge a rule refuses
-    /// (an undeclared name, a missing target, a cardinality or type rule)
-    /// fails with the pair named, so the caller's transaction rolls back.
+    /// first edge a rule refuses (an undeclared name, a missing target, a
+    /// cardinality or type rule) fails with the pair named, so the caller's
+    /// transaction rolls back.
     pub(crate) async fn create_new_relationships_in_tx(
         &self,
         tx: &NodeServiceTx<'_>,

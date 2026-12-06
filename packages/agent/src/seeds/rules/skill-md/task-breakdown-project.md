@@ -1,1 +1,1 @@
-Run `nodespace relationship create --from <project-id> --type tasks --to <issue-id>`.
+Put an issue in the project in the call that creates it: add `--relationship project=<project-id>` to its `nodespace node create`. For an issue that already exists, run `nodespace relationship create --from <project-id> --type tasks --to <issue-id>`.

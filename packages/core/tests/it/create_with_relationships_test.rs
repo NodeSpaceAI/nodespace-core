@@ -220,3 +220,71 @@ async fn a_derived_reverse_name_is_stored_as_the_forward_edge() -> Result<()> {
     assert_eq!(related(&svc, &out.node_id, "project", "in").await?, 1);
     Ok(())
 }
+
+/// The other end of a built-in relationship is not written by a create either:
+/// `child_of` would make the target the child's parent.
+#[tokio::test]
+async fn a_built_in_reverse_name_is_refused_and_creates_nothing() -> Result<()> {
+    let (svc, _t) = service().await?;
+    let a = task(&svc, "a").await?;
+
+    let err = node_ops::create_node(&svc, input("new", vec![link("child_of", &a)]))
+        .await
+        .expect_err("child_of");
+    assert!(err.to_string().contains("child_of"), "{err}");
+    assert_eq!(svc.query_nodes_by_type("task", false).await?.len(), 1);
+    Ok(())
+}
+
+/// A node created under a parent takes its links in the same transaction as
+/// its parent edge: a refused link leaves neither.
+#[tokio::test]
+async fn links_and_a_parent_commit_together_or_not_at_all() -> Result<()> {
+    let (svc, _t) = service().await?;
+    let parent = task(&svc, "parent").await?;
+    let a = task(&svc, "a").await?;
+
+    let mut child = input("child", vec![link("blocks", &a)]);
+    child.parent_id = Some(parent.clone());
+    let out = node_ops::create_node(&svc, child).await?;
+    assert_eq!(related(&svc, &out.node_id, "blocks", "out").await?, 1);
+    assert_eq!(related(&svc, &parent, "has_child", "out").await?, 1);
+
+    let mut refused = input("refused", vec![link("no_such_link", &a)]);
+    refused.parent_id = Some(parent.clone());
+    node_ops::create_node(&svc, refused)
+        .await
+        .expect_err("an undeclared name");
+    assert_eq!(related(&svc, &parent, "has_child", "out").await?, 1);
+    assert_eq!(svc.query_nodes_by_type("task", false).await?.len(), 3);
+    Ok(())
+}
+
+/// The same collection named twice is joined once.
+#[tokio::test]
+async fn a_repeated_member_of_joins_the_collection_once() -> Result<()> {
+    let (svc, _t) = service().await?;
+    let collection = svc
+        .create_node(Node::new(
+            "collection".to_string(),
+            "Reading".to_string(),
+            json!({}),
+        ))
+        .await?;
+
+    let out = node_ops::create_node(
+        &svc,
+        input(
+            "new",
+            vec![
+                link("member_of", &collection),
+                link("member_of", &collection),
+            ],
+        ),
+    )
+    .await?;
+
+    assert_eq!(out.collection_ids, vec![collection]);
+    assert_eq!(related(&svc, &out.node_id, "member_of", "out").await?, 1);
+    Ok(())
+}

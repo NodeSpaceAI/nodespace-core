@@ -473,7 +473,10 @@ pub async fn create_node(
         }
         // A reverse name (`project` for a project's `tasks`) is stored as the
         // forward edge from the other node, so it is written that way round.
-        // The new node has no edges yet, which is all the resolver reads it for.
+        // The resolver reads the node id only to probe whether an untyped
+        // declaration's edges reach it. A new node has none, so the reverse
+        // name of an untyped declaration is refused here, where `relationship
+        // create` would resolve it: refused, never linked the wrong way round.
         let resolved = rel_ops::resolve_relationship_name(
             node_service,
             "",

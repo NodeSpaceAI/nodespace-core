@@ -458,7 +458,7 @@ impl NodeService {
     /// leaves no node behind.
     ///
     /// A database-settings node returns early when the singleton already
-    /// exists, and that early return ignores `collection_ids`.
+    /// exists, and that early return ignores `collection_ids` and `links`.
     pub async fn create_node_in_collections(
         &self,
         mut node: Node,
