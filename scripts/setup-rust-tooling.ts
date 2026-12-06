@@ -233,8 +233,13 @@ export function setUpCargoConfig(checkoutRoot: string, primaryTools: string): bo
   const wrapper = join(checkoutRoot, ".cargo", "rustc-wrapper");
   writeIfChanged(wrapper, devRustcWrapper(primaryTools, checkoutRoot), 0o755);
   writeIfChanged(config, devCargoConfig(wrapper), 0o644);
-  const stale = dropStaleLlamaCaches(join(checkoutRoot, "target"));
-  if (stale.length > 0) console.log(`▶ Removed ${stale.length} llama.cpp cmake cache(s) configured with OpenSSL enabled`);
+  try {
+    const stale = dropStaleLlamaCaches(join(checkoutRoot, "target"));
+    if (stale.length > 0) console.log(`▶ Removed ${stale.length} llama.cpp cmake cache(s) configured without ${CMAKE_NO_OPENSSL_VAR}`);
+  } catch (err) {
+    console.warn(`⚠ Couldn't remove stale llama.cpp cmake caches: ${err instanceof Error ? err.message : String(err)}`);
+    console.warn("  If llama.cpp fails on OpenSSL, delete the llama-cpp-sys-2-* build directories under target/.");
+  }
   return true;
 }
 

@@ -139,6 +139,11 @@ describe("llama.cpp builds cmake has already configured", () => {
     expect(kept.filter((path) => existsSync(path))).toEqual(kept);
   });
 
+  test("a target/ that can't be scanned doesn't fail the setup", () => {
+    writeFileSync(join(checkout, "target"), "not a directory");
+    expect(setUpCargoConfig(checkout, "/repo/.tools")).toBe(true);
+  });
+
   test("a hand-written config leaves the caches alone", () => {
     mkdirSync(join(checkout, ".cargo"));
     writeFileSync(join(checkout, ".cargo", "config.toml"), "[build]\n");
