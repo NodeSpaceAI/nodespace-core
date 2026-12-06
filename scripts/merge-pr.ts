@@ -43,6 +43,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
+import { recordLandedCommit } from "./record-landed-commit";
 import {
   acquireGateLock,
   DISABLE_ENV_VAR,
@@ -515,6 +516,8 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       // Through the API rather than `gh pr merge --delete-branch`, which also
       // tries to delete the local branch — checked out in the PR's worktree.
       await $`gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`.quiet().nothrow();
+      const recorded = await recordLandedCommit(pr, repo).catch(() => []);
+      if (recorded.length > 0) console.log(`  Recorded the commit on ${recorded.join(", ")}.`);
     },
     eject: (pr, reason) => eject(queue, pr, reason),
   };
