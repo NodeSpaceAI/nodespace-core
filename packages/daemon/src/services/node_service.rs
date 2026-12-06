@@ -361,6 +361,15 @@ impl NodeServiceImpl {
             collections: req.collections,
             collection_ids: req.collection_ids,
             lifecycle_status: req.lifecycle_status,
+            relationships: req
+                .relationships
+                .into_iter()
+                .map(|r| nodespace_core::services::NewRelationship {
+                    name: r.name,
+                    target_id: r.target_id,
+                    edge_data: serde_json::json!({}),
+                })
+                .collect(),
         };
 
         let output = if document {
@@ -4234,6 +4243,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -4297,6 +4307,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -4629,6 +4640,7 @@ mod tests {
                 properties: r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
                     .to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -4701,6 +4713,7 @@ mod tests {
                 properties: r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
                     .to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -4742,6 +4755,7 @@ mod tests {
                 properties: r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
                     .to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -4761,6 +4775,7 @@ mod tests {
                 properties: r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
                     .to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -5309,6 +5324,7 @@ mod tests {
             })
             .to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         let created = svc.create_node(create_req).await.unwrap().into_inner();
 
@@ -5352,6 +5368,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -5462,6 +5479,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".into(),
             position: None,
+            relationships: Vec::new(),
         });
         create.extensions_mut().insert(manager.clone());
         create
@@ -5551,6 +5569,7 @@ mod tests {
             lifecycle_status: Some("archived".to_string()),
             properties: "{}".to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         let rpc_resp = svc.create_node(rpc_req).await.unwrap().into_inner();
         let rpc_node_id = rpc_resp.node_id.clone();
@@ -5581,6 +5600,7 @@ mod tests {
             collections: vec!["test-collection".to_string()],
             collection_ids: Vec::new(),
             lifecycle_status: Some("archived".to_string()),
+            relationships: Vec::new(),
         };
         let ops_output = node_ops::create_node(&svc.node_service, ops_input)
             .await
@@ -5621,6 +5641,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         let created = svc.create_node(create_req).await.unwrap().into_inner();
         let node_id = created.node_id;
@@ -5662,6 +5683,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -5733,6 +5755,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         let created = svc.create_node(create_req).await.unwrap().into_inner();
         let node_id = created.node_id;
@@ -5803,6 +5826,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -5883,6 +5907,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             })
         };
         let root = svc
@@ -5940,6 +5965,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             }))
             .await
             .unwrap()
@@ -6185,6 +6211,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         svc.create_node(create_req).await.unwrap();
 
@@ -6281,6 +6308,7 @@ mod tests {
             lifecycle_status: Some("archived".to_string()),
             properties: r#"{"priority":"high","estimate":3}"#.to_string(),
             position: None,
+            relationships: Vec::new(),
         }))
         .await
         .unwrap();
@@ -6343,6 +6371,7 @@ mod tests {
             lifecycle_status: None,
             properties: r#"{"priority":"high"}"#.to_string(),
             position: None,
+            relationships: Vec::new(),
         }))
         .await
         .unwrap();
@@ -6376,6 +6405,7 @@ mod tests {
             lifecycle_status: None,
             properties: r#"{"first_name":"Ada"}"#.to_string(),
             position: None,
+            relationships: Vec::new(),
         })
     }
 
@@ -6503,6 +6533,7 @@ mod tests {
             lifecycle_status: None,
             properties: r#"{"rules":[]}"#.to_string(),
             position: None,
+            relationships: Vec::new(),
         }))
         .await
         .unwrap();
@@ -6599,6 +6630,7 @@ mod tests {
             lifecycle_status: None,
             properties: properties.to_string(),
             position: None,
+            relationships: Vec::new(),
         })
     }
 
@@ -7116,6 +7148,7 @@ mod tests {
             lifecycle_status: None,
             properties: String::new(),
             position: None,
+            relationships: Vec::new(),
         }))
         .await
         .unwrap();
@@ -7209,6 +7242,7 @@ mod tests {
             })
             .to_string(),
             position: None,
+            relationships: Vec::new(),
         });
         svc.create_node(create_req).await.unwrap();
 
@@ -7604,6 +7638,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".into(),
             position: None,
+            relationships: Vec::new(),
         });
         create
             .metadata_mut()
@@ -7684,6 +7719,7 @@ mod tests {
             lifecycle_status: None,
             properties: r#"{"status":"open"}"#.into(),
             position: None,
+            relationships: Vec::new(),
         });
         create
             .metadata_mut()
@@ -7736,6 +7772,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".into(),
             position: None,
+            relationships: Vec::new(),
         });
         // Written through a client-id-tagged connection, but the anonymous
         // subscriber has no id of its own to match against.
@@ -7770,6 +7807,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".into(),
             position: None,
+            relationships: Vec::new(),
         });
         svc.create_node(create).await.unwrap();
 
@@ -7797,6 +7835,7 @@ mod tests {
             lifecycle_status: None,
             properties: "{}".into(),
             position: None,
+            relationships: Vec::new(),
         });
         if let Some(id) = client_id {
             request
@@ -8741,6 +8780,7 @@ mod tests {
                 lifecycle_status: None,
                 properties: "{}".to_string(),
                 position: None,
+                relationships: Vec::new(),
             })
         };
         let text = "---\ndecision_status: accepted\nauthor: ann\n---\n# Pick\n\nbody";

@@ -501,6 +501,7 @@ mod tests {
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         }
     }
 

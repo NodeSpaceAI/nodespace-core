@@ -59,6 +59,7 @@ async fn create_ticket(svc: &Arc<NodeService>, properties: Value) -> Result<Stri
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -381,6 +382,7 @@ async fn core_schema_scalar_fields_are_enforced() -> Result<()> {
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await

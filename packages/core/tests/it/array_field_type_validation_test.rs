@@ -83,6 +83,7 @@ async fn create_listing(svc: &Arc<NodeService>, properties: Value) -> Result<Str
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;

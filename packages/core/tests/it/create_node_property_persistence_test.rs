@@ -91,6 +91,7 @@ async fn persists_values_for_declared_schema_fields() -> Result<(), Box<dyn std:
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -132,6 +133,7 @@ async fn refuses_values_for_fields_the_schema_never_declared(
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await
@@ -165,6 +167,7 @@ async fn reports_zero_only_when_given_no_properties() -> Result<(), Box<dyn std:
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -204,6 +207,7 @@ async fn rejects_node_type_with_no_schema_and_no_core_behavior(
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await
@@ -236,6 +240,7 @@ async fn accepts_core_node_type_with_no_schema_node() -> Result<(), Box<dyn std:
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;

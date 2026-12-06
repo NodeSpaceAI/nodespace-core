@@ -188,6 +188,7 @@ async fn create_then_get_round_trip() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -231,6 +232,7 @@ async fn update_increments_version() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -280,6 +282,7 @@ async fn get_children_returns_parent_subtree() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create parent")
@@ -297,6 +300,7 @@ async fn get_children_returns_parent_subtree() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("create child");
@@ -349,6 +353,7 @@ async fn delete_node_marks_existed() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -706,6 +711,7 @@ async fn watch_nodes_receives_create_update_delete_events() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -800,6 +806,7 @@ async fn watch_nodes_supports_multiple_concurrent_watchers() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -880,6 +887,7 @@ async fn watch_nodes_over_real_transport_suppresses_own_echo_and_delivers_foreig
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     });
     create
         .metadata_mut()
@@ -952,6 +960,7 @@ async fn watch_nodes_closes_when_client_drops_stream() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed");
@@ -982,6 +991,7 @@ async fn create_node_rejects_malformed_properties() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect_err("expected invalid_argument");
@@ -1008,6 +1018,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create parent")
@@ -1026,6 +1037,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
             lifecycle_status: None,
             id: None,
             position: Some(CreatePos::End(true)),
+            relationships: Vec::new(),
         })
         .await
         .expect("create child A")
@@ -1044,6 +1056,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
             lifecycle_status: None,
             id: None,
             position: Some(CreatePos::Beginning(true)),
+            relationships: Vec::new(),
         })
         .await
         .expect("create child B");
@@ -1144,6 +1157,7 @@ async fn create_node_with_collection_and_lifecycle_status() {
             lifecycle_status: Some("archived".into()),
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -1187,6 +1201,7 @@ async fn update_node_auto_fetches_version_when_omitted() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -1245,6 +1260,7 @@ async fn update_node_add_then_remove_collection_membership() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create_node failed")
@@ -1334,6 +1350,7 @@ async fn move_node_to_root_when_new_parent_id_unset() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create parent")
@@ -1350,6 +1367,7 @@ async fn move_node_to_root_when_new_parent_id_unset() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create child")
@@ -1416,6 +1434,7 @@ async fn move_node_to_root_when_new_parent_id_empty_string() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create parent")
@@ -1432,6 +1451,7 @@ async fn move_node_to_root_when_new_parent_id_empty_string() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create child")
@@ -1492,6 +1512,7 @@ async fn create_and_move_replies_carry_the_store_placement() {
             lifecycle_status: None,
             id: None,
             position,
+            relationships: Vec::new(),
         };
 
     let parent = client
@@ -1743,6 +1764,7 @@ async fn query_nodes_simple_pages_tile_full_set_exactly_once_with_default_orderi
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("create probe node")
@@ -1819,6 +1841,7 @@ async fn query_nodes_simple_clamps_an_oversized_limit_to_the_max_page_size() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("create probe node");
@@ -1868,6 +1891,7 @@ async fn count_nodes_and_count_roots_report_totals_without_transferring_records(
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("create probe node");
@@ -1938,6 +1962,7 @@ async fn count_query_reports_exact_total_ignoring_limit_and_sorting() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("create probe node");

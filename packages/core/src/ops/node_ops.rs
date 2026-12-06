@@ -8,8 +8,11 @@ use crate::models::{
     CoreNodeType, FilterOperator, Node, NodeFilter, NodeUpdate, OrderBy, PropertyFilter,
 };
 use crate::ops::collection_ops::new_collection_id;
+use crate::ops::rel_ops;
 use crate::ops::OpsError;
-use crate::services::{CollectionService, InsertPositionOwned, NodeService};
+use crate::services::{
+    CollectionService, InsertPositionOwned, NewNodeLink, NewRelationship, NodeService,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -34,6 +37,12 @@ pub struct CreateNodeInput {
     /// Collection IDs to add the node to. The ID-based counterpart of
     /// [`Self::collections`]; callers pass one form or the other, never both.
     pub collection_ids: Vec<String>,
+    /// Relationships to create from the new node, each a name the node's type
+    /// may use (a reverse name included, or a built-in one) and the node it
+    /// links to. They commit with the node: when one is refused, nothing is
+    /// created. `member_of` joins a collection like [`Self::collection_ids`];
+    /// `has_child` is refused, since the parent is `parent_id`.
+    pub relationships: Vec<NewRelationship>,
     /// Optional lifecycle status. Only `"active"` and `"archived"` are supported;
     /// any other value is rejected at the storage boundary.
     pub lifecycle_status: Option<String>,
@@ -445,6 +454,65 @@ pub async fn create_node(
     // one requested by id. A collection resolved here and left empty by a
     // later refusal is harmless: it is the node a retry resolves to.
     let mut collection_ids_requested = input.collection_ids.clone();
+    let mut links = Vec::new();
+    for relationship in input.relationships {
+        match relationship.name.as_str() {
+            "member_of" => {
+                if !collection_ids_requested.contains(&relationship.target_id) {
+                    collection_ids_requested.push(relationship.target_id);
+                }
+                continue;
+            }
+            "has_child" => {
+                return Err(OpsError::InvalidParams(
+                    "has_child is not a relationship to pass on create; set the parent instead"
+                        .to_string(),
+                ));
+            }
+            _ => {}
+        }
+        // A reverse name (`project` for a project's `tasks`) is stored as the
+        // forward edge from the other node, so it is written that way round.
+        // The resolver reads the node id only to probe whether an untyped
+        // declaration's edges reach it. A new node has none, so the reverse
+        // name of an untyped declaration is refused here, where `relationship
+        // create` would resolve it: refused, never linked the wrong way round.
+        let resolved = rel_ops::resolve_relationship_name(
+            node_service,
+            "",
+            &input.node_type,
+            &relationship.name,
+        )
+        .await
+        .map_err(|e| {
+            OpsError::InvalidParams(format!(
+                "Cannot link the new node with {}={}: {e}",
+                relationship.name, relationship.target_id
+            ))
+        })?;
+        match resolved {
+            rel_ops::ResolvedRelName::Reverse { forward_name, .. } => {
+                if crate::models::schema::is_builtin_relationship(&forward_name) {
+                    return Err(OpsError::InvalidParams(format!(
+                        "Cannot link the new node with {}={}: {} is the other end of a \
+                         built-in relationship, which a create does not write",
+                        relationship.name, relationship.target_id, relationship.name
+                    )));
+                }
+                links.push(NewNodeLink {
+                    relationship: NewRelationship {
+                        name: forward_name,
+                        ..relationship
+                    },
+                    new_node_is_target: true,
+                });
+            }
+            _ => links.push(NewNodeLink {
+                relationship,
+                new_node_is_target: false,
+            }),
+        }
+    }
     if !input.collections.is_empty() {
         let collection_service = CollectionService::new(node_service.store(), node_service);
         for path in &input.collections {
@@ -495,6 +563,7 @@ pub async fn create_node(
                 lifecycle_status: input.lifecycle_status,
             },
             collection_ids_requested.clone(),
+            links,
         )
         .await?;
 
@@ -1076,6 +1145,7 @@ mod tests {
                 collections: Vec::new(),
                 collection_ids: Vec::new(),
                 lifecycle_status: None,
+                relationships: Vec::new(),
             },
         )
         .await
@@ -1108,6 +1178,7 @@ mod tests {
             collections: Vec::new(),
             collection_ids,
             lifecycle_status: None,
+            relationships: Vec::new(),
         }
     }
 
@@ -1300,6 +1371,7 @@ mod tests {
             .create_placed_node_in_collections(
                 params(&missing_child),
                 vec![uuid::Uuid::new_v4().to_string()],
+                Vec::new(),
             )
             .await;
         assert!(result.is_err(), "a missing collection must fail the create");
@@ -1318,7 +1390,7 @@ mod tests {
             .unwrap();
         let filed_child = uuid::Uuid::new_v4().to_string();
         let result = ns
-            .create_placed_node_in_collections(params(&filed_child), vec![collection])
+            .create_placed_node_in_collections(params(&filed_child), vec![collection], Vec::new())
             .await;
         assert!(result.is_err(), "a child cannot join a collection");
         assert!(ns.get_node(&filed_child).await.unwrap().is_none());

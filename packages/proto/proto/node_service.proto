@@ -287,6 +287,17 @@ message CreateNodeRequest {
   // Collection IDs to add the new node to. Repeated. The ID-based counterpart
   // of `collections`; the two are mutually exclusive on one request.
   repeated string collection_ids = 11;
+  // Relationships to create from the new node, in the same transaction as the
+  // node: when one is refused (an unknown name, a missing target, a rule),
+  // nothing is created and the error names the pair.
+  repeated NewNodeRelationship relationships = 12;
+}
+
+// One link a node is created with: the relationship name (a reverse name or a
+// built-in name included) and the node it links to.
+message NewNodeRelationship {
+  string name = 1;
+  string target_id = 2;
 }
 
 message NodeResponse {

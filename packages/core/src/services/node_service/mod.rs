@@ -61,7 +61,7 @@ pub use bulk::TrustedImportFollowUp;
 pub use conflicts::deterministic_conflict_id;
 pub use hierarchy::render_subtree_markdown;
 pub use invariants::DryRunVerdict;
-pub use relationship::{CreatedRelationship, NewRelationship, StoredEdge};
+pub use relationship::{CreatedRelationship, NewNodeLink, NewRelationship, StoredEdge};
 pub use seed_updates::{
     context_paths_version, links_version, shipped_core_schema, shipped_seed_aspect_text,
     SeedUpdateComparison, ShippedLinks,
