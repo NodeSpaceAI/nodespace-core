@@ -222,6 +222,9 @@ service NodeService {
   // Every comment on a node, oldest first and then by id, each with its
   // replies in order.
   rpc GetComments(GetCommentsRequest) returns (GetCommentsResponse);
+  // A node's displayed text and where each of its range comments is
+  // highlighted in it now. Worked out on each call; nothing is written.
+  rpc GetHighlights(GetHighlightsRequest) returns (GetHighlightsResponse);
 
   // Streaming
   rpc WatchNodes(WatchRequest) returns (stream NodeEvent);
@@ -1847,6 +1850,10 @@ message CreateCommentRequest {
   // The node the comment is on.
   string target_id = 1;
   string content = 2;
+  // Set: the comment covers this text, which must occur exactly once in the
+  // node's displayed text, and its start, end and quote are stored. Unset:
+  // the comment is on the whole node.
+  optional string quote = 3;
 }
 
 message ReplyToCommentRequest {
@@ -1903,13 +1910,45 @@ message CommentThreadData {
   // keyed by the comment's or the reply's id. One with no author, as in a
   // database that records none, is absent.
   map<string, NodeReference> authors = 4;
+  // Where the highlight is drawn in the node's displayed text as it is now:
+  // at range when the text there equals its quote, else at the quote's only
+  // occurrence. Unset for a whole-node comment and when the highlight is lost.
+  CommentRange highlight = 5;
+  // True for a range comment whose highlight is lost: its quote is no longer
+  // in the displayed text, or occurs there more than once away from range.
+  // The same as range set and highlight unset, given so a reader need not
+  // work it out.
+  bool highlight_lost = 6;
 }
 
 message GetCommentsResponse {
   repeated CommentThreadData comments = 1;
 }
 
+message GetHighlightsRequest {
+  string node_id = 1;
+}
+
+// One range comment's stored range and where it is drawn now.
+message CommentHighlightData {
+  string comment_id = 1;
+  CommentRange range = 2;
+  // Unset when the highlight is lost.
+  CommentRange highlight = 3;
+}
+
+message GetHighlightsResponse {
+  // What a reader sees of the node's content: markdown syntax removed and a
+  // mention as one U+FFFC character. Unset when the node's type is not shown
+  // as inline markdown, which takes whole-node comments only.
+  optional string displayed_text = 1;
+  // Each range comment on the node, oldest first and then by id.
+  repeated CommentHighlightData highlights = 2;
+}
+
 message CommentCount {
   uint64 comments = 1;
   uint64 replies = 2;
+  // How many of the comments are range comments whose highlight is lost.
+  uint64 lost_highlights = 3;
 }

@@ -104,9 +104,14 @@ fn skill_comparison_lines(comparison: &SkillComparison) -> Vec<String> {
     lines
 }
 
-/// How many comments and replies are on a node, in the CLI's JSON shape.
+/// How many comments and replies are on a node, and how many range comments
+/// have lost their highlight, in the CLI's JSON shape.
 fn comment_count_json(count: &CommentCount) -> Value {
-    json!({ "comments": count.comments, "replies": count.replies })
+    json!({
+        "comments": count.comments,
+        "replies": count.replies,
+        "lost_highlights": count.lost_highlights,
+    })
 }
 
 /// How many comments and replies a node has, as the `comments:` line of a
@@ -151,6 +156,16 @@ fn comment_threads_json(threads: &[CommentThreadData]) -> Value {
                     thread.range.as_ref().map_or(Value::Null, |range| {
                         json!({ "start": range.start, "end": range.end, "quote": range.quote })
                     }),
+                );
+                map.insert(
+                    "highlight".to_string(),
+                    thread.highlight.as_ref().map_or(Value::Null, |range| {
+                        json!({ "start": range.start, "end": range.end, "quote": range.quote })
+                    }),
+                );
+                map.insert(
+                    "highlight_lost".to_string(),
+                    Value::Bool(thread.highlight_lost),
                 );
                 map.insert(
                     "replies".to_string(),
@@ -198,8 +213,13 @@ fn comment_thread_lines(threads: &[CommentThreadData]) -> Vec<String> {
             by_author(thread, &comment.id)
         ));
         if let Some(range) = &thread.range {
+            let lost = if thread.highlight_lost {
+                "  (highlight lost: the text changed)"
+            } else {
+                ""
+            };
             lines.push(format!(
-                "    on: \"{}\"",
+                "    on: \"{}\"{lost}",
                 sanitize_for_terminal(&range.quote)
             ));
         }
@@ -863,6 +883,9 @@ fn write_read_node(
     // With the node's fields, so it is never read as part of its text.
     if let Some(comments) = comments {
         writeln!(out, "comments:        {}", comment_count_text(comments))?;
+        if comments.lost_highlights > 0 {
+            writeln!(out, "highlights lost: {}", comments.lost_highlights)?;
+        }
     }
     let Some(body) = body else {
         return write_node_content(out, data);
@@ -1921,6 +1944,8 @@ mod tests {
                     "2026-12-06T10:00:00Z",
                 )),
                 range: None,
+                highlight: None,
+                highlight_lost: false,
                 replies: vec![comment_node(
                     "r1",
                     "comment-reply",
@@ -1941,15 +1966,30 @@ mod tests {
                     "On a word",
                     "2026-12-06T11:00:00Z",
                 )),
-                range: Some(nodespace_daemon::nodespace::CommentRange {
-                    start: 4,
-                    end: 9,
-                    quote: "quick".into(),
-                }),
-                replies: Vec::new(),
-                authors: Default::default(),
+                range: Some(quote_range(4, 9, "quick")),
+                highlight: Some(quote_range(13, 18, "quick")),
+                ..Default::default()
+            },
+            CommentThreadData {
+                comment: Some(comment_node(
+                    "c3",
+                    "comment",
+                    "On a gone word",
+                    "2026-12-06T12:00:00Z",
+                )),
+                range: Some(quote_range(0, 4, "slow")),
+                highlight_lost: true,
+                ..Default::default()
             },
         ]
+    }
+
+    fn quote_range(start: u64, end: u64, quote: &str) -> nodespace_daemon::nodespace::CommentRange {
+        nodespace_daemon::nodespace::CommentRange {
+            start,
+            end,
+            quote: quote.into(),
+        }
     }
 
     fn person(id: &str, title: &str) -> NodeReference {
@@ -1962,13 +2002,51 @@ mod tests {
 
     #[test]
     fn the_comment_count_reads_as_comments_and_replies() {
-        let count = |comments, replies| CommentCount { comments, replies };
+        let count = |comments, replies| CommentCount {
+            comments,
+            replies,
+            lost_highlights: 0,
+        };
         assert_eq!(comment_count_text(&count(0, 0)), "0 (0 replies)");
         assert_eq!(comment_count_text(&count(2, 1)), "2 (1 reply)");
         assert_eq!(comment_count_text(&count(3, 4)), "3 (4 replies)");
         assert_eq!(
-            comment_count_json(&count(3, 4)),
-            json!({ "comments": 3, "replies": 4 })
+            comment_count_json(&CommentCount {
+                lost_highlights: 1,
+                ..count(3, 4)
+            }),
+            json!({ "comments": 3, "replies": 4, "lost_highlights": 1 })
+        );
+    }
+
+    #[test]
+    fn a_read_shows_a_highlights_lost_line_only_when_one_is_lost() {
+        let node = ContextNode {
+            node: Some(sample_node()),
+            ..Default::default()
+        };
+        let read = |lost_highlights| {
+            let out = &mut Vec::new();
+            write_read_node(
+                out,
+                &node,
+                None,
+                Some(&CommentCount {
+                    comments: 2,
+                    replies: 0,
+                    lost_highlights,
+                }),
+            )
+            .unwrap();
+            String::from_utf8(std::mem::take(out)).unwrap()
+        };
+        assert!(!read(0).contains("highlights lost"));
+        let lost = read(1);
+        let comments_at = lost.find("comments:        2 (0 replies)\n").unwrap();
+        assert_eq!(
+            lost.find("highlights lost: 1\n"),
+            Some(comments_at + "comments:        2 (0 replies)\n".len()),
+            "{lost}"
         );
     }
 
@@ -1988,6 +2066,10 @@ mod tests {
                 "comment c2  2026-12-06T11:00:00Z",
                 "    on: \"quick\"",
                 "    On a word",
+                "",
+                "comment c3  2026-12-06T12:00:00Z",
+                "    on: \"slow\"  (highlight lost: the text changed)",
+                "    On a gone word",
             ]
         );
     }
@@ -2002,6 +2084,8 @@ mod tests {
                 "2026-12-06T10:00:00Z",
             )),
             range: None,
+            highlight: None,
+            highlight_lost: false,
             replies: Vec::new(),
             authors: [("c1".to_string(), person("p1", "\u{1b}[2JAda"))]
                 .into_iter()
@@ -2030,7 +2114,16 @@ mod tests {
             value[1]["range"],
             json!({ "start": 4, "end": 9, "quote": "quick" })
         );
+        assert_eq!(
+            value[1]["highlight"],
+            json!({ "start": 13, "end": 18, "quote": "quick" })
+        );
+        assert_eq!(value[1]["highlight_lost"], false);
         assert_eq!(value[1]["replies"], json!([]));
+        assert_eq!(value[0]["highlight"], Value::Null);
+        assert_eq!(value[0]["highlight_lost"], false);
+        assert_eq!(value[2]["highlight"], Value::Null);
+        assert_eq!(value[2]["highlight_lost"], true);
     }
 
     #[test]

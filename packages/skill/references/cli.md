@@ -1122,7 +1122,7 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--follow <RELATIONSHIP_PATH>` — A relationship path to follow from the node besides the context paths its type declares (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error
 - `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns (its body included), or a skill that applies to it changes: compare it with the one an earlier read with the same flags printed
 - `--export <FILE>` — Write the result to this file, in the chosen form, instead of printing it
-- `--comments` — Also show every comment on the node, oldest first, each with its author and replies. Without it only the number of comments and replies is shown
+- `--comments` — Also show every comment on the node, oldest first, each with its author, its quote, whether its highlight is lost, and its replies. Without it only the number of comments and replies is shown, and of lost highlights when there are any
 
 **`nodespace node create`** — Create a new node
 
@@ -1389,10 +1389,11 @@ Manage typed relationship edges between nodes (distinct from mentions)
 
 Add, reply to, edit and delete the comments on a node. Read them with `node get <id> --comments`
 
-**`nodespace comment add`** — Add a comment on the whole of a node. The node itself is not changed
+**`nodespace comment add`** — Add a comment on the whole of a node, or with --quote on the part of its text the quote covers. The node itself is not changed
 
 - `<NODE_ID>` — The node the comment is on (required)
 - `--content <CONTENT>` — The comment's text (markdown) (required)
+- `--quote <QUOTE>` — Comment on this part of the node's text instead of the whole node: the text as it reads, without markdown, with a mention as the one character U+FFFC. Refused when it does not occur in the node's text or occurs more than once, and on a type whose text is not shown as inline markdown (a code block, a quote block, a table)
 
 **`nodespace comment reply`** — Reply to a comment. A reply cannot be replied to
 

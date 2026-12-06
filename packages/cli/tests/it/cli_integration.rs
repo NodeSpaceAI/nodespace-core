@@ -8069,6 +8069,7 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
             CommentAction::Add(AddArgs {
                 node_id: target.id.clone(),
                 content: format!("comment (json: {json})"),
+                quote: None,
             }),
             json,
         )
@@ -8195,7 +8196,7 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
     .expect("json");
     assert_eq!(
         json["comment_count"],
-        serde_json::json!({ "comments": 2, "replies": 1 })
+        serde_json::json!({ "comments": 2, "replies": 1, "lost_highlights": 0 })
     );
     assert_eq!(
         json["comments"][0]["replies"][0]["content"],
@@ -8226,6 +8227,125 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
         .node_data
         .expect("node data");
     assert_eq!(after.version, target.version, "commenting leaves the node");
+
+    let _ = shutdown.send(());
+}
+
+/// `comment add --quote` stores the quoted text's place in the displayed
+/// text, refuses a quote that is absent or repeated saying which, and once
+/// the text changes `node get` counts the lost highlight and `--comments`
+/// marks it.
+#[tokio::test]
+async fn comment_add_by_quote_and_a_lost_highlight_through_node_get() {
+    use commands::comment::{AddArgs, CommentAction};
+    use nodespace_daemon::nodespace::{GetCommentsRequest, GetNodeContextRequest};
+
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let mut raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
+
+    let target = raw
+        .create_node(CreateNodeRequest {
+            node_type: "text".into(),
+            content: "the cat saw the **quick** fox".into(),
+            parent_id: None,
+            properties: String::new(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: None,
+            position: None,
+            relationships: Vec::new(),
+            compare_skills: false,
+        })
+        .await
+        .expect("seed target")
+        .into_inner()
+        .node_data
+        .expect("node data");
+    let add = |quote: &str| {
+        CommentAction::Add(AddArgs {
+            node_id: target.id.clone(),
+            content: "a note".into(),
+            quote: Some(quote.into()),
+        })
+    };
+
+    let absent = commands::comment::run(&mut client, add("**quick**"), false)
+        .await
+        .expect_err("markdown is not in the displayed text");
+    assert!(absent.to_string().contains("does not occur"), "{absent}");
+    let repeated = commands::comment::run(&mut client, add("the"), false)
+        .await
+        .expect_err("the quote is in the text twice");
+    assert!(
+        repeated.to_string().contains("occurs 2 times"),
+        "{repeated}"
+    );
+    commands::comment::run(&mut client, add("quick fox"), true)
+        .await
+        .expect("add by quote");
+
+    let threads = raw
+        .get_comments(GetCommentsRequest {
+            node_id: target.id.clone(),
+        })
+        .await
+        .expect("read the comments")
+        .into_inner()
+        .comments;
+    assert_eq!(threads.len(), 1);
+    let range = threads[0].range.clone().expect("a range comment");
+    assert_eq!(
+        (range.start, range.end, range.quote.as_str()),
+        (16, 25, "quick fox")
+    );
+    assert!(!threads[0].highlight_lost);
+
+    raw.update_node(nodespace_daemon::nodespace::UpdateNodeRequest {
+        node_id: target.id.clone(),
+        version: Some(target.version),
+        content: Some("the cat slept".into()),
+        ..Default::default()
+    })
+    .await
+    .expect("change the text");
+
+    let read = raw
+        .get_node_context(GetNodeContextRequest {
+            node_id: target.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .expect("read the node")
+        .into_inner();
+    let comments = raw
+        .get_comments(GetCommentsRequest {
+            node_id: target.id.clone(),
+        })
+        .await
+        .expect("read the comments")
+        .into_inner()
+        .comments;
+    let markdown = |comments: Option<&[nodespace_daemon::nodespace::CommentThreadData]>| {
+        nodespace_cli::output::render_node_read(
+            &read,
+            comments,
+            nodespace_cli::output::ReadFormat::Markdown,
+        )
+        .expect("render")
+    };
+    let counted = markdown(None);
+    assert!(counted.contains("highlights lost: 1\n"), "{counted}");
+    let listed = markdown(Some(&comments));
+    assert!(
+        listed.contains("on: \"quick fox\"  (highlight lost: the text changed)"),
+        "{listed}"
+    );
 
     let _ = shutdown.send(());
 }

@@ -1124,7 +1124,8 @@ async fn a_read_counts_the_nodes_comments_and_replies() -> Result<()> {
         counted.comments,
         CommentCount {
             comments: 1,
-            replies: 0
+            replies: 0,
+            lost_highlights: 0
         }
     );
     assert_ne!(counted.version, context.version);
@@ -1135,7 +1136,8 @@ async fn a_read_counts_the_nodes_comments_and_replies() -> Result<()> {
         replied.comments,
         CommentCount {
             comments: 1,
-            replies: 1
+            replies: 1,
+            lost_highlights: 0
         }
     );
     assert_ne!(replied.version, counted.version);
