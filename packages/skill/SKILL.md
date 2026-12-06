@@ -52,7 +52,6 @@ NodeSpace installs one playbook, for software development, with decisions, specs
 
 **Collections group nodes.** A collection is a named group a node is filed into, and a `:`-delimited path nests them (`docs:rust`).
 
-**The user is a person node.** `nodespace whoami` prints the current person: the person node of whoever is using the database, with its `id`, `name` and `email`. Use that `id` wherever the user means themselves ("assign it to me", "my tasks"), and reach them in a query with `"anchor":"current_person"`. A task assigned to someone else is theirs: ask the user before starting it, and reassign it to the current person before starting when they agree.
 
 ## When to Use NodeSpace (Session Judgment)
 

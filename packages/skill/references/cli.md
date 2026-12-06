@@ -304,6 +304,22 @@ It searches one node's own content: not its properties (use `node update --prope
 
 **Output:** Updated node JSON.
 
+### The current person
+
+The user is a person node. `nodespace whoami` prints the current person: the person node of whoever is using the database, with its `id`, `name` and `email`. Use that `id` wherever the user means themselves ("assign it to me", "my tasks"), and reach them in a query with `"anchor":"current_person"`.
+
+```bash
+nodespace whoami
+nodespace relationship get <task-id> --type assignee   # who the task is assigned to
+```
+
+A task assigned to someone else is theirs: ask the user before starting it. When they agree, reassign it before starting, by removing the old assignee's `tasks` edge and adding one from the current person:
+
+```bash
+nodespace relationship delete --from <assignee-id> --type tasks --to <task-id>
+nodespace relationship create --from <current-person-id> --type tasks --to <task-id>
+```
+
 ### Set a task's status
 
 ```bash
