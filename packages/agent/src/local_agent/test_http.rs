@@ -188,8 +188,11 @@ pub(crate) fn ip(text: &str) -> IpAddr {
 /// lookup without comparing against the wall clock of a loaded machine.
 pub(crate) struct TimedBackend {
     delay: Duration,
-    finished: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    finished: Finished,
 }
+
+/// When a [`TimedBackend`] lookup ended; empty while it has not.
+pub(crate) type Finished = std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>;
 
 impl TimedBackend {
     /// The backend, and the cell that holds when its lookup ended.
@@ -217,22 +220,6 @@ impl nodespace_core::secrets::SecretBackend for TimedBackend {
     fn get(&self, _a: &str) -> Result<Option<String>, nodespace_core::secrets::SecretError> {
         std::thread::sleep(self.delay);
         *self.finished.lock().unwrap() = Some(std::time::Instant::now());
-        Ok(Some("SECRETVALUE-123".to_string()))
-    }
-    fn delete(&self, _a: &str) -> Result<bool, nodespace_core::secrets::SecretError> {
-        Ok(false)
-    }
-}
-
-/// A credential store that answers only after the given time.
-pub(crate) struct SlowBackend(pub(crate) Duration);
-
-impl nodespace_core::secrets::SecretBackend for SlowBackend {
-    fn set(&self, _a: &str, _v: &str) -> Result<(), nodespace_core::secrets::SecretError> {
-        Ok(())
-    }
-    fn get(&self, _a: &str) -> Result<Option<String>, nodespace_core::secrets::SecretError> {
-        std::thread::sleep(self.0);
         Ok(Some("SECRETVALUE-123".to_string()))
     }
     fn delete(&self, _a: &str) -> Result<bool, nodespace_core::secrets::SecretError> {

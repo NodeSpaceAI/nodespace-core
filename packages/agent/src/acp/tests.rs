@@ -1140,15 +1140,14 @@ async fn a_credential_is_removed_from_the_raw_bytes_before_anything_is_parsed() 
 #[tokio::test]
 async fn a_hung_credential_store_ends_startup_at_the_limit_before_anything_runs() {
     let f = fixture();
-    let secrets = Arc::new(SecretStore::new(Arc::new(
-        crate::local_agent::test_http::SlowBackend(Duration::from_secs(3)),
-    )));
+    let (backend, finished) =
+        crate::local_agent::test_http::TimedBackend::new(Duration::from_secs(3));
+    let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
     let mut launch = f.launch("ok");
     launch.secrets = vec![EnvSecret {
         name: "ACP_TOKEN".into(),
         secret: "keychain:tok".into(),
     }];
-    let started = Instant::now();
     let result = AcpSession::start(
         &launch,
         &secrets,
@@ -1160,7 +1159,10 @@ async fn a_hung_credential_store_ends_startup_at_the_limit_before_anything_runs(
     )
     .await;
     assert!(matches!(result, Err(AcpError::Credential(m)) if m.contains("within 1 seconds")));
-    assert!(started.elapsed() < Duration::from_millis(2500));
+    assert!(
+        finished.lock().unwrap().is_none(),
+        "startup waited for the credential store"
+    );
     assert!(
         !f.log.exists(),
         "the agent was started before the credential was read"

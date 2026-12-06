@@ -407,16 +407,15 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hung_credential_store_ends_the_call_at_its_timeout() {
-        let secrets = Arc::new(SecretStore::new(Arc::new(
-            crate::local_agent::test_http::SlowBackend(Duration::from_secs(3)),
-        )));
+        let (backend, finished) =
+            crate::local_agent::test_http::TimedBackend::new(Duration::from_secs(3));
+        let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
         let mut binding = json!({
             "program": "/bin/echo",
             "env": [{"name": "API_TOKEN", "secret": "keychain:tok"}],
             "timeout_seconds": 1
         });
         binding["args"] = json!(["hi"]);
-        let started = std::time::Instant::now();
         let e = runner(secrets)
             .run(&tool(binding), &json!({}))
             .await
@@ -426,7 +425,10 @@ mod tests {
             e.contains("credential store did not answer within 1 seconds"),
             "{e}"
         );
-        assert!(started.elapsed() < Duration::from_millis(2500));
+        assert!(
+            finished.lock().unwrap().is_none(),
+            "the call waited for the credential store"
+        );
     }
 
     #[tokio::test]
