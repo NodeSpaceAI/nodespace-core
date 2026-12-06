@@ -350,6 +350,18 @@ pub(super) fn confirm_reset(summary: &str) -> Result<bool> {
     Ok(reply == "y" || reply == "yes")
 }
 
+/// `find` matches an intent. A blank one, or `*`, is a request for every skill,
+/// which `list` answers.
+fn require_intent(intent: &str) -> Result<()> {
+    if intent.trim().is_empty() || intent.trim() == "*" {
+        anyhow::bail!(
+            "`nodespace skill find` needs the intent to match, not a blank or `*`. \
+             `nodespace skill list` lists every skill."
+        );
+    }
+    Ok(())
+}
+
 /// `nodespace skill find` — fetch the graph's skills for an intent, with the
 /// schemas of the types it touches, the way SKILL.md tells an agent to
 /// before a nontrivial operation.
@@ -371,12 +383,7 @@ pub(super) fn confirm_reset(summary: &str) -> Result<bool> {
 /// banner-shaped line inside fetched content can't be mistaken for a real
 /// boundary.
 pub async fn run_find(client: &mut NodeClient, args: FindArgs, json: bool) -> Result<()> {
-    if args.intent.trim().is_empty() || args.intent.trim() == "*" {
-        anyhow::bail!(
-            "`nodespace skill find` needs the intent to match. `nodespace skill list` lists \
-             every skill."
-        );
-    }
+    require_intent(&args.intent)?;
     fetch_skills(client, args.intent, args.limit, json).await
 }
 
@@ -384,6 +391,7 @@ pub async fn run_find(client: &mut NodeClient, args: FindArgs, json: bool) -> Re
 /// list's version. Served by the same RPC as `find`, with an empty query,
 /// which the daemon answers with the listing.
 pub async fn run_list(client: &mut NodeClient, json: bool) -> Result<()> {
+    // The limit is ignored for an empty query: the daemon answers it with the whole list.
     fetch_skills(client, String::new(), 3, json).await
 }
 
@@ -1548,6 +1556,31 @@ fn parse_installer_output(output: std::process::Output) -> Result<InstallOutcome
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct SkillCli {
+        #[command(subcommand)]
+        action: SkillAction,
+    }
+
+    #[test]
+    fn skill_guidance_is_an_unknown_subcommand() {
+        assert!(SkillCli::try_parse_from(["skill", "guidance", "add a task"]).is_err());
+        assert!(SkillCli::try_parse_from(["skill", "guidance"]).is_err());
+        assert!(SkillCli::try_parse_from(["skill", "list"]).is_ok());
+        assert!(SkillCli::try_parse_from(["skill", "find", "add a task"]).is_ok());
+        assert!(SkillCli::try_parse_from(["skill", "find"]).is_err());
+    }
+
+    #[test]
+    fn find_refuses_a_blank_intent_and_points_to_list() {
+        for blank in ["", "  ", "*"] {
+            let error = require_intent(blank).unwrap_err().to_string();
+            assert!(error.contains("skill list"), "{error}");
+        }
+        assert!(require_intent("add a task").is_ok());
+    }
     use nodespace_daemon::nodespace::{SkillGuidanceEntry, ToolCommandEntry};
 
     fn fake_skill_node(id: &str, title: &str, use_for: &str, markdown: &str) -> SkillGuidanceEntry {

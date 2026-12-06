@@ -1243,6 +1243,8 @@ mod tests {
             "import file /etc/hosts",
             "import dir /tmp",
             "skill install",
+            "skill guidance",
+            "skill guidance \"add a task\"",
             "skill uninstall",
             "skill status",
             "skill reset foo --yes",
