@@ -329,7 +329,11 @@ impl SqliteStore {
     ///    `(in_node, out_node, relationship_type)` unique constraint is
     ///    dropped, not inserted — counted, never an error. A self-edge
     ///    produced by re-pointing (loser→survivor becoming survivor→survivor)
-    ///    is dropped too. `has_child`'s `properties.order` (and every other
+    ///    is dropped too, except an author link (`created_by`, `modified_by`):
+    ///    a node the loser person authored was authored by the survivor, even
+    ///    when that node is the survivor itself. The loser's own author link
+    ///    is dropped when the survivor has one of that kind, since a node has
+    ///    at most one of each. `has_child`'s `properties.order` (and every other
     ///    edge property) travels with the re-point for free: this is a plain
     ///    endpoint `UPDATE`, not a delete-and-reinsert.
     ///
@@ -518,9 +522,39 @@ impl SqliteStore {
                 edge.out_node.as_str()
             };
 
+            let is_author_link =
+                crate::models::schema::is_author_relationship(&edge.relationship_type);
+
+            // A node has at most one creator and one last modifier. The
+            // loser's own author link moves to the survivor only when the
+            // survivor has none of that kind; otherwise the survivor keeps
+            // its own.
+            if is_author_link && edge.in_node == loser_id {
+                let mut survivor_has_one = conn
+                    .query(
+                        "SELECT 1 FROM relationship \
+                         WHERE in_node = ?1 AND relationship_type = ?2 LIMIT 1",
+                        libsql::params![survivor_id.to_string(), edge.relationship_type.clone()],
+                    )
+                    .await
+                    .context("Failed to read the survivor's author link")?;
+                if survivor_has_one.next().await?.is_some() {
+                    conn.execute(
+                        "DELETE FROM relationship WHERE id = ?1",
+                        libsql::params![edge.id.clone()],
+                    )
+                    .await
+                    .context("Failed to drop the loser's author link")?;
+                    edges_dropped += 1;
+                    continue;
+                }
+            }
+
             // Re-pointing both endpoints to the survivor produces a self-edge
-            // (loser→survivor becoming survivor→survivor) — drop it.
-            if new_in == new_out {
+            // (loser→survivor becoming survivor→survivor) — drop it. An author
+            // link is kept: when the loser person created the survivor's own
+            // node, the merged person created it.
+            if new_in == new_out && !is_author_link {
                 conn.execute(
                     "DELETE FROM relationship WHERE id = ?1",
                     libsql::params![edge.id.clone()],

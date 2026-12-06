@@ -360,7 +360,10 @@ fn render_builtin_relationships_block() -> String {
          supplies an author for the database's writes: a database with no author, which is \
          every database of NodeSpace on its own, has none. Read them like any built-in name \
          (`relationship get <id> --type created_by`, a `node get --follow` or a query \
-         filter's `path`). `relationship create`, `relationship delete` and any other write \
+         filter's `path`): a `relationship` filter with `\"path\":[\"created_by\"]` and \
+         `\"anchor\":\"current_person\"` is the nodes you created. The relationship panel \
+         does not list them, and merging two people moves the merged person's author links \
+         to the survivor. `relationship create`, `relationship delete` and any other write \
          that names one is refused: an author link cannot be added, changed or removed by \
          hand, and a schema may not declare these names either."
     )
