@@ -101,7 +101,9 @@ export async function recordLandedCommit(
   pr: number,
   repo: string,
   exec: Run = run,
-  sleep: (ms: number) => Promise<unknown> = Bun.sleep
+  sleep: (ms: number) => Promise<unknown> = Bun.sleep,
+  /** Nodes to credit besides the ones the description names, such as the tasks that hold the PR. */
+  alsoIds: string[] = []
 ): Promise<Outcome> {
   const outcome: Outcome = { recorded: [], failed: [], commit: null };
   let landed: Awaited<ReturnType<typeof readMergeCommit>>;
@@ -119,7 +121,7 @@ export async function recordLandedCommit(
   outcome.commit = commit;
 
   const declaresCommits = new Map<string, boolean>();
-  for (const id of nodeIdsIn(body)) {
+  for (const id of new Set([...nodeIdsIn(body), ...alsoIds.map((i) => i.toLowerCase())])) {
     try {
       const node = await exec(["nodespace", "node", "get", id, "--json"]);
       if (!node.ok) {

@@ -39,10 +39,17 @@
 //
 //   bun run merge <PR#>             queue, then wait for it to land
 //   bun run merge <PR#> --dry-run   gate this PR alone on current main; no queue, push or merge
+//   bun run merge --ready           the same for the PR of the first NodeSpace task that is ready to merge.
+//                                   A landed PR leaves its task done, an ejected one leaves it in changes
+//                                   requested with the reason (./merge-task.ts); with no NodeSpace
+//                                   reachable the merge goes ahead and says what it could not write.
+//                                   Stopping the wait gives up the PR's place in the queue; its task stays
+//                                   ready to merge, so the next --ready picks it up again.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
+import { readyPullRequests, tasksWaitingOn, reportEjected, reportLanded, type TaskReport } from "./merge-task";
 import { type Outcome, recordLandedCommit } from "./record-landed-commit";
 import {
   acquireGateLock,
@@ -118,17 +125,22 @@ export const STALE_OUTPUT_PATHS = [
 ];
 
 export interface MergeArgs {
-  pr: number;
+  /** The PR to merge, or null with `--ready`: the PR of the first task that is ready to merge. */
+  pr: number | null;
   dryRun: boolean;
 }
 
 export function parseArgs(argv: string[]): MergeArgs {
   const dryRun = argv.includes("--dry-run");
+  const ready = argv.includes("--ready");
   const positional = argv.filter((a) => !a.startsWith("--"));
-  const pr = Number(positional[0]);
-  if (positional.length !== 1 || !Number.isInteger(pr) || pr <= 0) {
-    throw new Error("usage: bun run merge <PR#> [--dry-run]");
+  const usage = "usage: bun run merge <PR#> [--dry-run] | bun run merge --ready [--dry-run]";
+  if (ready) {
+    if (positional.length !== 0) throw new Error(usage);
+    return { pr: null, dryRun };
   }
+  const pr = Number(positional[0]);
+  if (positional.length !== 1 || !Number.isInteger(pr) || pr <= 0) throw new Error(usage);
   return { pr, dryRun };
 }
 
@@ -461,11 +473,23 @@ async function runGate(cwd: string, mainSha: string): Promise<{ verdict: "passed
 }
 
 /** Takes `pr` out of the queue and says why on the PR, where its author will see it. */
-async function eject(queue: MergeQueue, pr: number, reason: string): Promise<void> {
+async function eject(queue: MergeQueue, pr: number, reason: string, repo: string): Promise<void> {
   console.log(`\n✗ #${pr} left the queue: ${reason.split("\n")[0]}`);
   await queue.dequeue(pr);
   await $`gh pr comment ${pr} --body ${`**Merge queue:** #${pr} was taken out of the queue — ${reason}`}`.quiet().nothrow();
+  say(await reportEjected(pr, repo, reason).catch(unreachable), "changes requested");
 }
+
+/** What a task report says, for the gate's output; a failure never changes the PR's outcome. */
+function say(report: TaskReport, moved: string): void {
+  if (report.moved.length > 0) console.log(`  Moved ${report.moved.join(", ")} to ${moved}.`);
+  for (const { id, reason } of report.failed) console.log(`  ⚠ Did not move ${id} to ${moved}: ${reason}. Move it by hand.`);
+}
+
+const unreachable = (err: unknown): TaskReport => ({
+  moved: [],
+  failed: [{ id: "the tasks holding the PR", reason: err instanceof Error ? err.message : String(err) }],
+});
 
 /** The Lander (./merge-queue.ts) for the real gate checkout, origin and GitHub. */
 function realLander(gate: string, queue: MergeQueue, repo: string, confirmHolding: () => Promise<boolean>): Lander {
@@ -516,7 +540,8 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       // Through the API rather than `gh pr merge --delete-branch`, which also
       // tries to delete the local branch — checked out in the PR's worktree.
       await $`gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`.quiet().nothrow();
-      const outcome: Outcome = await recordLandedCommit(pr, repo).catch((err) => ({
+      // The tasks are read before reportLanded moves them: the lookup matches only tasks still waiting on the PR.
+      const outcome: Outcome = await recordLandedCommit(pr, repo, undefined, undefined, await tasksWaitingOn(pr, repo)).catch((err) => ({
         recorded: [],
         failed: [{ id: "the issues the PR names", reason: err instanceof Error ? err.message : String(err) }],
         commit: null,
@@ -525,8 +550,9 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       for (const { id, reason } of outcome.failed) {
         console.log(`  ⚠ Did not record ${outcome.commit?.url ?? `the commit of #${pr}`} on ${id}: ${reason}. Record it by hand.`);
       }
+      say(await reportLanded(pr, repo).catch(unreachable), "done");
     },
-    eject: (pr, reason) => eject(queue, pr, reason),
+    eject: (pr, reason) => eject(queue, pr, reason, repo),
   };
 }
 
@@ -586,24 +612,24 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
         continue;
       }
       if (info.isDraft) {
-        await eject(queue, pr, "it's a draft, which GitHub won't merge. Mark it ready for review and re-run `bun run merge`.");
+        await eject(queue, pr, "it's a draft, which GitHub won't merge. Mark it ready for review and re-run `bun run merge`.", repo);
         moved = true;
         continue;
       }
       if (info.baseRefName !== "main") {
-        await eject(queue, pr, `it targets ${info.baseRefName}; the queue merges into main only.`);
+        await eject(queue, pr, `it targets ${info.baseRefName}; the queue merges into main only.`, repo);
         moved = true;
         continue;
       }
       if (info.isCrossRepository) {
-        await eject(queue, pr, "it comes from a fork; the queue lands branches on origin only.");
+        await eject(queue, pr, "it comes from a fork; the queue lands branches on origin only.", repo);
         moved = true;
         continue;
       }
       const head = await readRemoteHead(gate, info.headRefName);
       if (!head.reachable) continue;
       if (head.sha === null) {
-        await eject(queue, pr, `its branch ${info.headRefName} isn't on origin.`);
+        await eject(queue, pr, `its branch ${info.headRefName} isn't on origin.`, repo);
         moved = true;
         continue;
       }
@@ -616,7 +642,7 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
       const baseTree = await git(gate, "rev-parse", `${mainSha}^{tree}`);
       await resetGateCheckout(gate, mainSha);
       const { stack, ejected } = await buildStack(gate, mainSha, candidates);
-      for (const { pr, reason } of ejected) await eject(queue, pr, reason);
+      for (const { pr, reason } of ejected) await eject(queue, pr, reason, repo);
       if (ejected.length > 0) moved = true;
       if (stack.length === 0) return moved;
 
@@ -645,7 +671,8 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
         await eject(
           queue,
           stack[0].pr,
-          `the merge gate failed on it, on top of main. Reproduce by merging or rebasing \`origin/main\` and running \`bun run test:changed\`, fix, push, and re-run \`bun run merge ${stack[0].pr}\`.\n\n${fenced(stripAnsi(result.tail))}`
+          `the merge gate failed on it, on top of main. Reproduce by merging or rebasing \`origin/main\` and running \`bun run test:changed\`, fix, push, and re-run \`bun run merge ${stack[0].pr}\`.\n\n${fenced(stripAnsi(result.tail))}`,
+          repo
         );
         return true;
       }
@@ -695,6 +722,22 @@ async function hasMerged(pr: number): Promise<boolean> {
   return false;
 }
 
+/** The PR of the first task that is ready to merge: that status is what tells the gate to merge it. */
+async function pickReadyPullRequest(repo: string): Promise<number> {
+  const ready = await readyPullRequests(repo);
+  if (typeof ready === "string") fail(`Could not read the tasks that are ready to merge: ${ready}`);
+  if (ready.length === 0) fail("No task is ready to merge.");
+  // A task whose PR is already merged or closed must not block the ones behind it.
+  for (const candidate of ready) {
+    if ((await viewPr(candidate))?.state === "OPEN") {
+      console.log(`Picked up #${candidate}, the pull request of a task that is ready to merge.`);
+      return candidate;
+    }
+    console.log(`Skipping #${candidate}: its task is ready to merge but the PR is not open or could not be read.`);
+  }
+  return fail("No task that is ready to merge holds an open pull request.");
+}
+
 async function main(): Promise<void> {
   let args: MergeArgs;
   try {
@@ -702,10 +745,9 @@ async function main(): Promise<void> {
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
   }
-  const { pr } = args;
-
   const here = process.cwd();
   const repo = (await $`gh repo view --json nameWithOwner --jq .nameWithOwner`.quiet().text()).trim();
+  const pr = args.pr ?? (await pickReadyPullRequest(repo));
   const info = await viewPr(pr);
   if (info === null) fail(`Could not read PR #${pr}.`);
   if (info.state !== "OPEN") fail(`PR #${pr} is ${info.state.toLowerCase()}, not open.`);

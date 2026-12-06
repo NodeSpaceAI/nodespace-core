@@ -158,6 +158,15 @@ describe("parseArgs", () => {
     expect(parseArgs(["12", "--dry-run"])).toEqual({ pr: 12, dryRun: true });
   });
 
+  test("--ready names no PR", () => {
+    expect(parseArgs(["--ready"])).toEqual({ pr: null, dryRun: false });
+    expect(parseArgs(["--ready", "--dry-run"])).toEqual({ pr: null, dryRun: true });
+  });
+
+  test("--ready with a PR number is refused", () => {
+    expect(() => parseArgs(["--ready", "5"])).toThrow("usage: bun run merge <PR#>");
+  });
+
   test.each([[[]], [["abc"]], [["0"]], [["-3"]], [["1.5"]], [["1", "2"]]])(
     "rejects %p with the usage line",
     (argv) => {
