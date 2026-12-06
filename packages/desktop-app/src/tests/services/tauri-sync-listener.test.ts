@@ -1649,6 +1649,21 @@ describe('TauriSyncListener', () => {
       expect(structureTree.getChildren('moved')).toEqual(['first', 'second']);
     });
 
+    it('reads the subtree of a node moved twice within one burst from where it ended up', async () => {
+      await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1), treeNode('b', 2)] },
+        outside: { ...createTestNode('outside'), children: [treeNode('inner', 1)] }
+      });
+
+      hasChild('created', 'a', 'outside', 1);
+      hasChild('created', 'b', 'outside', 1);
+      hasChild('deleted', 'a', 'outside');
+      await settleCoalescer();
+
+      expect(structureTree.getParent('outside')).toBe('b');
+      expect(structureTree.getChildren('outside')).toEqual(['inner']);
+    });
+
     it('reads what is nested in a node announced only by its edge under the page', async () => {
       await openPage({
         page: { ...createTestNode('page'), children: [treeNode('a', 1)] },

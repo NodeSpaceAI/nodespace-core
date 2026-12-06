@@ -338,20 +338,25 @@ function flushPendingHasChildOps(): void {
 
   const epoch = sharedNodeStore.currentEpoch();
   let applied = 0;
+  // A child this window holds under no parent came from outside the tree it
+  // shows, so what is nested in it is not known either. Decided before the
+  // burst is applied, so a child moved twice within it is still read.
+  const unplaced = new Set(
+    ops
+      .filter((op) => op.kind === 'created' && structureTree.getParent(op.childId) === null)
+      .map((op) => op.childId)
+  );
   const attached: { parentId: string; childId: string }[] = [];
   structureTree.runBatch(() => {
     for (const op of ops) {
       if (op.epoch !== epoch) continue;
       if (op.kind === 'created') {
-        // A child this window holds under no parent came from outside the
-        // tree it shows, so what is nested in it is not known either.
-        const unplaced = structureTree.getParent(op.childId) === null;
         applyHasChildCreated(structureTree, {
           parentId: op.parentId,
           childId: op.childId,
           order: op.order
         });
-        if (unplaced) attached.push(op);
+        if (unplaced.has(op.childId)) attached.push(op);
       } else if (op.kind === 'updated') {
         applyHasChildUpdated(structureTree, {
           parentId: op.parentId,
