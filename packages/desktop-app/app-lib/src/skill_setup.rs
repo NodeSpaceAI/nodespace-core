@@ -81,6 +81,8 @@ pub struct SetupState {
     /// Set when the most recent install attempt failed and cleared on
     /// success. Used solely to decide whether a failure is "new" (surface
     /// it) or a repeat of an already-known failure (log quietly, no event).
+    /// It can be set alongside `skill_installed`: a failed reinstall keeps
+    /// the earlier install on record (see [`failed_state`]).
     pub skill_install_failed: bool,
     /// Agents the last successful install actually wrote files into. Read
     /// back by [`install_skill`]'s idempotency guard so the answer survives
