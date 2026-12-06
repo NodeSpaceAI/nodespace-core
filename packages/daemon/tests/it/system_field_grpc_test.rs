@@ -48,6 +48,7 @@ async fn spawn() -> (NodeServiceClient<tonic::transport::Channel>, TempDir) {
 
 fn create_request(properties: &str) -> CreateNodeRequest {
     CreateNodeRequest {
+        compare_skills: false,
         node_type: "ai-chat-pty".into(),
         content: "Session".into(),
         parent_id: None,

@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use nodespace_daemon::nodespace::{
     ConflictRecord as ConflictRecordProto, ContextNode, DeleteNodeResponse, DryRunUpdateResponse,
     GetNodeContextResponse, MergeNodesResponse, NodeListResponse, NodeReference, PathNodes,
-    RunSavedQueryResponse,
+    RunSavedQueryResponse, SkillComparison,
 };
 
 use crate::commands::skill::{
@@ -27,6 +27,79 @@ pub fn print_node(node: &NodeData, json: bool) -> Result<()> {
         write_human_node(node);
     }
     Ok(())
+}
+
+/// A node a write returned, with the skills closest to it when the write
+/// saved a skill's text. In `--json` mode the comparison is the node's
+/// `skill_comparison` key, so the output stays one object.
+pub fn print_saved_node(
+    node: &NodeData,
+    comparison: Option<&SkillComparison>,
+    json: bool,
+) -> Result<()> {
+    if json {
+        let mut value = node_to_json(node);
+        if let (Some(comparison), Some(object)) = (comparison, value.as_object_mut()) {
+            object.insert(
+                "skill_comparison".to_string(),
+                skill_comparison_json(comparison),
+            );
+        }
+        println!("{}", serde_json::to_string_pretty(&value)?);
+    } else {
+        write_human_node(node);
+        if let Some(comparison) = comparison {
+            for line in skill_comparison_lines(comparison) {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn skill_comparison_json(comparison: &SkillComparison) -> Value {
+    match &comparison.unavailable {
+        Some(reason) => json!({ "closest": [], "unavailable": reason }),
+        None => json!({
+            "closest": comparison
+                .closest
+                .iter()
+                .map(|skill| json!({
+                    "id": skill.id,
+                    "name": skill.name,
+                    "similarity": skill.similarity,
+                    "use_for": skill.use_for,
+                    "not_for": skill.not_for,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+    }
+}
+
+/// The human lines for a skill comparison. Names and texts come from the
+/// graph, so they pass through [`sanitize_for_terminal`].
+fn skill_comparison_lines(comparison: &SkillComparison) -> Vec<String> {
+    let clean = sanitize_for_terminal;
+    if let Some(reason) = &comparison.unavailable {
+        return vec![format!("closest skills:  not compared: {}", clean(reason))];
+    }
+    if comparison.closest.is_empty() {
+        return vec!["closest skills:  no other skill to compare".to_string()];
+    }
+    let mut lines = vec!["closest skills (same role, most similar first):".to_string()];
+    for skill in &comparison.closest {
+        lines.push(format!(
+            "  {:.3}  {} ({})",
+            skill.similarity,
+            clean(&skill.name),
+            clean(&skill.id)
+        ));
+        lines.push(format!("         use_for: {}", clean(&skill.use_for)));
+        if let Some(not_for) = &skill.not_for {
+            lines.push(format!("         not_for: {}", clean(not_for)));
+        }
+    }
+    lines
 }
 
 /// A node's lifecycle as a listing prints it: the stored value, verbatim. For
@@ -1332,6 +1405,82 @@ fn merge_outcome_line(response: &MergeNodesResponse) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_daemon::nodespace::CloseSkill;
+
+    fn compared() -> SkillComparison {
+        SkillComparison {
+            closest: vec![
+                CloseSkill {
+                    id: "skill-1".into(),
+                    name: "Invoice Reminders".into(),
+                    similarity: 0.91234,
+                    use_for: "Remind a client of an unpaid invoice".into(),
+                    not_for: Some("Write a new invoice".into()),
+                },
+                CloseSkill {
+                    id: "skill-2".into(),
+                    name: "Garden\u{1b}[31m Planting".into(),
+                    similarity: 0.5,
+                    use_for: "Plan the garden".into(),
+                    not_for: None,
+                },
+            ],
+            unavailable: None,
+        }
+    }
+
+    #[test]
+    fn a_comparison_prints_each_close_skill_with_its_score_and_texts() {
+        assert_eq!(
+            skill_comparison_lines(&compared()),
+            [
+                "closest skills (same role, most similar first):",
+                "  0.912  Invoice Reminders (skill-1)",
+                "         use_for: Remind a client of an unpaid invoice",
+                "         not_for: Write a new invoice",
+                "  0.500  Garden Planting (skill-2)",
+                "         use_for: Plan the garden",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comparison_that_could_not_run_says_why() {
+        let comparison = SkillComparison {
+            closest: Vec::new(),
+            unavailable: Some("the embedding model is not loaded".into()),
+        };
+        assert_eq!(
+            skill_comparison_lines(&comparison),
+            ["closest skills:  not compared: the embedding model is not loaded"]
+        );
+        assert_eq!(
+            skill_comparison_json(&comparison),
+            json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
+        );
+        assert_eq!(
+            skill_comparison_lines(&SkillComparison::default()),
+            ["closest skills:  no other skill to compare"]
+        );
+    }
+
+    #[test]
+    fn a_comparison_in_json_carries_every_field() {
+        assert_eq!(
+            skill_comparison_json(&compared())["closest"][0],
+            json!({
+                "id": "skill-1",
+                "name": "Invoice Reminders",
+                "similarity": 0.91234,
+                "use_for": "Remind a client of an unpaid invoice",
+                "not_for": "Write a new invoice",
+            })
+        );
+        assert_eq!(
+            skill_comparison_json(&compared())["closest"][1]["not_for"],
+            Value::Null
+        );
+    }
 
     fn dry_run(allowed: bool, unresolved: bool) -> DryRunUpdateResponse {
         DryRunUpdateResponse {

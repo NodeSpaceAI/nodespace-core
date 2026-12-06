@@ -179,6 +179,7 @@ async fn create_then_get_round_trip() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "hello from grpc".into(),
             parent_id: None,
@@ -223,6 +224,7 @@ async fn update_increments_version() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "v1".into(),
             parent_id: None,
@@ -273,6 +275,7 @@ async fn get_children_returns_parent_subtree() {
 
     let parent = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "parent".into(),
             parent_id: None,
@@ -291,6 +294,7 @@ async fn get_children_returns_parent_subtree() {
     for label in ["child-a", "child-b"] {
         client
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: label.into(),
                 parent_id: Some(parent.node_id.clone()),
@@ -344,6 +348,7 @@ async fn delete_node_marks_existed() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "doomed".into(),
             parent_id: None,
@@ -702,6 +707,7 @@ async fn watch_nodes_receives_create_update_delete_events() {
     // Trigger create → update → delete and observe each event.
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "watched node".into(),
             parent_id: None,
@@ -797,6 +803,7 @@ async fn watch_nodes_supports_multiple_concurrent_watchers() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "broadcast me".into(),
             parent_id: None,
@@ -878,6 +885,7 @@ async fn watch_nodes_over_real_transport_suppresses_own_echo_and_delivers_foreig
     // window-a creates a node, tagging the write with its own client id —
     // exactly as every routed write RPC does in production.
     let mut create = tonic::Request::new(CreateNodeRequest {
+        compare_skills: false,
         node_type: "text".into(),
         content: "window-a's own write".into(),
         parent_id: None,
@@ -951,6 +959,7 @@ async fn watch_nodes_closes_when_client_drops_stream() {
 
     client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "post-drop".into(),
             parent_id: None,
@@ -982,6 +991,7 @@ async fn create_node_rejects_malformed_properties() {
 
     let err = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "irrelevant".into(),
             parent_id: None,
@@ -1009,6 +1019,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
     // Create parent
     let parent_resp = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "Parent".into(),
             parent_id: None,
@@ -1028,6 +1039,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
     // Child A — appended via default (End)
     let child_a_resp = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "Child A".into(),
             parent_id: Some(parent_id.clone()),
@@ -1047,6 +1059,7 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
     // Child B — inserted at Beginning, should become first
     client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "Child B".into(),
             parent_id: Some(parent_id.clone()),
@@ -1148,6 +1161,7 @@ async fn create_node_with_collection_and_lifecycle_status() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "parity test node".into(),
             parent_id: None,
@@ -1192,6 +1206,7 @@ async fn update_node_auto_fetches_version_when_omitted() {
 
     let created = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "before".into(),
             parent_id: None,
@@ -1251,6 +1266,7 @@ async fn update_node_add_then_remove_collection_membership() {
 
     let node = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "membership node".into(),
             parent_id: None,
@@ -1341,6 +1357,7 @@ async fn move_node_to_root_when_new_parent_id_unset() {
     // Create a parent node and a child.
     let parent = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "parent".into(),
             parent_id: None,
@@ -1358,6 +1375,7 @@ async fn move_node_to_root_when_new_parent_id_unset() {
 
     let child = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "child".into(),
             parent_id: Some(parent.node_id.clone()),
@@ -1425,6 +1443,7 @@ async fn move_node_to_root_when_new_parent_id_empty_string() {
 
     let parent = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "parent2".into(),
             parent_id: None,
@@ -1442,6 +1461,7 @@ async fn move_node_to_root_when_new_parent_id_empty_string() {
 
     let child = client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "child2".into(),
             parent_id: Some(parent.node_id.clone()),
@@ -1503,6 +1523,7 @@ async fn create_and_move_replies_carry_the_store_placement() {
 
     let create =
         |content: &str, parent_id: Option<String>, position: Option<CreatePos>| CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: content.into(),
             parent_id,
@@ -1755,6 +1776,7 @@ async fn query_nodes_simple_pages_tile_full_set_exactly_once_with_default_orderi
     for i in 0..TOTAL {
         let node = client
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: format!("{MARKER} {i:03}"),
                 parent_id: None,
@@ -1832,6 +1854,7 @@ async fn query_nodes_simple_clamps_an_oversized_limit_to_the_max_page_size() {
     for i in 0..SEEDED {
         client
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: format!("{MARKER} {i:03}"),
                 parent_id: None,
@@ -1882,6 +1905,7 @@ async fn count_nodes_and_count_roots_report_totals_without_transferring_records(
     for i in 0..SEEDED {
         client
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: format!("{MARKER} {i}"),
                 parent_id: None,
@@ -1953,6 +1977,7 @@ async fn count_query_reports_exact_total_ignoring_limit_and_sorting() {
     for i in 0..SEEDED {
         client
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: format!("{MARKER} {i}"),
                 parent_id: None,

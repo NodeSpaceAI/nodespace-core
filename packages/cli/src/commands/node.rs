@@ -652,6 +652,7 @@ async fn create(
                 .into_iter()
                 .map(|(name, target_id)| NewNodeRelationship { name, target_id })
                 .collect(),
+            compare_skills: true,
         })
         .await
         .context("CreateNode RPC failed")?
@@ -662,7 +663,7 @@ async fn create(
     if let Some(note) = created_type_note(&requested_type, &node.node_type) {
         eprintln!("{note}");
     }
-    output::print_node(&node, json)
+    output::print_saved_node(&node, response.skill_comparison.as_ref(), json)
 }
 
 /// The note that names the type a create made when it is not the one asked
@@ -719,6 +720,7 @@ async fn update(
         lifecycle_status: None,
         typed_client: false,
         unset_properties: unset_properties.clone(),
+        compare_skills: true,
     };
     if args.dry_run {
         return dry_run(client, request, json).await;
@@ -733,7 +735,7 @@ async fn update(
     let node = response.node_data.context("daemon returned no node_data")?;
     journal.record(&node.id, node.version);
     ensure_unset_applied(&node, &unset_properties)?;
-    output::print_node(&node, json)
+    output::print_saved_node(&node, response.skill_comparison.as_ref(), json)
 }
 
 /// An edit is a read, a replacement in the content read, and an ordinary
@@ -770,6 +772,7 @@ async fn edit(
             node_id: node.id,
             version: Some(node.version),
             content: Some(content),
+            compare_skills: true,
             ..Default::default()
         })
         .await
@@ -778,7 +781,7 @@ async fn edit(
 
     let node = response.node_data.context("daemon returned no node_data")?;
     journal.record(&node.id, node.version);
-    output::print_node(&node, json)
+    output::print_saved_node(&node, response.skill_comparison.as_ref(), json)
 }
 
 /// Ask the daemon what the rules would say to `request`, and print it. The
@@ -808,6 +811,7 @@ async fn set_status(
     let properties = json!({ "status": args.status }).to_string();
 
     let request = UpdateNodeRequest {
+        compare_skills: false,
         node_id: args.id,
         version: args.version, // unset: the server reads the current version
         node_type: None,
