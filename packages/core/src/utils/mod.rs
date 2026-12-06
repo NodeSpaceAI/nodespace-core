@@ -2,8 +2,13 @@
 //!
 //! This module provides common utility functions used across the codebase.
 
+mod displayed_text;
 mod markdown;
 
+pub use displayed_text::{
+    displayed_text, find_quote, inline_markdown_text, resolve_highlight, text_between, QuoteSearch,
+    MENTION_PLACEHOLDER,
+};
 pub use markdown::{interpolate_title_template_with_schema, strip_markdown, title_template_fields};
 
 /// `noun` behind its indefinite article: "a task", "an issue".

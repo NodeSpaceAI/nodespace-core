@@ -61,8 +61,9 @@ pub struct GetArgs {
     #[command(flatten)]
     pub read: ReadArgs,
     /// Also show every comment on the node, oldest first, each with its
-    /// author and replies. Without it only the number of comments and
-    /// replies is shown.
+    /// author, its quote, whether its highlight is lost, and its replies.
+    /// Without it only the number of comments and replies is shown, and of
+    /// lost highlights when there are any.
     #[arg(long, conflicts_with = "version_only")]
     pub comments: bool,
 }

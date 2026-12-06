@@ -16,7 +16,8 @@ use crate::NodeClient;
 
 #[derive(Subcommand, Debug)]
 pub enum CommentAction {
-    /// Add a comment on the whole of a node. The node itself is not changed.
+    /// Add a comment on the whole of a node, or with --quote on the part of
+    /// its text the quote covers. The node itself is not changed.
     Add(AddArgs),
     /// Reply to a comment. A reply cannot be replied to.
     Reply(ReplyArgs),
@@ -33,6 +34,13 @@ pub struct AddArgs {
     /// The comment's text (markdown).
     #[arg(long, value_parser = parse_content)]
     pub content: String,
+    /// Comment on this part of the node's text instead of the whole node:
+    /// the text as it reads, without markdown, with a mention as the one
+    /// character U+FFFC. Refused when it does not occur in the node's
+    /// text or occurs more than once, and on a type whose text is not
+    /// shown as inline markdown (a code block, a quote block, a table).
+    #[arg(long, value_parser = parse_quote)]
+    pub quote: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -71,6 +79,10 @@ fn parse_content(s: &str) -> Result<String, String> {
     crate::commands::node::refuse_flag_as_value("--content", s)
 }
 
+fn parse_quote(s: &str) -> Result<String, String> {
+    crate::commands::node::refuse_flag_as_value("--quote", s)
+}
+
 pub async fn run(client: &mut NodeClient, action: CommentAction, json: bool) -> Result<()> {
     match action {
         CommentAction::Add(args) => {
@@ -79,6 +91,7 @@ pub async fn run(client: &mut NodeClient, action: CommentAction, json: bool) -> 
                 .create_comment(CreateCommentRequest {
                     target_id: args.node_id,
                     content: args.content,
+                    quote: args.quote,
                 })
                 .await
                 .map_err(|status| rule_error(status, "CreateComment"))?

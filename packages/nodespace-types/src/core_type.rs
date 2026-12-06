@@ -745,6 +745,51 @@ impl CoreNodeType {
             && !self.is_a(Self::CommentReply)
     }
 
+    /// Whether the app shows a node of this type as one run of inline
+    /// markdown, so that a comment may cover part of its text. A type shown
+    /// any other way (a code block, a quote block, a table, a rule, a date
+    /// page, a person card, a settings or schema form) takes comments only on
+    /// the whole node. Each type is decided here, a subtype with its base.
+    pub const fn shows_inline_markdown(self) -> bool {
+        match self {
+            Self::Text
+            | Self::Header
+            | Self::OrderedList
+            | Self::Checkbox
+            | Self::AgentGuidance
+            | Self::Task
+            | Self::Issue
+            | Self::Project
+            | Self::SoftwareProject
+            | Self::Spec
+            | Self::Decision
+            | Self::Collection
+            | Self::Skill => true,
+            Self::CodeBlock
+            | Self::QuoteBlock
+            | Self::HorizontalLine
+            | Self::Table
+            | Self::Date
+            | Self::Person
+            | Self::DatabaseSettings
+            | Self::Query
+            | Self::Schema
+            | Self::Play
+            | Self::AiChat
+            | Self::AiChatNative
+            | Self::AiChatPty
+            | Self::AiChatAcp
+            | Self::AiChatMessage
+            | Self::Comment
+            | Self::CommentReply
+            | Self::Tool
+            | Self::ToolNative
+            | Self::ToolMcp
+            | Self::ToolRest
+            | Self::ToolCli => false,
+        }
+    }
+
     /// The core types no node may reference.
     pub fn unreferenceable() -> Vec<Self> {
         Self::ALL
@@ -1248,6 +1293,19 @@ mod tests {
             CoreNodeType::CommentReply,
         ] {
             assert!(!refused.accepts_comments(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_subtype_is_shown_as_its_base_is() {
+        for t in CoreNodeType::ALL {
+            if let Some(parent) = t.parent() {
+                assert_eq!(
+                    t.shows_inline_markdown(),
+                    parent.shows_inline_markdown(),
+                    "{t} is shown differently from {parent}"
+                );
+            }
         }
     }
 }

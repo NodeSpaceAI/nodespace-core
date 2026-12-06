@@ -59,7 +59,7 @@ mod hierarchy_event_tests;
 mod inherited_behavior_rule_tests;
 
 pub use bulk::TrustedImportFollowUp;
-pub use comments::{CommentCount, CommentThread};
+pub use comments::{CommentCount, CommentHighlight, CommentThread, NodeHighlights};
 pub use conflicts::deterministic_conflict_id;
 pub use hierarchy::render_subtree_markdown;
 pub use invariants::DryRunVerdict;

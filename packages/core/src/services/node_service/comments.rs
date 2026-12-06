@@ -12,6 +12,7 @@ use super::crud::CreateAs;
 use super::*;
 use crate::models::schema::CREATED_BY_RELATIONSHIP;
 use crate::models::{CommentRange, CoreNodeType, NodeReference};
+use crate::utils::QuoteSearch;
 use std::collections::HashMap;
 
 /// A comment on a node, as [`NodeService::get_comments`] returns it.
@@ -21,6 +22,11 @@ pub struct CommentThread {
     /// The part of the node's text the comment covers; `None` for a comment
     /// on the whole node.
     pub range: Option<CommentRange>,
+    /// Where the comment's highlight is drawn in the node's displayed text
+    /// as it is now, worked out on this read and never stored: `None` for a
+    /// comment on the whole node, and for a range comment whose highlight is
+    /// lost.
+    pub highlight: Option<CommentRange>,
     /// Its replies, in order.
     pub replies: Vec<Node>,
     /// Who wrote the comment and each reply: the person its `created_by`
@@ -29,34 +35,95 @@ pub struct CommentThread {
     pub authors: HashMap<String, NodeReference>,
 }
 
+impl CommentThread {
+    /// Whether this is a range comment whose text can no longer be found in
+    /// the node: shown among the whole-node comments with its quote.
+    pub fn highlight_lost(&self) -> bool {
+        self.range.is_some() && self.highlight.is_none()
+    }
+}
+
 /// How many comments are on a node and how many replies they have, as
 /// [`NodeService::count_comments`] returns it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommentCount {
     pub comments: u64,
     pub replies: u64,
+    /// How many of the comments are range comments whose highlight is lost.
+    pub lost_highlights: u64,
+}
+
+/// A node's displayed text and where each of its range comments is
+/// highlighted in it, as [`NodeService::get_highlights`] returns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeHighlights {
+    /// What a reader sees of the node's content; `None` when the app does
+    /// not show the node's type as inline markdown.
+    pub displayed_text: Option<String>,
+    /// Each range comment on the node, oldest first and then by id.
+    pub highlights: Vec<CommentHighlight>,
+}
+
+/// One range comment's stored range and where it is drawn now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentHighlight {
+    pub comment_id: String,
+    /// The range as stored when the comment was made.
+    pub range: CommentRange,
+    /// Where it is drawn now; `None` when the highlight is lost.
+    pub highlight: Option<CommentRange>,
+}
+
+/// Where a new comment is: the whole node, a range of its displayed text as
+/// selected, or the only occurrence of a quote in that text.
+enum Anchor {
+    Node,
+    Range(CommentRange),
+    Quote(String),
 }
 
 impl NodeService {
     /// Add a comment with `content` to `target_id`: on the whole node, or on
-    /// `range` of its text. The comment and its `comment_on` edge are written
-    /// in one transaction; the target is not changed. Returns the comment's
-    /// id.
+    /// `range` of its displayed text. The comment and its `comment_on` edge
+    /// are written in one transaction; the target is not changed. Returns the
+    /// comment's id.
     ///
     /// Refused when the target does not exist, or is a chat, a chat message,
-    /// a comment or a reply.
+    /// a comment or a reply; and, for a range, when the app does not show the
+    /// target's type as inline markdown or its displayed text from `start` to
+    /// `end` is not `quote`.
     pub async fn create_comment(
         &self,
         target_id: &str,
         content: &str,
         range: Option<CommentRange>,
     ) -> Result<String, NodeServiceError> {
-        let edge_data = match &range {
-            Some(range) => serde_json::to_value(range).map_err(|e| {
-                NodeServiceError::invalid_update(format!("Invalid comment range: {e}"))
-            })?,
-            None => serde_json::json!({}),
-        };
+        let anchor = range.map_or(Anchor::Node, Anchor::Range);
+        self.create_anchored_comment(target_id, content, anchor)
+            .await
+    }
+
+    /// Add a comment with `content` on the part of `target_id`'s displayed
+    /// text that `quote` covers, storing its start, end and quote. Refused,
+    /// saying which, when the quote does not occur in the displayed text or
+    /// occurs more than once, and wherever [`Self::create_comment`] refuses
+    /// a range.
+    pub async fn create_comment_by_quote(
+        &self,
+        target_id: &str,
+        content: &str,
+        quote: &str,
+    ) -> Result<String, NodeServiceError> {
+        self.create_anchored_comment(target_id, content, Anchor::Quote(quote.to_string()))
+            .await
+    }
+
+    async fn create_anchored_comment(
+        &self,
+        target_id: &str,
+        content: &str,
+        anchor: Anchor,
+    ) -> Result<String, NodeServiceError> {
         let comment = Node::new(
             CoreNodeType::Comment.as_str().to_string(),
             content.to_string(),
@@ -87,6 +154,12 @@ impl NodeService {
                         target.node_type
                     )));
                     }
+                    let edge_data = match anchored_range(tx.store_tx(), &target, anchor).await? {
+                        Some(range) => serde_json::to_value(range).map_err(|e| {
+                            NodeServiceError::invalid_update(format!("Invalid comment range: {e}"))
+                        })?,
+                        None => serde_json::json!({}),
+                    };
                     let comment_id = service
                         .create_node_in_tx_as(tx, comment, true, CreateAs::Comment)
                         .await?;
@@ -166,12 +239,18 @@ impl NodeService {
             .await
             .map_err(NodeServiceError::from_store)?;
         let mut threads = Vec::with_capacity(comments.len());
+        let mut shown = Shown::Unread;
         for (comment, edge) in comments {
             let range = comment_range(&comment.id, edge)?;
+            let highlight = match &range {
+                Some(range) => self.resolve(node_id, &mut shown, range).await?,
+                None => None,
+            };
             let replies = self.get_children(&comment.id).await?;
             threads.push(CommentThread {
                 comment,
                 range,
+                highlight,
                 replies,
                 authors: HashMap::new(),
             });
@@ -240,7 +319,85 @@ impl NodeService {
             .count_comments_on(node_id)
             .await
             .map_err(NodeServiceError::from_store)?;
-        Ok(CommentCount { comments, replies })
+        let lost_highlights = if comments == 0 {
+            0
+        } else {
+            self.get_highlights(node_id)
+                .await?
+                .highlights
+                .iter()
+                .filter(|h| h.highlight.is_none())
+                .count() as u64
+        };
+        Ok(CommentCount {
+            comments,
+            replies,
+            lost_highlights,
+        })
+    }
+
+    /// `node_id`'s displayed text and where each of its range comments is
+    /// highlighted in it now. Worked out on each read; nothing is written.
+    pub async fn get_highlights(&self, node_id: &str) -> Result<NodeHighlights, NodeServiceError> {
+        let comments = self
+            .store
+            .get_comments_on(node_id)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        let mut shown = Shown::Unread;
+        let mut highlights = Vec::new();
+        for (comment, edge) in comments {
+            if let Some(range) = comment_range(&comment.id, edge)? {
+                let highlight = self.resolve(node_id, &mut shown, &range).await?;
+                highlights.push(CommentHighlight {
+                    comment_id: comment.id,
+                    range,
+                    highlight,
+                });
+            }
+        }
+        let displayed_text = match shown {
+            Shown::Read(text) => text,
+            Shown::Unread => self.displayed_text_of(node_id).await?,
+        };
+        Ok(NodeHighlights {
+            displayed_text,
+            highlights,
+        })
+    }
+
+    /// What a reader sees of `node_id`'s content: `None` when the node is
+    /// gone or the app does not show its type as inline markdown.
+    pub async fn displayed_text_of(
+        &self,
+        node_id: &str,
+    ) -> Result<Option<String>, NodeServiceError> {
+        let Some(node) = self.get_node(node_id).await? else {
+            return Ok(None);
+        };
+        let core = self
+            .store
+            .core_type_of(&node.node_type)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        Ok(crate::utils::displayed_text(core, &node.content))
+    }
+
+    /// Where `range` is drawn in `node_id`'s displayed text, read once into
+    /// `shown` for all of a node's comments.
+    async fn resolve(
+        &self,
+        node_id: &str,
+        shown: &mut Shown,
+        range: &CommentRange,
+    ) -> Result<Option<CommentRange>, NodeServiceError> {
+        if let Shown::Unread = shown {
+            *shown = Shown::Read(self.displayed_text_of(node_id).await?);
+        }
+        Ok(match shown {
+            Shown::Read(Some(text)) => crate::utils::resolve_highlight(text, range),
+            Shown::Read(None) | Shown::Unread => None,
+        })
     }
 
     /// Refuse a merge whose comments cannot move: `survivor_id` must exist,
@@ -288,6 +445,66 @@ impl NodeService {
             "Node '{id}' is a '{}' node, not a comment or a reply",
             node.node_type
         )))
+    }
+}
+
+/// A node's displayed text, read at most once for all its comments.
+enum Shown {
+    Unread,
+    Read(Option<String>),
+}
+
+/// The range a new comment on `target` covers: `None` for a comment on the
+/// whole node, else the range checked or found in the target's displayed
+/// text.
+async fn anchored_range(
+    tx: &crate::db::Tx<'_>,
+    target: &Node,
+    anchor: Anchor,
+) -> Result<Option<CommentRange>, NodeServiceError> {
+    if let Anchor::Node = anchor {
+        return Ok(None);
+    }
+    let core = crate::db::SqliteStore::core_type_of_in_tx(tx, &target.node_type)
+        .await
+        .map_err(NodeServiceError::from_store)?;
+    let id = &target.id;
+    let Some(shown) = crate::utils::displayed_text(core, &target.content) else {
+        return Err(NodeServiceError::invalid_update(format!(
+            "Node '{id}' is a '{}' node, whose text is not shown as inline markdown, so a \
+             comment cannot cover part of it: comment on the whole node instead",
+            target.node_type
+        )));
+    };
+    match anchor {
+        Anchor::Node => Ok(None),
+        Anchor::Range(range) => match crate::utils::text_between(&shown, range.start, range.end) {
+            Some(text) if text == range.quote => Ok(Some(range)),
+            found => Err(NodeServiceError::invalid_update(format!(
+                "The range {}..{} of node '{id}' does not show the quote \"{}\"{}",
+                range.start,
+                range.end,
+                range.quote,
+                found.map_or_else(
+                    || ": it is not a range of the node's displayed text".to_string(),
+                    |text| format!(": it shows \"{text}\""),
+                )
+            ))),
+        },
+        Anchor::Quote(quote) => match crate::utils::find_quote(&shown, &quote) {
+            QuoteSearch::Once(range) => Ok(Some(range)),
+            QuoteSearch::Absent if quote.is_empty() => Err(NodeServiceError::invalid_update(
+                "The quote is empty: quote the text the comment is on".to_string(),
+            )),
+            QuoteSearch::Absent => Err(NodeServiceError::invalid_update(format!(
+                "The quote \"{quote}\" does not occur in the displayed text of node '{id}': \
+                 quote the text as it reads, without markdown"
+            ))),
+            QuoteSearch::Repeated(times) => Err(NodeServiceError::invalid_update(format!(
+                "The quote \"{quote}\" occurs {times} times in the displayed text of node \
+                 '{id}': quote a longer passage that occurs once"
+            ))),
+        },
     }
 }
 
@@ -537,14 +754,16 @@ mod tests {
             svc.count_comments(&target).await.unwrap(),
             CommentCount {
                 comments: 2,
-                replies: 3
+                replies: 3,
+                lost_highlights: 0
             }
         );
         assert_eq!(
             svc.count_comments(&other).await.unwrap(),
             CommentCount {
                 comments: 1,
-                replies: 1
+                replies: 1,
+                lost_highlights: 0
             }
         );
     }
@@ -1323,6 +1542,240 @@ mod tests {
         assert_eq!(
             comment_ids(&svc.get_comments(date).await.unwrap()),
             vec![comment]
+        );
+    }
+
+    async fn of_type(svc: &NodeService, node_type: &str, content: &str) -> String {
+        svc.create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: node_type.to_string(),
+            content: content.to_string(),
+            parent_id: None,
+            position: crate::services::InsertPositionOwned::End,
+            properties: json!({}),
+            lifecycle_status: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn set_content(svc: &NodeService, id: &str, content: &str) {
+        svc.update_node(
+            id,
+            version(svc, id).await,
+            NodeUpdate {
+                content: Some(content.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    fn refusal(result: Result<String, NodeServiceError>) -> String {
+        result.expect_err("refused").to_string()
+    }
+
+    #[tokio::test]
+    async fn a_comment_by_quote_stores_the_displayed_texts_range_and_quote() {
+        let (svc, _tmp) = service().await;
+        let target = text(
+            &svc,
+            "Ship the **new [importer](https://x.io)** by `friday`",
+            None,
+        )
+        .await;
+        let comment = svc
+            .create_comment_by_quote(&target, "which one?", "new importer")
+            .await
+            .unwrap();
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment]);
+        // The same range a selection of that text in the app stores.
+        assert_eq!(threads[0].range, Some(range(9, 21, "new importer")));
+        assert_eq!(threads[0].highlight, Some(range(9, 21, "new importer")));
+        assert!(!threads[0].highlight_lost());
+    }
+
+    #[tokio::test]
+    async fn a_quote_that_is_absent_or_repeated_is_refused_saying_which() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "the cat and the **dog**", None).await;
+
+        let absent = refusal(svc.create_comment_by_quote(&target, "x", "**dog**").await);
+        assert!(absent.contains("does not occur"), "{absent}");
+        let repeated = refusal(svc.create_comment_by_quote(&target, "x", "the").await);
+        assert!(repeated.contains("occurs 2 times"), "{repeated}");
+        let empty = refusal(svc.create_comment_by_quote(&target, "x", "").await);
+        assert!(empty.contains("empty"), "{empty}");
+        assert!(svc.get_comments(&target).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_range_that_does_not_show_its_quote_is_refused() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "the **quick** fox", None).await;
+        let wrong = refusal(
+            svc.create_comment(&target, "x", Some(range(0, 3, "quick")))
+                .await,
+        );
+        assert!(wrong.contains("it shows \"the\""), "{wrong}");
+        let outside = refusal(
+            svc.create_comment(&target, "x", Some(range(10, 40, "fox")))
+                .await,
+        );
+        assert!(outside.contains("not a range"), "{outside}");
+        // The markdown source's positions are not the displayed text's.
+        assert!(svc
+            .create_comment(&target, "x", Some(range(6, 11, "quick")))
+            .await
+            .is_err());
+        svc.create_comment(&target, "x", Some(range(4, 9, "quick")))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_type_not_shown_as_inline_markdown_takes_whole_node_comments_only() {
+        let (svc, _tmp) = service().await;
+        let code = of_type(&svc, "code-block", "```\nlet a = 1;\n```").await;
+        let by_quote = refusal(svc.create_comment_by_quote(&code, "x", "let").await);
+        assert!(
+            by_quote.contains("not shown as inline markdown"),
+            "{by_quote}"
+        );
+        let by_range = refusal(
+            svc.create_comment(&code, "x", Some(range(0, 3, "```")))
+                .await,
+        );
+        assert!(
+            by_range.contains("not shown as inline markdown"),
+            "{by_range}"
+        );
+        svc.create_comment(&code, "whole node", None).await.unwrap();
+
+        let header = of_type(&svc, "header", "## The **plan**").await;
+        let on_header = svc
+            .create_comment_by_quote(&header, "x", "The plan")
+            .await
+            .unwrap();
+        assert_eq!(
+            svc.get_comments(&header).await.unwrap()[0].range,
+            Some(range(0, 8, "The plan")),
+            "a header's displayed text has no # marks: {on_header}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_highlight_stays_moves_or_is_lost_as_the_text_changes() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "the quick fox", None).await;
+        let comment = svc
+            .create_comment_by_quote(&target, "x", "quick")
+            .await
+            .unwrap();
+
+        // Formatting around the range keeps it where it is.
+        set_content(&svc, &target, "the **quick** fox").await;
+        let thread = svc.get_comments(&target).await.unwrap().remove(0);
+        assert_eq!(thread.highlight, Some(range(4, 9, "quick")));
+
+        // Text before it moves it to the quote's only occurrence.
+        set_content(&svc, &target, "so, the very quick fox").await;
+        let thread = svc.get_comments(&target).await.unwrap().remove(0);
+        assert_eq!(thread.highlight, Some(range(13, 18, "quick")));
+        assert_eq!(thread.range, Some(range(4, 9, "quick")), "the stored range");
+
+        // Gone, or repeated away from the range: lost.
+        set_content(&svc, &target, "the slow fox").await;
+        let thread = svc.get_comments(&target).await.unwrap().remove(0);
+        assert!(thread.highlight_lost());
+        set_content(&svc, &target, "a quick, quick fox").await;
+        assert!(svc.get_comments(&target).await.unwrap()[0].highlight_lost());
+        assert_eq!(
+            svc.count_comments(&target).await.unwrap().lost_highlights,
+            1
+        );
+        let highlights = svc.get_highlights(&target).await.unwrap();
+        assert_eq!(
+            highlights.displayed_text.as_deref(),
+            Some("a quick, quick fox")
+        );
+        assert_eq!(
+            highlights.highlights,
+            vec![CommentHighlight {
+                comment_id: comment,
+                range: range(4, 9, "quick"),
+                highlight: None,
+            }]
+        );
+
+        // A whole-node comment is never lost.
+        svc.create_comment(&target, "whole", None).await.unwrap();
+        assert_eq!(
+            svc.count_comments(&target).await.unwrap().lost_highlights,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn renaming_a_mentioned_node_does_not_move_a_highlight() {
+        let (svc, _tmp) = service().await;
+        let person = text(&svc, "Al", None).await;
+        let target = text(
+            &svc,
+            &format!("ask [Al](nodespace://{person}) about the plan"),
+            None,
+        )
+        .await;
+        svc.create_comment_by_quote(&target, "x", "the plan")
+            .await
+            .unwrap();
+        let before = svc.get_comments(&target).await.unwrap().remove(0);
+
+        set_content(&svc, &person, "Alexandra Smith").await;
+        set_content(
+            &svc,
+            &target,
+            &format!("ask [Alexandra Smith](nodespace://{person}) about the plan"),
+        )
+        .await;
+        let after = svc.get_comments(&target).await.unwrap().remove(0);
+        assert_eq!(after.highlight, before.range);
+        assert_eq!(after.highlight, Some(range(12, 20, "the plan")));
+    }
+
+    #[tokio::test]
+    async fn resolving_highlights_writes_nothing() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "the quick fox", None).await;
+        let comment = svc
+            .create_comment_by_quote(&target, "x", "quick")
+            .await
+            .unwrap();
+        // The highlight now moves, which a write-back would store.
+        set_content(&svc, &target, "so, the quick fox").await;
+        let target_before = svc.get_node(&target).await.unwrap().unwrap();
+        let comment_before = svc.get_node(&comment).await.unwrap().unwrap();
+        let edge_before = svc.store().get_comments_on(&target).await.unwrap();
+
+        svc.get_comments(&target).await.unwrap();
+        svc.get_highlights(&target).await.unwrap();
+        svc.count_comments(&target).await.unwrap();
+
+        assert_eq!(svc.get_node(&target).await.unwrap().unwrap(), target_before);
+        assert_eq!(
+            svc.get_node(&comment).await.unwrap().unwrap(),
+            comment_before
+        );
+        assert_eq!(
+            svc.store().get_comments_on(&target).await.unwrap(),
+            edge_before
+        );
+        assert_eq!(
+            edge_before[0].1,
+            json!({"start": 4, "end": 9, "quote": "quick"}),
+            "the stored range is the one the comment was made with"
         );
     }
 }

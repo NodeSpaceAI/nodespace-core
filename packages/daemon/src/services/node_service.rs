@@ -51,22 +51,23 @@ use crate::nodespace::{
     AddNodeToCollectionByPathRequest, AddNodeToCollectionRequest, AttachedSkillEntry,
     BatchUpdateFailure, BodyNode, CloseSkill, CollectionIdResponse, CollectionIdsResponse,
     CollectionInfo, CollectionListResponse, CollectionMembersRequest,
-    CommentCount as CommentCountProto, CommentRange as CommentRangeProto, CommentResponse,
-    CommentThreadData, ConflictListResponse, ConflictRecord as ConflictRecordProto,
-    ConflictResponse, ConflictsForNodeRequest, ContextItem, ContextItemSkill, ContextNode,
-    CountNodesResponse, CreateCollectionRequest, CreateCommentRequest, CreateMentionRequest,
-    CreateNodeRequest, CreateRelationshipRequest, CreateRelationshipResponse,
-    DeleteCollectionRequest, DeleteCommentRequest, DeleteCommentResponse, DeleteMentionRequest,
-    DeleteNodeRequest, DeleteNodeResponse, DeleteRelationshipRequest, DeleteRelationshipResponse,
-    DryRunUpdateResponse, EditCommentRequest, Empty, ExecuteQueryRequest,
-    FindCollectionByPathRequest, FindDuplicateRequest, GetAllCollectionsRequest,
-    GetAllSchemasRequest, GetChildrenRequest, GetChildrenTreeRequest, GetCollectionByNameRequest,
-    GetCommentsRequest, GetCommentsResponse, GetConflictRequest, GetDaemonMemoryRequest,
-    GetDaemonMemoryResponse, GetDaemonVersionRequest, GetDaemonVersionResponse,
-    GetNodeContextRequest, GetNodeContextResponse, GetNodeRelationshipsRequest,
-    GetNodeRelationshipsResponse, GetNodeRequest, GetNodesBatchRequest, GetNodesBatchResponse,
-    GetRelatedNodesRequest, GetRelatedNodesResponse, GetRootsRequest, GetSchemaDefinitionRequest,
-    GetSkillRequest, GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
+    CommentCount as CommentCountProto, CommentHighlightData, CommentRange as CommentRangeProto,
+    CommentResponse, CommentThreadData, ConflictListResponse,
+    ConflictRecord as ConflictRecordProto, ConflictResponse, ConflictsForNodeRequest, ContextItem,
+    ContextItemSkill, ContextNode, CountNodesResponse, CreateCollectionRequest,
+    CreateCommentRequest, CreateMentionRequest, CreateNodeRequest, CreateRelationshipRequest,
+    CreateRelationshipResponse, DeleteCollectionRequest, DeleteCommentRequest,
+    DeleteCommentResponse, DeleteMentionRequest, DeleteNodeRequest, DeleteNodeResponse,
+    DeleteRelationshipRequest, DeleteRelationshipResponse, DryRunUpdateResponse,
+    EditCommentRequest, Empty, ExecuteQueryRequest, FindCollectionByPathRequest,
+    FindDuplicateRequest, GetAllCollectionsRequest, GetAllSchemasRequest, GetChildrenRequest,
+    GetChildrenTreeRequest, GetCollectionByNameRequest, GetCommentsRequest, GetCommentsResponse,
+    GetConflictRequest, GetDaemonMemoryRequest, GetDaemonMemoryResponse, GetDaemonVersionRequest,
+    GetDaemonVersionResponse, GetHighlightsRequest, GetHighlightsResponse, GetNodeContextRequest,
+    GetNodeContextResponse, GetNodeRelationshipsRequest, GetNodeRelationshipsResponse,
+    GetNodeRequest, GetNodesBatchRequest, GetNodesBatchResponse, GetRelatedNodesRequest,
+    GetRelatedNodesResponse, GetRootsRequest, GetSchemaDefinitionRequest, GetSkillRequest,
+    GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
     ListPendingSeedUpdatesRequest, MatchedQuery, MentionAutocompleteRequest, MentionIdsResponse,
     MentionResponse, MentionTargetRequest, MergeNodesRequest, MergeNodesResponse,
     MoveChildrenToParentRequest, MoveChildrenToParentResponse, MoveNodeRequest, NodeBody,
@@ -720,11 +721,19 @@ impl GrpcNodeService for NodeServiceImpl {
     ) -> Result<Response<CommentResponse>, Status> {
         let this = self.route(&request).await?;
         let req = request.into_inner();
-        let id = this
-            .node_service
-            .create_comment(&req.target_id, &req.content, None)
-            .await
-            .map_err(service_error_to_status)?;
+        let created = match &req.quote {
+            Some(quote) => {
+                this.node_service
+                    .create_comment_by_quote(&req.target_id, &req.content, quote)
+                    .await
+            }
+            None => {
+                this.node_service
+                    .create_comment(&req.target_id, &req.content, None)
+                    .await
+            }
+        };
+        let id = created.map_err(service_error_to_status)?;
         comment_response(&this.node_service, &id).await
     }
 
@@ -799,17 +808,16 @@ impl GrpcNodeService for NodeServiceImpl {
             .map_err(service_error_to_status)?;
         let mut comments = Vec::with_capacity(threads.len());
         for thread in threads {
+            let highlight_lost = thread.highlight_lost();
             let mut replies = Vec::with_capacity(thread.replies.len());
             for reply in thread.replies {
                 replies.push(node_to_proto_collapsed(&this.node_service, reply).await?);
             }
             comments.push(CommentThreadData {
                 comment: Some(node_to_proto_collapsed(&this.node_service, thread.comment).await?),
-                range: thread.range.map(|range| CommentRangeProto {
-                    start: range.start,
-                    end: range.end,
-                    quote: range.quote,
-                }),
+                range: thread.range.map(comment_range_to_proto),
+                highlight: thread.highlight.map(comment_range_to_proto),
+                highlight_lost,
                 replies,
                 authors: thread
                     .authors
@@ -828,6 +836,32 @@ impl GrpcNodeService for NodeServiceImpl {
             });
         }
         Ok(Response::new(GetCommentsResponse { comments }))
+    }
+
+    async fn get_highlights(
+        &self,
+        request: Request<GetHighlightsRequest>,
+    ) -> Result<Response<GetHighlightsResponse>, Status> {
+        let this = self.route(&request).await?;
+        let req = request.into_inner();
+        fetch_node(&this.node_service, &req.node_id).await?;
+        let found = this
+            .node_service
+            .get_highlights(&req.node_id)
+            .await
+            .map_err(service_error_to_status)?;
+        Ok(Response::new(GetHighlightsResponse {
+            displayed_text: found.displayed_text,
+            highlights: found
+                .highlights
+                .into_iter()
+                .map(|h| CommentHighlightData {
+                    comment_id: h.comment_id,
+                    range: Some(comment_range_to_proto(h.range)),
+                    highlight: h.highlight.map(comment_range_to_proto),
+                })
+                .collect(),
+        }))
     }
 
     async fn update_node(
@@ -3369,6 +3403,15 @@ fn comment_count_to_proto(count: nodespace_core::services::CommentCount) -> Comm
     CommentCountProto {
         comments: count.comments,
         replies: count.replies,
+        lost_highlights: count.lost_highlights,
+    }
+}
+
+fn comment_range_to_proto(range: nodespace_core::models::CommentRange) -> CommentRangeProto {
+    CommentRangeProto {
+        start: range.start,
+        end: range.end,
+        quote: range.quote,
     }
 }
 
@@ -6182,6 +6225,7 @@ mod tests {
             .create_comment(Request::new(CreateCommentRequest {
                 target_id: target.id.clone(),
                 content: "Looks right".to_string(),
+                quote: None,
             }))
             .await
             .unwrap()
@@ -6220,6 +6264,7 @@ mod tests {
             .create_comment(Request::new(CreateCommentRequest {
                 target_id: "00000000-0000-0000-0000-000000000000".to_string(),
                 content: "nowhere".to_string(),
+                quote: None,
             }))
             .await
             .unwrap_err();
@@ -6304,6 +6349,102 @@ mod tests {
             .unwrap();
         assert_eq!(after.version, target.version);
         assert_eq!(after.content, target.content);
+    }
+
+    /// A comment added by quote stores the displayed text's range; the
+    /// highlights RPC and a comment read say where it is drawn as the text
+    /// changes, and the count says when it is lost.
+    #[tokio::test]
+    async fn a_comment_by_quote_is_highlighted_until_its_text_is_gone() {
+        use crate::nodespace::{CreateCommentRequest, GetCommentsRequest, GetHighlightsRequest};
+        let (svc, _tmp) = make_service().await;
+        let target = svc
+            .node_service
+            .create_node_with_parent(nodespace_core::services::CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: "the **quick** fox".to_string(),
+                parent_id: None,
+                position: nodespace_core::services::InsertPositionOwned::End,
+                properties: serde_json::json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap();
+        let add = |quote: &str| {
+            Request::new(CreateCommentRequest {
+                target_id: target.clone(),
+                content: "a note".to_string(),
+                quote: Some(quote.to_string()),
+            })
+        };
+
+        let absent = svc.create_comment(add("slow")).await.unwrap_err();
+        assert_eq!(absent.code(), tonic::Code::InvalidArgument);
+        assert!(
+            absent.message().contains("does not occur"),
+            "{}",
+            absent.message()
+        );
+        let comment = svc
+            .create_comment(add("quick"))
+            .await
+            .unwrap()
+            .into_inner()
+            .node
+            .unwrap();
+
+        let highlights = |svc: Arc<NodeServiceImpl>, node_id: String| async move {
+            svc.get_highlights(Request::new(GetHighlightsRequest { node_id }))
+                .await
+                .unwrap()
+                .into_inner()
+        };
+        let found = highlights(svc.clone(), target.clone()).await;
+        assert_eq!(found.displayed_text.as_deref(), Some("the quick fox"));
+        assert_eq!(found.highlights.len(), 1);
+        assert_eq!(found.highlights[0].comment_id, comment.id);
+        let drawn = found.highlights[0].highlight.as_ref().unwrap();
+        assert_eq!(
+            (drawn.start, drawn.end, drawn.quote.as_str()),
+            (4, 9, "quick")
+        );
+
+        let node = svc.node_service.get_node(&target).await.unwrap().unwrap();
+        svc.node_service
+            .update_node(
+                &target,
+                node.version,
+                nodespace_core::models::NodeUpdate {
+                    content: Some("the slow fox".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let found = highlights(svc.clone(), target.clone()).await;
+        assert!(found.highlights[0].highlight.is_none());
+        let threads = svc
+            .get_comments(Request::new(GetCommentsRequest {
+                node_id: target.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .comments;
+        assert!(threads[0].highlight_lost);
+        assert!(threads[0].highlight.is_none());
+        let counted = svc
+            .get_node_context(Request::new(GetNodeContextRequest {
+                node_id: target.clone(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .comments
+            .unwrap();
+        assert_eq!(counted.lost_highlights, 1);
     }
 
     /// A dry run counts what is nested under the node, and confirming that

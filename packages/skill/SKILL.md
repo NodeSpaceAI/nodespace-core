@@ -189,15 +189,14 @@ arguments detaches it.
 
 **Comments on a node.** A comment is a note on a node, kept apart from its
 content, and a reply answers one comment. `node get` prints a `comments:` line
-with how many comments and replies the node has, and never their text; when
-the number is not zero and what people said matters to the work, fetch them.
-Each comment and reply shows who wrote it when the database records authors.
-Commenting never changes the node or its version; a new comment or reply does
-change the version of a `node get` read, since the count is part of it.
+with the count, never the text; fetch them when what people said matters.
+Commenting never changes the node, but changes a `node get` read's version.
+A `--quote` is text as it reads, without markdown, found exactly once; when
+the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
 
 ```bash
-nodespace node get <id> --comments                   # every comment, oldest first, each with its replies
-nodespace comment add <node-id> --content "..."      # a comment on the whole node
+nodespace node get <id> --comments                   # every comment, oldest first, with authors and replies
+nodespace comment add <node-id> --content "..." [--quote "text"]  # on the whole node, or on that text
 nodespace comment reply <comment-id> --content "..." # a reply; a reply cannot be replied to
 nodespace comment edit <id> --content "..."          # a comment or a reply; --version <n> as for a node
 nodespace comment delete <id>                        # a comment goes with its replies; a reply alone
