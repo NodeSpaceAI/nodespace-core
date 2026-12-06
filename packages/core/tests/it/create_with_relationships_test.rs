@@ -288,3 +288,43 @@ async fn a_repeated_member_of_joins_the_collection_once() -> Result<()> {
     assert_eq!(related(&svc, &out.node_id, "member_of", "out").await?, 1);
     Ok(())
 }
+
+/// The three links the question-task guidance puts on one create: the person
+/// who owes the answer, the project, and the task the question blocks.
+#[tokio::test]
+async fn the_question_task_links_are_written_in_one_create() -> Result<()> {
+    let (svc, _t) = service().await?;
+    let person = svc
+        .create_node(Node::new(
+            "person".to_string(),
+            String::new(),
+            json!({ "first_name": "Rowan", "last_name": "Price" }),
+        ))
+        .await?;
+    let project = svc
+        .create_node(Node::new(
+            "project".to_string(),
+            "Roadmap".to_string(),
+            json!({}),
+        ))
+        .await?;
+    let stopped = task(&svc, "stopped").await?;
+
+    let out = node_ops::create_node(
+        &svc,
+        input(
+            "question",
+            vec![
+                link("assignee", &person),
+                link("project", &project),
+                link("blocks", &stopped),
+            ],
+        ),
+    )
+    .await?;
+
+    assert_eq!(related(&svc, &person, "tasks", "out").await?, 1);
+    assert_eq!(related(&svc, &project, "tasks", "out").await?, 1);
+    assert_eq!(related(&svc, &out.node_id, "blocks", "out").await?, 1);
+    Ok(())
+}
