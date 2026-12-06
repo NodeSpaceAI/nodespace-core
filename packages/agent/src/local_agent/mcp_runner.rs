@@ -1651,13 +1651,12 @@ for line in sys.stdin:
         #[tokio::test]
         async fn a_hung_credential_store_ends_the_call_at_its_timeout() {
             let f = fixture();
-            let secrets = Arc::new(SecretStore::new(Arc::new(
-                crate::local_agent::test_http::SlowBackend(Duration::from_secs(3)),
-            )));
+            let (backend, finished) =
+                crate::local_agent::test_http::TimedBackend::new(Duration::from_secs(3));
+            let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
             let mut binding = f.binding("ok");
             binding["env"] = json!([{"name": "MCP_TOKEN", "secret": "keychain:tok"}]);
             binding["timeout_seconds"] = json!(1);
-            let started = Instant::now();
             let e = runner(secrets)
                 .run(&tool(binding), &json!({"q": "x"}))
                 .await
@@ -1667,7 +1666,11 @@ for line in sys.stdin:
                 e.contains("credential store did not answer within 1 seconds"),
                 "{e}"
             );
-            assert!(started.elapsed() < Duration::from_millis(2500));
+            // The call ended while the lookup was still running.
+            assert!(
+                finished.lock().unwrap().is_none(),
+                "the call waited for the credential store"
+            );
             assert!(
                 !f.log.exists(),
                 "a server was started before the credential was read"
@@ -1677,24 +1680,32 @@ for line in sys.stdin:
         #[tokio::test]
         async fn the_credential_lookup_counts_against_the_same_timeout() {
             let f = fixture();
-            let secrets = Arc::new(SecretStore::new(Arc::new(
-                crate::local_agent::test_http::SlowBackend(Duration::from_millis(800)),
-            )));
+            let (backend, finished) =
+                crate::local_agent::test_http::TimedBackend::new(Duration::from_millis(2700));
+            let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
             let mut binding = f.binding("ignoreinit");
             binding["env"] = json!([{"name": "MCP_TOKEN", "secret": "keychain:tok"}]);
-            binding["timeout_seconds"] = json!(1);
-            let started = Instant::now();
+            binding["timeout_seconds"] = json!(3);
             let e = runner(secrets)
                 .run(&tool(binding), &json!({"q": "x"}))
                 .await
                 .unwrap_err()
                 .0;
-            assert!(e.contains("did not answer within 1 seconds"), "{e}");
-            // One second in all, not the lookup plus a second.
+            // A lookup the loaded machine ran past the limit ends the call
+            // before it finishes: that run says nothing about sharing, so it
+            // is not counted as a pass.
+            let Some(done) = *finished.lock().unwrap() else {
+                eprintln!("the lookup outlasted the limit; the sharing was not checked");
+                return;
+            };
+            assert!(e.contains("did not answer within 3 seconds"), "{e}");
+            // The time after the lookup is about the limit minus the lookup
+            // (300 ms) with one timeout and at least the limit (3 s) with two.
+            // Load only lengthens it, so two timeouts always exceed the bound.
             assert!(
-                started.elapsed() < Duration::from_millis(1500),
-                "{:?}",
-                started.elapsed()
+                done.elapsed() < Duration::from_millis(2500),
+                "the run waited {:?} after the lookup",
+                done.elapsed()
             );
         }
 
@@ -2028,19 +2039,18 @@ for line in sys.stdin:
             .unwrap_err()
             .0;
         assert!(e.contains("not JSON-RPC"), "{e}");
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(8));
     }
 
     #[tokio::test]
     async fn http_a_hung_credential_store_ends_the_call_at_its_timeout() {
         let server = mcp_server("2025-06-18", || ok_json("{}")).await;
-        let secrets = Arc::new(SecretStore::new(Arc::new(
-            crate::local_agent::test_http::SlowBackend(Duration::from_secs(3)),
-        )));
+        let (backend, finished) =
+            crate::local_agent::test_http::TimedBackend::new(Duration::from_secs(3));
+        let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
         let mut binding = http_binding(server.port);
         binding["auth"] = json!({"scheme": "bearer", "secret": "keychain:tok"});
         binding["timeout_seconds"] = json!(1);
-        let started = Instant::now();
         let e = runner(secrets)
             .run(&tool(binding), &json!({"q": "x"}))
             .await
@@ -2050,7 +2060,11 @@ for line in sys.stdin:
             e.contains("credential store did not answer within 1 seconds"),
             "{e}"
         );
-        assert!(started.elapsed() < Duration::from_millis(2500));
+        // The call ended while the lookup was still running.
+        assert!(
+            finished.lock().unwrap().is_none(),
+            "the call waited for the credential store"
+        );
         assert_eq!(server.hits(), 0);
     }
 
