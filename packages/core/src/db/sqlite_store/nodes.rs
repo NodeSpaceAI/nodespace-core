@@ -1993,7 +1993,8 @@ impl SqliteStore {
             // Checked again here: a comment added since the caller's check
             // must not land on a node that takes none.
             if let Some(refusal) = comment_move_refusal(&tx, node_id, survivor_id).await? {
-                anyhow::bail!(refusal);
+                // Dropping `tx` uncommitted rolls it back; nothing was written yet.
+                return Ok(Ok(SubtreeDeleteOutcome::CommentsCannotMove(refusal)));
             }
             let kept: HashSet<String> = comment_threads_of(&tx, &[node_id.to_string()])
                 .await?

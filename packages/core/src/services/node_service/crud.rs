@@ -2891,6 +2891,9 @@ impl NodeService {
                 }
                 crate::db::SubtreeDeleteOutcome::SubtreeChanged
                     if attempts < SUBTREE_DELETE_ATTEMPTS => {}
+                crate::db::SubtreeDeleteOutcome::CommentsCannotMove(refusal) => {
+                    return Err(NodeServiceError::invalid_update(refusal));
+                }
                 crate::db::SubtreeDeleteOutcome::SubtreeChanged => {
                     return Err(NodeServiceError::transaction_failed(format!(
                         "the subtree of node '{node_id}' changed while it was being deleted, \

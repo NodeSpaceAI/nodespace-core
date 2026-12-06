@@ -176,30 +176,22 @@ impl NodeService {
                 "Node '{node_id}' cannot be merged into itself"
             )));
         }
-        let survivor = self
-            .get_node(survivor_id)
+        self.get_node(survivor_id)
             .await?
             .ok_or_else(|| NodeServiceError::node_not_found(survivor_id))?;
-        let has_comments = !self
+        let conn = self
             .store
-            .get_comments_on(node_id)
+            .read()
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        // The same check the delete repeats in its transaction.
+        match crate::db::comment_move_refusal(conn.connection(), node_id, survivor_id)
             .await
             .map_err(NodeServiceError::from_store)?
-            .is_empty();
-        if has_comments
-            && !self
-                .store
-                .accepts_comments(&survivor.node_type)
-                .await
-                .map_err(NodeServiceError::from_store)?
         {
-            return Err(NodeServiceError::invalid_update(format!(
-                "Node '{node_id}' has comments, and '{survivor_id}' is a '{}' node, which takes \
-                 none",
-                survivor.node_type
-            )));
+            Some(refusal) => Err(NodeServiceError::invalid_update(refusal)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Refuse `id` unless it is a comment or a reply.
@@ -1000,6 +992,17 @@ mod tests {
         .unwrap()
     }
 
+    /// `result` is a refusal of the write, naming the rule by `fragment`.
+    fn assert_refused(result: Result<(), NodeServiceError>, fragment: &str) {
+        match result {
+            Err(NodeServiceError::InvalidUpdate(message)) => assert!(
+                message.contains(fragment),
+                "refused for another reason: {message}"
+            ),
+            other => panic!("expected a refusal naming '{fragment}', got {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn a_duplicate_merge_never_moves_a_comment_or_its_replies_to_another_node() {
         let (svc, _tmp) = service().await;
@@ -1020,20 +1023,26 @@ mod tests {
             (&other, &reply),
             (&second, &comment),
         ] {
-            assert!(
-                svc.merge_nodes(survivor, loser, None).await.is_err(),
-                "merging {loser} into {survivor} must be refused"
+            assert_refused(
+                svc.merge_nodes(survivor, loser, None).await.map(|_| ()),
+                "is never merged",
             );
-            assert!(
-                svc.preview_merge(survivor, loser).await.is_err(),
-                "previewing a merge of {loser} into {survivor} must be refused"
+            assert_refused(
+                svc.preview_merge(survivor, loser).await.map(|_| ()),
+                "is never merged",
             );
         }
 
         // Comments that would land on a node that takes none.
         let chat = chat(&svc).await;
-        assert!(svc.merge_nodes(&chat, &target, None).await.is_err());
-        assert!(svc.preview_merge(&chat, &target).await.is_err());
+        assert_refused(
+            svc.merge_nodes(&chat, &target, None).await.map(|_| ()),
+            "which takes none",
+        );
+        assert_refused(
+            svc.preview_merge(&chat, &target).await.map(|_| ()),
+            "which takes none",
+        );
 
         let threads = svc.get_comments(&target).await.unwrap();
         assert_eq!(comment_ids(&threads), vec![comment.clone(), second]);

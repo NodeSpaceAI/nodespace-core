@@ -121,6 +121,9 @@ pub enum SubtreeDeleteOutcome {
     /// Nothing was deleted. The caller re-collects the subtree, repeats any
     /// check it made against it, and retries.
     SubtreeChanged,
+    /// A merge's comments cannot move to the node that remains: it takes no
+    /// comments. Nothing was written. Carries the reason.
+    CommentsCannotMove(String),
 }
 
 impl std::fmt::Display for VersionConflict {
