@@ -1,0 +1,1 @@
+Run `nodespace node query --type person --title-contains "<name>"` to find the person, then `nodespace relationship create --from <person-id> --type tasks --to <issue-id>`: the issue reads it as its `assignee`. An issue being created is assigned in its own create call with `--relationship assignee=<person-id>`.

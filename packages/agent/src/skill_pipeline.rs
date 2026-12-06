@@ -38,13 +38,13 @@ use nodespace_core::services::{NodeService, NodeServiceError, ShippedLinks};
 /// (ADR-090 §3).
 pub const PLAY_AUTHORING_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0c";
 
-/// The Implementing a Task skill's fixed id: the procedure for doing a task,
-/// found by what it is for.
-pub const IMPLEMENTING_A_TASK_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c10";
+/// The Implementing an Issue skill's fixed id: the procedure for doing an
+/// issue, found by what it is for.
+pub const IMPLEMENTING_AN_ISSUE_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c10";
 
-/// The Reviewing a Task skill's fixed id: the procedure of the "Awaiting
+/// The Reviewing an Issue skill's fixed id: the procedure of the "Awaiting
 /// review" queue.
-pub const REVIEWING_A_TASK_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c11";
+pub const REVIEWING_AN_ISSUE_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c11";
 
 /// The Addressing Review Findings skill's fixed id: the procedure of the
 /// "Changes requested" queue.
@@ -57,9 +57,13 @@ pub const ASKING_THE_USER_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c15
 /// The Explaining skill's fixed id: Asking the User names it.
 pub const EXPLAINING_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c16";
 
-/// The Creating a Task skill's fixed id: the procedure for any task
+/// The Creating an Issue skill's fixed id: the procedure for an issue
 /// created outside a spec.
-pub const CREATING_A_TASK_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c17";
+pub const CREATING_AN_ISSUE_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c17";
+
+/// The Editing an Issue skill's fixed id: the procedure for changing an
+/// issue that is already filed.
+pub const EDITING_AN_ISSUE_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c22";
 
 /// The Answering a Question skill's fixed id: the procedure for a question
 /// put to the user.
@@ -828,7 +832,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/organization.md"),
     },
-    // The procedures of the spec, task and decision model (ADR-092 §8).
+    // The procedures of the spec, issue and decision model (ADR-092 §8).
     //
     // Each links to the types its steps read and write, so a turn routed to
     // it alone is held to them. That includes the content types a step
@@ -849,14 +853,16 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0d",
         title: "Writing a Spec",
         use_for: "Write a spec: capture a feature's objective, boundaries, where its tests go and its success criteria as a draft spec for the user to approve. Use when the user wants to spec out a feature, write its requirements or acceptance criteria, or approve, revise or supersede a spec.",
-        // `route_clarify` is how the skill asks before an approval.
-        tools: &["create_node", "update_node", "search_nodes", "get_node", "route_clarify"],
+        // `route_clarify` is how the skill asks before an approval, and
+        // `create_relationship` links the decisions the spec records.
+        tools: &["create_node", "update_node", "create_relationship", "search_nodes", "get_node", "route_clarify"],
         // A find, the spec, a header and its items for each section, a
         // criterion each, and the question. A call is an iteration.
         max_iterations: 40,
         not_for: Some("Plan out how to build something."),
         applies_to: &[
             CoreNodeType::Spec.as_str(),
+            CoreNodeType::Decision.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
@@ -869,8 +875,9 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Splitting a Spec into Issues
         //
         // Adapted from `to-tickets` and the agent brief of `triage`
-        // (mattpocock/skills, MIT). It is also the skill for the small change
-        // that needs no spec (ADR-092 §7). Attached to "Specs by status".
+        // (mattpocock/skills, MIT). Only a spec is split: a change that needs
+        // no spec is one issue, written by Creating an Issue. Attached to
+        // "Specs by status".
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0f",
         title: "Splitting a Spec into Issues",
         use_for: "Split an approved spec into issues, each with an acceptance checklist, a brief and blocking links. Use when the user wants a spec broken down into issues.",
@@ -881,7 +888,6 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         not_for: None,
         applies_to: &[
             CoreNodeType::Issue.as_str(),
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Spec.as_str(),
             CoreNodeType::Project.as_str(),
             CoreNodeType::Checkbox.as_str(),
@@ -929,52 +935,48 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         body: include_str!("seeds/skills/explaining.md"),
     },
     SkillSeed {
-        // Implementing a Task
+        // Implementing an Issue
         //
         // One procedure start to finish, attached to nothing: it has no node
         // of its own to attach to, and is found by what it is for (ADR-094,
         // amendment of 2026-11-03). Its first step carries the search for the
-        // ready tasks. Adapted from `implement`, `implement-spec` and `tdd`
-        // (mattpocock/skills, MIT). Replaces the earlier Implementing a Task
-        // in place.
-        id: IMPLEMENTING_A_TASK_SKILL_ID,
-        title: "Implementing a Task",
-        use_for: "Implement a task from the ready queue: take the next ready task, start it, work through its checklist with evidence, record the pull request, and hand it over for review. Use when the user says to pick up the next task, do the ready work, or continue or resume the task in progress.",
+        // ready issues. Adapted from `implement`, `implement-spec` and `tdd`
+        // (mattpocock/skills, MIT).
+        id: IMPLEMENTING_AN_ISSUE_SKILL_ID,
+        title: "Implementing an Issue",
+        use_for: "Implement an issue from the ready queue: take the next ready issue, start it, work through its checklist with evidence, record the pull request, and see it through review. Use when the user says to pick up the next issue or task, do the ready work, or continue or resume the issue or task in progress.",
         tools: &["search_nodes", "get_node_context", "update_task_status", "update_node", "create_node", "get_node", "route_clarify"],
         // A list, a read, a start, and per item a tick and its evidence.
         max_iterations: 40,
         not_for: None,
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
         ],
         attached_to: &[],
         role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/implementing-a-task.md"),
+        body: include_str!("seeds/skills/implementing-an-issue.md"),
     },
     SkillSeed {
-        // Reviewing a Task
+        // Reviewing an Issue
         //
         // The procedure of the "Awaiting review" queue, for whoever works
-        // it, and never the session that implemented the task. Adapted from
+        // it, and never the session that implemented the issue. Adapted from
         // `code-review` (mattpocock/skills, MIT), the review triage of
         // OneRedOak/claude-code-workflows (MIT) and the plan-completion
-        // audit of garrytan/gstack (MIT). Replaces the earlier Reviewing a
-        // Task in place.
-        id: REVIEWING_A_TASK_SKILL_ID,
-        title: "Reviewing a Task",
-        use_for: "Review finished work that is awaiting review: check the pull request and the evidence against the task's checklist and the project's standards, record each finding and the review's outcome, and approve it or send it back. Use when the user asks for a review of finished work, or to work the review queue.",
+        // audit of garrytan/gstack (MIT).
+        id: REVIEWING_AN_ISSUE_SKILL_ID,
+        title: "Reviewing an Issue",
+        use_for: "Review an issue that is awaiting review: check the pull request and the evidence against the issue's checklist and the project's standards, record each finding and the review's outcome, and approve it or send it back. Use when the user asks for a review of finished work, or to work the review queue.",
         tools: &["run_query", "get_node_context", "get_node", "update_task_status", "update_node", "create_node", "route_clarify"],
         // The reads, a note, a section and its items, and per finding a
         // write and a decision.
         max_iterations: 40,
         // Separates it from Recording a Decision in the procedure lane on a
-        // request to point a task at a decision; the matrix holds it.
+        // request to point an issue at a decision; the matrix holds it.
         not_for: Some("Link or point one record at another."),
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Header.as_str(),
@@ -982,7 +984,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         ],
         attached_to: &[AWAITING_REVIEW_QUERY_ID],
         role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/reviewing-a-task.md"),
+        body: include_str!("seeds/skills/reviewing-an-issue.md"),
     },
     SkillSeed {
         // Addressing Review Findings
@@ -996,7 +998,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         tools: &["run_query", "get_node_context", "get_node", "update_node", "create_node", "update_task_status", "route_clarify"],
         // The reads, and per finding a test, its tick and its evidence.
         max_iterations: 40,
-        not_for: Some("Find out why something happened, or write up what was found as a new task or bug."),
+        not_for: Some("Find out why something happened, or write up what was found as a new issue or bug."),
         applies_to: &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
@@ -1007,64 +1009,90 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         body: include_str!("seeds/skills/addressing-review-findings.md"),
     },
     SkillSeed {
-        // Creating a Task
+        // Creating an Issue
         //
         // Adapted from the triage procedure of `mattpocock/skills` (MIT
-        // licensed). Found by the skill match whenever work that did not
+        // licensed). Found by the skill match whenever a change that did not
         // come from a spec is about to be recorded. Shaping happens here, at
         // creation: nothing is triaged later.
-        id: CREATING_A_TASK_SKILL_ID,
-        title: "Creating a Task",
-        use_for: "Record newly found work that has no spec: a bug report, a chore, or a follow-up found in the middle of other work. Check it is not already built or declined, reproduce the bug, and write its brief and checklist so it is ready the moment it exists.",
+        id: CREATING_AN_ISSUE_SKILL_ID,
+        title: "Creating an Issue",
+        use_for: "Record newly found work that has no spec as an issue: a bug report, a chore, or a follow-up found in the middle of other work. Check it is not already built or declined, reproduce the bug, and write its brief and checklist so it is ready the moment it exists.",
         tools: &["search_nodes", "get_node", "get_related_nodes", "create_node", "update_node", "create_relationship", "update_task_status", "create_question_task", "create_task", "route_clarify"],
-        // Two finds, the task, its brief and checklist, the project link, and
+        // Two finds, the issue, its brief and checklist, the project link, and
         // the question that settles its size.
         max_iterations: 14,
         not_for: None,
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
+            CoreNodeType::Spec.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
             CoreNodeType::Decision.as_str(),
         ],
         attached_to: &[],
         role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/creating-a-task.md"),
+        body: include_str!("seeds/skills/creating-an-issue.md"),
     },
     SkillSeed {
         // Answering a Question
         //
-        // The procedure for a question put to the user (ADR-099). Its first
-        // step carries the search for what is waiting. It, and the spec
-        // approval, are where an agent puts a question to the
-        // user and waits: it records their answer and never gives one.
+        // The procedure for a question that work waits on (ADR-099): put
+        // down for the person who owes it, as a task that blocks the work,
+        // and answered by them. Its first step carries the search for what
+        // is waiting. It records the user's answer and never gives one.
         id: ANSWERING_A_QUESTION_SKILL_ID,
         title: "Answering a Question",
-        use_for: "Show what is waiting on the user and record their answer to each question, so the blocked work can go on.",
-        tools: &["search_nodes", "get_node_context", "get_node", "create_node", "update_task_status", "route_clarify"],
+        use_for: "Put a question that work waits on to the person who owes the answer, show what is waiting on the user, and record their answer to each question, so the blocked work can go on. Use when someone has to confirm or decide something before work can go on.",
+        tools: &["search_nodes", "get_node_context", "get_node", "get_related_nodes", "create_node", "create_relationship", "update_task_status", "create_question_task", "route_clarify"],
         max_iterations: 6,
         not_for: None,
-        applies_to: &[CoreNodeType::Task.as_str(), CoreNodeType::Text.as_str()],
+        applies_to: &[CoreNodeType::Task.as_str(), CoreNodeType::Person.as_str(), CoreNodeType::Text.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/answering-a-question.md"),
     },
     SkillSeed {
-        // Completing a Task
+        // Completing an Issue
         //
-        // What the rules on `done` ask for, and what each rejection means.
-        // It ticks nothing: an item is ticked by whoever met it.
+        // What the rules on `done` ask for, and what each rejection means,
+        // and the commit that landed recorded before it. It ticks nothing:
+        // an item is ticked by whoever met it.
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
-        title: "Completing a Task",
-        use_for: "Close out a task whose checklist is complete, and resolve a task that cannot be marked done because its checklist or a blocker stops it. Use when the user wants a task closed out, or says it won't let them mark a task done.",
-        tools: &["get_node_context", "update_task_status", "get_node", "search_nodes"],
-        max_iterations: 4,
-        not_for: Some("Continue, resume or pick up work on a task."),
-        applies_to: &[CoreNodeType::Task.as_str()],
+        title: "Completing an Issue",
+        use_for: "Close out an issue whose pull request has merged: record the commit that landed and mark it done, and resolve an issue that cannot be marked done because a blocker or an open item stops it. Use when the user wants an issue closed out, or it won't let them mark an issue done.",
+        tools: &["get_node_context", "update_task_status", "update_node", "get_node", "search_nodes"],
+        // A read, the commit, the status, and a repair.
+        max_iterations: 5,
+        not_for: Some("File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
+        applies_to: &[CoreNodeType::Issue.as_str(), CoreNodeType::Checkbox.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/completing-a-task.md"),
+        body: include_str!("seeds/skills/completing-an-issue.md"),
+    },
+    SkillSeed {
+        // Editing an Issue
+        //
+        // The change to an issue that exists: its text, its checklist, its
+        // priority, its assignee, or cancelling it. Edited in place so its
+        // id and links survive.
+        id: EDITING_AN_ISSUE_SKILL_ID,
+        title: "Editing an Issue",
+        use_for: "Change a filed issue's priority or assignee, retitle it, or cancel it.",
+        tools: &["search_nodes", "get_node", "get_node_context", "update_node", "create_node", "create_relationship", "update_task_status", "route_clarify"],
+        // A find, a read, the change, and a repair.
+        max_iterations: 8,
+        not_for: Some("It won't let me mark an issue done. Pick up, continue or close out an issue. Write requirements or a spec. Find out why something fails."),
+        applies_to: &[
+            CoreNodeType::Issue.as_str(),
+            CoreNodeType::Checkbox.as_str(),
+            CoreNodeType::Header.as_str(),
+            CoreNodeType::Text.as_str(),
+            CoreNodeType::Person.as_str(),
+        ],
+        attached_to: &[],
+        role: SkillRole::Procedure,
+        body: include_str!("seeds/skills/editing-an-issue.md"),
     },
     SkillSeed {
         // Recording a Decision
@@ -1073,11 +1101,11 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         use_for: "Record an architecture or design decision the team has made: the choice, the alternatives rejected and the reasons. Also supersede an earlier decision with a new one.",
         tools: &["create_node", "update_node", "create_relationship", "search_nodes", "get_node", "create_task", "route_clarify"],
         max_iterations: 12,
-        not_for: None,
+        not_for: Some("Pick up, continue or close out an issue, or mark it done. Write requirements or a spec. Find out why something fails."),
         applies_to: &[
             CoreNodeType::Decision.as_str(),
             CoreNodeType::Spec.as_str(),
-            CoreNodeType::Task.as_str(),
+            CoreNodeType::Issue.as_str(),
             CoreNodeType::Text.as_str(),
         ],
         attached_to: &[],
@@ -1113,11 +1141,13 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         use_for: "Explain why a program fails: reproduce the failure, narrow it to the smallest failing case, and find its root cause by testing one hypothesis at a time. Use when the user asks why something crashes, what is causing a failure or regression, or to track down a root cause.",
         tools: &["search_nodes", "get_node", "get_node_context", "create_node", "create_relationship", "create_task", "route_clarify"],
         max_iterations: 24,
-        not_for: Some("File or record a bug report as a task."),
+        not_for: Some("File or record a bug report as an issue."),
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
+            CoreNodeType::Spec.as_str(),
             CoreNodeType::Decision.as_str(),
+            CoreNodeType::Checkbox.as_str(),
+            CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
         attached_to: &[],
@@ -1140,7 +1170,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         applies_to: &[
             CoreNodeType::Decision.as_str(),
             CoreNodeType::Spec.as_str(),
-            CoreNodeType::Task.as_str(),
+            CoreNodeType::Issue.as_str(),
             CoreNodeType::Text.as_str(),
         ],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
@@ -1162,7 +1192,8 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         applies_to: &[
             CoreNodeType::Decision.as_str(),
             CoreNodeType::Spec.as_str(),
-            CoreNodeType::Task.as_str(),
+            CoreNodeType::Issue.as_str(),
+            CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
         attached_to: &[DECISIONS_BY_STATUS_QUERY_ID],
@@ -1204,7 +1235,6 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 24,
         not_for: Some("Write or change a skill or an instruction."),
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
@@ -1217,16 +1247,15 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Instrumenting a Change
         //
         // Attached to nothing: what to log and measure is written as
-        // criteria on a task before it is built. Adapted from
+        // criteria on an issue before it is built. Adapted from
         // `observability-and-instrumentation` (addyosmani/agent-skills, MIT).
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c21",
         title: "Instrumenting a Change",
         use_for: "Decide what logging, metrics and tracing a code change needs so that its behaviour can be observed: what to log, which error rate and latency to measure, where a trace is needed. Use when asked what to log, measure, monitor or trace for a change.",
         tools: &["get_node_context", "get_node", "create_node", "route_clarify"],
         max_iterations: 12,
-        not_for: Some("Get a bug or a finding tracked as work, or recorded as a task."),
+        not_for: Some("Get a bug or a finding tracked as work, or recorded as an issue."),
         applies_to: &[
-            CoreNodeType::Task.as_str(),
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
@@ -1751,7 +1780,7 @@ mod tests {
     #[test]
     fn seed_skills_have_valid_properties() {
         let seeds = seed_skill_nodes();
-        assert_eq!(seeds.len(), 32, "Should have 32 seed skills");
+        assert_eq!(seeds.len(), 33, "Should have 33 seed skills");
 
         for seed in &seeds {
             assert!(!seed.title.is_empty());
@@ -2366,12 +2395,6 @@ mod tests {
         // (read first, ask, write the list whole, repair), and no other skill
         // is a plausible home for it. The chat a play's Edit opens pins Play
         // Authoring, so there the tool does not depend on retrieval at all.
-        //
-        // `create_question_task`: the tool and the procedure that says when to
-        // use it are the same paragraph of Creating a Task. A second skill
-        // holding the tool would offer it without that guidance, and a model
-        // reaching for it there would have nothing saying which task is the
-        // stopped one or that the stopped task keeps its status.
         const SINGLE_OWNER_BY_DESIGN: &[&str] = &[
             "delete_node",
             "create_schema",
@@ -2379,7 +2402,6 @@ mod tests {
             "create_nodes_from_markdown",
             "merge_conflict",
             "update_play",
-            "create_question_task",
         ];
 
         // Enumerated from the REGISTRY, not from `owners`. Iterating the map

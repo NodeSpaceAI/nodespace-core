@@ -1654,7 +1654,7 @@ pub fn all_candidate_scores(candidates: &[SkillCandidate]) -> String {
 /// The candidates a lookup turn can use: those that whitelist no write tool.
 ///
 /// A lookup reads. The procedures of a skill that writes (Node Deletion,
-/// Implementing a Task) ride along when retrieval places them second or third,
+/// Implementing an Issue) ride along when retrieval places them second or third,
 /// and with them the schema-writing and node-writing tools they whitelist:
 /// thousands of tokens of prompt and tool schema a read cannot use, which a
 /// local model pays for as time before its first token. When no candidate is
@@ -2339,9 +2339,9 @@ mod tests {
         assert_eq!(
             named(
                 ROUTE_QUERY_TOOL,
-                r#"{"query":"q","capability":"  Creating a Task "}"#
+                r#"{"query":"q","capability":"  Creating an Issue "}"#
             ),
-            Some("Creating a Task".to_string())
+            Some("Creating an Issue".to_string())
         );
         for args in [
             r#"{"query":"q"}"#,
@@ -2349,7 +2349,7 @@ mod tests {
             r#"{"query":"q","capability":""}"#,
             r#"{"query":"q","capability":"   "}"#,
             r#"{"query":"q","capability":7}"#,
-            r#"{"query":"q","capability":["Creating a Task"]}"#,
+            r#"{"query":"q","capability":["Creating an Issue"]}"#,
             "not json",
         ] {
             assert_eq!(named(ROUTE_QUERY_TOOL, args), None, "{args}");
@@ -2357,7 +2357,7 @@ mod tests {
         assert_eq!(
             named(
                 "route_clarify",
-                r#"{"query":"q","capability":"Creating a Task"}"#
+                r#"{"query":"q","capability":"Creating an Issue"}"#
             ),
             None
         );
@@ -2391,7 +2391,7 @@ mod tests {
             vec![
                 candidate("Node Deletion", 0.99, &["search_nodes", "delete_node"]),
                 candidate("Research & Search", 0.97, &["search_nodes", "get_node"]),
-                candidate("Implementing a Task", 0.96, &["update_task_status"]),
+                candidate("Implementing an Issue", 0.96, &["update_task_status"]),
                 candidate("Play Workflow State", 0.95, &["get_workflow_state"]),
             ],
             false,
@@ -3634,7 +3634,7 @@ mod tests {
         // It outscores every tool skill, and is kept in addition to the three
         // the window holds.
         let ranked = vec![
-            procedure("Completing a Task", 0.95, &["update_node"]),
+            procedure("Completing an Issue", 0.95, &["update_node"]),
             candidate("Node Deletion", 0.9, &["delete_node"]),
             candidate("Graph Editing", 0.8, &["update_node"]),
             candidate("Organization", 0.7, &["create_relationship"]),
@@ -3645,7 +3645,7 @@ mod tests {
                 "Node Deletion",
                 "Graph Editing",
                 "Organization",
-                "Completing a Task"
+                "Completing an Issue"
             ]
         );
     }
@@ -3653,13 +3653,13 @@ mod tests {
     #[test]
     fn only_the_best_procedure_is_kept() {
         let ranked = vec![
-            procedure("Reviewing a Plan", 0.9, &["create_node"]),
+            procedure("Reviewing an Issue", 0.9, &["create_node"]),
             procedure("Writing a Spec", 0.8, &["create_node"]),
             candidate("Graph Editing", 0.7, &["update_node"]),
         ];
         assert_eq!(
             names(&select_candidates(ranked)),
-            vec!["Graph Editing", "Reviewing a Plan"]
+            vec!["Graph Editing", "Reviewing an Issue"]
         );
     }
 
@@ -3668,7 +3668,7 @@ mod tests {
         // Above the deletion skill, it would otherwise make that skill not the
         // top score and withhold `delete_node`.
         let candidates = vec![
-            procedure("Completing a Task", 0.95, &["update_node"]),
+            procedure("Completing an Issue", 0.95, &["update_node"]),
             candidate("Node Deletion", 0.9, &["delete_node"]),
         ];
         assert_eq!(

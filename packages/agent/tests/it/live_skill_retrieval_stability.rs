@@ -1221,8 +1221,8 @@ async fn start_tracking_requests_route_schema_creation() {
 }
 
 /// Requests for a new kind of record, as Stage 1 words them, whose kind is
-/// named after another skill's subject. On retrieval's own ranking each is
-/// led by the skill that shares the noun.
+/// named after another skill's subject. On retrieval's own ranking all but
+/// one are led by the skill that shares the noun.
 const NEW_KINDS_NAMING_ANOTHER_SKILLS_SUBJECT: [&str; 10] = [
     "set up Postmortems with a severity and review date",
     "keep track of incident postmortems with severity and review date",
@@ -1235,6 +1235,11 @@ const NEW_KINDS_NAMING_ANOTHER_SKILLS_SUBJECT: [&str; 10] = [
     "keep track of dependencies with a version and a license",
     "set up Duplicate reports with a source and a resolution",
 ];
+
+/// The one request of [`NEW_KINDS_NAMING_ANOTHER_SKILLS_SUBJECT`] that
+/// retrieval alone leads with Schema Creation.
+const RETRIEVAL_ALONE_LEADS_WITH_A_TYPE_SKILL: &str =
+    "keep track of dependencies with a version and a license";
 
 /// A request for a new kind of record that names the details each one carries
 /// ("set up Postmortems with a severity and a review date") asks for a type.
@@ -1337,8 +1342,21 @@ async fn without_the_new_kind_rule_those_requests_lead_with_another_skill() {
         let judged = select_candidates(
             retrieved_candidates(&embedding_service, &node_service, query, RETRIEVAL_FETCH).await,
         );
+        let led_by_a_type_skill =
+            leading_tool_bearing_candidate(&judged).is_some_and(skill_can_define_a_type);
+        // Retrieval alone leads this one with Schema Creation since the work
+        // skills name issues rather than tasks; the other nine still need the
+        // rule. This fails if it loses that lead, so the carve-out is looked at
+        // again then.
+        if query == RETRIEVAL_ALONE_LEADS_WITH_A_TYPE_SKILL {
+            assert!(
+                led_by_a_type_skill,
+                "{query:?} no longer leads with a type skill on retrieval alone"
+            );
+            continue;
+        }
         assert!(
-            !leading_tool_bearing_candidate(&judged).is_some_and(skill_can_define_a_type),
+            !led_by_a_type_skill,
             "retrieval alone now leads {query:?} with a type skill; judged: {:?}",
             judged.iter().map(|c| &c.name).collect::<Vec<_>>()
         );
@@ -1987,24 +2005,31 @@ const NOT_FOR_GUARDS: &[(&str, &[&str])] = &[
     // The two procedures whose `not_for` separates them from a neighbour in
     // their own lane; the matrix ranks every procedure request.
     ("Writing a Spec", &["skills_win_their_requests"]),
-    ("Reviewing a Task", &["skills_win_their_requests"]),
+    ("Reviewing an Issue", &["skills_win_their_requests"]),
     // Separates it from Explaining on "I don't understand"; the matrix ranks
     // that request against it.
     ("Asking the User", &["skills_win_their_requests"]),
     ("Diagnosing a Bug", &["skills_win_their_requests"]),
     ("Prototyping", &["skills_win_their_requests"]),
     ("Researching", &["skills_win_their_requests"]),
-    // Its `not_for` sends "continue the task I was working on" to Implementing
-    // a Task; the matrix ranks that request.
-    ("Completing a Task", &["skills_win_their_requests"]),
+    // Names filing new work, finding out why and continuing work, so that it
+    // does not lead the procedure lane for the requests Creating an Issue,
+    // Diagnosing a Bug and Implementing an Issue own; the matrix ranks those.
+    ("Completing an Issue", &["skills_win_their_requests"]),
+    // Names marking an issue done, continuing it and finding out why, which
+    // its title otherwise draws; the matrix ranks those requests.
+    ("Editing an Issue", &["skills_win_their_requests"]),
+    // Separates recording a decision from the linking and editing requests
+    // around one; the matrix ranks those.
+    ("Recording a Decision", &["skills_win_their_requests"]),
     ("Deprecating and Migrating", &["skills_win_their_requests"]),
     // Names finding out why and writing it up as a task, so that it does not
-    // lead the procedure lane for the requests Creating a Task owns; the
+    // lead the procedure lane for the requests Creating an Issue owns; the
     // matrix ranks those.
     ("Addressing Review Findings", &["skills_win_their_requests"]),
     // Names getting a bug or a finding tracked as work, so that it does not
     // lead the request Stage 1 words as "mark ... as work to be tracked",
-    // which Creating a Task owns; the matrix ranks that request.
+    // which Creating an Issue owns; the matrix ranks that request.
     ("Instrumenting a Change", &["skills_win_their_requests"]),
     ("Shipping a Change", &["skills_win_their_requests"]),
     (

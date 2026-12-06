@@ -20,6 +20,11 @@ AFTER EACH ANSWER, work the tree again: a settled decision opens the questions t
 
 IF THE USER SAYS THEY DO NOT FOLLOW a question, stop asking and use the skill Explaining. Another question is the wrong answer to "I don't follow".
 
-IT IS DONE WHEN THE FRONTIER IS EMPTY: every branch has been visited and nothing is silently assumed. Say back in a few lines what was agreed, and ask the user to confirm it before anyone acts on it.
+IT IS DONE WHEN THE FRONTIER IS EMPTY: every branch has been visited and nothing is silently assumed. Say back in a few lines what was agreed, and for each agreed choice the record it becomes:
+- a decision, when it limits later work, rejects an option someone would reasonably propose again, or is costly to undo (Recording a Decision);
+- a spec, when the work it settles takes more than one issue (Writing a Spec);
+- an issue, when it is one change that one pull request delivers (Creating an Issue);
+- nothing, when it only settles this conversation.
+Ask the user to confirm both what was agreed and where each choice goes, and write nothing until they do.
 
 ADAPTED FROM: grilling, in mattpocock/skills, MIT licence, copyright 2026 Matt Pocock, and the decision brief of gstack, MIT licence, copyright 2026 Garry Tan.

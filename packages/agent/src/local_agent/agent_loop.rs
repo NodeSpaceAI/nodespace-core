@@ -1098,7 +1098,7 @@ const DECLINED_WORK_DECISIONS: usize = 3;
 const DECLINED_WORK_POOL: usize = 50;
 
 /// The decisions that may already settle the work a `create_node` would
-/// record, found by the system when the Creating a Task procedure leads the
+/// record, found by the system when the Creating an Issue procedure leads the
 /// turn.
 ///
 /// The procedure's second step is "was it declined before", and the locked
@@ -1122,7 +1122,7 @@ async fn decisions_that_may_settle<T: AgentToolExecutor + ?Sized>(
     if tool != "create_node"
         || !candidates
             .iter()
-            .any(|c| c.id == crate::skill_pipeline::CREATING_A_TASK_SKILL_ID)
+            .any(|c| c.id == crate::skill_pipeline::CREATING_AN_ISSUE_SKILL_ID)
         || args
             .get("parent_id")
             .and_then(|v| v.as_str())
@@ -6937,7 +6937,7 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
         // A procedure Stage 1 named governs the turn alone: its own text and
         // its own tools are what Stage 2 carries. Embedding the query ranks
         // skills by the nouns they share with it, which is how a request about
-        // a done task's checklist finds Completing a Task instead of the
+        // a done task's checklist finds Completing an Issue instead of the
         // procedure whose verb it asks for; the model reads the verb.
         // Alone is deliberate: a procedure carries the tools its steps need
         // (search included), and a second skill's rules beside it can
@@ -16376,10 +16376,10 @@ mod tests {
         );
     }
 
-    fn creating_a_task_candidate() -> crate::agent_types::SkillCandidate {
+    fn creating_an_issue_candidate() -> crate::agent_types::SkillCandidate {
         crate::agent_types::SkillCandidate {
-            id: crate::skill_pipeline::CREATING_A_TASK_SKILL_ID.to_string(),
-            name: "Creating a Task".to_string(),
+            id: crate::skill_pipeline::CREATING_AN_ISSUE_SKILL_ID.to_string(),
+            name: "Creating an Issue".to_string(),
             use_for: String::new(),
             score: 0.9,
             tools: vec!["create_node".to_string()],
@@ -16404,7 +16404,7 @@ mod tests {
     #[tokio::test]
     async fn a_top_level_create_under_creating_a_task_is_held_for_its_decisions_once() {
         let executor = decision_search_executor();
-        let candidates = [creating_a_task_candidate()];
+        let candidates = [creating_an_issue_candidate()];
         let mut checked = HashSet::new();
         let args = json!({"node_type": "task", "content": "Build a GraphQL API"});
 
@@ -16433,7 +16433,7 @@ mod tests {
             "no procedure leading the turn, no check"
         );
 
-        let candidates = [creating_a_task_candidate()];
+        let candidates = [creating_an_issue_candidate()];
         let child = json!({"node_type": "text", "content": "Brief", "parent_id": "t1"});
         assert!(
             decisions_that_may_settle(&executor, &candidates, &mut checked, "create_node", &child)
@@ -18708,7 +18708,7 @@ mod tests {
             )
             .with_tool("create_node", json!({}), json!({"id": "nodespace://t1"}));
         let mut candidate = skill_candidate("creating", 0.9, &["create_node", "search_semantic"]);
-        candidate.id = crate::skill_pipeline::CREATING_A_TASK_SKILL_ID.to_string();
+        candidate.id = crate::skill_pipeline::CREATING_AN_ISSUE_SKILL_ID.to_string();
         candidate.role = nodespace_core::models::SkillRole::Procedure;
         let exec = RoutingToolExecutor::new(registry, vec![candidate]);
         let executed = exec.executed_handle();
@@ -18771,7 +18771,7 @@ mod tests {
             )
             .with_tool("create_node", json!({}), json!({"id": "nodespace://t1"}));
         let mut candidate = skill_candidate("creating", 0.9, &["create_node", "search_semantic"]);
-        candidate.id = crate::skill_pipeline::CREATING_A_TASK_SKILL_ID.to_string();
+        candidate.id = crate::skill_pipeline::CREATING_AN_ISSUE_SKILL_ID.to_string();
         candidate.role = nodespace_core::models::SkillRole::Procedure;
         let exec = RoutingToolExecutor::new(registry, vec![candidate]);
         let loop_ = LocalAgentLoop::new(Arc::new(engine), Arc::new(exec));

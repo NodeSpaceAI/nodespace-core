@@ -1,6 +1,6 @@
 /**
  * Tasks eval — scores whether an agent that has the task procedures follows
- * them: Creating a Task, Answering a Question and Diagnosing a Bug.
+ * them: Creating an Issue, Answering a Question and Diagnosing a Bug.
  *
  * The retrieval evals measure which skill is found. This one measures what an
  * agent that has it does with it, graded on what the graph holds afterwards
