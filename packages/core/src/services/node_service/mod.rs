@@ -1127,18 +1127,100 @@ fn authored_writes(events: &[EmittedEvent]) -> (Vec<String>, Vec<String>) {
             DomainEvent::NodeCreated { node_id, .. } if created_ids.insert(node_id) => {
                 created.push(node_id.clone());
             }
-            DomainEvent::NodeUpdated { node_id, .. }
-                if !created_ids.contains(node_id.as_str()) && modified_ids.insert(node_id) =>
-            {
+            DomainEvent::NodeUpdated { node_id, .. } if modified_ids.insert(node_id) => {
                 modified.push(node_id.clone());
             }
             _ => {}
         }
     }
-    // A node updated before it was created in the same transaction counts
-    // only as created.
+    // A node created in the transaction counts only as created, whichever
+    // side of the create its updates fall.
     modified.retain(|id| !created_ids.contains(id.as_str()));
     (created, modified)
+}
+
+#[cfg(test)]
+mod authored_writes_tests {
+    use super::{authored_writes, DomainEvent, EmittedEvent};
+    use crate::db::events::{EventEnvelope, EventMetadata, WriteContext};
+    use crate::models::Node;
+
+    fn event(event: DomainEvent, skip_author_links: bool) -> EmittedEvent {
+        EmittedEvent {
+            envelope: EventEnvelope {
+                event,
+                metadata: EventMetadata {
+                    source_client_id: None,
+                    playbook_context: None,
+                },
+            },
+            write_context: WriteContext {
+                skip_author_links,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn created(id: &str) -> EmittedEvent {
+        event(
+            DomainEvent::NodeCreated {
+                node_id: id.into(),
+                node_type: "text".into(),
+            },
+            false,
+        )
+    }
+
+    fn updated(id: &str) -> EmittedEvent {
+        event(
+            DomainEvent::NodeUpdated {
+                node_id: id.into(),
+                node_type: "text".into(),
+                node: Node::new("text".into(), String::new(), serde_json::json!({})),
+                changed_properties: Vec::new(),
+            },
+            false,
+        )
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    /// A node created in the transaction is only created, whichever side of
+    /// the create its updates fall.
+    #[test]
+    fn a_node_created_in_the_transaction_is_only_created() {
+        assert_eq!(
+            authored_writes(&[created("a"), updated("a")]),
+            (ids(&["a"]), ids(&[]))
+        );
+        assert_eq!(
+            authored_writes(&[updated("a"), created("a")]),
+            (ids(&["a"]), ids(&[]))
+        );
+    }
+
+    /// An updated node is listed once, in the order first updated.
+    #[test]
+    fn an_updated_node_is_listed_once() {
+        assert_eq!(
+            authored_writes(&[updated("a"), updated("b"), updated("a")]),
+            (ids(&[]), ids(&["a", "b"]))
+        );
+    }
+
+    /// A write made with `skip_author_links` is not counted, so an update
+    /// after a skipped create is an ordinary update.
+    #[test]
+    fn a_skipped_write_is_not_counted() {
+        let mut skipped_create = created("a");
+        skipped_create.write_context.skip_author_links = true;
+        assert_eq!(
+            authored_writes(&[skipped_create, updated("a")]),
+            (ids(&[]), ids(&["a"]))
+        );
+    }
 }
 
 /// Wraps a `NodeServiceError` so it can round-trip through
@@ -11466,10 +11548,6 @@ mod tests {
             .unwrap();
         let version = writer.get_node(&child).await.unwrap().unwrap().version;
         assert!(version > updated.version);
-        writer
-            .update_node_with_version_bump(&child, version)
-            .await
-            .unwrap();
         writer.bulk_delete(bulk).await.unwrap();
         let version = writer.get_node(&parent).await.unwrap().unwrap().version;
         writer.delete_node(&parent, version).await.unwrap();

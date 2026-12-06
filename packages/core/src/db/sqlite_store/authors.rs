@@ -57,7 +57,7 @@ fn is_person(alias: &str) -> String {
 /// Links `node_id` to `author` with `created_by`, unless it already has a
 /// creator. Writes nothing when the node does not exist or the author is not
 /// a person node.
-fn insert_created_by_sql() -> String {
+static INSERT_CREATED_BY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "INSERT OR IGNORE INTO relationship \
          (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
@@ -66,24 +66,24 @@ fn insert_created_by_sql() -> String {
          AND NOT EXISTS (SELECT 1 FROM relationship WHERE in_node = ?2 AND relationship_type = ?4)",
         is_person("p")
     )
-}
+});
 
 /// Removes `node_id`'s `modified_by` link to anyone other than `author`, when
 /// `author` is a person node: a write by an author who is not leaves the last
 /// one recorded.
-fn delete_other_modified_by_sql() -> String {
+static DELETE_OTHER_MODIFIED_BY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "DELETE FROM relationship \
          WHERE in_node = ?1 AND relationship_type = ?3 AND out_node <> ?2 \
          AND EXISTS (SELECT 1 FROM node p WHERE p.id = ?2 AND {})",
         is_person("p")
     )
-}
+});
 
 /// Links `node_id` to `author` with `modified_by`, when `author` is a person
 /// node. A link to the same author is kept as it is, so an edit by the person
 /// who last modified the node changes nothing.
-fn insert_modified_by_sql() -> String {
+static INSERT_MODIFIED_BY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "INSERT OR IGNORE INTO relationship \
          (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
@@ -91,7 +91,7 @@ fn insert_modified_by_sql() -> String {
          WHERE n.id = ?2 AND p.id = ?3 AND {}",
         is_person("p")
     )
-}
+});
 
 impl SqliteStore {
     /// Records `author` as the author of a transaction's writes: each node in
@@ -106,11 +106,11 @@ impl SqliteStore {
         modified: &[String],
     ) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        let insert_created_by = insert_created_by_sql();
+
         for node_id in created {
             Self::link_author(
                 tx.conn(),
-                &insert_created_by,
+                &INSERT_CREATED_BY,
                 CREATED_BY_RELATIONSHIP,
                 node_id,
                 author,
@@ -133,7 +133,7 @@ impl SqliteStore {
         now: &str,
     ) -> Result<()> {
         conn.execute(
-            &delete_other_modified_by_sql(),
+            &DELETE_OTHER_MODIFIED_BY,
             libsql::params![
                 node_id.to_string(),
                 author.to_string(),
@@ -144,7 +144,7 @@ impl SqliteStore {
         .context("Failed to replace modified_by")?;
         Self::link_author(
             conn,
-            &insert_modified_by_sql(),
+            &INSERT_MODIFIED_BY,
             MODIFIED_BY_RELATIONSHIP,
             node_id,
             author,

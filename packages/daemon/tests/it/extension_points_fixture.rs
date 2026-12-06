@@ -1193,7 +1193,7 @@ async fn an_author_that_is_not_a_person_records_nothing() {
 /// Every node one transaction creates gets exactly one `created_by` and one
 /// `modified_by`.
 #[tokio::test]
-async fn each_node_a_bulk_create_makes_is_linked_once() {
+async fn a_bulk_create_links_each_node_once() {
     let home = IsolatedDaemonHome::new();
     let signed_in = Arc::new(SignedIn::default());
     let database = author_database(
@@ -1242,7 +1242,13 @@ async fn the_store_refuses_an_author_link_written_directly() {
         let refused = store
             .create_generic_relationship(&note.id, &ada.id, name, None, &json!({}))
             .await;
-        assert!(refused.is_err(), "{name} was written");
+        let error = refused.expect_err(name);
+        assert!(
+            error
+                .downcast_ref::<nodespace_core::db::AuthorLinkRefused>()
+                .is_some(),
+            "{name} failed for another reason: {error:#}"
+        );
     }
     for relationship in ["created_by", "modified_by"] {
         assert!(related_over_grpc(&database, &note.id, relationship)
