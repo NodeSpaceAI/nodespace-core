@@ -212,6 +212,8 @@ This is the CLI counterpart of the local agent's `get_node_context` tool.
 
 ### Update a node
 
+To change a few words of a node's content, use `node edit` (next section): `--content` replaces the whole content, so everything you meant to keep has to be sent again exactly.
+
 ```bash
 nodespace node update <node-id> --content "Updated content"
 nodespace node update <node-id> --property status=in_progress --property priority=high
@@ -260,13 +262,40 @@ With `--json` the answer is `{"dry_run": true, "node_id": …, "version": …, "
 
 You rarely need it before a write: making the write and reading the rejection tells you the same. Use it to answer "can this be started?" without starting it.
 
-**A derived attribute cannot be written.** A checkbox's `checked` is computed from its content (`- [ ] ` / `- [x] `) and is never a property: tick or untick one with `--content`, e.g. `nodespace node update <checkbox-id> --content "- [x] Tests pass"`. `--property checked=true` is refused.
+**A derived attribute cannot be written.** A checkbox's `checked` is computed from its content (`- [ ] ` / `- [x] `) and is never a property: tick or untick one by changing its content, e.g. `nodespace node edit <checkbox-id> --replace '- [ ] ' --with '- [x] '`. `--property checked=true` is refused.
 
 **Find then update:** if you don't already have the node's ID, locate it first — by name with `nodespace node query --title-contains "<name>"` (an exact match; `nodespace search` also finds names but mixes in documents that are only similar in meaning), or by topic with `nodespace search` — then update by ID. If the lookup comes back with zero matches or several equally plausible matches, ask the user one specific clarifying question rather than retrying — e.g. "I found 3 tickets in review — which one did you mean: the auth one, the CI one, or the audit-log one?"
 
 **Do NOT use `node update --property status=...` for task status changes** — use `nodespace node set-status` instead (below); it validates against the allowed status values before writing.
 
 **Output:** Updated node JSON. Confirm the change to the user from this response — don't re-fetch the node afterward to double-check.
+
+### Replace text within a node
+
+```bash
+nodespace node edit <node-id> --replace 'ships on Monday' --with 'ships on Friday'
+nodespace node edit <checkbox-id> --replace '- [ ] ' --with '- [x] ' --version <n>
+nodespace node edit <node-id> --replace ' (draft)' --with ''   # remove it
+```
+
+**Use this for a small edit** to a node's content, instead of reading the content, rebuilding it and writing it back with `node update --content`. Only the text you name changes; the rest of the content, and the node's id, position and links, stay as they are. A mention link inside the text you replace is part of that text.
+
+**Options:**
+- `--replace <old>` — the text to replace, exactly as the content has it: same letter case, spaces and line breaks. Plain text, not a pattern. It must appear **exactly once** in the node's content.
+- `--with <new>` — what goes in its place; `""` removes the old text.
+- `--version <n>` — as for `node update` (see "Writing at the version you read" above): the edit is written only if the node is still at that version. Without it the edit applies to what is there; if the node changes while the command runs, it is still refused as a version conflict, naming the version the command read.
+
+When the old text is not there exactly once, nothing is written and the command exits non-zero saying how many times it was found:
+
+```
+The text to replace was found 2 times in the content of node <node-id>; it must appear exactly once. Nothing was written. Include more of the text around the place you mean.
+```
+
+Found 0 times: read the node and copy the text from it. Found more than once: add surrounding words until only the place you mean matches. Do not fall back to rewriting the whole content.
+
+It searches one node's own content: not its properties (use `node update --property`), and not the nodes under it. A document is a tree of nodes, so edit the node that holds the words; `node export <root-id>` shows each node's id. An edit is an ordinary content update, so every rule that applies to an update applies to it. A value that is only a flag's name, such as `--version`, is refused; include some of the text around it.
+
+**Output:** Updated node JSON.
 
 ### Set a task's status
 
@@ -1086,7 +1115,7 @@ Every command, subcommand, and flag below is generated from the CLI's own defini
 
 ### `nodespace node`
 
-Operate on individual nodes (get, context, create, update, set-status, move, delete, children, query, export, batch-get, batch-update)
+Operate on individual nodes (get, context, create, update, edit, set-status, move, delete, children, query, export, batch-get, batch-update)
 
 **`nodespace node get`** — Retrieve a node by ID
 
@@ -1120,6 +1149,13 @@ Operate on individual nodes (get, context, create, update, set-status, move, del
 - `--remove-collection-id <ID>` — Collection ID to remove the node from (repeatable)
 - `--version <VERSION>` — The node version you read. Updates only if the node is still at it; otherwise nothing is written and the current version is reported. Omit to update whatever is current
 - `--dry-run` — Evaluate the update without making it: prints whether a rule would reject it, and the rule's message if so. Nothing is written and the version does not change. It predicts rejections only, and it is a prediction: the graph can change before you make the write, and the rule on the write is what decides. Collection changes are not evaluated
+
+**`nodespace node edit`** — Replace one piece of text in a node's content, leaving the rest as it is. The text to replace must appear exactly once, or nothing is written
+
+- `<ID>` — Node ID to edit (required)
+- `--replace <OLD>` — The text to replace, exactly as the node's content has it, line breaks included. It is plain text, not a pattern. Only the node's own content is searched: not its properties, and not the nodes under it. It must appear exactly once; otherwise nothing is written and the error says how many times it was found (required)
+- `--with <NEW>` — The text to put in its place. Give `--with ""` to remove the old text (required)
+- `--version <VERSION>` — The node version you read. Edits only if the node is still at it; otherwise nothing is written and the current version is reported. Omit to edit whatever is current
 
 **`nodespace node set-status`** — Set a task node's status (dedicated verb — do not use `update` for this)
 

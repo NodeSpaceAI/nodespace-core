@@ -4095,6 +4095,152 @@ async fn a_dry_run_update_or_set_status_writes_nothing() {
     let _ = shutdown.send(());
 }
 
+/// `node edit` changes one piece of a node's content and nothing else about
+/// the node, and writes nothing when the text is not there exactly once or
+/// the node has moved past the version named.
+#[tokio::test]
+async fn node_edit_replaces_one_piece_of_text_or_writes_nothing() {
+    use nodespace_daemon::nodespace::{GetChildrenRequest, MentionTargetRequest, NodeData};
+
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let mut raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
+
+    macro_rules! create {
+        ($content:expr, $parent:expr) => {
+            raw.create_node(CreateNodeRequest {
+                node_type: "text".into(),
+                content: $content.into(),
+                parent_id: $parent,
+                ..Default::default()
+            })
+            .await
+            .expect("seed node")
+            .into_inner()
+            .node_id
+        };
+    }
+    let parent = create!("parent", None);
+    let target = create!("mentioned", None);
+    let content = format!("Ship it on Monday, then rest.\nSee [it](nodespace://{target}).");
+    create!("first", Some(parent.clone()));
+    let id = create!(content.clone(), Some(parent.clone()));
+    create!("last", Some(parent.clone()));
+    create!("child", Some(id.clone()));
+
+    // The node, and what links it: its siblings in order, its children and
+    // what it mentions.
+    macro_rules! read {
+        () => {{
+            let node: NodeData = raw
+                .get_node(GetNodeRequest {
+                    node_id: id.clone(),
+                })
+                .await
+                .expect("get node")
+                .into_inner()
+                .node_data
+                .expect("node_data");
+            let mut links = Vec::new();
+            for of in [&parent, &id] {
+                let children = raw
+                    .get_children(GetChildrenRequest {
+                        node_id: of.clone(),
+                    })
+                    .await
+                    .expect("children")
+                    .into_inner()
+                    .nodes;
+                links.push(children.into_iter().map(|n| n.id).collect::<Vec<_>>());
+            }
+            links.push(
+                raw.get_outgoing_mentions(MentionTargetRequest {
+                    node_id: id.clone(),
+                })
+                .await
+                .expect("mentions")
+                .into_inner()
+                .node_ids,
+            );
+            (node, links)
+        }};
+    }
+    let edit = |replace: &str, with_text: &str, version| {
+        commands::node::NodeAction::Edit(commands::node::EditArgs {
+            id: id.clone(),
+            replace: replace.into(),
+            with_text: with_text.into(),
+            version,
+        })
+    };
+    let (before, links) = read!();
+    assert_eq!(links[0].len(), 3);
+    assert_eq!(links[1].len(), 1);
+    assert_eq!(
+        links[2],
+        vec![target.clone()],
+        "the content mentions a node"
+    );
+
+    for (replace, found) in [("Tuesday", "found 0 times"), ("it", "found 2 times")] {
+        let err = node_run(&mut client, edit(replace, "never", None), false)
+            .await
+            .expect_err("not there exactly once");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(found) && message.contains("Nothing was written"),
+            "{replace}: {message}"
+        );
+    }
+    // A stale version is a conflict whether or not the text is there.
+    let stale = before.version + 1;
+    for replace in ["Monday", "Tuesday"] {
+        let err = node_run(&mut client, edit(replace, "never", Some(stale)), false)
+            .await
+            .expect_err("a version the node is not at");
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(&format!("version {stale} was given"))
+                && message.contains("Nothing was written"),
+            "{message}"
+        );
+    }
+    let (unchanged, _) = read!();
+    assert_eq!(unchanged.content, content);
+    assert_eq!(unchanged.version, before.version);
+
+    node_run(
+        &mut client,
+        edit("Monday", "Friday", Some(before.version)),
+        false,
+    )
+    .await
+    .expect("the text is there once, at this version");
+    let (after, links_after) = read!();
+    assert_eq!(after.content, content.replace("Monday", "Friday"));
+    assert_eq!(after.version, before.version + 1);
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.node_type, before.node_type);
+    assert_eq!(after.properties, before.properties);
+    assert_eq!(
+        links_after, links,
+        "position, children and mentions are kept"
+    );
+
+    // With no version it edits what is there.
+    node_run(&mut client, edit(", then rest", "", None), false)
+        .await
+        .expect("no version");
+    let (after, _) = read!();
+    assert!(after.content.starts_with("Ship it on Friday.\n"));
+
+    let _ = shutdown.send(());
+}
+
 /// `node update` and `node set-status` change a node only when it is still at
 /// the version the caller names. A stale version is refused with a message
 /// naming the node, the version given and the version it is at now, and
@@ -6908,6 +7054,24 @@ async fn every_node_write_is_journaled_at_the_version_it_leaves_the_node() {
     )
     .await
     .expect("batch-update");
+    assert_eq!(
+        journaled_version(&path, &node),
+        Some(node_version(&mut raw, &node).await)
+    );
+
+    commands::node::run(
+        &mut client,
+        commands::node::NodeAction::Edit(commands::node::EditArgs {
+            id: node.clone(),
+            replace: "again".into(),
+            with_text: "once more".into(),
+            version: None,
+        }),
+        true,
+        &journal,
+    )
+    .await
+    .expect("edit");
     assert_eq!(
         journaled_version(&path, &node),
         Some(node_version(&mut raw, &node).await)

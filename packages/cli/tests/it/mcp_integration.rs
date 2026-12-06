@@ -500,6 +500,60 @@ async fn mcp_replays_a_printed_delete_confirm_command() {
     wait_for_clean_exit(child).await;
 }
 
+/// A client with only the `nodespace` tool changes a few words of a node
+/// without resending the rest, and is told why when nothing was written.
+#[tokio::test]
+async fn mcp_edits_a_nodes_text_in_place() {
+    let (sock, _shutdown, _daemon_dir) = spawn_routing_daemon().await;
+    let home = isolated_home();
+    let mut child = spawn_server(nodespace_mcp(&sock, home.path()));
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let created = call_tool(
+        &mut stdin,
+        &mut stdout,
+        1,
+        "node create --type text --content 'ship it on Monday, ship it well'",
+    )
+    .await;
+    let created = result_json(&created);
+    let id = created["id"].as_str().expect("id").to_string();
+    let version = created["version"].as_i64().expect("version");
+
+    let args = format!("node edit {id} --replace Monday --with Friday --version {version}");
+    let edited = result_json(&call_tool(&mut stdin, &mut stdout, 2, &args).await);
+    assert_eq!(edited["content"], "ship it on Friday, ship it well");
+
+    let refused = |result: Value, part: &str| {
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].as_str().expect("text");
+        assert!(text.contains(part), "missing {part:?}: {text}");
+    };
+    let args = format!("node edit {id} --replace 'ship it' --with send");
+    refused(
+        call_tool(&mut stdin, &mut stdout, 3, &args).await,
+        "found 2 times",
+    );
+    let args = format!("node edit {id} --replace Monday --with Sunday");
+    refused(
+        call_tool(&mut stdin, &mut stdout, 4, &args).await,
+        "found 0 times",
+    );
+    let args = format!("node edit {id} --replace Friday --with Sunday --version {version}");
+    refused(
+        call_tool(&mut stdin, &mut stdout, 5, &args).await,
+        "has changed since it was read",
+    );
+
+    let args = format!("node get {id}");
+    let read = result_json(&call_tool(&mut stdin, &mut stdout, 6, &args).await);
+    assert_eq!(read["content"], "ship it on Friday, ship it well");
+
+    drop(stdin);
+    wait_for_clean_exit(child).await;
+}
+
 /// A fake, always-resolvable `nodespace` executable placed first on `PATH`,
 /// so `resolveNodespaceBinaryPath`'s real `which nodespace` call (in
 /// `packages/skill/src/mcp-installer.ts`) deterministically finds this
