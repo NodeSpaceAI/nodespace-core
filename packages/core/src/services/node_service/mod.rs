@@ -10410,7 +10410,8 @@ mod tests {
     /// A `create_parent_edge` that reparents announces the replaced edge the
     /// way `move_node` does: `RelationshipCreated` for the new parent, then
     /// `RelationshipDeleted` for the former one. A first-time attach and a
-    /// same-parent reorder replace no edge and emit no delete, and an
+    /// same-parent reorder replace no edge and emit no delete (the reorder
+    /// announces an update of the edge it keeps), and an
     /// excluded-origin delete stays off the origin-filtered channel.
     #[tokio::test]
     async fn create_parent_edge_reparent_emits_former_parent_delete() {
@@ -10446,6 +10447,11 @@ mod tests {
                     {
                         seen.push(format!("created:{}", relationship.from_id));
                     }
+                    DomainEvent::RelationshipUpdated { relationship }
+                        if relationship.to_id == child_thing =>
+                    {
+                        seen.push(format!("updated:{}", relationship.from_id));
+                    }
                     DomainEvent::RelationshipDeleted { from_id, to_id, .. }
                         if to_id == child_thing =>
                     {
@@ -10468,11 +10474,14 @@ mod tests {
             .await
             .unwrap();
         let attach = child_edge_events(&mut main_rx);
-        assert!(
-            attach.iter().all(|e| e.starts_with("created:")),
-            "first-time attach and same-parent reorder must emit no delete, got {attach:?}"
+        assert_eq!(
+            attach,
+            vec![
+                format!("created:{}", crate::db::events::node_thing(&parent_a)),
+                format!("updated:{}", crate::db::events::node_thing(&parent_a)),
+            ],
+            "a first-time attach is created, a same-parent reorder an update, neither a delete"
         );
-        assert_eq!(attach.len(), 2, "one created per call, got {attach:?}");
 
         // Reparent: created for the new parent, then deleted for the old one.
         bulk.create_parent_edge(&child, &parent_b, InsertPosition::End)

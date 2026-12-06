@@ -981,17 +981,15 @@ impl NodeService {
                     .await?;
 
                 service.emit_respread_events(tx, &parent_id, &moved.placement.respread);
-                service.emit_event_in_tx(
+                // A child already under `parent_id` is repositioned, which a
+                // client holding it sees as an update; otherwise the edge is
+                // new, exactly as for `move_node`.
+                service.emit_moved_edge(
                     tx,
-                    DomainEvent::RelationshipCreated {
-                        relationship: crate::db::events::RelationshipEvent::new(
-                            format!("relationship:{}:{}", parent_id, child_id),
-                            &parent_id,
-                            &child_id,
-                            "has_child",
-                            serde_json::json!({"order": moved.placement.order}),
-                        ),
-                    },
+                    &parent_id,
+                    &child_id,
+                    moved.placement.order,
+                    moved.former_parent.as_deref(),
                 );
                 // A reparent also announces the edge it replaced, after the new
                 // one, exactly as `move_node` does.

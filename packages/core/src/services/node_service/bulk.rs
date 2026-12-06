@@ -16,28 +16,21 @@ pub struct TrustedImportFollowUp {
 
 /// The `has_child` edges a bulk insert adds under a node that existed before
 /// it, as `(parent, child, order)` in row order: the edges that attach rows to
-/// an existing node, and every edge below those rows. Rows come parents first,
-/// which the store's foreign key already requires.
+/// an existing node.
 ///
-/// These are the edges someone may already be looking at, so they are
-/// announced like any other new edge. A tree the insert creates from its own
-/// root is left to its `NodeCreated` events: nothing holds that root yet, and
-/// an event per edge of a large import would double what the bounded event
-/// channel has to carry.
+/// Those are the edges someone may already be looking at, so they are
+/// announced like any other new edge. The edges below the attached rows join
+/// nodes nobody holds yet; a client that is shown an attached row reads its
+/// subtree, so an event per edge of a large import, which would double what
+/// the bounded event channel has to carry, is not sent.
 fn edges_attached_to_existing_nodes(rows: &[crate::db::BulkNodeRow]) -> Vec<(String, String, f64)> {
     let new_ids: std::collections::HashSet<&str> = rows.iter().map(|row| row.0.as_str()).collect();
-    let mut attached_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let mut attached = Vec::new();
-    for (id, _, _, parent_id, order, _, _) in rows {
-        let Some(parent) = parent_id.as_deref() else {
-            continue;
-        };
-        if !new_ids.contains(parent) || attached_ids.contains(parent) {
-            attached_ids.insert(id);
-            attached.push((parent.to_string(), id.clone(), *order));
-        }
-    }
-    attached
+    rows.iter()
+        .filter_map(|(id, _, _, parent_id, order, _, _)| {
+            let parent = parent_id.as_deref()?;
+            (!new_ids.contains(parent)).then(|| (parent.to_string(), id.clone(), *order))
+        })
+        .collect()
 }
 
 impl NodeService {

@@ -139,6 +139,44 @@ async fn a_move_within_the_same_parent_announces_an_update() {
 }
 
 #[tokio::test]
+async fn placing_a_child_already_under_the_parent_announces_an_update() {
+    let (service, _temp) = test_service().await;
+    let page = text(&service, "page", None).await;
+    let first = text(&service, "first", Some(&page)).await;
+    let second = text(&service, "second", Some(&page)).await;
+
+    let mut rx = service.subscribe_to_events();
+    service
+        .create_parent_edge(&first, &page, InsertPosition::After(&second))
+        .await
+        .unwrap();
+
+    assert_eq!(edge_events(&mut rx), vec![("updated", page, first)]);
+}
+
+#[tokio::test]
+async fn placing_a_child_under_a_new_parent_announces_the_new_edge_and_the_replaced_one() {
+    let (service, _temp) = test_service().await;
+    let page = text(&service, "page", None).await;
+    let item = text(&service, "item", Some(&page)).await;
+    let heading = text(&service, "heading", Some(&page)).await;
+
+    let mut rx = service.subscribe_to_events();
+    service
+        .create_parent_edge(&item, &heading, InsertPosition::End)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        edge_events(&mut rx),
+        vec![
+            ("created", heading.clone(), item.clone()),
+            ("deleted", page.clone(), item.clone()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_batch_move_announces_each_new_edge_and_each_replaced_one() {
     let (service, _temp) = test_service().await;
     let page = text(&service, "page", None).await;
@@ -195,7 +233,7 @@ const DOCUMENT: &str = "0b8f0c6e-6d0a-4b57-9d4e-5a4e0f1c2a03";
 const BODY: &str = "0b8f0c6e-6d0a-4b57-9d4e-5a4e0f1c2a04";
 
 #[tokio::test]
-async fn a_bulk_insert_under_an_existing_node_announces_every_edge_it_adds() {
+async fn a_bulk_insert_under_an_existing_node_announces_only_the_edges_that_attach_it() {
     let (service, _temp) = test_service().await;
     let page = text(&service, "page", None).await;
 
@@ -208,12 +246,10 @@ async fn a_bulk_insert_under_an_existing_node_announces_every_edge_it_adds() {
         .await
         .unwrap();
 
+    // What is nested in the attached row is read by whoever is shown it.
     assert_eq!(
         edge_events(&mut rx),
-        vec![
-            ("created", page.clone(), SECTION.to_string()),
-            ("created", SECTION.to_string(), LINE.to_string()),
-        ]
+        vec![("created", page.clone(), SECTION.to_string())]
     );
 }
 

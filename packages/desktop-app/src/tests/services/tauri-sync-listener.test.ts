@@ -1611,7 +1611,7 @@ describe('TauriSyncListener', () => {
 
     it('shows every item moved under a new heading, in the stored order', async () => {
       const items = ['a', 'b', 'c', 'd', 'e'];
-      await openPage({
+      const reads = await openPage({
         page: { ...createTestNode('page'), children: items.map((id, i) => treeNode(id, i + 1)) }
       });
 
@@ -1627,6 +1627,8 @@ describe('TauriSyncListener', () => {
 
       expect(structureTree.getChildren('page')).toEqual(['heading']);
       expect(structureTree.getChildren('heading')).toEqual(items);
+      // Everything moved is already held: nothing is read for it.
+      expect(reads).not.toHaveBeenCalled();
     });
 
     it('reads what is nested in an existing node moved onto the page from elsewhere', async () => {
@@ -1647,17 +1649,18 @@ describe('TauriSyncListener', () => {
       expect(structureTree.getChildren('moved')).toEqual(['first', 'second']);
     });
 
-    it('does not read a subtree for a node that was just created', async () => {
-      const reads = await openPage({
-        page: { ...createTestNode('page'), children: [treeNode('a', 1)] }
+    it('reads what is nested in a node announced only by its edge under the page', async () => {
+      await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1)] },
+        section: { ...createTestNode('section'), children: [treeNode('line', 1)] }
       });
 
-      registerMockNode(createTestNode('fresh'));
-      emitTauriEvent('node:created', { id: 'fresh', nodeType: 'text' });
-      hasChild('created', 'page', 'fresh', 2);
+      emitTauriEvent('node:created', { id: 'section', nodeType: 'text' });
+      hasChild('created', 'page', 'section', 2);
       await settleCoalescer();
 
-      expect(reads).not.toHaveBeenCalled();
+      expect(structureTree.getChildren('page')).toEqual(['a', 'section']);
+      expect(structureTree.getChildren('section')).toEqual(['line']);
     });
 
     it('does not read a subtree attached under a node no view holds', async () => {
