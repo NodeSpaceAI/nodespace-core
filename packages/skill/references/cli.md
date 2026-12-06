@@ -1141,6 +1141,7 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--properties <JSON>` — Set several properties at once from one JSON object: `--properties '{"key":"value"}'`. Each value keeps the JSON type it is written with, so this is the form for nested values and for a string that reads as a number (`{"estimate":"3"}`). May be combined with `--property`, which wins for a key given both ways
 - `--collection <PATH>` — Collection path to file the node under, `:`-delimited for hierarchy (e.g. `docs:rust`) — the same syntax `import` and `search` take. Missing segments are created. Repeatable to join several collections in one call. Mutually exclusive with --collection-id
 - `--collection-id <ID>` — Collection ID to file the node under (repeatable). Prefer --collection, which takes a readable path and needs no lookup
+- `--relationship <NAME=ID>` — Link the new node to another as it is created: `--relationship <relationship-name>=<id>` (repeatable). The name is any relationship the new node's type may use, a reverse name such as `project` included, or a built-in one (`member_of`, `mentions`). The node and its links are created together: when a name, a target or a rule refuses one, nothing is created and the error names the pair
 
 **`nodespace node update`** — Update an existing node's content and/or properties
 
