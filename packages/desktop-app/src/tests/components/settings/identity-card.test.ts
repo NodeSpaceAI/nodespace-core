@@ -95,6 +95,8 @@ describe('IdentityCard', () => {
 
     expect(container.textContent).toContain('Not set');
     expect(container.textContent).not.toContain('Alice');
+    // Nothing assigns new tasks to this person, so the card does not say so.
+    expect(container.textContent).not.toMatch(/default\s+assignee/);
     // No editable inputs remain — this card only displays and links out.
     expect(container.querySelector('input')).toBeNull();
   });

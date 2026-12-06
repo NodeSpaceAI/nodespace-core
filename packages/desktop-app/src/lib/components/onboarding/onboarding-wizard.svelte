@@ -504,8 +504,8 @@
         <div class="onboarding-header">
           <h2>Who are you?</h2>
           <p>
-            This identifies you as the owner of this database and is used as the default
-            assignee for new tasks. You can change it any time in
+            This identifies you as the owner of this database: the person “me” means in
+            your views and to the assistant. You can change it any time in
             <strong>Settings → Database</strong>. Skipping leaves it blank — nothing here is
             required.
           </p>

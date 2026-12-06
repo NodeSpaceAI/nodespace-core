@@ -147,6 +147,10 @@ pub enum Command {
     },
     /// Semantic search across the knowledge graph.
     Search(commands::search::SearchArgs),
+    /// Show the current person: the person node of the person using the
+    /// database, with its id, name and email. Use its id wherever "me" is
+    /// meant, such as to assign a task to the user.
+    Whoami(commands::whoami::WhoamiArgs),
     /// Structured property query with comparison operators (equals/contains/gt/lt/gte/lte/in/exists).
     Query(commands::query::QueryArgs),
     /// Developer diagnostics: database path, size, node counts, schema count,
@@ -938,6 +942,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         // No daemon connection: the log is a local file, and the daemon being
         // down is exactly when it is most worth reading.
+        Command::Whoami(args) => {
+            let (interceptor, _) = resolve_routing(&sock, selection).await?;
+            let mut client = connect(&sock, interceptor).await?;
+            commands::whoami::run(&mut client, args, json).await
+        }
         Command::Logs(args) => commands::logs::run(args, json),
         Command::Diagnostics(args) => {
             let (interceptor, target_id) = resolve_routing(&sock, selection).await?;

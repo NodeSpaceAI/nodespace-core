@@ -729,21 +729,22 @@ fn refers_to_current_user(query: &str) -> bool {
     })
 }
 
-/// Add the database's owner to the resolved entities when the message says
-/// "me", "my", "mine" or "myself".
+/// Add the current person (`NodeService::current_person`: the person another
+/// build names, or the database's owner) to the resolved entities when the
+/// message says "me", "my", "mine" or "myself".
 ///
 /// Resolution reads names, and "me" is no name, so the person the message is
 /// about would otherwise get none of what a named person gets: no id to filter
 /// by and no links from the types that reach people. Searching for their name
 /// instead finds nothing, since a task's title does not hold its assignee's.
 ///
-/// An empty resolution becomes one with the owner in it. That drops the "none
+/// An empty resolution becomes one with that person in it. That drops the "none
 /// found" statement for any other name in the same message ("assign Foo Corp to
 /// me"); the guidance to check each name against the list covers a name that is
 /// not in it, as it does when another name matched.
 ///
-/// The owner goes first and the cap still holds: when the list is full the
-/// weakest match is cut and counted as not shown. The owner is a resolved
+/// That person goes first and the cap still holds: when the list is full the
+/// weakest match is cut and counted as not shown. They are a resolved
 /// entity like the others, so the duplicate-create guard sees it; one with no
 /// title is listed as "Current user".
 async fn include_current_user(
@@ -754,7 +755,7 @@ async fn include_current_user(
     if !query.is_some_and(refers_to_current_user) {
         return resolved;
     }
-    let Ok(Some(person)) = node_service.get_local_person().await else {
+    let Ok(Some(person)) = node_service.current_person().await else {
         return resolved;
     };
     let me = crate::db::ResolvedEntity {

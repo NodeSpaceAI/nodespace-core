@@ -1552,3 +1552,169 @@ async fn the_fill_refuses_an_id_that_is_not_a_person() {
             .is_empty());
     }
 }
+
+/// The stand-in build's current person: whoever the test has signed in, or
+/// nobody. It answers from memory, as the hook must.
+#[derive(Default)]
+struct CurrentlySignedIn(Mutex<Option<String>>);
+
+impl CurrentlySignedIn {
+    fn sign_in(&self, person: &str) {
+        *self.0.lock().unwrap() = Some(person.to_string());
+    }
+}
+
+impl nodespace_core::extensions::CurrentPerson for CurrentlySignedIn {
+    fn current_person(&self, _database: &Path) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// The id of the current person, read through the node API.
+async fn current_person_over_grpc(database: &nodespace_daemon::DatabaseServices) -> String {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    database
+        .node_service_grpc
+        .get_current_person(tonic::Request::new(nodespace_daemon::nodespace::Empty {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .node
+        .expect("a database with a person has a current person")
+        .node_id
+}
+
+/// The id of the local person, read through the node API.
+async fn local_person_over_grpc(database: &nodespace_daemon::DatabaseServices) -> String {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    database
+        .node_service_grpc
+        .get_local_person(tonic::Request::new(nodespace_daemon::nodespace::Empty {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .node
+        .expect("the seeded local person")
+        .node_id
+}
+
+/// A task assigned to `person`, created through the node API.
+async fn task_assigned_to(
+    database: &nodespace_daemon::DatabaseServices,
+    content: &str,
+    person: &str,
+) -> String {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    let task = create_over_grpc(database, "task", content).await;
+    database
+        .node_service_grpc
+        .create_relationship(tonic::Request::new(
+            nodespace_daemon::nodespace::CreateRelationshipRequest {
+                source_id: person.into(),
+                relationship_name: "tasks".into(),
+                target_id: task.id.clone(),
+                edge_data_json: None,
+            },
+        ))
+        .await
+        .unwrap();
+    task.id
+}
+
+/// The tasks assigned to the current person, by the `current_person` anchor,
+/// read through the node API.
+async fn my_tasks_over_grpc(database: &nodespace_daemon::DatabaseServices) -> Vec<String> {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    let filters = json!([{
+        "type": "relationship", "operator": "equals",
+        "path": ["assignee"], "anchor": "current_person"
+    }]);
+    database
+        .node_service_grpc
+        .execute_query(tonic::Request::new(
+            nodespace_daemon::nodespace::ExecuteQueryRequest {
+                target_type: "task".into(),
+                filters_json: Some(filters.to_string()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .nodes
+        .into_iter()
+        .map(|node| node.id)
+        .collect()
+}
+
+/// Where the build supplies the current person, reading the current person
+/// and the `current_person` query anchor both resolve to that person, and the
+/// local person is still the owner.
+#[tokio::test]
+async fn a_supplied_current_person_is_who_the_user_is() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(CurrentlySignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().current_person(signed_in.clone()),
+    )
+    .await;
+    let owner = local_person_over_grpc(&database).await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let owners_task = task_assigned_to(&database, "the owner's", &owner).await;
+    let adas_task = task_assigned_to(&database, "Ada's", &ada.id).await;
+
+    assert_eq!(current_person_over_grpc(&database).await, owner);
+    assert_eq!(my_tasks_over_grpc(&database).await, vec![owners_task]);
+
+    signed_in.sign_in(&ada.id);
+    assert_eq!(current_person_over_grpc(&database).await, ada.id);
+    assert_eq!(my_tasks_over_grpc(&database).await, vec![adas_task]);
+    assert_eq!(
+        local_person_over_grpc(&database).await,
+        owner,
+        "the local person is still the owner"
+    );
+}
+
+/// With no current person supplied, the current person is the local person,
+/// for reading it and for the query anchor alike.
+#[tokio::test]
+async fn with_no_current_person_supplied_it_is_the_local_person() {
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let owner = local_person_over_grpc(&database).await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let owners_task = task_assigned_to(&database, "the owner's", &owner).await;
+    task_assigned_to(&database, "Ada's", &ada.id).await;
+
+    assert_eq!(current_person_over_grpc(&database).await, owner);
+    assert_eq!(my_tasks_over_grpc(&database).await, vec![owners_task]);
+}
+
+/// A current person that names no person node in the database, a node of
+/// another type or an id that does not exist, resolves to the local person,
+/// for reading it and for the query anchor alike.
+#[tokio::test]
+async fn a_current_person_that_is_not_a_person_is_the_local_person() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(CurrentlySignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().current_person(signed_in.clone()),
+    )
+    .await;
+    let owner = local_person_over_grpc(&database).await;
+    let owners_task = task_assigned_to(&database, "the owner's", &owner).await;
+    let text = create_over_grpc(&database, "text", "not a person").await;
+
+    for supplied in [text.id.as_str(), "no-such-node"] {
+        signed_in.sign_in(supplied);
+        assert_eq!(current_person_over_grpc(&database).await, owner, "{supplied}");
+        assert_eq!(
+            my_tasks_over_grpc(&database).await,
+            std::slice::from_ref(&owners_task),
+            "{supplied}"
+        );
+    }
+}

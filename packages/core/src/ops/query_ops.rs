@@ -75,7 +75,8 @@ pub struct AgentFilterItem {
     #[serde(default)]
     pub node_id: Option<String>,
     /// The node a relationship filter's `path` must reach, named by who is
-    /// asking, in place of `node_id`: `"current_person"` is the local person.
+    /// asking, in place of `node_id`: `"current_person"` is the current person
+    /// (`NodeService::current_person`).
     #[serde(default)]
     pub anchor: Option<FilterAnchor>,
     /// The relationships to follow from each candidate node, for a
@@ -1141,7 +1142,7 @@ pub async fn run_definition(
     query: &QueryDefinition,
     excluded: &[crate::models::CoreNodeType],
 ) -> Result<QueryRows, OpsError> {
-    let query_service = QueryService::new(node_service.store().clone());
+    let query_service = QueryService::for_node_service(node_service);
     let failed = |e: anyhow::Error| OpsError::Internal(format!("execute_query failed: {e}"));
     if !query.filters.iter().any(QueryFilter::is_permitted) {
         return Ok(QueryRows {
@@ -1187,7 +1188,7 @@ pub async fn definition_matches(
     node: &Node,
 ) -> Result<bool, OpsError> {
     let (statement, permitted) = split_permitted(query);
-    let is_member = QueryService::new(node_service.store().clone())
+    let is_member = QueryService::for_node_service(node_service)
         .matches(&statement, &node.id)
         .await
         .map_err(|e| OpsError::Internal(format!("membership query failed: {e}")))?;
@@ -1379,7 +1380,7 @@ pub async fn find_saved_query(
         limit: None,
     };
     let wanted = reference.to_lowercase();
-    let mut titled: Vec<Node> = QueryService::new(node_service.store().clone())
+    let mut titled: Vec<Node> = QueryService::for_node_service(node_service)
         .execute(&every_query)
         .await
         .map_err(|e| OpsError::Internal(format!("saved query lookup failed: {e}")))?
@@ -1526,7 +1527,7 @@ pub async fn count_query(
         return Ok(rows.nodes.len() as i64);
     }
 
-    let query_service = QueryService::new(node_service.store().clone());
+    let query_service = QueryService::for_node_service(node_service);
     query_service
         .count(&query)
         .await

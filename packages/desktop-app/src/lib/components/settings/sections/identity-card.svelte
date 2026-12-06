@@ -154,7 +154,8 @@
       {/if}
     </div>
     <p class="text-muted-foreground m-0 text-sm leading-relaxed">
-      Identifies you as the owner of this database and the default assignee for new tasks.
+      Identifies you as the owner of this database: the person “me” means in your views and to
+      the assistant.
     </p>
   </CardHeader>
   <CardContent class="px-5 pb-5">

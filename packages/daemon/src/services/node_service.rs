@@ -2614,21 +2614,21 @@ impl GrpcNodeService for NodeServiceImpl {
             .get_local_person()
             .await
             .map_err(service_error_to_status)?;
+        Ok(Response::new(optional_person_response(person)))
+    }
 
-        let node_response = person.map(|n| {
-            let node_type = n.node_type.clone();
-            let node_id = n.id.clone();
-            NodeResponse {
-                skill_comparison: None,
-                placement: None,
-                node_id,
-                node_type,
-                node_data: Some(node_to_proto(n)),
-            }
-        });
-        Ok(Response::new(OptionalNodeResponse {
-            node: node_response,
-        }))
+    async fn get_current_person(
+        &self,
+        request: Request<Empty>,
+    ) -> Result<Response<OptionalNodeResponse>, Status> {
+        let this = self.route(&request).await?;
+
+        let person = this
+            .node_service
+            .current_person()
+            .await
+            .map_err(service_error_to_status)?;
+        Ok(Response::new(optional_person_response(person)))
     }
 
     async fn set_local_person_identity(
@@ -3482,6 +3482,20 @@ pub(crate) async fn node_to_proto_collapsed(
 ) -> Result<NodeData, Status> {
     let mut out = nodes_to_proto(service, vec![node]).await?;
     Ok(out.remove(0))
+}
+
+/// The response of a person lookup: the person, or an unset `node` when the
+/// database holds no person node.
+fn optional_person_response(person: Option<Node>) -> OptionalNodeResponse {
+    OptionalNodeResponse {
+        node: person.map(|n| NodeResponse {
+            skill_comparison: None,
+            placement: None,
+            node_id: n.id.clone(),
+            node_type: n.node_type.clone(),
+            node_data: Some(node_to_proto(n)),
+        }),
+    }
 }
 
 fn node_to_proto(node: Node) -> NodeData {

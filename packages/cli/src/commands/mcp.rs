@@ -750,8 +750,8 @@ fn extract_tool_call(params: &Value) -> Result<String, String> {
 ///
 /// Decisions, per subcommand:
 /// - `node`, `search`, `query`, `mention`, `schema`, `relationship`,
-///   `comment`, `conflicts`, `playbook`: read and write the graph in the active
-///   database. Allowed.
+///   `comment`, `conflicts`, `playbook`, `whoami`: read and write the graph
+///   in the active database. Allowed.
 /// - `skill`: only `list`, `find` and `get` (read the graph's own skills, which
 ///   SKILL.md tells a bash-less surface to fetch); see [`ALLOWED_SKILL_ACTIONS`].
 /// - `session`: launches and attaches PTY agent sessions in an arbitrary folder
@@ -777,6 +777,7 @@ const ALLOWED_SUBCOMMANDS: &[&str] = &[
     "comment",
     "conflicts",
     "playbook",
+    "whoami",
     "skill",
 ];
 
