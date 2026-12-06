@@ -86,6 +86,9 @@ pub mod window_routing;
 // Per-database window size/position persistence.
 pub mod window_state;
 
+// The WebKit data store the windows use, kept apart for a redirected home.
+mod webview_store;
+
 /// True when the frontend debug channel is enabled (env `NS_FRONTEND_LOG` set to
 /// a file path). The frontend gates its forwarding on this so normal builds pay
 /// no IPC cost; diagnostics set the env per window to capture console messages,
@@ -493,8 +496,12 @@ pub fn run(mut extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
 
 /// Builds the app and runs its event loop. `run` calls it inside the runtime it
 /// built and set as Tauri's async runtime.
-fn run_app(extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
+fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
     use tauri::{menu::*, Manager};
+
+    // Tauri would build the config's windows without their data store, so the
+    // app builds them itself in setup (see `webview_store`).
+    let config_windows = webview_store::take_windows(context.config_mut());
 
     // Initialize tracing — respects RUST_LOG env var, defaults to info for nodespace_app
     let tracing_builder = tracing_subscriber::fmt().with_env_filter(
@@ -525,13 +532,14 @@ fn run_app(extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
 
     let app = builder
         .setup(move |app| {
-            // Tauri refuses every IPC call no capability grants. The main window
-            // already exists here, but no IPC call reaches the app until this
-            // setup returns, so adding the capability first puts it in place
-            // before the frontend's first call.
+            // Tauri refuses every IPC call no capability grants, so the
+            // capabilities go in before the windows they grant exist.
             window_capability::add(app)?;
             #[cfg(feature = "debug-bridge")]
             webview_bridge::grant(app)?;
+
+            // The config's windows, built here on their data store.
+            webview_store::create_windows(app, &config_windows)?;
 
             // Create menu items
             let toggle_sidebar = MenuItemBuilder::new("Toggle Sidebar")
@@ -1726,6 +1734,25 @@ mod run_wiring_tests {
             "run must not register a plugin itself: a plugin added there would be missing \
              from the list that `assemble` protects from extension plugins of the same name. \
              Add it to `extensions::core_plugins` instead"
+        );
+    }
+
+    #[test]
+    fn run_builds_the_config_windows_itself_after_their_capabilities() {
+        let run = run_source();
+        let taken = position(run, "webview_store::take_windows(context.config_mut());");
+        let builder_created = position(run, "tauri::Builder::default()");
+        let capability = position(run, "window_capability::add(app)?;");
+        let created = position(run, "webview_store::create_windows(app, &config_windows)?;");
+
+        assert!(
+            taken < builder_created,
+            "Tauri creates the config's windows when the app is built, so they must be \
+             taken from the config before then"
+        );
+        assert!(
+            capability < created,
+            "the windows are built after the capability that grants their IPC calls"
         );
     }
 
