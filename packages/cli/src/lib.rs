@@ -940,13 +940,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
             let mut client = connect(&sock, interceptor).await?;
             commands::query::run(&mut client, args, json).await
         }
-        // No daemon connection: the log is a local file, and the daemon being
-        // down is exactly when it is most worth reading.
         Command::Whoami(args) => {
             let (interceptor, _) = resolve_routing(&sock, selection).await?;
             let mut client = connect(&sock, interceptor).await?;
             commands::whoami::run(&mut client, args, json).await
         }
+        // No daemon connection: the log is a local file, and the daemon being
+        // down is exactly when it is most worth reading.
         Command::Logs(args) => commands::logs::run(args, json),
         Command::Diagnostics(args) => {
             let (interceptor, target_id) = resolve_routing(&sock, selection).await?;

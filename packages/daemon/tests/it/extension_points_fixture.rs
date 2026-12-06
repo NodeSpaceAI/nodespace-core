@@ -1624,12 +1624,23 @@ async fn task_assigned_to(
 /// The tasks assigned to the current person, by the `current_person` anchor,
 /// read through the node API.
 async fn my_tasks_over_grpc(database: &nodespace_daemon::DatabaseServices) -> Vec<String> {
+    tasks_over_grpc(
+        database,
+        json!([{
+            "type": "relationship", "operator": "equals",
+            "path": ["assignee"], "anchor": "current_person"
+        }]),
+    )
+    .await
+}
+
+/// The ids of the tasks `filters` keep, sorted, read through the node API.
+async fn tasks_over_grpc(
+    database: &nodespace_daemon::DatabaseServices,
+    filters: serde_json::Value,
+) -> Vec<String> {
     use nodespace_daemon::nodespace::node_service_server::NodeService as _;
-    let filters = json!([{
-        "type": "relationship", "operator": "equals",
-        "path": ["assignee"], "anchor": "current_person"
-    }]);
-    database
+    let mut ids: Vec<String> = database
         .node_service_grpc
         .execute_query(tonic::Request::new(
             nodespace_daemon::nodespace::ExecuteQueryRequest {
@@ -1644,7 +1655,9 @@ async fn my_tasks_over_grpc(database: &nodespace_daemon::DatabaseServices) -> Ve
         .nodes
         .into_iter()
         .map(|node| node.id)
-        .collect()
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// Where the build supplies the current person, reading the current person
@@ -1665,15 +1678,64 @@ async fn a_supplied_current_person_is_who_the_user_is() {
     let adas_task = task_assigned_to(&database, "Ada's", &ada.id).await;
 
     assert_eq!(current_person_over_grpc(&database).await, owner);
-    assert_eq!(my_tasks_over_grpc(&database).await, vec![owners_task]);
+    assert_eq!(
+        my_tasks_over_grpc(&database).await,
+        vec![owners_task.clone()]
+    );
 
     signed_in.sign_in(&ada.id);
     assert_eq!(current_person_over_grpc(&database).await, ada.id);
-    assert_eq!(my_tasks_over_grpc(&database).await, vec![adas_task]);
+    assert_eq!(my_tasks_over_grpc(&database).await, vec![adas_task.clone()]);
     assert_eq!(
         local_person_over_grpc(&database).await,
         owner,
         "the local person is still the owner"
+    );
+
+    // Negated, the anchor keeps every task not assigned to the supplied person.
+    assert_eq!(
+        tasks_over_grpc(
+            &database,
+            json!([{
+                "type": "relationship", "operator": "equals",
+                "path": ["assignee"], "anchor": "current_person", "negate": true
+            }]),
+        )
+        .await,
+        vec![owners_task]
+    );
+
+    // Inside a related filter's nested filter: the tasks blocked by a task
+    // assigned to the supplied person.
+    let blocked = create_over_grpc(&database, "task", "waits on Ada").await.id;
+    {
+        use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+        database
+            .node_service_grpc
+            .create_relationship(tonic::Request::new(
+                nodespace_daemon::nodespace::CreateRelationshipRequest {
+                    source_id: adas_task.clone(),
+                    relationship_name: "blocks".into(),
+                    target_id: blocked.clone(),
+                    edge_data_json: None,
+                },
+            ))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        tasks_over_grpc(
+            &database,
+            json!([{
+                "type": "related", "operator": "exists", "path": ["blocked_by"],
+                "filter": {
+                    "type": "relationship", "operator": "equals",
+                    "path": ["assignee"], "anchor": "current_person"
+                }
+            }]),
+        )
+        .await,
+        vec![blocked]
     );
 }
 

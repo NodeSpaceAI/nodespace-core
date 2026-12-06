@@ -627,6 +627,54 @@ mod entity_resolution_tests {
         Ok(())
     }
 
+    /// Where another build supplies the current person, "me" resolves to
+    /// that person, not to the owner of the database.
+    #[tokio::test]
+    async fn a_message_saying_me_brings_a_supplied_current_person() -> Result<()> {
+        struct SignedIn(std::sync::Mutex<Option<String>>);
+        impl nodespace_core::extensions::CurrentPerson for SignedIn {
+            fn current_person(&self, _database: &std::path::Path) -> Option<String> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+        let signed_in = Arc::new(SignedIn(std::sync::Mutex::new(None)));
+        let temp_dir = TempDir::new()?;
+        let mut store = Arc::new(SqliteStore::new(temp_dir.path().join("test.db")).await?);
+        let service = Arc::new(
+            NodeService::new_with_extensions(
+                &mut store,
+                &nodespace_core::extensions::DataExtensions::none()
+                    .current_person(signed_in.clone()),
+            )
+            .await?,
+        );
+        let owner = service
+            .set_local_person_identity("Mara", "Quint", "")
+            .await?
+            .id;
+        let ada = service
+            .create_node(Node::new(
+                "person".to_string(),
+                String::new(),
+                json!({"first_name": "Ada", "last_name": "Lovelace"}),
+            ))
+            .await?;
+        *signed_in.0.lock().unwrap() = Some(ada.clone());
+        let q = "How many tasks are assigned to me?";
+
+        let ctx = build_workspace_context(&service, None, Some(q), Some(q)).await?;
+
+        match &ctx.resolved_entities {
+            EntityResolution::Resolved { entities, .. } => {
+                assert_eq!(entities.len(), 1, "{entities:?}");
+                assert_eq!(entities[0].id, ada, "{entities:?}");
+                assert_ne!(entities[0].id, owner);
+            }
+            other => panic!("expected the supplied person resolved, got {other:?}"),
+        }
+        Ok(())
+    }
+
     /// Only the first-person words count, not words that contain them.
     #[tokio::test]
     async fn words_that_merely_contain_me_or_my_do_not_bring_the_owner() -> Result<()> {

@@ -8,9 +8,9 @@
 //! service: a [`NodeBehavior`] for each `extends` subtype of a core type it
 //! defines (ADR-082 §2.1), and fields on core relationships (ADR-082 §2.2,
 //! [`EdgeFieldDeclaration`]), the author of the writes made to a database
-//! ([`WriteAuthor`]) and who the current person is ([`CurrentPerson`]). [`crate::NodeService::new_with_extensions`]
-//! builds a database's node service with it; [`crate::NodeService::new`] adds
-//! nothing.
+//! ([`WriteAuthor`]) and who the current person is ([`CurrentPerson`]).
+//! [`crate::NodeService::new_with_extensions`] builds a database's node
+//! service with it; [`crate::NodeService::new`] adds nothing.
 
 use std::path::Path;
 use std::sync::Arc;
