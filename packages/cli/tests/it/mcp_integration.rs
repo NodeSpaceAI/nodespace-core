@@ -552,7 +552,7 @@ async fn mcp_edits_a_nodes_text_in_place() {
 
     let args = format!("node get {id}");
     let read = result_json(&call_tool(&mut stdin, &mut stdout, 6, &args).await);
-    assert_eq!(read["content"], "ship it on Friday, ship it well");
+    assert_eq!(read["node"]["content"], "ship it on Friday, ship it well");
 
     drop(stdin);
     wait_for_clean_exit(child).await;

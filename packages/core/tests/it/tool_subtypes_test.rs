@@ -349,15 +349,12 @@ async fn a_native_tools_cli_command_is_an_optional_field_of_its_own_bucket() {
     svc.update_node(
         &id,
         node.version,
-        NodeUpdate::new().with_properties(json!({ "cli_command": "nodespace node export" })),
+        NodeUpdate::new().with_properties(json!({ "cli_command": "nodespace node get" })),
     )
     .await
     .expect("a flat update sets the command");
     let node = get(&svc, &id).await;
-    assert_eq!(
-        node.properties[NATIVE]["cli_command"],
-        "nodespace node export"
-    );
+    assert_eq!(node.properties[NATIVE]["cli_command"], "nodespace node get");
 
     svc.update_node(
         &id,

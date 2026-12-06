@@ -830,6 +830,7 @@ function assertRemoteProvider(env: EvalEnv): void {
       "node",
       "get",
       DATABASE_SETTINGS_ID,
+      "--no-children",
     ],
     { stdout: "pipe", stderr: "pipe" },
   );

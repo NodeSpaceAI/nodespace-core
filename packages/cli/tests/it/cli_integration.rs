@@ -466,6 +466,7 @@ async fn create_get_update_children_delete_round_trip() {
         &mut client,
         commands::node::NodeAction::Get(commands::node::GetArgs {
             id: parent_id.clone(),
+            read: Default::default(),
         }),
         false,
     )
@@ -590,17 +591,14 @@ async fn get_missing_node_surfaces_not_found() {
         &mut client,
         commands::node::NodeAction::Get(commands::node::GetArgs {
             id: "does-not-exist".into(),
+            read: Default::default(),
         }),
         false,
     )
     .await
     .expect_err("expected error");
 
-    let status = err
-        .chain()
-        .find_map(|e| e.downcast_ref::<tonic::Status>())
-        .expect("expected tonic::Status in error chain");
-    assert_eq!(status.code(), Code::NotFound);
+    assert_eq!(format!("{err:#}"), "Not found: does-not-exist");
 
     let _ = shutdown.send(());
 }
@@ -1620,23 +1618,194 @@ async fn node_query_by_type() {
     let _ = shutdown.send(());
 }
 
+/// `node get` prints a node with its body in each form it takes, finds a node
+/// by a unique id prefix, and `query run --with-context` reads each item the
+/// same way. Run through the compiled binary, as an agent runs it.
 #[tokio::test]
-async fn node_export_markdown() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
-    let mut client = connect(&sock, DatabaseIdInterceptor::none())
-        .await
-        .expect("connect");
+async fn node_get_reads_a_node_with_its_body() {
+    let (sock, shutdown, tempdir) = spawn_routing_daemon().await;
     let mut raw = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("raw connect");
 
-    let root = raw
+    let create = |node_type: &str, content: &str, parent: Option<&str>, id: Option<&str>| {
+        let request = CreateNodeRequest {
+            compare_skills: false,
+            node_type: node_type.into(),
+            content: content.into(),
+            parent_id: parent.map(str::to_string),
+            properties: String::new(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: id.map(str::to_string),
+            position: None,
+            relationships: Vec::new(),
+        };
+        let mut raw = raw.clone();
+        async move {
+            raw.create_node(request)
+                .await
+                .expect("seed a node")
+                .into_inner()
+                .node_id
+        }
+    };
+    let task = create(
+        "task",
+        "Ship the thing",
+        None,
+        Some("6e696a07-1111-4000-8000-000000000001"),
+    )
+    .await;
+    let behaviour = create("header", "## Behaviour", Some(&task), None).await;
+    create("text", "It ships.", Some(&behaviour), None).await;
+    let criteria = create("header", "## Acceptance Criteria", Some(&task), None).await;
+    let first = create("checkbox", "- [ ] It builds", Some(&criteria), None).await;
+    for twin in [
+        "6e696a07-2222-4000-8000-000000000001",
+        "6e696a07-2222-4000-8000-000000000002",
+    ] {
+        create("text", "A twin", None, Some(twin)).await;
+    }
+
+    let run = |args: Vec<String>| {
+        let sock = sock.clone();
+        async move {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            run_nodespace_binary(&sock, &refs).await
+        }
+    };
+    let ok = |output: std::process::Output| {
+        assert!(
+            output.status.success(),
+            "the command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+
+    // With no flag: the body, each node under its id and version, and the
+    // version of the read.
+    let markdown = ok(run(args(&["node", "get", &task])).await);
+    assert!(markdown.contains("context version: "), "{markdown}");
+    assert!(
+        markdown.contains(&format!("<!-- {task} v1 -->\nShip the thing")),
+        "{markdown}"
+    );
+    for line in [
+        "## Behaviour",
+        "It ships.",
+        "## Acceptance Criteria",
+        "- [ ] It builds",
+    ] {
+        assert!(markdown.contains(line), "{line} missing from:\n{markdown}");
+    }
+    assert!(
+        markdown.contains(&format!("<!-- {first} v1 -->")),
+        "{markdown}"
+    );
+
+    // --no-children: the node alone.
+    let alone = ok(run(args(&["node", "get", &task, "--no-children"])).await);
+    assert!(alone.contains("content:\n    Ship the thing"), "{alone}");
+    assert!(!alone.contains("## Behaviour"), "{alone}");
+
+    // --depth 1: the headers, not what is under them, and a note that says so.
+    let shallow = ok(run(args(&["node", "get", &task, "--depth", "1"])).await);
+    assert!(shallow.contains("## Acceptance Criteria"), "{shallow}");
+    assert!(!shallow.contains("It ships."), "{shallow}");
+    assert!(shallow.contains("larger --depth"), "{shallow}");
+
+    // JSON, by --format or by the global --json: the body as nested nodes.
+    let by_format = ok(run(args(&["node", "get", &task, "--format", "json"])).await);
+    let by_flag = ok(run(args(&["--json", "node", "get", &task])).await);
+    for out in [&by_format, &by_flag] {
+        let value: serde_json::Value = serde_json::from_str(out).expect("JSON");
+        let children = &value["node"]["children"];
+        assert_eq!(children[0]["content"], "## Behaviour");
+        assert_eq!(children[0]["children"][0]["content"], "It ships.");
+        assert_eq!(children[1]["children"][0]["id"], first.as_str());
+        assert_eq!(value["body"]["node_count"], 4);
+        assert_eq!(value["body"]["depth_reached"], false);
+    }
+    let conflicting = run(args(&[
+        "--json", "node", "get", &task, "--format", "markdown",
+    ]))
+    .await;
+    assert!(!conflicting.status.success());
+
+    // --export: the result goes to the file and none of it to the terminal.
+    for (format, check) in [("markdown", "## Behaviour"), ("json", "\"children\"")] {
+        let file = tempdir.path().join(format!("task.{format}"));
+        let output = run(args(&[
+            "node",
+            "get",
+            &task,
+            "--format",
+            format,
+            "--export",
+            file.to_str().unwrap(),
+        ]))
+        .await;
+        let stdout = ok(output);
+        assert!(stdout.is_empty(), "stdout must stay empty, got {stdout:?}");
+        let written = std::fs::read_to_string(&file).expect("the exported file");
+        assert!(written.contains(check), "{written}");
+        if format == "json" {
+            serde_json::from_str::<serde_json::Value>(&written).expect("the file is JSON");
+        }
+    }
+
+    // --version-only: steady while nothing changes, moved by an edit two
+    // levels down the body.
+    let version = || run(args(&["node", "get", &task, "--version-only"]));
+    let before = ok(version().await);
+    assert_eq!(before.trim().len(), 16, "{before}");
+    assert_eq!(ok(version().await), before);
+    ok(run(args(&[
+        "node",
+        "update",
+        &first,
+        "--content",
+        "- [x] It builds",
+    ]))
+    .await);
+    assert_ne!(ok(version().await), before);
+
+    // A unique prefix reads its node; an ambiguous one lists the matches; an
+    // unknown one says so.
+    let by_prefix = ok(run(args(&["node", "get", "6e696a07-1111", "--no-children"])).await);
+    assert!(
+        by_prefix.contains(&format!("id:              {task}")),
+        "{by_prefix}"
+    );
+    let ambiguous = run(args(&["node", "get", "6e696a07-2222"])).await;
+    assert!(!ambiguous.status.success());
+    let stderr = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(stderr.contains("matches 2 nodes"), "{stderr}");
+    assert!(
+        stderr.contains("6e696a07-2222-4000-8000-000000000002"),
+        "{stderr}"
+    );
+    let unknown = run(args(&["node", "get", "deadbeef0"])).await;
+    assert!(!unknown.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("Not found: deadbeef0"),
+        "{}",
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+
+    // `query run --with-context` reads each item as `node get` does, with
+    // the same flags.
+    let query = raw
         .create_node(CreateNodeRequest {
             compare_skills: false,
-            node_type: "text".into(),
-            content: "# Root Document".into(),
+            node_type: "query".into(),
+            content: "Every task".into(),
             parent_id: None,
-            properties: String::new(),
+            properties: serde_json::json!({ "target_type": "task", "filters": [] }).to_string(),
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
@@ -1645,37 +1814,46 @@ async fn node_export_markdown() {
             relationships: Vec::new(),
         })
         .await
-        .expect("seed root")
-        .into_inner();
-
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "text".into(),
-        content: "Child paragraph".into(),
-        parent_id: Some(root.node_id.clone()),
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
-    .await
-    .expect("seed child");
-
-    node_run(
-        &mut client,
-        commands::node::NodeAction::Export(commands::node::ExportArgs {
-            id: root.node_id.clone(),
-            children: true,
-            max_depth: 0,
-            node_ids: false,
-        }),
-        true,
-    )
-    .await
-    .expect("export markdown");
+        .expect("seed the query")
+        .into_inner()
+        .node_id;
+    let items = ok(run(args(&[
+        "query",
+        "run",
+        &query,
+        "--with-context",
+        "--depth",
+        "1",
+    ]))
+    .await);
+    assert!(items.contains("## Acceptance Criteria"), "{items}");
+    assert!(!items.contains("It ships."), "{items}");
+    let items_json = ok(run(args(&[
+        "query",
+        "run",
+        &query,
+        "--with-context",
+        "--format",
+        "json",
+    ]))
+    .await);
+    let value: serde_json::Value = serde_json::from_str(&items_json).expect("JSON");
+    assert_eq!(
+        value["items"][0]["node"]["children"][0]["children"][0]["content"],
+        "It ships."
+    );
+    let versions = ok(run(args(&[
+        "query",
+        "run",
+        &query,
+        "--with-context",
+        "--version-only",
+    ]))
+    .await);
+    let item_version = ok(version().await);
+    assert_eq!(versions, format!("{task} {item_version}"));
+    let without_context = run(args(&["query", "run", &query, "--depth", "1"])).await;
+    assert!(!without_context.status.success());
 
     let _ = shutdown.send(());
 }
@@ -2947,6 +3125,8 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
             filters_json: filters.map(|f| f.to_string()),
             limit,
             with_context: false,
+            paths_json: None,
+            depth: None,
         };
         let mut raw = raw.clone();
         async move {
@@ -3029,6 +3209,7 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
                         filters: None,
                         limit: 0,
                         with_context: false,
+                        read: Default::default(),
                     },
                 )),
                 target_type: None,
@@ -3045,26 +3226,68 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
     let _ = shutdown.send(());
 }
 
-/// `node context` takes a node id and any number of dotted paths.
+/// `node get` takes a node id and any number of dotted paths to follow;
+/// `node context` and `node export` are gone.
 #[test]
-fn node_context_parses_dotted_paths() {
+fn node_get_parses_dotted_paths_and_its_read_flags() {
     use clap::Parser;
     let parse = |args: &[&str]| nodespace_cli::Cli::try_parse_from(args);
 
-    assert!(parse(&["nodespace", "node", "context", "n1"]).is_ok());
+    assert!(parse(&["nodespace", "node", "get", "n1"]).is_ok());
     assert!(parse(&[
         "nodespace",
         "node",
-        "context",
+        "get",
         "n1",
-        "--path",
+        "--follow",
         "project",
-        "--path",
+        "--follow",
         "child_of*.project"
     ])
     .is_ok());
-    assert!(parse(&["nodespace", "node", "context"]).is_err());
-    assert!(parse(&["nodespace", "node", "context", "n1", "--path", "a..b"]).is_err());
+    assert!(parse(&["nodespace", "node", "get"]).is_err());
+    assert!(parse(&["nodespace", "node", "get", "n1", "--follow", "a..b"]).is_err());
+    assert!(parse(&["nodespace", "node", "get", "n1", "--path", "project"]).is_err());
+    assert!(parse(&[
+        "nodespace",
+        "node",
+        "get",
+        "n1",
+        "--depth",
+        "2",
+        "--format",
+        "json"
+    ])
+    .is_ok());
+    assert!(parse(&["nodespace", "node", "get", "n1", "--depth", "0"]).is_err());
+    assert!(parse(&["nodespace", "node", "get", "n1", "--depth", "51"]).is_err());
+    assert!(parse(&[
+        "nodespace",
+        "node",
+        "get",
+        "n1",
+        "--depth",
+        "2",
+        "--no-children"
+    ])
+    .is_err());
+    assert!(parse(&["nodespace", "node", "get", "n1", "--format", "yaml"]).is_err());
+    assert!(parse(&[
+        "nodespace",
+        "node",
+        "get",
+        "n1",
+        "--version-only",
+        "--export",
+        "f"
+    ])
+    .is_err());
+    for gone in ["context", "export"] {
+        assert!(
+            parse(&["nodespace", "node", gone, "n1"]).is_err(),
+            "`node {gone}` must no longer exist"
+        );
+    }
     assert!(parse(&[
         "nodespace",
         "relationship",
@@ -3080,7 +3303,7 @@ fn node_context_parses_dotted_paths() {
     assert!(parse(&["nodespace", "relationship", "delete", "--from", "a"]).is_err());
 }
 
-/// A skill attached with `relationship create` comes back from `node context`
+/// A skill attached with `relationship create` comes back from `node get`
 /// for the node it is attached to and for a node whose path reaches that
 /// node, and from `query run` for a saved query it is attached to; after
 /// `relationship delete` it does not.
@@ -3167,6 +3390,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
             node_id: node_id.into(),
             paths_json: Some(paths.to_string()),
             version_only: false,
+            depth: None,
         };
         let mut raw = raw.clone();
         async move { raw.get_node_context(request).await.map(|r| r.into_inner()) }
@@ -3245,6 +3469,8 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
             filters_json: None,
             limit: 0,
             with_context: false,
+            paths_json: None,
+            depth: None,
         })
         .await
         .expect("run the queue")
@@ -3328,6 +3554,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
             node_id: task.clone(),
             paths_json: None,
             version_only: true,
+            depth: None,
         })
         .await
         .expect("read the version")
@@ -3360,6 +3587,8 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
             filters_json: None,
             limit: 0,
             with_context: true,
+            paths_json: None,
+            depth: None,
         })
         .await
         .expect("run the queue with context")
@@ -3385,26 +3614,30 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     for json in [true, false] {
         node_run(
             &mut client,
-            commands::node::NodeAction::Context(commands::node::ContextArgs {
+            commands::node::NodeAction::Get(commands::node::GetArgs {
                 id: task.clone(),
-                paths: vec!["project".parse().unwrap(), "has_child".parse().unwrap()],
-                version_only: false,
+                read: commands::node::ReadArgs {
+                    follow: vec!["project".parse().unwrap(), "has_child".parse().unwrap()],
+                    ..Default::default()
+                },
             }),
             json,
         )
         .await
-        .expect("node context");
+        .expect("node get");
         node_run(
             &mut client,
-            commands::node::NodeAction::Context(commands::node::ContextArgs {
+            commands::node::NodeAction::Get(commands::node::GetArgs {
                 id: task.clone(),
-                paths: Vec::new(),
-                version_only: true,
+                read: commands::node::ReadArgs {
+                    version_only: true,
+                    ..Default::default()
+                },
             }),
             json,
         )
         .await
-        .expect("node context --version-only");
+        .expect("node get --version-only");
         for with_context in [false, true] {
             commands::query::run(
                 &mut client,
@@ -3415,6 +3648,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
                             filters: None,
                             limit: 0,
                             with_context,
+                            read: Default::default(),
                         },
                     )),
                     target_type: None,
@@ -3430,10 +3664,12 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
     }
     let unknown = node_run(
         &mut client,
-        commands::node::NodeAction::Context(commands::node::ContextArgs {
+        commands::node::NodeAction::Get(commands::node::GetArgs {
             id: task.clone(),
-            paths: vec!["sponsor".parse().unwrap()],
-            version_only: false,
+            read: commands::node::ReadArgs {
+                follow: vec!["sponsor".parse().unwrap()],
+                ..Default::default()
+            },
         }),
         false,
     )
@@ -7306,10 +7542,12 @@ async fn a_context_read_of_a_missing_node_is_an_error_naming_it() {
 
     let err = node_run(
         &mut client,
-        commands::node::NodeAction::Context(commands::node::ContextArgs {
+        commands::node::NodeAction::Get(commands::node::GetArgs {
             id: "00000000-0000-4000-8000-000000000000".into(),
-            paths: Vec::new(),
-            version_only: true,
+            read: commands::node::ReadArgs {
+                version_only: true,
+                ..Default::default()
+            },
         }),
         true,
     )

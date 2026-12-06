@@ -49,10 +49,14 @@ type Skill = { id: string; title: string; useFor: string; modifiedAt: string }
 /** One thing a context read returned beside the item, and what marks its state. */
 type ContextPart = { key: string; label: string; stamp: string }
 
+/** How the item being worked on was taken: see `adopts`. */
+type Taken = 'launch' | 'queue' | 'read'
+
 /** The item the session is working on, as its context last read. */
 type Item = {
   id: string
-  /** The `--path` flags of the read, repeated on every later one. */
+  taken: Taken
+  /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
   contextVersion: string
@@ -143,7 +147,7 @@ const ORIENTATION = [
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
-  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
+  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node get <id>`.',
 ].join('\n')
 
 /** Shipped text: the rules that need the user's confirmation (ADR-093 §7). */
@@ -444,7 +448,7 @@ export function nodespaceInvocations(command: string): string[][] {
   endWord()
 
   const invocations: string[][] = []
-  /** What earlier plain assignments in the line set: `id=<uuid>; nodespace node context $id`. */
+  /** What earlier plain assignments in the line set: `id=<uuid>; nodespace node get $id`. */
   const assigned = new Map<string, string>()
   const expand = (token: string): string => {
     const name = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/.exec(token)
@@ -497,9 +501,13 @@ export function nodespaceInvocations(command: string): string[][] {
   return invocations
 }
 
-/** `node context <id> [--path p]...`, not the version-only form. */
+/**
+ * `node get <id> [--follow p]...`, not the version-only form. The flags that
+ * take a value (`--depth`, `--format`, `--export`) are skipped with it, so the
+ * value is never read as the id.
+ */
 function contextRead(words: readonly string[]): Target | null {
-  if (words[0] !== 'node' || words[1] !== 'context' || words.includes('--version-only')) {
+  if (words[0] !== 'node' || words[1] !== 'get' || words.includes('--version-only')) {
     return null
   }
 
@@ -509,17 +517,33 @@ function contextRead(words: readonly string[]): Target | null {
   for (let i = 2; i < words.length; i += 1) {
     const word = words[i] ?? ''
 
-    if (word === '--path') {
+    if (word === '--follow') {
       i += 1
       paths.push(words[i] ?? '')
-    } else if (word.startsWith('--path=')) {
-      paths.push(word.slice('--path='.length))
+    } else if (word.startsWith('--follow=')) {
+      paths.push(word.slice('--follow='.length))
+    } else if (['--depth', '--format', '--export'].includes(word)) {
+      i += 1
     } else if (!word.startsWith('-') && id === '') {
       id = word
     }
   }
 
   return id ? { id, paths: paths.filter(path => path !== '') } : null
+}
+
+/**
+ * Whether a `node get` makes the node it read the item being worked on. Taking
+ * one item from a queue always does. A `node get` also reads pages, decisions
+ * and skills, so it does when no item is held, or when it read the held item
+ * again (with the paths it named this time). A node that is work, one that
+ * carries a `status` as a task does, also takes the place of an item a read
+ * chose, so reading the next task moves the watch there; it never takes the
+ * place of the item the session was launched for or took from a queue, which
+ * a task read for reference must not displace.
+ */
+function adopts(held: { id: string; taken: Taken } | null, read: { id: string; fields: Record<string, string> }): boolean {
+  return held === null || held.id === read.id || (held.taken === 'read' && 'status' in read.fields)
 }
 
 /** The one item a `query run --with-context` printed, when it printed one. */
@@ -568,7 +592,7 @@ function isListing(words: readonly string[]): boolean {
 // --- The item being worked on ---------------------------------------------
 
 function contextArgs(item: Target): string[] {
-  return ['node', 'context', item.id, ...item.paths.flatMap(path => ['--path', path])]
+  return ['node', 'get', item.id, ...item.paths.flatMap(path => ['--follow', path])]
 }
 
 function hash(value: string): string {
@@ -595,7 +619,7 @@ function fieldsOf(node: Record<string, unknown>): Record<string, string> {
   }
 
   for (const [name, value] of Object.entries(node)) {
-    if (['version', 'modified_at', 'created_at', 'checkboxes', 'id'].includes(name)) {
+    if (['version', 'modified_at', 'created_at', 'children', 'id'].includes(name)) {
       continue
     }
 
@@ -783,7 +807,7 @@ export function createSession(
   }
 
   /** One context read as the watch keeps it; `null` when it cannot be read. */
-  async function readItem(target: Target): Promise<Item | null> {
+  async function readItem(target: Target, taken: Taken): Promise<Item | null> {
     const ran = await nodespace(contextArgs(target))
     const parsed = ran.ok ? parse(ran.stdout) : undefined
 
@@ -806,9 +830,16 @@ export function createSession(
       }
     }
 
-    for (const checkbox of list(node.checkboxes)) {
-      add('checklist item', checkbox, entry => `${String(entry.version)}`)
+    const walkBody = (children: unknown) => {
+      for (const child of list(children)) {
+        if (isRecord(child)) {
+          add(text(child.node_type) || 'body node', child, entry => `${String(entry.version)}`)
+          walkBody(child.children)
+        }
+      }
     }
+
+    walkBody(node.children)
 
     for (const group of list(parsed.paths)) {
       for (const reached of list(isRecord(group) ? group.nodes : [])) {
@@ -821,7 +852,9 @@ export function createSession(
     }
 
     return {
-      id: target.id,
+      // The node's own id, not the prefix the read may have named it by.
+      id: text(node.id) || target.id,
+      taken,
       paths: [...target.paths],
       title: labelOf(node),
       contextVersion: text(parsed.version),
@@ -890,7 +923,7 @@ export function createSession(
         `</${GRAPH_MARKER}>`,
         `Read it again with \`nodespace ${args.join(' ')}\` when you need it current.`,
       ].join('\n'),
-      item: await readItem(target),
+      item: await readItem(target, 'launch'),
     }
   }
 
@@ -976,7 +1009,7 @@ export function createSession(
       return null
     }
 
-    const now = await readItem(held)
+    const now = await readItem(held, held.taken)
 
     if (!now) {
       return null
@@ -1207,20 +1240,29 @@ export function createSession(
           fetched = [...new Set([...fetched, ...skillsIn(output, skills)])]
         }
 
-        // The item the session read with its context is the one it is working
-        // on: the latest such read, whatever node it names.
+        // The item the session works on: the latest read, by the rule of
+        // `adopts`.
         let target: Target | null = null
+        let isPickUp = false
 
         for (const words of invocations) {
           const queued = singleQueueItem(words, output)
+          const named = contextRead(words)
 
-          target = contextRead(words) ?? (queued ? { id: queued, paths: [] } : null) ?? target
+          if (queued) {
+            target = { id: queued, paths: [] }
+            isPickUp = true
+          } else if (named) {
+            target = named
+            isPickUp = false
+          }
         }
 
-        const read = target ? await readItem(target) : null
+        const read = target ? await readItem(target, isPickUp ? 'queue' : 'read') : null
 
-        if (read) {
-          item = read
+        if (read && (isPickUp || adopts(item, read))) {
+          // A read of the held item keeps how it was taken.
+          item = !isPickUp && item !== null && read.id === item.id ? { ...read, taken: item.taken } : read
           lastCheckedAt = host.now()
         }
       }),

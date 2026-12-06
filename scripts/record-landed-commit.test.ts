@@ -43,9 +43,11 @@ describe("recordLandedCommit", () => {
       if (opts.daemonDown) return bad("Error: could not connect to nodespaced");
       const [, group, verb, id] = command;
       if (group === "schema") return ok(JSON.stringify({ fields: id === "issue" ? [{ name: "commits" }] : [{ name: "status" }] }));
-      if (verb === "get") {
-        if (id === GONE) return bad("NotFound: Node not found");
-        return ok(JSON.stringify({ node_type: id === ISSUE ? "issue" : "task", version: 4, properties: { status: "in_review" } }));
+      if (verb === "batch-get") {
+        const asked = command[4];
+        if (asked === GONE) return ok(JSON.stringify({ count: 0, nodes: [], not_found: [GONE] }));
+        const node = { id: asked, node_type: asked === ISSUE ? "issue" : "task", version: 4, properties: { status: "in_review" } };
+        return ok(JSON.stringify({ count: 1, nodes: [node], not_found: [] }));
       }
       return opts.updateFails ? bad(opts.updateFails) : ok("");
     };

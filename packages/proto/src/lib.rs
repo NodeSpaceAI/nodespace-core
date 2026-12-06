@@ -26,7 +26,7 @@ pub mod nodespace {
 /// tonic defaults the *decode* limit to 4 MiB, which is far below what the
 /// list-shaped RPCs in this contract can legitimately produce: `NodeService`
 /// has several unary RPCs (`QueryNodesSimple`, `GetRoots`, `GetChildren`,
-/// `GetCollectionMembers`, `ExportMarkdown`, …) whose response carries every
+/// `GetCollectionMembers`, `GetNodeContext`, …) whose response carries every
 /// matching node's full record in one message. A real database of a few tens
 /// of megabytes already produces a response of several megabytes, so the
 /// default limit turns an ordinary read into an `OutOfRange` transport error.

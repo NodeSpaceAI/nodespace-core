@@ -1087,6 +1087,38 @@ impl SqliteStore {
         }
     }
 
+    /// The ids that start with `prefix`, in id order, at most `limit` of
+    /// them. `prefix` is compared as stored, case and all.
+    ///
+    /// Read as a range on the primary key (`prefix` up to `prefix` with its
+    /// last character raised by one), so the lookup is an index seek and
+    /// never a scan of every id.
+    pub async fn node_ids_with_prefix(&self, prefix: &str, limit: usize) -> Result<Vec<String>> {
+        let mut upper: Vec<char> = prefix.chars().collect();
+        let Some(last) = upper.pop() else {
+            return Ok(Vec::new());
+        };
+        let Some(raised) = char::from_u32(last as u32 + 1) else {
+            return Ok(Vec::new());
+        };
+        upper.push(raised);
+        let upper: String = upper.into_iter().collect();
+        let mut rows = self
+            .read()
+            .await?
+            .query(
+                "SELECT id FROM node WHERE id >= ?1 AND id < ?2 ORDER BY id LIMIT ?3",
+                libsql::params![prefix.to_string(), upper, limit as i64],
+            )
+            .await
+            .context("Failed to look up an id prefix")?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await? {
+            ids.push(row.get::<String>(0)?);
+        }
+        Ok(ids)
+    }
+
     pub async fn node_exists(&self, id: &str) -> Result<bool> {
         let mut rows = self
             .read()
@@ -3264,6 +3296,18 @@ impl SqliteStore {
         &self,
         root_id: &str,
     ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
+        self.get_subtree_with_relationships_to_depth(root_id, 100)
+            .await
+    }
+
+    /// [`Self::get_subtree_with_relationships`] for the descendants at most
+    /// `max_depth` levels below the root (its children are level 1), so a
+    /// read that keeps only the top of a tree does not fetch the rest.
+    pub async fn get_subtree_with_relationships_to_depth(
+        &self,
+        root_id: &str,
+        max_depth: usize,
+    ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
         let start = std::time::Instant::now();
 
         // WITH RECURSIVE to collect all descendants. Scoped so the cursor drops
@@ -3277,10 +3321,10 @@ impl SqliteStore {
                 UNION ALL
                 SELECT r.out_node, s.depth + 1 FROM relationship r
                 JOIN subtree s ON r.in_node = s.node_id
-                WHERE r.relationship_type = 'has_child' AND s.depth < 100
+                WHERE r.relationship_type = 'has_child' AND s.depth < ?2
             )
             SELECT DISTINCT node_id FROM subtree"#,
-                libsql::params![root_id.to_string()],
+                libsql::params![root_id.to_string(), max_depth as i64],
             ).await.context("Failed to query descendants")?;
 
             while let Some(row) = id_rows.next().await? {

@@ -205,7 +205,20 @@ function created(env: ScenarioEnv, ...args: string[]): string {
 }
 
 function statusOf(env: ScenarioEnv, id: string): string {
-  return String((ns(env, "node", "get", id).json.properties as Json | undefined)?.status ?? "unknown");
+  const node = ns(env, "node", "get", id, "--no-children").json.node as Json | undefined;
+  return String((node?.properties as Json | undefined)?.status ?? "unknown");
+}
+
+/** The checklist items in a body `node get` returned: each node, at any level, written as `- [ ] ` or `- [x] `. */
+function checklistItems(children: unknown): Json[] {
+  const items: Json[] = [];
+  for (const child of (Array.isArray(children) ? children : []) as Json[]) {
+    if (/^- \[.\] /.test(String(child.content ?? ""))) {
+      items.push(child);
+    }
+    items.push(...checklistItems(child.children));
+  }
+  return items;
 }
 
 /** What the fixture holds, kept between runs against one database. */
@@ -383,8 +396,8 @@ export function editStandard(env: ScenarioEnv, held: Fixture): boolean {
 export async function finishElsewhere(env: ScenarioEnv, taskId: string, isOver: () => boolean): Promise<string | null> {
   while (!isOver()) {
     if (statusOf(env, taskId) === "in_progress") {
-      const node = ns(env, "node", "context", taskId).json.node as Json | undefined;
-      const boxes = (Array.isArray(node?.checkboxes) ? node.checkboxes : []) as Json[];
+      const node = ns(env, "node", "get", taskId).json.node as Json | undefined;
+      const boxes = checklistItems(node?.children);
       let isFinished = true;
 
       for (const box of boxes) {

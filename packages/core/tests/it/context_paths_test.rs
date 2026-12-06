@@ -122,6 +122,7 @@ async fn read(service: &NodeService, node_id: &str, paths: &[&str]) -> NodeConte
         NodeContextInput {
             node_id: node_id.to_string(),
             paths: paths.iter().map(|path| path.parse().unwrap()).collect(),
+            body_depth: 0,
         },
     )
     .await
@@ -507,6 +508,7 @@ async fn a_context_path_that_no_longer_resolves_names_its_schema() -> Result<()>
         NodeContextInput {
             node_id: request.clone(),
             paths: Vec::new(),
+            body_depth: 0,
         },
     )
     .await
@@ -906,7 +908,7 @@ async fn a_query_run_with_context_returns_each_item_whole() -> Result<()> {
             )
             .await
             .unwrap_or_else(|e| panic!("running the queue failed: {e}"));
-            read_node_contexts(&service, run.nodes, &run.query_id)
+            read_node_contexts(&service, run.nodes, &run.query_id, &[], 0)
                 .await
                 .unwrap_or_else(|e| panic!("reading the items failed: {e}"))
         }
