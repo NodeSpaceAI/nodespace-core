@@ -43,11 +43,13 @@
 //                                   A landed PR leaves its task done, an ejected one leaves it in changes
 //                                   requested with the reason (./merge-task.ts); with no NodeSpace
 //                                   reachable the merge goes ahead and says what it could not write.
+//                                   Stopping the wait gives up the PR's place in the queue; its task stays
+//                                   ready to merge, so the next --ready picks it up again.
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
-import { readyPullRequests, reportEjected, reportLanded, type TaskReport } from "./merge-task";
+import { readyPullRequests, tasksWaitingOn, reportEjected, reportLanded, type TaskReport } from "./merge-task";
 import { type Outcome, recordLandedCommit } from "./record-landed-commit";
 import {
   acquireGateLock,
@@ -538,7 +540,7 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       // Through the API rather than `gh pr merge --delete-branch`, which also
       // tries to delete the local branch — checked out in the PR's worktree.
       await $`gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`.quiet().nothrow();
-      const outcome: Outcome = await recordLandedCommit(pr, repo).catch((err) => ({
+      const outcome: Outcome = await recordLandedCommit(pr, repo, undefined, undefined, await tasksWaitingOn(pr, repo)).catch((err) => ({
         recorded: [],
         failed: [{ id: "the issues the PR names", reason: err instanceof Error ? err.message : String(err) }],
         commit: null,
@@ -724,8 +726,15 @@ async function pickReadyPullRequest(repo: string): Promise<number> {
   const ready = await readyPullRequests(repo);
   if (typeof ready === "string") fail(`Could not read the tasks that are ready to merge: ${ready}`);
   if (ready.length === 0) fail("No task is ready to merge.");
-  console.log(`Picked up #${ready[0]}, the pull request of a task that is ready to merge.`);
-  return ready[0];
+  // A task whose PR is already merged or closed must not block the ones behind it.
+  for (const candidate of ready) {
+    if ((await viewPr(candidate))?.state === "OPEN") {
+      console.log(`Picked up #${candidate}, the pull request of a task that is ready to merge.`);
+      return candidate;
+    }
+    console.log(`Skipping #${candidate}: its task is ready to merge but the PR is not open.`);
+  }
+  return fail("No task that is ready to merge holds an open pull request.");
 }
 
 async function main(): Promise<void> {

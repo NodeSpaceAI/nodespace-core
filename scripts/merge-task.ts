@@ -63,7 +63,23 @@ export async function readyPullRequests(repo: string, exec: Run = run): Promise<
     return err instanceof Error ? err.message : String(err);
   }
   if (typeof rows === "string") return rows;
-  return rows.filter((row) => row.pullRequest.startsWith(`https://github.com/${repo}/pull/`)).flatMap((row) => prNumberOf(row.pullRequest) ?? []);
+  return rows.flatMap((row) => {
+    const pr = prNumberOf(row.pullRequest);
+    return pr !== null && row.pullRequest === prUrl(repo, pr) ? [pr] : [];
+  });
+}
+
+const waitingOn = (pr: number, repo: string, exec: Run) =>
+  issuesWhere(exec, [stored("pull_request.url", "equals", prUrl(repo, pr)), stored("status", "in", ["in_review", "ready_to_merge"])]);
+
+/** The ids of the tasks waiting on PR `pr`, so the landed commit can be recorded on each; empty when they cannot be read. */
+export async function tasksWaitingOn(pr: number, repo: string, exec: Run = run): Promise<string[]> {
+  try {
+    const rows = await waitingOn(pr, repo, exec);
+    return typeof rows === "string" ? [] : rows.map((row) => row.id);
+  } catch {
+    return [];
+  }
 }
 
 /** Moves every task holding PR `pr` that is waiting on it to `to`, writing `note` under each when given. */
@@ -72,7 +88,7 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
   const url = prUrl(repo, pr);
   let rows: IssueRow[] | string;
   try {
-    rows = await issuesWhere(exec, [stored("pull_request.url", "equals", url), stored("status", "in", ["in_review", "ready_to_merge"])]);
+    rows = await waitingOn(pr, repo, exec);
   } catch (err) {
     rows = err instanceof Error ? err.message : String(err);
   }

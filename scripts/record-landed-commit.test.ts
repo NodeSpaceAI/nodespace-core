@@ -65,6 +65,15 @@ describe("recordLandedCommit", () => {
     });
   });
 
+  test("credits an issue the description does not name when it is passed in, once", async () => {
+    const { exec, calls } = fake({ body: `Task ${ISSUE}` });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep, [ISSUE.toUpperCase()]);
+    expect(outcome.recorded).toEqual([ISSUE]);
+    expect(calls.filter((c) => c[2] === "update")).toHaveLength(1);
+    const other = await recordLandedCommit(9, "o/r", fake({ body: "No ids" }).exec, noSleep, [ISSUE]);
+    expect(other.recorded).toEqual([ISSUE]);
+  });
+
   test("skips a task and a missing node without a word", async () => {
     const { exec, calls } = fake({ body: `${TASK} and ${GONE}` });
     const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);

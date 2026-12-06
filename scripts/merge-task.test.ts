@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { prNumberOf, readyPullRequests, reportEjected, reportLanded } from "./merge-task";
+import { prNumberOf, readyPullRequests, reportEjected, reportLanded, tasksWaitingOn } from "./merge-task";
 import type { Run } from "./record-landed-commit";
 
 const REPO = "NodeSpaceAI/nodespace-core";
@@ -76,6 +76,15 @@ describe("reportLanded", () => {
     const report = await reportLanded(12, REPO, exec);
     expect(report.failed).toEqual([{ id: TASK, reason: "version conflict: given 7, current 8" }]);
     expect(calls.filter((c) => c[2] === "set-status")).toHaveLength(1);
+  });
+});
+
+describe("tasksWaitingOn", () => {
+  test("lists the tasks holding the PR", async () => {
+    expect(await tasksWaitingOn(12, REPO, fake({}).exec)).toEqual([TASK]);
+  });
+  test("is empty when the tasks cannot be read", async () => {
+    expect(await tasksWaitingOn(12, REPO, fake({ query: bad("Could not connect to nodespaced") }).exec)).toEqual([]);
   });
 });
 
