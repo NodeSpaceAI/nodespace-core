@@ -8038,10 +8038,13 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
         .expect("render")
     };
     let counted = markdown(None);
-    assert!(
-        counted.contains("comments:        2 (1 reply)"),
-        "{counted}"
-    );
+    // The count sits with the node's fields, ahead of its text.
+    let count_at = counted
+        .find("comments:        2 (1 reply)")
+        .unwrap_or_else(|| panic!("no count line: {counted}"));
+    let version_at = counted.find("version:").expect("a version field");
+    let text_at = counted.rfind("commented on").expect("the node's text");
+    assert!(version_at < count_at && count_at < text_at, "{counted}");
     assert!(!counted.contains("an edited reply"), "{counted}");
     let listed = markdown(Some(&comments));
     assert!(listed.contains("an edited reply"), "{listed}");

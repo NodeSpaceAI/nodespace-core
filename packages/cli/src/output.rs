@@ -650,7 +650,7 @@ pub fn render_saved_query_context_run(
             item.version
         )?;
         if let Some(node) = &item.node {
-            write_read_node(out, node, item.body.as_ref())?;
+            write_read_node(out, node, item.body.as_ref(), None)?;
         }
         write_human_paths(out, &item.paths)?;
         if !item.skills.is_empty() {
@@ -854,14 +854,19 @@ fn write_read_node(
     out: &mut impl Write,
     node: &ContextNode,
     body: Option<&NodeBody>,
+    comments: Option<&CommentCount>,
 ) -> Result<()> {
     let Some(data) = &node.node else {
         return Ok(());
     };
-    let Some(body) = body else {
-        return write_human_node(out, data);
-    };
     write_node_fields(out, data)?;
+    // With the node's fields, so it is never read as part of its text.
+    if let Some(comments) = comments {
+        writeln!(out, "comments:        {}", comment_count_text(comments))?;
+    }
+    let Some(body) = body else {
+        return write_node_content(out, data);
+    };
     writeln!(out)?;
     // Graph text: control characters are stripped.
     write!(out, "{}", sanitize_for_terminal(body.markdown.trim_end()))?;
@@ -961,11 +966,11 @@ pub fn render_node_read(
     // The daemon computed it, so it is written ahead of anything read from
     // the graph.
     writeln!(out, "context version: {}\n", response.version)?;
-    write_read_node(out, node, response.body.as_ref())?;
-    writeln!(
+    write_read_node(
         out,
-        "comments:        {}",
-        comment_count_text(&response.comments.unwrap_or_default())
+        node,
+        response.body.as_ref(),
+        Some(&response.comments.unwrap_or_default()),
     )?;
     if let Some(comments) = comments {
         for line in comment_thread_lines(comments) {
@@ -1012,8 +1017,14 @@ pub fn render_node_read_version(
 /// provenance tag line that such a sequence could redraw. JSON mode is left
 /// lossless.
 fn write_human_node(out: &mut impl Write, node: &NodeData) -> Result<()> {
-    let clean = sanitize_for_terminal;
     write_node_fields(out, node)?;
+    write_node_content(out, node)
+}
+
+/// A node's content, and its aggregated markdown when it carries one, under
+/// its fields.
+fn write_node_content(out: &mut impl Write, node: &NodeData) -> Result<()> {
+    let clean = sanitize_for_terminal;
     writeln!(out, "content:")?;
     for line in clean(&node.content).lines() {
         writeln!(out, "    {}", line)?;
