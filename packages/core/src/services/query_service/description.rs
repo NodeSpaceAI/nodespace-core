@@ -83,6 +83,7 @@ fn filter_clause(filter: &QueryFilter) -> String {
         FilterType::Related => format!("that {}", related_phrase(filter, "have")),
         FilterType::Relationship => format!("that are {}", relationship_condition(filter)),
         FilterType::Permitted => format!("for which {}", permitted_phrase(filter)),
+        FilterType::Checklist => format!("that {}", checklist_phrase(filter, "have")),
         FilterType::Property | FilterType::Content | FilterType::Metadata => {
             format!("whose {}", condition(filter))
         }
@@ -96,6 +97,7 @@ fn condition(filter: &QueryFilter) -> String {
         FilterType::Related => format!("it {}", related_phrase(filter, "has")),
         FilterType::Relationship => format!("it is {}", relationship_condition(filter)),
         FilterType::Permitted => permitted_phrase(filter),
+        FilterType::Checklist => format!("it {}", checklist_phrase(filter, "has")),
         FilterType::Property | FilterType::Content | FilterType::Metadata => comparison(filter),
     }
 }
@@ -112,6 +114,14 @@ fn related_phrase(filter: &QueryFilter, has: &str) -> String {
         .unwrap_or_else(|| "it exists".to_string());
     let article = if filter.is_negated() { "no" } else { "a" };
     format!("{has} {article} node through {path} where {nested}")
+}
+
+/// What a checklist filter requires: `have a checklist`, or `have no
+/// checklist` negated. `has` agrees with the subject the caller puts before
+/// it.
+fn checklist_phrase(filter: &QueryFilter, has: &str) -> String {
+    let article = if filter.is_negated() { "no" } else { "a" };
+    format!("{has} {article} checklist")
 }
 
 /// What a permitted filter asks of a rule: `setting status to in_progress

@@ -264,8 +264,8 @@ function filterSubject(node: Node, filter: QueryFilter): unknown {
  *
  * Any other path (`child_of`, `has_child`, a schema-declared relationship,
  * several hops, an open-ended hop) needs graph traversal the node doesn't
- * carry, and a `permitted` filter needs the rules evaluated, so either
- * returns false: unverifiable is not the same as matching. The
+ * carry, a `permitted` filter needs the rules evaluated, and a `checklist`
+ * filter needs the node's children, so each returns false: unverifiable is not the same as matching. The
  * caller is
  * deciding whether to *add* a node to a settled result set, and the cost of
  * being wrong is asymmetric — declining leaves the node out until the next
@@ -300,6 +300,10 @@ function filterHolds(node: Node, filter: QueryFilter): boolean | null {
   // rejected, which only the backend can evaluate. It names a property and a
   // value like a property filter, and must not be read as one.
   if (filter.type === 'permitted') return null;
+
+  // A checklist filter is a condition on the node's children, which the node
+  // does not carry.
+  if (filter.type === 'checklist') return null;
 
   if (filter.type === 'relationship') {
     // An anchored filter names the person reading the query, which the

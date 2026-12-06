@@ -2023,8 +2023,29 @@ fn cli_recipe(rule: &str) -> (Value, Value) {
     (argument("--filters '"), argument("--sorting '"))
 }
 
+/// The checklist condition of the ready search: a checkbox directly under the
+/// task or under its Acceptance Criteria heading.
+fn has_checklist() -> Value {
+    json!({ "type": "checklist", "operator": "exists" })
+}
+
+/// The removed "Ready tasks" list with the one change the ready search makes
+/// to it: its checklist condition, which read only the checkboxes directly
+/// under a task, reads its Acceptance Criteria heading too.
+fn ready_definition(removed: &Value) -> Value {
+    let mut definition = removed["Ready tasks"].clone();
+    let filters = definition["filters"].as_array_mut().expect("filters");
+    let direct = filters
+        .iter_mut()
+        .find(|filter| filter["path"] == json!(["has_child"]))
+        .expect("the removed list reads the checkboxes under a task");
+    *direct = has_checklist();
+    definition
+}
+
 /// Both forms of a rule carry the definition the removed list had: the same
-/// target type, filters and sort, as exact JSON.
+/// target type, filters and sort, as exact JSON, with the ready search's
+/// checklist condition in place of the removed list's.
 #[test]
 fn the_rules_carry_the_removed_lists_as_exact_json() {
     let removed: Value = serde_json::from_str(REMOVED_QUEUES).unwrap();
@@ -2032,7 +2053,11 @@ fn the_rules_carry_the_removed_lists_as_exact_json() {
         ("task-implement-list", "Ready tasks", 10),
         ("task-question-take", "Waiting on you", 1),
     ] {
-        let definition = &removed[title];
+        let definition = &if title == "Ready tasks" {
+            ready_definition(&removed)
+        } else {
+            removed[title].clone()
+        };
         let args = recipe(rule);
         assert_eq!(args["node_type"], definition["target_type"], "{rule}");
         assert_eq!(args["filters"], definition["filters"], "{rule}");
@@ -2123,6 +2148,51 @@ async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     for left_out in [&finished, &blocked, &refused, &started, &bare_task] {
         assert!(!by_search.contains(&uri(left_out)), "{left_out} is listed");
     }
+}
+
+/// The ready search lists an open task whose checklist sits under its
+/// Acceptance Criteria heading, at any level and in any case, as it lists one
+/// whose checklist sits directly under it. A checkbox under any other heading
+/// is not a checklist, and a blocked task stays off the list.
+#[tokio::test]
+async fn the_ready_tasks_search_reads_the_acceptance_criteria_heading() {
+    let h = start().await;
+    // An issue is started only once it is in a software project, so each one
+    // here is in one and only its checklist decides whether it is listed.
+    let repository = h.create("software-project", "Apollo", json!({})).await;
+    let under_heading = |name: &'static str, node_type: &'static str, heading: &'static str| {
+        let h = &h;
+        let repository = repository.clone();
+        async move {
+            let id = h.create(node_type, name, json!({})).await;
+            h.link(&repository, "tasks", &id).await;
+            let header = h.child(&id, "header", heading).await;
+            h.child(&header, "checkbox", "- [ ] It works").await;
+            id
+        }
+    };
+
+    let criteria = under_heading("criteria", "issue", "## Acceptance Criteria").await;
+    let short = under_heading("short", "task", "#### ac").await;
+    let elsewhere = under_heading("elsewhere", "issue", "## Notes").await;
+    let draft = under_heading("draft", "issue", "## Acceptance Criteria Draft").await;
+    let direct = h.create("task", "direct", json!({})).await;
+    h.child(&direct, "checkbox", "- [ ] It works").await;
+    let blocked = under_heading("blocked", "issue", "## Acceptance Criteria").await;
+    h.link(&direct, "blocks", &blocked).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let by_search = ids_of(&h.ready_tasks(50).await);
+    for listed in [&criteria, &short, &direct] {
+        assert!(by_search.contains(&uri(listed)), "{listed} is not listed");
+    }
+    for left_out in [&elsewhere, &draft, &blocked] {
+        assert!(!by_search.contains(&uri(left_out)), "{left_out} is listed");
+    }
+
+    // The command an agent outside the app runs carries the same filters.
+    let (filters, _) = cli_recipe("task-implement-list");
+    assert!(filters.as_array().unwrap().contains(&has_checklist()));
 }
 
 /// The same for "Waiting on you": the open questions assigned to the user

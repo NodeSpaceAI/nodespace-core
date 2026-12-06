@@ -11,6 +11,7 @@ WHAT A FILTER CAN BE:
 - `relationship`: the node is connected through `path` to the node `node_id`, or to the current person with `anchor: "current_person"`.
 - `related`: some node reached through `path` matches the nested `filter`.
 - `permitted`: keeps nodes a rule would let `property` be set to `value`.
+- `checklist`: with exists, keeps nodes with a checkbox directly under them or under their Acceptance Criteria heading.
 - `negate: true` on any filter keeps the nodes the condition does not hold for.
 
 SORTING AND LAYOUT: sort by a field of the type or by created_at, modified_at, title; each item has `field` and `direction` (asc or desc). `limit` caps the rows. `view_config` holds `lastView` (list, table, kanban) and, for a board, `kanban.groupBy` naming an enum field.

@@ -843,6 +843,71 @@ async fn the_acceptance_criteria_heading_matches_at_any_level_and_case() -> Resu
     Ok(())
 }
 
+/// The `checklist` query condition reads the heading the finishing rule reads:
+/// for each heading, a task whose only checkbox (unchecked) sits under it is
+/// listed by the condition exactly when the rule holds the task open. A task
+/// with a checkbox directly under it is listed too, and one with none is not.
+#[tokio::test]
+async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Result<()> {
+    use nodespace_core::ops::query_ops::{execute_query_nodes, ExecuteQueryInput};
+
+    let h = Harness::start().await?;
+    let mut cases = Vec::new();
+    for heading in [
+        "# Acceptance Criteria",
+        "#### acceptance criteria",
+        "## ACCEPTANCE CRITERIA",
+        "### AC",
+        "## ac",
+        "## Ac ",
+        "##AC",
+        "##\tAcceptance Criteria",
+        "## Notes",
+        "## Acceptance Criteria Draft",
+        "## Not AC",
+        "## ACs",
+        "Acceptance Criteria",
+    ] {
+        let task = h.task().await?;
+        let section = h.child(&task, "header", heading).await?;
+        h.child(&section, "checkbox", "- [ ] Open").await?;
+        cases.push((heading, task));
+    }
+    let direct = h.task().await?;
+    h.child(&direct, "checkbox", "- [ ] Open").await?;
+    let none = h.task().await?;
+    h.child(&none, "text", "Notes").await?;
+
+    let input: ExecuteQueryInput = serde_json::from_value(json!({
+        "target_type": "task",
+        "filters": [{ "type": "checklist", "operator": "exists" }],
+        "limit": 100
+    }))?;
+    let listed: Vec<String> = execute_query_nodes(&h.service, input)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .into_iter()
+        .map(|node| node.id)
+        .collect();
+    assert!(listed.contains(&direct), "a direct checkbox is a checklist");
+    assert!(!listed.contains(&none), "a text child is not a checklist");
+
+    for (heading, task) in cases {
+        let held_open = match h.set_status(&task, "done").await {
+            Ok(_) => false,
+            Err(e) if e.to_string().contains(TASK_HAS_UNCHECKED_ITEM) => true,
+            Err(e) => panic!("{heading:?}: refused for another reason: {e}"),
+        };
+        assert_eq!(
+            listed.contains(&task),
+            held_open,
+            "{heading:?}: the query and the rule disagree (rule holds it open: {held_open})"
+        );
+    }
+    h.stop().await;
+    Ok(())
+}
+
 /// Both places count together: a met criterion under the heading does not
 /// excuse an open one directly under the task, nor the other way round, and a
 /// header that is not the Acceptance Criteria heading holds nothing open.

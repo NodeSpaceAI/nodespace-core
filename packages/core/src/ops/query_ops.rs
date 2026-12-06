@@ -37,10 +37,11 @@ use std::sync::Arc;
 #[serde(deny_unknown_fields)]
 pub struct AgentFilterItem {
     /// Filter category: "property", "content", "relationship", "metadata",
-    /// "related", "permitted". Optional — see the type-level note; omitted
-    /// values are inferred from the other fields rather than rejected. A
-    /// "permitted" filter is never inferred: it names a `property` and a
-    /// `value` like a property filter, and means a different question.
+    /// "related", "permitted", "checklist". Optional — see the type-level
+    /// note; omitted values are inferred from the other fields rather than
+    /// rejected. A "permitted" filter is never inferred: it names a
+    /// `property` and a `value` like a property filter, and means a different
+    /// question. A "checklist" filter names nothing else to infer it from.
     #[serde(rename = "type", default)]
     pub filter_type: Option<String>,
     /// Comparison operator: "equals", "contains", "gt", "lt", "gte", "lte",
@@ -134,9 +135,10 @@ fn parse_filter_type(s: &str) -> Result<FilterType, OpsError> {
         "metadata" => Ok(FilterType::Metadata),
         "related" => Ok(FilterType::Related),
         "permitted" => Ok(FilterType::Permitted),
+        "checklist" => Ok(FilterType::Checklist),
         other => Err(OpsError::InvalidParams(format!(
             "Unknown filter type '{}'. Supported: property, content, relationship, metadata, \
-             related, permitted",
+             related, permitted, checklist",
             other
         ))),
     }

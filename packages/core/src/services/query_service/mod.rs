@@ -278,6 +278,22 @@ fn validate_filter_identifiers(filter: &QueryFilter, depth: usize) -> Result<()>
                 anyhow::bail!("a 'permitted' filter takes 'property' and 'value' only");
             }
         }
+        FilterType::Checklist => {
+            if filter.operator != FilterOperator::Exists {
+                anyhow::bail!(
+                    "a 'checklist' filter asks whether a node has a checklist: its operator \
+                     is 'exists' (with 'negate' for the nodes that have none)"
+                );
+            }
+            if filter.property.is_some()
+                || filter.value.is_some()
+                || filter.path.is_some()
+                || filter.node_id.is_some()
+                || filter.filter.is_some()
+            {
+                anyhow::bail!("a 'checklist' filter takes only its operator and 'negate'");
+            }
+        }
         FilterType::Property | FilterType::Content | FilterType::Metadata => {}
     }
     Ok(())
@@ -884,6 +900,7 @@ impl QueryService {
             FilterType::Relationship => self.build_relationship_filter(filter, built)?,
             FilterType::Metadata => self.build_metadata_filter(filter, built)?,
             FilterType::Related => self.build_related_filter("id", filter, built)?,
+            FilterType::Checklist => Self::checklist_condition("id"),
             // Refused rather than skipped: a statement that left it out
             // would return nodes the filter exists to keep back.
             FilterType::Permitted => anyhow::bail!(
@@ -1219,6 +1236,39 @@ impl QueryService {
             &format!("SELECT id FROM node WHERE {nested_condition}"),
             &mut |value| built.bind(value),
         ))
+    }
+
+    /// Build a checklist filter condition (`FilterType::Checklist`): the
+    /// nodes with a checkbox directly under them, or under a direct child
+    /// that is their Acceptance Criteria heading.
+    ///
+    /// The heading is the one the rules for finishing a task and approving a
+    /// spec read ([`crate::playbook::core_plays::AC_HEADING`]): a header
+    /// whose text, after its `#` prefix and surrounding whitespace, is
+    /// `acceptance criteria` or `ac` in any letter case. Both selects are
+    /// uncorrelated, so each runs once for the statement. Like a related
+    /// filter's walk, they pass through archived nodes: which rows a query
+    /// returns is its own participation condition, on the candidate.
+    fn checklist_condition(id_field: &str) -> String {
+        use crate::db::schema::is_a_sql;
+        use crate::models::CoreNodeType;
+        let checkbox = is_a_sql("c.node_type", &[CoreNodeType::Checkbox]);
+        let header = is_a_sql("h.node_type", &[CoreNodeType::Header]);
+        let whitespace = "' ' || char(9) || char(10) || char(13)";
+        format!(
+            "{id_field} IN (\
+             SELECT r.in_node FROM relationship r JOIN node c ON c.id = r.out_node \
+             WHERE r.relationship_type = 'has_child' AND {checkbox} \
+             UNION \
+             SELECT r.in_node FROM relationship r JOIN node h ON h.id = r.out_node \
+             JOIN relationship rc ON rc.in_node = h.id AND rc.relationship_type = 'has_child' \
+             JOIN node c ON c.id = rc.out_node \
+             WHERE r.relationship_type = 'has_child' AND {header} \
+             AND substr(h.content, 1, 1) = '#' \
+             AND lower(trim(ltrim(h.content, '#'), {whitespace})) \
+             IN ('acceptance criteria', 'ac') \
+             AND {checkbox})"
+        )
     }
 
     /// Bind a JSON filter operand as a SQL parameter, returning its placeholder
