@@ -195,6 +195,27 @@ function clean(value: string, max: number): string {
 }
 
 /**
+ * The database the session's commands went to, as a phrase: the one `NODESPACE_DATABASE`
+ * names, otherwise the one `nodespace diagnostics` marks as the daemon's default.
+ */
+function queriedDatabase(database: string | null, diagnostics: string): string {
+  if (database) {
+    return `database ${clean(database, 60)}`
+  }
+
+  const parsed = parse(diagnostics)
+  const databases = isRecord(parsed) ? list(parsed.databases) : []
+
+  for (const entry of databases) {
+    if (isRecord(entry) && entry.is_default === true && text(entry.name) !== '') {
+      return `database ${clean(text(entry.name), 60)}`
+    }
+  }
+
+  return "the daemon's default database"
+}
+
+/**
  * A git remote in its HTTPS form, the one a project's repository link is
  * compared with: `git@host:org/repo.git` and `ssh://git@host/org/repo` both
  * read `https://host/org/repo`.
@@ -1080,7 +1101,10 @@ export function createSession(
         const found = await findProject(cwd)
 
         if (!found) {
-          return { kind: 'no-project', text: 'NodeSpace: reachable, no project for this checkout' }
+          return {
+            kind: 'no-project',
+            text: `NodeSpace: reachable, no project for this checkout in ${queriedDatabase(database, diagnostics.stdout)}`,
+          }
         }
 
         const listed = await readList()

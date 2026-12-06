@@ -115,7 +115,7 @@ function answer(w: World, argv: readonly string[]) {
   }
 
   if (args[0] === 'diagnostics') {
-    return ok({ errors: [] })
+    return ok({ errors: [], databases: [{ name: 'Other', is_default: false }, { name: 'main-db', is_default: true }] })
   }
 
   if (args[0] === 'query') {
@@ -372,7 +372,7 @@ describe('session start', () => {
     await $.prompt.submit(prompt('hello'))
     await $.tool.call(bash('nodespace node context t1'))
 
-    expect(w.statuses).toEqual(['NodeSpace: reachable, no project for this checkout'])
+    expect(w.statuses).toEqual(['NodeSpace: reachable, no project for this checkout in database main-db'])
     expect(sections.map(s => s.id)).toEqual(['intro'])
     expect(seen.context).toEqual([undefined])
     expect(w.calls.length).toBe(before)

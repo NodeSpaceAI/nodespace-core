@@ -103,7 +103,7 @@ function answer(w: World, argv: readonly string[]): Ran {
 
   if (args[0] === '--version') return ok('nodespace 0.2.0');
   if (!w.isDaemonUp) return failed('Could not connect to nodespaced');
-  if (args[0] === 'diagnostics') return ok({ errors: [] });
+  if (args[0] === 'diagnostics') return ok({ errors: [], databases: [{ name: 'Other', is_default: false }, { name: 'main-db', is_default: true }] });
   if (args[0] === 'query') return ok({ nodes: w.project ? [w.project] : [], count: w.project ? 1 : 0 });
   if (args[0] === 'skill') return ok({ provenance: 'graph-fetched', version: w.listVersion, skills: w.skills });
   if (args[0] === 'session' && args[1] === 'report-harness-session') return ok({ node_id: w.chatNode });
@@ -321,10 +321,33 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(await session.start('/work/widgets', { sessionId: 'ses_1' })).toEqual({
       kind: 'no-project',
-      text: 'NodeSpace: reachable, no project for this checkout',
+      text: 'NodeSpace: reachable, no project for this checkout in database main-db',
     });
     expect(session.section()).toBeNull();
     expect(await session.prompt()).toBeNull();
+  });
+
+  it('with no project and no default in the diagnostics says the daemon default was queried', async () => {
+    const w = world({ project: null });
+    const session = createSession({
+      ...hostOf(w),
+      run: async (argv, options) =>
+        argv.includes('diagnostics') ? { code: 0, stdout: JSON.stringify({ errors: [] }), stderr: '' } : hostOf(w).run(argv, options),
+    });
+
+    expect(await session.start('/work/widgets', { sessionId: 'ses_1' })).toEqual({
+      kind: 'no-project',
+      text: "NodeSpace: reachable, no project for this checkout in the daemon's default database",
+    });
+  });
+
+  it('with no project names the database NODESPACE_DATABASE selects', async () => {
+    const session = createSession(hostOf(world({ project: null, env: { NODESPACE_DATABASE: 'work' } })));
+
+    expect(await session.start('/work/widgets', { sessionId: 'ses_1' })).toEqual({
+      kind: 'no-project',
+      text: 'NodeSpace: reachable, no project for this checkout in database work',
+    });
   });
 
   it('selects the database named in the environment for every command', async () => {

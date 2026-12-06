@@ -145,6 +145,11 @@ nodespace --database work node create --type text --content "work note"
 NODESPACE_DATABASE=work nodespace search "meeting notes"
 ```
 
+An empty lookup does not mean the record is missing: when the daemon serves several
+databases, the command may have asked the wrong one. Run `nodespace diagnostics` to see
+which database the command went to, tell the user which one was searched, and ask
+instead of choosing another yourself. Keep to one database for the whole session.
+
 **Running a saved query.** A saved query is a view or a queue of work someone
 defined once ("Awaiting review"). Run it by its id or title; do not copy its filters:
 
