@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nodeIdsIn, propertiesToWrite, withCommit } from "./record-landed-commit";
+import { nodeIdsIn, propertiesToWrite, type Run, recordLandedCommit, withCommit } from "./record-landed-commit";
 
 const A = "3fa8633b-3657-46e1-9b64-9f368fa63892";
 const B = "d7867262-ab8b-49c2-9390-3030f804460e";
@@ -21,6 +21,86 @@ describe("withCommit", () => {
     expect(withCommit([old], c)).toEqual([old, c]);
   });
   test("does not repeat a recorded commit", () => expect(withCommit([c], c)).toEqual([c]));
+});
+
+describe("recordLandedCommit", () => {
+  const ISSUE = "3fa8633b-3657-46e1-9b64-9f368fa63892";
+  const TASK = "98d6a75c-ff14-4499-a637-13c799866b1a";
+  const GONE = "00000000-0000-0000-0000-000000000000";
+  const ok = (stdout: string) => ({ ok: true, stdout, stderr: "" });
+  const bad = (stderr: string) => ({ ok: false, stdout: "", stderr });
+  const noSleep = async () => {};
+
+  /** A runner answering as gh and nodespace would; `calls` collects every command run. */
+  function fake(opts: { body: string; merge?: string | null; daemonDown?: boolean; updateFails?: string }): { exec: Run; calls: string[][] } {
+    const calls: string[][] = [];
+    const exec: Run = async (command) => {
+      calls.push(command);
+      if (command[0] === "gh") {
+        const mergeCommit = opts.merge === null ? null : { oid: opts.merge ?? "abc123" };
+        return ok(JSON.stringify({ title: "Landed change", url: "https://github.com/o/r/pull/9", body: opts.body, mergeCommit }));
+      }
+      if (opts.daemonDown) return bad("Error: could not connect to nodespaced");
+      const [, group, verb, id] = command;
+      if (group === "schema") return ok(JSON.stringify({ fields: id === "issue" ? [{ name: "commits" }] : [{ name: "status" }] }));
+      if (verb === "get") {
+        if (id === GONE) return bad("NotFound: Node not found");
+        return ok(JSON.stringify({ node_type: id === ISSUE ? "issue" : "task", version: 4, properties: { status: "in_review" } }));
+      }
+      return opts.updateFails ? bad(opts.updateFails) : ok("");
+    };
+    return { exec, calls };
+  }
+
+  test("records the commit and pull request on an issue, with the version it read", async () => {
+    const { exec, calls } = fake({ body: `Task ${ISSUE}` });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.recorded).toEqual([ISSUE]);
+    expect(outcome.failed).toEqual([]);
+    const update = calls.find((c) => c[2] === "update");
+    expect(update?.slice(0, 6)).toEqual(["nodespace", "node", "update", ISSUE, "--version", "4"]);
+    expect(JSON.parse(update?.[7] ?? "{}")).toEqual({
+      commits: [{ title: `Landed change (${"#"}9)`, url: "https://github.com/o/r/commit/abc123" }],
+      pull_request: { title: "Landed change", url: "https://github.com/o/r/pull/9" },
+    });
+  });
+
+  test("skips a task and a missing node without a word", async () => {
+    const { exec, calls } = fake({ body: `${TASK} and ${GONE}` });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.recorded).toEqual([]);
+    expect(outcome.failed).toEqual([]);
+    expect(calls.some((c) => c[2] === "update")).toBe(false);
+  });
+
+  test("reports each named node when NodeSpace cannot be reached", async () => {
+    const { exec } = fake({ body: `${ISSUE} ${TASK}`, daemonDown: true });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.failed.map((f) => f.id)).toEqual([ISSUE, TASK]);
+    expect(outcome.failed[0].reason).toContain("could not connect");
+    expect(outcome.commit?.url).toBe("https://github.com/o/r/commit/abc123");
+  });
+
+  test("reports a refused write, such as a concurrent edit, and goes on to the next issue", async () => {
+    const { exec } = fake({ body: `${ISSUE}`, updateFails: "Version conflict" });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.recorded).toEqual([]);
+    expect(outcome.failed).toEqual([{ id: ISSUE, reason: "Version conflict" }]);
+  });
+
+  test("reports, after retrying, a merge commit GitHub does not show", async () => {
+    const { exec, calls } = fake({ body: ISSUE, merge: null });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(calls.filter((c) => c[0] === "gh")).toHaveLength(5);
+    expect(outcome.failed).toHaveLength(1);
+    expect(outcome.failed[0].reason).toContain("merge commit of #9");
+  });
+
+  test("a command that returns something unparsable fails that node only", async () => {
+    const exec: Run = async (command) => (command[0] === "gh" ? fake({ body: `${GONE} ${ISSUE}` }).exec(command) : ok("not json"));
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.failed.map((f) => f.id)).toEqual([GONE, ISSUE]);
+  });
 });
 
 describe("propertiesToWrite", () => {

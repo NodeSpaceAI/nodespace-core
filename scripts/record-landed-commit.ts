@@ -3,9 +3,14 @@
 // field (written whole, so the list is read first), and `pull_request` is
 // filled in when the issue has none. The status is never touched.
 //
+// Every issue id in the description is credited with the commit, so a
+// description names only the issues the PR delivers.
+//
 // Best effort by design: the round may run on a machine with no NodeSpace
 // daemon, and a landed PR must never be reported as failed over bookkeeping.
-// What could not be recorded is returned, so the caller can say so.
+// What could not be recorded is returned, so the caller can say so. The write
+// carries the version that was read, so a concurrent edit is reported instead
+// of being overwritten.
 import { $ } from "bun";
 
 export interface Link {
@@ -22,7 +27,13 @@ export interface Outcome {
   commit: Link | null;
 }
 
+/** Runs a command and returns its exit status, stdout and stderr (trimmed). */
+export type Run = (command: string[]) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const NAMED = "the issues the PR names";
+const MERGE_COMMIT_TRIES = 5;
+const MERGE_COMMIT_WAIT_MS = 2000;
 
 /** Every distinct node id a PR description mentions, lowercased, in order. */
 export function nodeIdsIn(body: string): string[] {
@@ -48,55 +59,95 @@ export function propertiesToWrite(properties: Record<string, unknown>, commit: L
   return Object.keys(write).length > 0 ? write : null;
 }
 
-async function text(command: ReturnType<typeof $>): Promise<{ ok: boolean; out: string }> {
-  const result = await command.quiet().nothrow();
-  return { ok: result.exitCode === 0, out: `${result.stdout}${result.stderr}`.trim() };
+/** The first line of a command's error output, which is the part that says what went wrong. */
+function reasonOf(result: { stdout: string; stderr: string }): string {
+  return (result.stderr || result.stdout).split("\n").find((line) => line.trim() !== "")?.trim() ?? "no output";
+}
+
+/** The real runner: Bun's `$` passes each argument as one argv entry, never through a shell. */
+export const run: Run = async (command) => {
+  const result = await $`${command}`.quiet().nothrow();
+  return { ok: result.exitCode === 0, stdout: result.stdout.toString().trim(), stderr: result.stderr.toString().trim() };
+};
+
+async function readMergeCommit(
+  pr: number,
+  exec: Run,
+  sleep: (ms: number) => Promise<unknown>
+): Promise<{ title: string; url: string; body: string; oid: string } | string> {
+  let reason = "";
+  for (let tries = 1; tries <= MERGE_COMMIT_TRIES; tries++) {
+    const view = await exec(["gh", "pr", "view", String(pr), "--json", "title,url,body,mergeCommit"]);
+    if (view.ok) {
+      const parsed = JSON.parse(view.stdout) as { title: string; url: string; body: string; mergeCommit: { oid: string } | null };
+      if (parsed.mergeCommit?.oid) return { title: parsed.title, url: parsed.url, body: parsed.body ?? "", oid: parsed.mergeCommit.oid };
+      reason = `GitHub does not report a merge commit for #${pr}`;
+    } else {
+      reason = reasonOf(view);
+    }
+    // Right after a merge GitHub can briefly not report the commit yet.
+    if (tries < MERGE_COMMIT_TRIES) await sleep(MERGE_COMMIT_WAIT_MS);
+  }
+  return reason;
 }
 
 /**
  * Records the landed commit of `pr` on each issue its description names. A node
  * whose type declares no `commits` field (a task, a decision) or that does not
- * exist is not an issue and is skipped without a word.
+ * exist is not an issue and is skipped without a word. `exec` and `sleep` are
+ * injected so every failure path can be tested.
  */
-export async function recordLandedCommit(pr: number, repo: string): Promise<Outcome> {
+export async function recordLandedCommit(
+  pr: number,
+  repo: string,
+  exec: Run = run,
+  sleep: (ms: number) => Promise<unknown> = Bun.sleep
+): Promise<Outcome> {
   const outcome: Outcome = { recorded: [], failed: [], commit: null };
-  const view = await text($`gh pr view ${pr} --json title,url,body,mergeCommit`);
-  if (!view.ok) return outcome;
-  const { title, url, body, mergeCommit } = JSON.parse(view.out) as {
-    title: string;
-    url: string;
-    body: string;
-    mergeCommit: { oid: string } | null;
-  };
-  if (!mergeCommit?.oid) return outcome;
-  const commit: Link = { title: `${title} (#${pr})`, url: `https://github.com/${repo}/commit/${mergeCommit.oid}` };
+  let landed: Awaited<ReturnType<typeof readMergeCommit>>;
+  try {
+    landed = await readMergeCommit(pr, exec, sleep);
+  } catch (err) {
+    landed = err instanceof Error ? err.message : String(err);
+  }
+  if (typeof landed === "string") {
+    outcome.failed.push({ id: NAMED, reason: `could not read the merge commit of #${pr}: ${landed}` });
+    return outcome;
+  }
+  const { title, url, body, oid } = landed;
+  const commit: Link = { title: `${title} (#${pr})`, url: `https://github.com/${repo}/commit/${oid}` };
   outcome.commit = commit;
 
   const declaresCommits = new Map<string, boolean>();
-  for (const id of nodeIdsIn(body ?? "")) {
-    const node = await text($`nodespace node get ${id} --json`);
-    if (!node.ok) {
-      if (!node.out.includes("NotFound")) outcome.failed.push({ id, reason: node.out.split("\n").pop() ?? "read failed" });
-      continue;
-    }
-    const read = JSON.parse(node.out) as { node_type: string; properties?: Record<string, unknown> };
-    if (!declaresCommits.has(read.node_type)) {
-      const schema = await text($`nodespace schema get ${read.node_type} --json`);
-      declaresCommits.set(
-        read.node_type,
-        schema.ok && ((JSON.parse(schema.out).fields ?? []) as { name: string }[]).some((f) => f.name === "commits")
-      );
-    }
-    if (!declaresCommits.get(read.node_type)) continue;
+  for (const id of nodeIdsIn(body)) {
+    try {
+      const node = await exec(["nodespace", "node", "get", id, "--json"]);
+      if (!node.ok) {
+        if (!`${node.stderr}${node.stdout}`.includes("NotFound")) outcome.failed.push({ id, reason: reasonOf(node) });
+        continue;
+      }
+      const read = JSON.parse(node.stdout) as { node_type: string; version: number; properties?: Record<string, unknown> };
+      if (!declaresCommits.has(read.node_type)) {
+        const schema = await exec(["nodespace", "schema", "get", read.node_type, "--json"]);
+        if (!schema.ok) {
+          outcome.failed.push({ id, reason: reasonOf(schema) });
+          continue;
+        }
+        declaresCommits.set(read.node_type, ((JSON.parse(schema.stdout).fields ?? []) as { name: string }[]).some((f) => f.name === "commits"));
+      }
+      if (!declaresCommits.get(read.node_type)) continue;
 
-    const write = propertiesToWrite(read.properties ?? {}, commit, { title, url });
-    if (write === null) {
-      outcome.recorded.push(id);
-      continue;
+      const write = propertiesToWrite(read.properties ?? {}, commit, { title, url });
+      if (write === null) {
+        outcome.recorded.push(id);
+        continue;
+      }
+      const update = await exec(["nodespace", "node", "update", id, "--version", String(read.version), "--properties", JSON.stringify(write)]);
+      if (update.ok) outcome.recorded.push(id);
+      else outcome.failed.push({ id, reason: reasonOf(update) });
+    } catch (err) {
+      outcome.failed.push({ id, reason: err instanceof Error ? err.message : String(err) });
     }
-    const update = await text($`nodespace node update ${id} --properties ${JSON.stringify(write)}`);
-    if (update.ok) outcome.recorded.push(id);
-    else outcome.failed.push({ id, reason: update.out.split("\n").pop() ?? "update failed" });
   }
   return outcome;
 }
