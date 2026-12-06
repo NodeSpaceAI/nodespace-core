@@ -289,6 +289,27 @@ async fn a_repeated_member_of_joins_the_collection_once() -> Result<()> {
     Ok(())
 }
 
+/// An issue extends task, so it takes the project link a task does.
+#[tokio::test]
+async fn an_issue_takes_the_project_link() -> Result<()> {
+    let (svc, _t) = service().await?;
+    let project = svc
+        .create_node(Node::new(
+            "project".to_string(),
+            "Roadmap".to_string(),
+            json!({}),
+        ))
+        .await?;
+
+    let mut issue = input("an issue", vec![link("project", &project)]);
+    issue.node_type = "issue".to_string();
+    let out = node_ops::create_node(&svc, issue).await?;
+
+    assert_eq!(related(&svc, &project, "tasks", "out").await?, 1);
+    assert_eq!(related(&svc, &out.node_id, "project", "in").await?, 1);
+    Ok(())
+}
+
 /// The three links the question-task guidance puts on one create: the person
 /// who owes the answer, the project, and the task the question blocks.
 #[tokio::test]
