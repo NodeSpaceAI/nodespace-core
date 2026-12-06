@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -130,10 +131,12 @@ function readJsonObject(path: string): Record<string, unknown> {
 function writeTarget(path: string): string {
   let current = path;
   for (let hop = 0; hop < 40; hop++) {
-    if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) break;
-    current = resolve(dirname(current), readlinkSync(current));
+    if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return current;
+    // A relative link is relative to the directory the link really sits in,
+    // which differs from the lexical one when a parent is itself a symlink.
+    current = resolve(realpathSync(dirname(current)), readlinkSync(current));
   }
-  return current;
+  throw new Error(`too many symbolic links at ${path}. Fix it by hand, then re-run.`);
 }
 
 /**

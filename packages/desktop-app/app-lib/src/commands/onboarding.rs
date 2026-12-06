@@ -736,6 +736,19 @@ async fn record_desktop_answer(dir: &Path, declined: bool) -> Result<(), String>
     .await
 }
 
+/// Remember the answer behind an edit that has already been made. A failure is
+/// only logged: reporting it as the command's would say the client's config was
+/// not changed when it was.
+async fn remember_after_edit(declined: bool) {
+    let recorded = match nodespace_dir() {
+        Ok(dir) => record_desktop_answer(&dir, declined).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = recorded {
+        tracing::warn!("Could not remember the desktop client answer: {e}");
+    }
+}
+
 /// The desktop clients on this machine and their connection to NodeSpace.
 /// Writes nothing.
 #[tauri::command]
@@ -755,7 +768,8 @@ pub async fn connect_desktop_client(
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     desktop_client::connect(&app_handle, &client).await?;
-    record_desktop_answer(&nodespace_dir()?, false).await
+    remember_after_edit(false).await;
+    Ok(())
 }
 
 /// Remove NodeSpace's entry from `client`'s config.
@@ -765,7 +779,8 @@ pub async fn disconnect_desktop_client(
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     desktop_client::disconnect(&app_handle, &client).await?;
-    record_desktop_answer(&nodespace_dir()?, true).await
+    remember_after_edit(true).await;
+    Ok(())
 }
 
 /// Remember a no to the first-launch question. Touches no client's config.

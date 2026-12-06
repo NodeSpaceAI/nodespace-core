@@ -76,6 +76,69 @@ describe('OnboardingWizard desktop client step', () => {
     expect(calls()).not.toContain('connect_desktop_client');
   });
 
+  it('starts the question on neither answer, so a repeated Enter cannot say yes', async () => {
+    mockCommands([CLAUDE]);
+    const { container } = await renderPastPath();
+
+    await waitFor(() =>
+      expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'))
+    );
+  });
+
+  it('leaves focus in a text field when detection answers', async () => {
+    let answer: (clients: DesktopClientStatus[]) => void = () => {};
+    mockCommands([]);
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'get_desktop_clients') {
+        return new Promise<DesktopClientStatus[]>((resolve) => (answer = resolve));
+      }
+      if (cmd === 'get_local_identity') {
+        return Promise.resolve({
+          nodeId: 'p',
+          firstName: '',
+          lastName: '',
+          email: '',
+          isBlank: true
+        });
+      }
+      if (cmd === 'get_identity_prefill') return Promise.resolve({ name: null, email: null });
+      return base(cmd);
+    });
+    const { container } = render(OnboardingWizard, { props: { open: true, onClose: vi.fn() } });
+    await waitFor(() => expect(container.querySelector('#identity-email')).toBeTruthy());
+    const email = container.querySelector<HTMLElement>('#identity-email')!;
+    email.focus();
+
+    answer([CLAUDE]);
+
+    // The desktop step's dot shows the answer has been taken in.
+    await waitFor(() => expect(container.querySelectorAll('.step-dot')).toHaveLength(4));
+    expect(document.activeElement).toBe(email);
+  });
+
+  it('moves on without asking when detection never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      mockCommands([]);
+      const base = mockInvoke.getMockImplementation()!;
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === 'get_desktop_clients' ? new Promise(() => {}) : base(cmd)
+      );
+      const { container } = render(OnboardingWizard, { props: { open: true, onClose: vi.fn() } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button(container, 'Next').disabled).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(button(container, 'Next').disabled).toBe(false);
+      await fireEvent.click(button(container, 'Next'));
+      expect(title(container)).toBe("You're all set!");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('writes the entry on a yes', async () => {
     mockCommands([CLAUDE]);
     const { container } = await renderPastPath();

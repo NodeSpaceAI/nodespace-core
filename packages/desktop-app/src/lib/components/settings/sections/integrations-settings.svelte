@@ -98,6 +98,8 @@
     try {
       desktopClients = await invoke<DesktopClientStatus[]>('get_desktop_clients');
     } catch (err) {
+      // A state read before a change may no longer be true, so show none.
+      desktopClients = null;
       desktopLoadFailed = true;
       log.warn('Could not check for desktop clients', err);
     }
@@ -384,7 +386,7 @@
             {:else if client.connected}
               <Badge class="border-green-500/25 bg-green-500/10 text-green-700">Connected</Badge>
             {:else if !client.detected}
-              <Badge variant="secondary">Not installed</Badge>
+              <Badge variant="secondary">Not found</Badge>
             {:else}
               <Badge class="border-amber-500/25 bg-amber-500/10 text-amber-700">Not connected</Badge>
             {/if}

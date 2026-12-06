@@ -162,6 +162,17 @@
   let desktopProbed = $state(false);
   const probing = $derived(!(agentsProbed && desktopProbed));
 
+  // A probe that never answers would hold setup on its step, so each one fails
+  // after this long and takes its failure path.
+  const PROBE_DEADLINE_MS = 15_000;
+
+  function withDeadline<T>(probe: Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out')), PROBE_DEADLINE_MS);
+      probe.then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+  }
+
   const showDesktop = $derived(desktopOffers.length > 0);
   const desktopNames = $derived(desktopOffers.map((offer) => offer.displayName).join(' and '));
 
@@ -209,7 +220,7 @@
 
       // Separate from the status call above: answering this costs a
       // subprocess, and only the skill step needs it.
-      invoke<DetectedAgents>('detect_agents')
+      withDeadline(invoke<DetectedAgents>('detect_agents'))
         .then((result) => {
           detectedAgents = result.agents;
           // Offer the step when agents were found, and also when detection
@@ -232,7 +243,7 @@
           agentsProbed = true;
         });
 
-      invoke<DesktopClientStatus[]>('get_desktop_clients')
+      withDeadline(invoke<DesktopClientStatus[]>('get_desktop_clients'))
         .then((clients) => {
           desktopOffers = clients.filter((client) => client.offer);
         })
@@ -432,13 +443,20 @@
   // succeeding), which unmounts the button that had focus and drops focus to
   // <body>, where the trap's key handler can no longer see Escape/Tab. Re-anchor
   // focus on the new step's primary action after each such transition. Keyed on
-  // exactly the state that changes which primary button is shown, so it never
-  // steals focus mid-interaction (there are no text inputs to interrupt).
+  // exactly the state that changes which primary button is shown or enabled, and
+  // never moves focus out of a text field.
   $effect(() => {
     const refocusKey = `${currentStep}:${stepSuccess}:${pathWasAlreadyConfigured}:${probing}`;
     if (!dialogEl) return;
     log.debug('Re-anchoring wizard focus', { refocusKey });
-    (dialogEl.querySelector<HTMLElement>('.primary-button') ?? dialogEl).focus();
+    if (dialogEl.querySelector('input:focus')) return;
+    // Connecting writes into another program's file, so that question starts on
+    // neither answer: a repeated Enter from the previous step must not say yes.
+    const asking = currentStep === 'desktop' && !stepSuccess;
+    const primary = asking
+      ? null
+      : dialogEl.querySelector<HTMLElement>('.primary-button:not(:disabled)');
+    (primary ?? dialogEl).focus();
   });
 </script>
 

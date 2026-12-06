@@ -100,4 +100,21 @@ describe('a config this package must not damage', () => {
     expect(lstatSync(claude.configPath).isSymbolicLink()).toBe(true);
     expect(JSON.parse(readFileSync(real, 'utf8')).mcpServers.nodespace.command).toBe(NODESPACE);
   });
+
+  it.runIf(unix)('follows a relative link from the directory the link really sits in', () => {
+    // The config directory is itself a link into a deeper tree, so `../` from
+    // its real location differs from `../` of its lexical path.
+    const realDir = join(TMP, 'dotfiles', 'apps', 'claude');
+    mkdirSync(realDir, { recursive: true });
+    mkdirSync(join(claude.detectionDir, '..'), { recursive: true });
+    symlinkSync(realDir, claude.detectionDir);
+    const real = join(TMP, 'dotfiles', 'apps', 'real.json');
+    writeFileSync(real, '{}', 'utf8');
+    symlinkSync('../real.json', claude.configPath);
+
+    installMcp(['claude-desktop'], NODESPACE);
+
+    expect(JSON.parse(readFileSync(real, 'utf8')).mcpServers.nodespace.command).toBe(NODESPACE);
+    expect(describeMcpClients()[0].connected).toBe(true);
+  });
 });

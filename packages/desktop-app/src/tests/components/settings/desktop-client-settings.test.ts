@@ -77,12 +77,29 @@ describe('IntegrationsSettings desktop client', () => {
     });
   });
 
-  it('offers no connection to a client that is not installed', async () => {
+  it('offers no connection to a client that is not found', async () => {
     mockClient({ ...CLAUDE, detected: false });
     render(IntegrationsSettings);
 
-    expect(await screen.findByText('Not installed')).toBeInTheDocument();
+    expect(await screen.findByText('Not found')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+  });
+
+  it('shows no state when it cannot be read back after a change', async () => {
+    mockClient(CLAUDE);
+    const commands = mockInvoke.getMockImplementation()!;
+    let changed = false;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'connect_desktop_client') changed = true;
+      if (cmd === 'get_desktop_clients' && changed) return Promise.reject('installer failed');
+      return commands(cmd);
+    });
+    render(IntegrationsSettings);
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+
+    expect(await screen.findByText('Could not check desktop apps')).toBeInTheDocument();
+    expect(screen.queryByText('Not connected')).not.toBeInTheDocument();
   });
 
   it('says why a config cannot be changed', async () => {

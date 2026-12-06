@@ -398,8 +398,8 @@ fn report_desktop_client_removal(w: &mut impl std::io::Write, installer: Result<
         Err(e) => {
             let _ = writeln!(
                 w,
-                "⚠ Desktop client entries were not removed — run `nodespace mcp uninstall` \
-                 or edit the client's config: {e}"
+                "⚠ Desktop client entries were not removed — delete the `nodespace` entry under \
+                 `mcpServers` in Claude Desktop's claude_desktop_config.json: {e}"
             );
             return;
         }
@@ -889,6 +889,17 @@ mod tests {
             out.contains("⚠ other-client: could not parse"),
             "got: {out}"
         );
+    }
+
+    /// The command that would remove the entry is itself being uninstalled, so
+    /// the fallback names what to delete by hand.
+    #[test]
+    fn a_desktop_client_entry_left_behind_is_named() {
+        let mut buf = Vec::new();
+        report_desktop_client_removal(&mut buf, Err(anyhow::anyhow!("no installer")));
+        let out = String::from_utf8(buf).unwrap();
+        assert!(out.contains("claude_desktop_config.json"), "got: {out}");
+        assert!(out.contains("no installer"), "got: {out}");
     }
 
     /// A missing installer (no compiled sidecar staged, no built
