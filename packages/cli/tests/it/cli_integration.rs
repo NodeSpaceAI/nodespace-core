@@ -7593,3 +7593,60 @@ async fn relationship_delete_removes_the_edge_and_its_reverse() {
 
     let _ = shutdown.send(());
 }
+
+/// `node create` and `node update` ask for the skills closest to a skill
+/// whose text they save, and print what came back. With no embedding model
+/// the save goes through and the output says the comparison did not run.
+#[tokio::test]
+async fn saving_a_skill_prints_its_comparison() {
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
+
+    let created = run_nodespace_binary(
+        &sock,
+        &[
+            "node",
+            "create",
+            "--type",
+            "skill",
+            "--content",
+            "Invoice Chasing",
+            "--property",
+            "use_for=Chase an unpaid invoice",
+        ],
+    )
+    .await;
+    assert!(created.status.success(), "{created:?}");
+    let stdout = String::from_utf8_lossy(&created.stdout);
+    assert!(
+        stdout.contains("closest skills:  not compared: the embedding model is not loaded"),
+        "stdout was {stdout:?}"
+    );
+    let id = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("id:"))
+        .expect("the created node's id")
+        .trim()
+        .to_string();
+
+    let updated = run_nodespace_binary(
+        &sock,
+        &[
+            "--json",
+            "node",
+            "update",
+            &id,
+            "--property",
+            "not_for=Write a new invoice",
+        ],
+    )
+    .await;
+    assert!(updated.status.success(), "{updated:?}");
+    let value: serde_json::Value =
+        serde_json::from_slice(&updated.stdout).expect("one JSON object");
+    assert_eq!(
+        value["skill_comparison"],
+        serde_json::json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
+    );
+
+    let _ = shutdown.send(());
+}

@@ -314,10 +314,10 @@ message NodeResponse {
   // relationship events are echo-suppressed, so this is how the client that
   // made the write learns the store's order keys.
   ChildPlacement placement = 6;
-  // Set by CreateNode when it creates a skill, and by UpdateNode when it
-  // changes a skill's name, use_for or not_for, when the request set
-  // `compare_skills`; unset on every other write and RPC. The save has gone
-  // through whatever it holds.
+  // Set by CreateNode and CreateDocument when they create a skill, and by
+  // UpdateNode when it changes a skill's name, use_for or not_for, when the
+  // request set `compare_skills`; unset on every other write and RPC. The
+  // save has gone through whatever it holds.
   SkillComparison skill_comparison = 7;
 }
 
