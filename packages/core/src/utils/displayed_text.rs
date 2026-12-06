@@ -1,9 +1,9 @@
 //! A node's displayed text, and where a range comment's highlight falls in it.
 //!
 //! The displayed text is what a reader sees of a node's content in the app's
-//! inline view, and this module is its one definition: the app maps these
-//! positions onto its rendered text and draws no highlight where the two
-//! differ. Markdown syntax is removed, a code span keeps its text, a link
+//! inline view, and this module is its one definition: a reader that renders
+//! the text itself maps these positions onto its rendering and draws no
+//! highlight where the two differ. Markdown syntax is removed, a code span keeps its text, a link
 //! keeps its label, and a mention (a `nodespace://` link or a `[[id]]`
 //! wikilink) is the one character [`MENTION_PLACEHOLDER`], whatever the title
 //! of the node it names, so renaming that node never shifts a position. Every
