@@ -6,7 +6,7 @@
 
 | Kind | Types |
 |---|---|
-| Concrete core types | text, header, code-block, quote-block, ordered-list, checkbox, horizontal-line, table, date, agent-guidance, task, project, spec, decision, person, collection, skill, database-settings, query, schema, play, ai-chat-message |
+| Concrete core types | text, header, code-block, quote-block, ordered-list, checkbox, horizontal-line, table, date, agent-guidance, task, project, spec, decision, person, collection, skill, database-settings, query, schema, play, ai-chat-message, comment, comment-reply |
 | Abstract bases | ai-chat, tool |
 | Core subtypes | issue, software-project, ai-chat-native, ai-chat-pty, ai-chat-acp, tool-native, tool-mcp, tool-rest, tool-cli |
 
@@ -214,6 +214,14 @@ No seeded schema.
 | `confirmation_status` | `ai-chat-message.confirmation_status` | enum, closed | `pending`, `allowed`, `denied`, `expired`, `cancelled` |
 | `confirmation_arguments` | `ai-chat-message.confirmation_arguments` | text | |
 | `confirmation_credentials` | `ai-chat-message.confirmation_credentials` | array of text | |
+
+### `comment`
+
+No fields of its own.
+
+### `comment-reply`
+
+No fields of its own.
 
 ### `tool`
 

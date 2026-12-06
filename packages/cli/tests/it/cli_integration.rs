@@ -322,6 +322,7 @@ async fn create_with_relationship_links_the_node_or_creates_nothing() {
 
     let target = raw
         .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "target".into(),
             parent_id: None,
@@ -427,6 +428,7 @@ async fn create_get_update_children_delete_round_trip() {
 
     let created = raw_client
         .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "parent".into(),
             parent_id: None,
@@ -1416,6 +1418,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
 
     let root = seed
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "root".into(),
             parent_id: None,
@@ -1436,6 +1439,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
         tokio::time::sleep(Duration::from_millis(20)).await;
         last_child_id = seed
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: label.into(),
                 parent_id: Some(root.node_id.clone()),
@@ -1566,6 +1570,7 @@ async fn node_query_by_type() {
         .expect("raw connect");
 
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "task".into(),
         content: "do the thing".into(),
         parent_id: None,
@@ -1581,6 +1586,7 @@ async fn node_query_by_type() {
     .expect("seed task");
 
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "text".into(),
         content: "some text".into(),
         parent_id: None,
@@ -1626,6 +1632,7 @@ async fn node_export_markdown() {
 
     let root = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "# Root Document".into(),
             parent_id: None,
@@ -1642,6 +1649,7 @@ async fn node_export_markdown() {
         .into_inner();
 
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "text".into(),
         content: "Child paragraph".into(),
         parent_id: Some(root.node_id.clone()),
@@ -1684,6 +1692,7 @@ async fn node_batch_get_and_update() {
 
     let a = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "node-a".into(),
             parent_id: None,
@@ -1702,6 +1711,7 @@ async fn node_batch_get_and_update() {
 
     let b = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "node-b".into(),
             parent_id: None,
@@ -1761,6 +1771,7 @@ async fn mention_create_query_delete() {
 
     let source = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "source node".into(),
             parent_id: None,
@@ -1779,6 +1790,7 @@ async fn mention_create_query_delete() {
 
     let target = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "target node".into(),
             parent_id: None,
@@ -2028,6 +2040,7 @@ async fn schema_delete_refuses_a_node_that_is_not_a_schema() {
         .expect("connect");
     let node_id = client
         .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "not a schema".into(),
             parent_id: None,
@@ -2110,6 +2123,7 @@ fn node_move_destination_and_position_flags_are_exclusive() {
 /// Create a text node through the raw client and return its ID.
 async fn seed_text_node(raw: &mut NodeClient, content: &str, parent: Option<&str>) -> String {
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "text".into(),
         content: content.into(),
         parent_id: parent.map(str::to_string),
@@ -2490,6 +2504,7 @@ async fn seed_colliding_people(raw: &mut NodeClient, email_local_part: &str) -> 
     let email = format!("{email_local_part}@example.com");
     let alice = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "person".into(),
             content: String::new(),
             parent_id: None,
@@ -2508,6 +2523,7 @@ async fn seed_colliding_people(raw: &mut NodeClient, email_local_part: &str) -> 
 
     let bob = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "person".into(),
             content: String::new(),
             parent_id: None,
@@ -2767,6 +2783,7 @@ async fn execute_query_filters_by_property() {
         .expect("raw connect");
 
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "task".into(),
         content: "task one".into(),
         parent_id: None,
@@ -2782,6 +2799,7 @@ async fn execute_query_filters_by_property() {
     .expect("seed open task");
 
     raw.create_node(CreateNodeRequest {
+        compare_skills: false,
         node_type: "task".into(),
         content: "task two".into(),
         parent_id: None,
@@ -2877,6 +2895,7 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
 
     let create = |node_type: &str, content: &str, properties: serde_json::Value| {
         let request = CreateNodeRequest {
+            compare_skills: false,
             node_type: node_type.into(),
             content: content.into(),
             parent_id: None,
@@ -3492,6 +3511,7 @@ async fn relationship_create_and_get() {
 
     let source = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "ticket".into(),
             content: "source".into(),
             parent_id: None,
@@ -3510,6 +3530,7 @@ async fn relationship_create_and_get() {
 
     let target = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "ticket".into(),
             content: "target".into(),
             parent_id: None,
@@ -3591,6 +3612,7 @@ async fn relationship_get_emits_flat_properties() {
     let make_ticket = |content: &str, severity: &str| {
         let mut raw = raw.clone();
         let req = CreateNodeRequest {
+            compare_skills: false,
             node_type: "ticket".into(),
             content: content.into(),
             parent_id: None,
@@ -3668,6 +3690,7 @@ async fn relationship_create_rejects_relationship_undefined_on_source_schema() {
     // guidance: the relationship must already exist on the source's schema).
     let source = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "source".into(),
             parent_id: None,
@@ -3686,6 +3709,7 @@ async fn relationship_create_rejects_relationship_undefined_on_source_schema() {
 
     let target = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "target".into(),
             parent_id: None,
@@ -3766,6 +3790,7 @@ async fn node_update_sets_properties_and_preserves_content() {
 
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "original content".into(),
             parent_id: None,
@@ -3844,6 +3869,7 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
     // --- a core type -----------------------------------------------------
     let task_id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "Buy groceries".into(),
             parent_id: None,
@@ -3913,6 +3939,7 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
 
     let venue_id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "venue".into(),
             content: "Grand Hall".into(),
             parent_id: None,
@@ -3992,6 +4019,7 @@ async fn node_set_status_updates_status_property() {
 
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "a task".into(),
             parent_id: None,
@@ -4115,6 +4143,7 @@ async fn a_dry_run_update_or_set_status_writes_nothing() {
 
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "a task".into(),
             parent_id: None,
@@ -4364,6 +4393,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
 
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "a task".into(),
             parent_id: None,
@@ -4517,6 +4547,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
     // as a conflict, with its versions, across the socket.
     let large = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "日本語のノート ".repeat(4_000),
             parent_id: None,
@@ -4603,6 +4634,7 @@ async fn node_set_status_rejects_invalid_status() {
     // exercise the status check this test is for.
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "a task".into(),
             parent_id: None,
@@ -4689,6 +4721,7 @@ async fn node_set_status_accepts_schema_extended_status() {
 
     let id = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "task".into(),
             content: "a task".into(),
             parent_id: None,
@@ -4789,6 +4822,7 @@ async fn database_registry_round_trip() {
     let mut node_second = node_client_for(&sock, &second_id).await;
     node_second
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "open the second database".into(),
             parent_id: None,
@@ -5105,6 +5139,7 @@ async fn query_nodes_simple_handles_response_over_the_default_grpc_limit() {
     let filler = "x".repeat(CONTENT_BYTES);
     for _ in 0..NODE_COUNT {
         seed.create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: filler.clone(),
             parent_id: None,
@@ -5166,6 +5201,7 @@ async fn diagnostics_reports_unknown_counts_when_the_node_query_fails() {
     // Seed real nodes so a reported count of 0 would be provably wrong.
     for label in ["alpha", "beta", "gamma"] {
         seed.create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: label.into(),
             parent_id: None,
@@ -5356,6 +5392,7 @@ async fn node_update_collection_adds_and_removes_membership() {
 
     let created = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "late joiner".into(),
             parent_id: None,
@@ -5458,6 +5495,7 @@ async fn removing_by_path_instead_of_id_does_not_silently_drop_membership() {
 
     let created = raw
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "membership survives a bad removal".into(),
             parent_id: None,
@@ -7337,6 +7375,7 @@ async fn seed_tickets() -> (
     for content in ["first", "second"] {
         let created = raw
             .create_node(CreateNodeRequest {
+                compare_skills: false,
                 node_type: "ticket".into(),
                 content: content.into(),
                 parent_id: None,
@@ -7551,6 +7590,63 @@ async fn relationship_delete_removes_the_edge_and_its_reverse() {
     commands::relationship::run(&mut client, delete(), true)
         .await
         .expect("the command reports it and exits 0");
+
+    let _ = shutdown.send(());
+}
+
+/// `node create` and `node update` ask for the skills closest to a skill
+/// whose text they save, and print what came back. With no embedding model
+/// the save goes through and the output says the comparison did not run.
+#[tokio::test]
+async fn saving_a_skill_prints_its_comparison() {
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
+
+    let created = run_nodespace_binary(
+        &sock,
+        &[
+            "node",
+            "create",
+            "--type",
+            "skill",
+            "--content",
+            "Invoice Chasing",
+            "--property",
+            "use_for=Chase an unpaid invoice",
+        ],
+    )
+    .await;
+    assert!(created.status.success(), "{created:?}");
+    let stdout = String::from_utf8_lossy(&created.stdout);
+    assert!(
+        stdout.contains("closest skills:  not compared: the embedding model is not loaded"),
+        "stdout was {stdout:?}"
+    );
+    let id = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("id:"))
+        .expect("the created node's id")
+        .trim()
+        .to_string();
+
+    let updated = run_nodespace_binary(
+        &sock,
+        &[
+            "--json",
+            "node",
+            "update",
+            &id,
+            "--property",
+            "not_for=Write a new invoice",
+        ],
+    )
+    .await;
+    assert!(updated.status.success(), "{updated:?}");
+    let value: serde_json::Value =
+        serde_json::from_slice(&updated.stdout).expect("one JSON object");
+    assert_eq!(
+        value["skill_comparison"],
+        serde_json::json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
+    );
 
     let _ = shutdown.send(());
 }

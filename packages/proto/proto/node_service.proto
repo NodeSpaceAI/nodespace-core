@@ -290,6 +290,10 @@ message CreateNodeRequest {
   // node: when one is refused (an unknown name, a missing target, a rule),
   // nothing is created and the error names the pair.
   repeated NewNodeRelationship relationships = 12;
+  // Ask for the skills closest to the node when it is a skill, in the
+  // response's `skill_comparison`. Comparing embeds every skill of its role,
+  // so only a caller that shows the list sets it.
+  bool compare_skills = 13;
 }
 
 // One link a node is created with: the relationship name (a reverse name or a
@@ -310,6 +314,29 @@ message NodeResponse {
   // relationship events are echo-suppressed, so this is how the client that
   // made the write learns the store's order keys.
   ChildPlacement placement = 6;
+  // Set by CreateNode and CreateDocument when they create a skill, and by
+  // UpdateNode when it changes a skill's name, use_for or not_for, when the
+  // request set `compare_skills`; unset on every other write and RPC. The
+  // save has gone through whatever it holds.
+  SkillComparison skill_comparison = 7;
+}
+
+// The skills closest to one just saved, of its role, most similar first.
+message SkillComparison {
+  repeated CloseSkill closest = 1;
+  // Set when the comparison could not run, such as when the embedding model
+  // is not loaded, and says why. `closest` is then empty.
+  optional string unavailable = 2;
+}
+
+message CloseSkill {
+  string id = 1;
+  string name = 2;
+  // Plain cosine similarity of the two skills' names and use_for. It orders
+  // the list and is not a pass mark.
+  double similarity = 3;
+  string use_for = 4;
+  optional string not_for = 5;
 }
 
 // Where a hierarchy write placed a node's has_child edge.
@@ -579,6 +606,11 @@ message UpdateNodeRequest {
   // changes nothing, so a client that sends it reads the response back to
   // confirm the keys are gone.
   repeated string unset_properties = 11;
+  // Ask for the skills closest to the node when the update changes a skill's
+  // name, use_for or not_for, in the response's `skill_comparison`.
+  // Comparing embeds every skill of its role, so only a caller that shows the
+  // list sets it.
+  bool compare_skills = 12;
 }
 
 // UpdateNode returns NodeResponse.

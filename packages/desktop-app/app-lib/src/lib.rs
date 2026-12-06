@@ -718,9 +718,10 @@ fn run_app(extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
                         log_rotation_token,
                     );
 
-                    // First-launch: install NodeSpace skill into detected agents.
-                    // Idempotent — no-op once ~/.nodespace/setup.json marks skill_installed,
-                    // and skipped while it records that the user removed the skill.
+                    // Install the NodeSpace skill into detected agents. A no-op while
+                    // ~/.nodespace/setup.json records an install of the bundled package,
+                    // so it runs again when an upgrade changes the package, and skipped
+                    // while it records that the user removed the skill.
                     {
                         use crate::skill_setup;
                         // WARN logging (once per new failure, DEBUG on repeats) happens

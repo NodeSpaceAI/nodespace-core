@@ -121,6 +121,9 @@ pub enum SubtreeDeleteOutcome {
     /// Nothing was deleted. The caller re-collects the subtree, repeats any
     /// check it made against it, and retries.
     SubtreeChanged,
+    /// A merge's comments cannot move to the node that remains: it takes no
+    /// comments. Nothing was written. Carries the reason.
+    CommentsCannotMove(String),
 }
 
 impl std::fmt::Display for VersionConflict {
@@ -933,7 +936,7 @@ mod embedding_roots;
 mod embeddings;
 pub(crate) use embeddings::{composite_similarity_score, cosine_similarity};
 mod nodes;
-pub(crate) use nodes::NodeMove;
+pub(crate) use nodes::{comment_move_refusal, NodeMove};
 pub use nodes::{BulkNodeRow, ChildPlacement, KnowledgeListing, ResolvedEntity};
 mod relationship_paths;
 pub(crate) use relationship_paths::path_reaches_condition;

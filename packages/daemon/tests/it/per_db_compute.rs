@@ -328,6 +328,7 @@ async fn ai_chat_nodes_do_not_leak_across_databases() {
 
     // Create an ai-chat node targeting the second database.
     let mut create = Request::new(CreateNodeRequest {
+        compare_skills: false,
         id: None,
         node_type: "ai-chat-native".into(),
         content: "in-second".into(),

@@ -50,6 +50,7 @@ async fn closed_stdout_exits_quietly_without_a_panic() {
     // Enough output to exceed a pipe buffer if the reader were alive.
     for i in 0..300 {
         seed.create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: format!("node number {i} {}", "x".repeat(300)),
             parent_id: None,

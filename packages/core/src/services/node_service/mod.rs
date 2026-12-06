@@ -39,6 +39,7 @@ use tokio::sync::broadcast;
 // Sub-module declarations
 pub mod access_gate;
 pub(crate) mod bulk;
+pub(crate) mod comments;
 pub mod conflicts;
 pub(crate) mod crud;
 pub(crate) mod embedding;
@@ -58,6 +59,7 @@ mod hierarchy_event_tests;
 mod inherited_behavior_rule_tests;
 
 pub use bulk::TrustedImportFollowUp;
+pub use comments::CommentThread;
 pub use conflicts::deterministic_conflict_id;
 pub use hierarchy::render_subtree_markdown;
 pub use invariants::DryRunVerdict;

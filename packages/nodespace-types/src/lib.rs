@@ -31,6 +31,7 @@
 mod ai_chat;
 pub mod app_bundle;
 mod collection;
+mod comment;
 mod convert;
 mod core_type;
 mod database_settings;
@@ -61,6 +62,7 @@ pub use ai_chat::{
     AI_CHAT_RESOLVED, AI_CHAT_WROTE, NODESPACE_AGENT,
 };
 pub use collection::{CollectionNode, CollectionNodeUpdate};
+pub use comment::{CommentRange, COMMENT_ON};
 pub use convert::{
     core_promoted_fields, flat_properties_view, flatten_namespaced_properties,
     flatten_namespaced_properties_at_scope, node_to_typed_value, nodes_to_typed_values,

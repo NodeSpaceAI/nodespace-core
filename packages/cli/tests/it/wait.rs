@@ -154,6 +154,7 @@ async fn create(
 ) -> String {
     client
         .create_node(CreateNodeRequest {
+            compare_skills: false,
             node_type: node_type.into(),
             content: content.into(),
             parent_id: None,

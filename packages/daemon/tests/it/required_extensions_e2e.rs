@@ -104,6 +104,7 @@ fn with_db_header<T>(msg: T, id: &str) -> Request<T> {
 
 fn text_node(content: &str) -> CreateNodeRequest {
     CreateNodeRequest {
+        compare_skills: false,
         node_type: "text".into(),
         content: content.into(),
         parent_id: None,
