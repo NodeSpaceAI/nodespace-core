@@ -643,3 +643,616 @@ async fn a_client_id_never_skips_playbook_triggers() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// The author of a write (`WriteAuthor`): `created_by` and `modified_by`.
+// ---------------------------------------------------------------------------
+
+/// The stand-in build's author: whoever the test has signed in, or nobody.
+/// It answers from memory, as the hook must.
+#[derive(Default)]
+struct SignedIn(Mutex<Option<String>>);
+
+impl SignedIn {
+    fn sign_in(&self, person: &str) {
+        *self.0.lock().unwrap() = Some(person.to_string());
+    }
+}
+
+impl nodespace_core::extensions::WriteAuthor for SignedIn {
+    fn author(&self, _database: &Path) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// One database opened by a daemon built with `extensions`.
+async fn author_database(
+    home: &IsolatedDaemonHome,
+    extensions: DaemonExtensions,
+) -> Arc<nodespace_daemon::DatabaseServices> {
+    let shared = shared_services(extensions).await;
+    let manager = DatabaseManager::load(home.path().join("databases.toml"), shared.context)
+        .await
+        .unwrap();
+    let path = database_requiring(home.path(), "authored", &[]).await;
+    let id = manager.register(path).await.unwrap().id;
+    manager.get_or_open(&id).await.unwrap()
+}
+
+/// Creates a node through the node API, returning it as the response gives it.
+async fn create_over_grpc(
+    database: &nodespace_daemon::DatabaseServices,
+    node_type: &str,
+    content: &str,
+) -> nodespace_daemon::nodespace::NodeData {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    database
+        .node_service_grpc
+        .create_node(tonic::Request::new(
+            nodespace_daemon::nodespace::CreateNodeRequest {
+                node_type: node_type.into(),
+                content: content.into(),
+                properties: "{}".into(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .node_data
+        .unwrap()
+}
+
+/// Creates a person named `first_name` through the node API.
+async fn person_over_grpc(
+    database: &nodespace_daemon::DatabaseServices,
+    first_name: &str,
+) -> nodespace_daemon::nodespace::NodeData {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    database
+        .node_service_grpc
+        .create_node(tonic::Request::new(
+            nodespace_daemon::nodespace::CreateNodeRequest {
+                node_type: "person".into(),
+                properties: json!({ "first_name": first_name }).to_string(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .node_data
+        .unwrap()
+}
+
+/// Changes a node's content through the node API.
+async fn edit_over_grpc(
+    database: &nodespace_daemon::DatabaseServices,
+    node_id: &str,
+    content: &str,
+) -> nodespace_daemon::nodespace::NodeData {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    database
+        .node_service_grpc
+        .update_node(tonic::Request::new(
+            nodespace_daemon::nodespace::UpdateNodeRequest {
+                node_id: node_id.into(),
+                content: Some(content.into()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .node_data
+        .unwrap()
+}
+
+/// The ids of the nodes `node_id` reaches by `relationship`, read through the
+/// node API.
+async fn related_over_grpc(
+    database: &nodespace_daemon::DatabaseServices,
+    node_id: &str,
+    relationship: &str,
+) -> Vec<String> {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+    let response = database
+        .node_service_grpc
+        .get_related_nodes(tonic::Request::new(
+            nodespace_daemon::nodespace::GetRelatedNodesRequest {
+                node_id: node_id.into(),
+                relationship_name: relationship.into(),
+                direction: "out".into(),
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    let nodes: Vec<serde_json::Value> = serde_json::from_str(&response.related_nodes_json).unwrap();
+    nodes
+        .iter()
+        .map(|node| node["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The stored id of the edge `node_id --relationship--> person`, which a
+/// rewrite of the link would change.
+async fn author_edge_id(
+    database: &nodespace_daemon::DatabaseServices,
+    node_id: &str,
+    relationship: &str,
+    person: &str,
+) -> Option<String> {
+    database
+        .node_service_grpc
+        .node_service()
+        .store()
+        .get_relationship_id(node_id, person, relationship)
+        .await
+        .unwrap()
+}
+
+/// Where the build supplies an author, a node of any type is linked to that
+/// person by `created_by` and `modified_by` as it is created, and the links
+/// change neither its version nor its modified time.
+#[tokio::test]
+async fn a_new_node_of_any_type_is_linked_to_its_author() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    signed_in.sign_in(&ada.id);
+
+    for node_type in ["text", "task", "collection"] {
+        let content = format!("made by Ada as a {node_type}");
+        let node = create_over_grpc(&database, node_type, &content).await;
+        assert_eq!(
+            related_over_grpc(&database, &node.id, "created_by").await,
+            std::slice::from_ref(&ada.id),
+            "{node_type}"
+        );
+        assert_eq!(
+            related_over_grpc(&database, &node.id, "modified_by").await,
+            std::slice::from_ref(&ada.id),
+            "{node_type}"
+        );
+        let stored = database
+            .node_service_grpc
+            .node_service()
+            .get_node(&node.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.version, 1,
+            "{node_type}: the links bumped no version"
+        );
+        assert_eq!(
+            stored.modified_at, stored.created_at,
+            "{node_type}: the links changed no modified time"
+        );
+    }
+}
+
+/// An edit by someone else moves `modified_by` to them and leaves
+/// `created_by`; an edit by the person who last modified the node changes
+/// neither link.
+#[tokio::test]
+async fn an_edit_moves_modified_by_to_its_author_and_keeps_created_by() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let grace = person_over_grpc(&database, "Grace").await;
+    signed_in.sign_in(&ada.id);
+    let note = create_over_grpc(&database, "text", "first").await;
+    let created_by = author_edge_id(&database, &note.id, "created_by", &ada.id).await;
+    assert!(created_by.is_some());
+
+    signed_in.sign_in(&grace.id);
+    let edited = edit_over_grpc(&database, &note.id, "second").await;
+    assert_eq!(edited.version, 2, "one bump, for the edit alone");
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "created_by").await,
+        std::slice::from_ref(&ada.id)
+    );
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "modified_by").await,
+        std::slice::from_ref(&grace.id)
+    );
+    assert_eq!(
+        author_edge_id(&database, &note.id, "created_by", &ada.id).await,
+        created_by,
+        "created_by is set once"
+    );
+
+    let modified_by = author_edge_id(&database, &note.id, "modified_by", &grace.id).await;
+    assert!(modified_by.is_some());
+    edit_over_grpc(&database, &note.id, "third").await;
+    assert_eq!(
+        author_edge_id(&database, &note.id, "modified_by", &grace.id).await,
+        modified_by,
+        "an edit by the last modifier rewrites no link"
+    );
+    assert_eq!(
+        author_edge_id(&database, &note.id, "created_by", &ada.id).await,
+        created_by
+    );
+}
+
+/// Core on its own supplies no author, and so records none: neither a daemon
+/// with no hook nor a hook that answers nobody links anything.
+#[tokio::test]
+async fn with_no_author_no_link_is_recorded() {
+    for extensions in [
+        DaemonExtensions::none(),
+        DaemonExtensions::none().write_author(Arc::new(SignedIn::default())),
+    ] {
+        let home = IsolatedDaemonHome::new();
+        let database = author_database(&home, extensions).await;
+        person_over_grpc(&database, "Ada").await;
+        let note = create_over_grpc(&database, "text", "first").await;
+        edit_over_grpc(&database, &note.id, "second").await;
+        for relationship in ["created_by", "modified_by"] {
+            assert!(
+                related_over_grpc(&database, &note.id, relationship)
+                    .await
+                    .is_empty(),
+                "{relationship}"
+            );
+        }
+    }
+}
+
+/// No caller adds, changes or removes an author link, by either spelling:
+/// each relationship write that names one is refused as an invalid argument
+/// and leaves the links as they were.
+#[tokio::test]
+async fn author_links_cannot_be_written_by_hand() {
+    use nodespace_daemon::nodespace::node_service_server::NodeService as _;
+
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let grace = person_over_grpc(&database, "Grace").await;
+    signed_in.sign_in(&ada.id);
+    let note = create_over_grpc(&database, "text", "first").await;
+    let grpc = &database.node_service_grpc;
+
+    for (source, name, target) in [
+        (&note.id, "created_by", &grace.id),
+        (&note.id, "modified_by", &grace.id),
+        (&grace.id, "created", &note.id),
+    ] {
+        let refused = grpc
+            .create_relationship(tonic::Request::new(
+                nodespace_daemon::nodespace::CreateRelationshipRequest {
+                    source_id: source.clone(),
+                    relationship_name: name.into(),
+                    target_id: target.clone(),
+                    edge_data_json: None,
+                },
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.code(),
+            tonic::Code::InvalidArgument,
+            "{name}: {refused:?}"
+        );
+        assert!(
+            refused.message().contains("author link"),
+            "{name}: {refused:?}"
+        );
+    }
+    for name in ["created_by", "modified_by"] {
+        let refused = grpc
+            .delete_relationship(tonic::Request::new(
+                nodespace_daemon::nodespace::DeleteRelationshipRequest {
+                    source_id: note.id.clone(),
+                    relationship_name: name.into(),
+                    target_id: ada.id.clone(),
+                },
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.code(),
+            tonic::Code::InvalidArgument,
+            "{name}: {refused:?}"
+        );
+        let refused = grpc
+            .update_relationship_properties(tonic::Request::new(
+                nodespace_daemon::nodespace::UpdateRelationshipPropertiesRequest {
+                    source_id: note.id.clone(),
+                    relationship_name: name.into(),
+                    target_id: ada.id.clone(),
+                    properties_json: "{}".into(),
+                },
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.code(),
+            tonic::Code::InvalidArgument,
+            "{name}: {refused:?}"
+        );
+    }
+
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "created_by").await,
+        std::slice::from_ref(&ada.id)
+    );
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "modified_by").await,
+        std::slice::from_ref(&ada.id)
+    );
+}
+
+/// Recording an author emits no event, so there is nothing for a Play to
+/// react to: the write's own node event is all that is published.
+#[tokio::test]
+async fn recording_an_author_emits_no_relationship_event() {
+    use nodespace_core::DomainEvent;
+
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let grace = person_over_grpc(&database, "Grace").await;
+    signed_in.sign_in(&ada.id);
+    let mut events = database
+        .node_service_grpc
+        .node_service()
+        .subscribe_to_events();
+
+    let note = create_over_grpc(&database, "text", "first").await;
+    signed_in.sign_in(&grace.id);
+    edit_over_grpc(&database, &note.id, "second").await;
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "modified_by").await,
+        std::slice::from_ref(&grace.id),
+        "the links were recorded"
+    );
+
+    let mut seen = 0;
+    while let Ok(envelope) = events.try_recv() {
+        seen += 1;
+        assert!(
+            matches!(
+                envelope.event,
+                DomainEvent::NodeCreated { .. } | DomainEvent::NodeUpdated { .. }
+            ),
+            "{envelope:?}"
+        );
+    }
+    assert!(seen > 0, "the writes' own events were published");
+}
+
+/// A change applied from another device is written with
+/// `WriteContext::skip_author_links`: the node keeps the authors it had, and
+/// the receiving user is recorded as neither creator nor modifier.
+#[tokio::test]
+async fn a_change_applied_from_another_device_records_no_author() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let grace = person_over_grpc(&database, "Grace").await;
+    signed_in.sign_in(&ada.id);
+    let note = create_over_grpc(&database, "text", "by Ada").await;
+
+    signed_in.sign_in(&grace.id);
+    let apply = database
+        .node_service_grpc
+        .node_service()
+        .with_client("apply")
+        .with_write_context(nodespace_core::WriteContext {
+            skip_playbook_triggers: true,
+            skip_invariant_rules: true,
+            skip_author_links: true,
+        });
+    let arrived = apply
+        .create_node(Node::new(
+            "text".to_string(),
+            "from another device".to_string(),
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let current = apply.get_node(&note.id).await.unwrap().unwrap();
+    apply
+        .update_node(
+            &note.id,
+            current.version,
+            NodeUpdate {
+                content: Some("edited on another device".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    for relationship in ["created_by", "modified_by"] {
+        assert!(
+            related_over_grpc(&database, &arrived, relationship)
+                .await
+                .is_empty(),
+            "{relationship}"
+        );
+        assert_eq!(
+            related_over_grpc(&database, &note.id, relationship).await,
+            std::slice::from_ref(&ada.id),
+            "{relationship}"
+        );
+    }
+}
+
+/// An update made outside a transaction, as a schema change or a Play's
+/// unchecked action makes one, moves `modified_by` in that update's own
+/// write and leaves `created_by`.
+#[tokio::test]
+async fn an_unchecked_update_moves_modified_by_with_it() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let grace = person_over_grpc(&database, "Grace").await;
+    signed_in.sign_in(&ada.id);
+    let note = create_over_grpc(&database, "text", "by Ada").await;
+
+    signed_in.sign_in(&grace.id);
+    database
+        .node_service_grpc
+        .node_service()
+        .update_node_unchecked(
+            &note.id,
+            NodeUpdate {
+                content: Some("changed by Grace".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "created_by").await,
+        std::slice::from_ref(&ada.id)
+    );
+    assert_eq!(
+        related_over_grpc(&database, &note.id, "modified_by").await,
+        std::slice::from_ref(&grace.id)
+    );
+}
+
+/// An author id that names no person node records nothing: a create gets no
+/// links, and an edit leaves the last modifier recorded.
+#[tokio::test]
+async fn an_author_that_is_not_a_person_records_nothing() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let not_a_person = create_over_grpc(&database, "text", "a note, not a person").await;
+
+    for author in [not_a_person.id.as_str(), "no-such-node"] {
+        signed_in.sign_in(author);
+        let note = create_over_grpc(&database, "text", "by nobody known").await;
+        for relationship in ["created_by", "modified_by"] {
+            assert!(
+                related_over_grpc(&database, &note.id, relationship)
+                    .await
+                    .is_empty(),
+                "{author}: {relationship}"
+            );
+        }
+    }
+
+    signed_in.sign_in(&ada.id);
+    let note = create_over_grpc(&database, "text", "by Ada").await;
+    for author in [not_a_person.id.as_str(), "no-such-node"] {
+        signed_in.sign_in(author);
+        edit_over_grpc(&database, &note.id, &format!("edited as {author}")).await;
+        assert_eq!(
+            related_over_grpc(&database, &note.id, "modified_by").await,
+            std::slice::from_ref(&ada.id),
+            "{author}: the last modifier stays"
+        );
+    }
+}
+
+/// Every node one transaction creates gets exactly one `created_by` and one
+/// `modified_by`.
+#[tokio::test]
+async fn a_bulk_create_links_each_node_once() {
+    let home = IsolatedDaemonHome::new();
+    let signed_in = Arc::new(SignedIn::default());
+    let database = author_database(
+        &home,
+        DaemonExtensions::none().write_author(signed_in.clone()),
+    )
+    .await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    signed_in.sign_in(&ada.id);
+
+    let ids = database
+        .node_service_grpc
+        .node_service()
+        .bulk_create(
+            (0..3)
+                .map(|n| Node::new("text".to_string(), format!("note {n}"), json!({})))
+                .collect(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(ids.len(), 3);
+    for id in &ids {
+        for relationship in ["created_by", "modified_by"] {
+            assert_eq!(
+                related_over_grpc(&database, id, relationship).await,
+                std::slice::from_ref(&ada.id),
+                "{id}: {relationship}"
+            );
+        }
+    }
+}
+
+/// The store refuses an author link written past the node service, by
+/// either spelling.
+#[tokio::test]
+async fn the_store_refuses_an_author_link_written_directly() {
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let ada = person_over_grpc(&database, "Ada").await;
+    let note = create_over_grpc(&database, "text", "a note").await;
+    let service = database.node_service_grpc.node_service();
+    let store = service.store();
+
+    for name in ["created_by", "modified_by", "created", "modified"] {
+        let refused = store
+            .create_generic_relationship(&note.id, &ada.id, name, None, &json!({}))
+            .await;
+        let error = refused.expect_err(name);
+        assert!(
+            error
+                .downcast_ref::<nodespace_core::db::AuthorLinkRefused>()
+                .is_some(),
+            "{name} failed for another reason: {error:#}"
+        );
+    }
+    for relationship in ["created_by", "modified_by"] {
+        assert!(related_over_grpc(&database, &note.id, relationship)
+            .await
+            .is_empty());
+    }
+}

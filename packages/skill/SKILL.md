@@ -46,7 +46,7 @@ NodeSpace installs one playbook, for software development, with decisions, specs
 
 **Hierarchy is first-class edges, not nesting.** A node has one parent edge. Children are ordered via fractional ordering — siblings have a stable position without gap-numbering. Moving or reordering a node is an edge operation (change the parent or sibling position), not a recreate-and-delete: `nodespace node move` (`references/cli.md`, *Move a node*).
 
-**Relationships are distinct from hierarchy and mentions.** A relationship is a named edge between two nodes (e.g. `billed_to`, `has_task`) — different from the one parent edge and from inline `mention` links captured from markdown content. A type's schema declares the relationship names its nodes may use. Four structural names are legal between any two nodes with no declaration: `member_of`, `has_child`, `mentions`, `has_role`.
+**Relationships are distinct from hierarchy and mentions.** A relationship is a named edge between two nodes (e.g. `billed_to`, `has_task`) — different from the one parent edge and from inline `mention` links captured from markdown content. A type's schema declares the relationship names its nodes may use. Four structural names are legal between any two nodes with no declaration: `member_of`, `has_child`, `mentions`, `has_role`. Two more, `created_by` and `modified_by`, link a node to the person who created it and who last changed it; NodeSpace records them itself where the app supplies an author, and they can be read but never written by hand.
 
 **Content is markdown.** Store prose, code blocks, lists — whatever fits the note. A document with sections is a tree of nodes, one per block, not one node holding the whole text.
 

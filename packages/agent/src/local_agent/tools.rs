@@ -9351,7 +9351,7 @@ mod tests {
     /// legal.
     #[test]
     fn create_relationship_type_prefers_schema_defined_names() {
-        use nodespace_core::models::schema::BUILTIN_RELATIONSHIP_NAMES;
+        use nodespace_core::models::schema::{is_author_relationship, BUILTIN_RELATIONSHIP_NAMES};
 
         let def = Tool::CreateRelationship.definition();
         let desc = def.parameters_schema["properties"]["relationship_type"]["description"]
@@ -9377,7 +9377,17 @@ mod tests {
             "relationship_type description must state that a name outside the legal set is \
              REJECTED — without it the model has no signal the set is closed, got: {desc:?}"
         );
+        // The author links are built in but only core writes them: offering
+        // one would invite a create that is always refused.
         for name in BUILTIN_RELATIONSHIP_NAMES {
+            if is_author_relationship(name) {
+                assert!(
+                    !desc.contains(name),
+                    "relationship_type description offers the author link {name:?}, which \
+                     no caller may create, got: {desc:?}"
+                );
+                continue;
+            }
             assert!(
                 desc.contains(name),
                 "relationship_type description must name the universal relationship {name:?} \

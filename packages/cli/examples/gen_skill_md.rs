@@ -317,23 +317,52 @@ fn collapse_whitespace(s: &str) -> String {
 /// Rendering from `BUILTIN_RELATIONSHIP_NAMES` rather than restating the list
 /// means the two surfaces cannot disagree again: the constant is what the
 /// validator itself checks against.
+///
+/// The author links are built-in too, but only NodeSpace writes them, so they
+/// are listed apart from the names a caller may create.
 fn render_builtin_relationships_block() -> String {
-    let names = nodespace_core::models::schema::BUILTIN_RELATIONSHIP_NAMES
+    use nodespace_core::models::schema::{
+        builtin_reverse_name, is_author_relationship, BUILTIN_RELATIONSHIP_NAMES,
+    };
+    let quoted = |names: Vec<&str>| {
+        let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        match quoted.split_last() {
+            Some((last, rest)) if rest.len() == 1 => format!("{} and {last}", rest[0]),
+            _ => quoted.join(", "),
+        }
+    };
+    let (author, structural): (Vec<&str>, Vec<&str>) = BUILTIN_RELATIONSHIP_NAMES
         .iter()
-        .map(|n| format!("`{n}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .copied()
+        .partition(|name| is_author_relationship(name));
+    let reverses = quoted(
+        author
+            .iter()
+            .filter_map(|name| builtin_reverse_name(name))
+            .collect(),
+    );
+    let structural = quoted(structural);
+    let author = quoted(author);
 
     format!(
-        "**Built-in relationship names.** Four names are structural and legal between any \
-         two nodes without being declared on a schema: {names}. They have hardcoded \
+        "**Built-in relationship names.** These names are structural and legal between any \
+         two nodes without being declared on a schema: {structural}. They have hardcoded \
          semantics — hierarchy, mentions, collection membership, and roles — and their own \
          UI affordances.\n\n\
          Because they share the one `relationship_type` column with schema-declared \
          relationships, a schema may **not** declare a relationship under one of these \
          names; `schema create`/`schema update` rejects it. Conversely, any *other* name \
          must be declared on the source node's schema before `relationship create` will \
-         accept it. When no declared relationship fits, use `mentions`."
+         accept it. When no declared relationship fits, use `mentions`.\n\n\
+         **Author links.** {author} link a node to the person who created it and the person \
+         who last modified it, read from the person's end as {reverses}. NodeSpace records \
+         them itself, in the write that creates or changes the node, and only where the app \
+         supplies an author for the database's writes: a database with no author, which is \
+         every database of NodeSpace on its own, has none. Read them like any built-in name \
+         (`relationship get <id> --type created_by`, a `node context --path` or a query \
+         filter's `path`). `relationship create`, `relationship delete` and any other write \
+         that names one is refused: an author link cannot be added, changed or removed by \
+         hand, and a schema may not declare these names either."
     )
 }
 
