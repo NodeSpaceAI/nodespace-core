@@ -262,7 +262,7 @@ With `--json` the answer is `{"dry_run": true, "node_id": …, "version": …, "
 
 You rarely need it before a write: making the write and reading the rejection tells you the same. Use it to answer "can this be started?" without starting it.
 
-**A derived attribute cannot be written.** A checkbox's `checked` is computed from its content (`- [ ] ` / `- [x] `) and is never a property: tick or untick one with `--content`, e.g. `nodespace node update <checkbox-id> --content "- [x] Tests pass"`. `--property checked=true` is refused.
+**A derived attribute cannot be written.** A checkbox's `checked` is computed from its content (`- [ ] ` / `- [x] `) and is never a property: tick or untick one by changing its content, e.g. `nodespace node edit <checkbox-id> --replace '- [ ] ' --with '- [x] '`. `--property checked=true` is refused.
 
 **Find then update:** if you don't already have the node's ID, locate it first — by name with `nodespace node query --title-contains "<name>"` (an exact match; `nodespace search` also finds names but mixes in documents that are only similar in meaning), or by topic with `nodespace search` — then update by ID. If the lookup comes back with zero matches or several equally plausible matches, ask the user one specific clarifying question rather than retrying — e.g. "I found 3 tickets in review — which one did you mean: the auth one, the CI one, or the audit-log one?"
 
@@ -283,7 +283,7 @@ nodespace node edit <node-id> --replace ' (draft)' --with ''   # remove it
 **Options:**
 - `--replace <old>` — the text to replace, exactly as the content has it: same letter case, spaces and line breaks. Plain text, not a pattern. It must appear **exactly once** in the node's content.
 - `--with <new>` — what goes in its place; `""` removes the old text.
-- `--version <n>` — as for `node update` (see "Writing at the version you read" above): the edit is written only if the node is still at that version.
+- `--version <n>` — as for `node update` (see "Writing at the version you read" above): the edit is written only if the node is still at that version. Without it the edit applies to what is there; if the node changes while the command runs, it is still refused as a version conflict, naming the version the command read.
 
 When the old text is not there exactly once, nothing is written and the command exits non-zero saying how many times it was found:
 

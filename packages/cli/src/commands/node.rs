@@ -86,16 +86,16 @@ fn parse_path(s: &str) -> Result<RelationshipPath, String> {
     s.parse()
 }
 
-/// Content may begin with a dash, so the word after `--content` is taken as
-/// its value even when it is another flag. A value that is nothing but a
-/// flag is therefore refused, in either spelling (`--dry-run`,
-/// `--version=3`): it is a `--content` whose own value was left out, and
-/// taking it would write the flag as the content and drop what the flag asked
-/// for (`--content --dry-run` would write, not preview).
 fn parse_content(s: &str) -> Result<String, String> {
     refuse_flag_as_value("--content", s)
 }
 
+/// Text may begin with a dash, so the word after a flag that takes text is
+/// taken as its value even when it is another flag. A value that is nothing
+/// but a flag is therefore refused, in either spelling (`--dry-run`,
+/// `--version=3`): the flag's own value was left out, and taking it would
+/// write those characters and drop what the other flag asked for
+/// (`--content --dry-run` would write, not preview).
 fn refuse_flag_as_value(flag: &str, s: &str) -> Result<String, String> {
     let is_one_word = !s.contains(char::is_whitespace);
     let is_flag = is_one_word
@@ -1577,9 +1577,8 @@ mod tests {
         );
     }
 
-    // A checklist item's content is `- [ ] ...`. The implementing procedure
-    // prints the tick command with a space after `--content`, so that form,
-    // not only `--content=`, has to parse.
+    // A checklist item's content is `- [ ] ...`, so the form with a space
+    // after `--content`, not only `--content=`, has to parse.
     #[test]
     fn content_may_begin_with_a_dash() {
         let created = create_args(&["--content", "- [ ] ship it", "--parent", "p-1"])

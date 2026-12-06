@@ -7059,6 +7059,24 @@ async fn every_node_write_is_journaled_at_the_version_it_leaves_the_node() {
         Some(node_version(&mut raw, &node).await)
     );
 
+    commands::node::run(
+        &mut client,
+        commands::node::NodeAction::Edit(commands::node::EditArgs {
+            id: node.clone(),
+            replace: "again".into(),
+            with_text: "once more".into(),
+            version: None,
+        }),
+        true,
+        &journal,
+    )
+    .await
+    .expect("edit");
+    assert_eq!(
+        journaled_version(&path, &node),
+        Some(node_version(&mut raw, &node).await)
+    );
+
     let before = journal_entries(&path).len();
     commands::node::run(
         &mut client,
