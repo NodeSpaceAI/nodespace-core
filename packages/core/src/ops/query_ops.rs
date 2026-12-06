@@ -224,12 +224,13 @@ impl AgentFilterItem {
         Err(OpsError::InvalidParams(match self.filter_type.as_deref() {
             Some(given) => format!(
                 "Unknown filter type '{given}'. Supported: property, content, relationship, \
-                 metadata. Note 'type' is the filter category, not the node type — use the \
+                 metadata, related, permitted, checklist. Note 'type' is the filter category, not the node type — use the \
                  'node_type' parameter for that. This filter also names no 'property' or \
                  'path' to infer the category from."
             ),
-            None => "filter must specify 'type' (property, content, relationship, metadata), \
-                     or name a 'property' or 'path' it can be inferred from"
+            None => "filter must specify 'type' (property, content, relationship, metadata, \
+                     related, permitted, checklist), or name a 'property' or 'path' it can be \
+                     inferred from"
                 .to_string(),
         }))
     }
@@ -266,6 +267,20 @@ fn to_query_filter(item: AgentFilterItem) -> Result<QueryFilter, OpsError> {
     if item.node_id.is_some() && item.anchor.is_some() {
         return Err(OpsError::InvalidParams(
             "A filter takes 'node_id' or 'anchor', not both".to_string(),
+        ));
+    }
+    // Refused here rather than dropped below, where a `path` or a nested
+    // `filter` a filter does not walk is set aside: a checklist names nothing
+    // but its operator, and a key it ignored would look applied.
+    if filter_type == FilterType::Checklist
+        && (item.property.is_some()
+            || item.value.is_some()
+            || item.path.is_some()
+            || item.node_id.is_some()
+            || item.filter.is_some())
+    {
+        return Err(OpsError::InvalidParams(
+            "a 'checklist' filter takes only its operator and 'negate'".to_string(),
         ));
     }
     if item.anchor.is_some() && filter_type != FilterType::Relationship {
@@ -1594,7 +1609,15 @@ mod tests {
 
     #[test]
     fn parse_all_filter_types() {
-        for s in ["property", "content", "relationship", "metadata"] {
+        for s in [
+            "property",
+            "content",
+            "relationship",
+            "metadata",
+            "related",
+            "permitted",
+            "checklist",
+        ] {
             assert!(parse_filter_type(s).is_ok());
         }
         assert!(parse_filter_type("unknown").is_err());
@@ -2876,6 +2899,104 @@ mod tests {
                 .collect();
             ids.sort();
             ids
+        }
+
+        /// A checklist filter keeps the tasks with a checkbox directly under
+        /// them or under their Acceptance Criteria heading; negated, the
+        /// others. It works as the nested filter of a related filter, and is
+        /// refused with any operator but `exists` or with any other key.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_checklist_filter_reads_direct_and_heading_checkboxes() {
+            const DIRECT: &str = "e2000000-0000-4000-8000-000000000001";
+            const UNDER_HEADING: &str = "e2000000-0000-4000-8000-000000000002";
+            const UNDER_NOTES: &str = "e2000000-0000-4000-8000-000000000003";
+            const BARE: &str = "e2000000-0000-4000-8000-000000000004";
+            const PARENT: &str = "e2000000-0000-4000-8000-000000000005";
+            let (svc, _tmp) = make_test_service().await;
+            for id in [DIRECT, UNDER_HEADING, UNDER_NOTES, BARE, PARENT] {
+                svc.create_node(task_node(id, "open", None)).await.unwrap();
+            }
+            async fn child(
+                svc: &Arc<NodeService>,
+                parent: &str,
+                node_type: &str,
+                content: &str,
+            ) -> String {
+                let id = uuid::Uuid::new_v4().to_string();
+                svc.create_node(Node::new_with_id(
+                    id.clone(),
+                    node_type.to_string(),
+                    content.to_string(),
+                    json!({}),
+                ))
+                .await
+                .unwrap();
+                svc.create_relationship(parent, "has_child", &id, json!({}))
+                    .await
+                    .unwrap();
+                id
+            }
+            child(&svc, DIRECT, "checkbox", "- [ ] Direct").await;
+            let heading = child(&svc, UNDER_HEADING, "header", "## Acceptance Criteria").await;
+            child(&svc, &heading, "checkbox", "- [ ] Under the heading").await;
+            let notes = child(&svc, UNDER_NOTES, "header", "## Notes").await;
+            child(&svc, &notes, "checkbox", "- [ ] Under notes").await;
+            svc.create_relationship(PARENT, "has_child", UNDER_HEADING, json!({}))
+                .await
+                .unwrap();
+
+            let checklist = json!({ "type": "checklist", "operator": "exists" });
+            assert_eq!(
+                matching_ids(
+                    &svc,
+                    json!({ "target_type": "task", "filters": [checklist.clone()] })
+                )
+                .await,
+                [DIRECT, UNDER_HEADING]
+            );
+            let mut negated = checklist.clone();
+            negated["negate"] = json!(true);
+            assert_eq!(
+                matching_ids(&svc, json!({ "target_type": "task", "filters": [negated] })).await,
+                [UNDER_NOTES, BARE, PARENT]
+            );
+            assert_eq!(
+                matching_ids(
+                    &svc,
+                    json!({ "target_type": "task", "filters": [{
+                        "type": "related", "operator": "exists", "path": ["has_child"],
+                        "filter": checklist
+                    }] })
+                )
+                .await,
+                // The condition is asked of each child: the child task of
+                // `PARENT`, and each header, whose checkbox sits directly
+                // under it.
+                [UNDER_HEADING, UNDER_NOTES, PARENT],
+                "the tasks with a child that has a checklist"
+            );
+
+            for (filter, refusal) in [
+                (
+                    json!({ "type": "checklist", "operator": "equals" }),
+                    "its operator is 'exists'",
+                ),
+                (
+                    json!({ "type": "checklist", "operator": "exists", "property": "status" }),
+                    "takes only its operator and 'negate'",
+                ),
+                (
+                    json!({ "type": "checklist", "operator": "exists", "path": ["has_child"] }),
+                    "takes only its operator and 'negate'",
+                ),
+            ] {
+                let input: ExecuteQueryInput = serde_json::from_value(
+                    json!({ "target_type": "task", "filters": [filter.clone()] }),
+                )
+                .unwrap();
+                let error = execute_query(&svc, input).await.unwrap_err().to_string();
+                assert!(error.contains(refusal), "{filter}: {error}");
+            }
         }
 
         /// A relationship filter takes a schema-declared name, not only the

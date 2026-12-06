@@ -184,6 +184,19 @@ impl Harness {
         self.set(id, json!({ "status": status })).await
     }
 
+    /// Archive `id`, which takes it out of every rule's reads (ADR-087).
+    pub(crate) async fn archive(&self, id: &str) -> Result<()> {
+        let node = self.service.get_node(id).await?.expect("node exists");
+        self.service
+            .update_node(
+                id,
+                node.version,
+                NodeUpdate::new().with_lifecycle_status("archived".to_string()),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn set_content(&self, id: &str, content: &str) -> Result<()> {
         let node = self.service.get_node(id).await?.expect("node exists");
         self.service
@@ -843,36 +856,66 @@ async fn the_acceptance_criteria_heading_matches_at_any_level_and_case() -> Resu
     Ok(())
 }
 
-/// The `checklist` query condition reads the heading the finishing rule reads:
-/// for each heading, a task whose only checkbox (unchecked) sits under it is
-/// listed by the condition exactly when the rule holds the task open. A task
+/// The `checklist` query condition reads the checklist the finishing rule
+/// reads: for each heading, a task whose only checkbox (unchecked) sits under
+/// it is listed by the condition exactly when the rule holds the task open,
+/// and each case's expected answer is pinned so neither side can drift with
+/// the other. An archived checkbox or heading is no part of either. A task
 /// with a checkbox directly under it is listed too, and one with none is not.
 #[tokio::test]
 async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Result<()> {
     use nodespace_core::ops::query_ops::{execute_query_nodes, ExecuteQueryInput};
 
     let h = Harness::start().await?;
-    let mut cases = Vec::new();
-    for heading in [
-        "# Acceptance Criteria",
-        "#### acceptance criteria",
-        "## ACCEPTANCE CRITERIA",
-        "### AC",
-        "## ac",
-        "## Ac ",
-        "##AC",
-        "##\tAcceptance Criteria",
-        "## Notes",
-        "## Acceptance Criteria Draft",
-        "## Not AC",
-        "## ACs",
-        "Acceptance Criteria",
+    let mut cases: Vec<(String, String, bool)> = Vec::new();
+    for (heading, counts) in [
+        ("# Acceptance Criteria", true),
+        ("#### acceptance criteria", true),
+        ("## ACCEPTANCE CRITERIA", true),
+        ("### AC", true),
+        ("## ac", true),
+        ("## Ac ", true),
+        ("##AC", true),
+        ("##\tAcceptance Criteria", true),
+        ("## AC\u{a0}", true),
+        ("##\u{2003}acceptance criteria\u{3000}", true),
+        ("## Notes", false),
+        ("## Acceptance Criteria Draft", false),
+        ("## Not AC", false),
+        ("## ACs", false),
+        ("Acceptance Criteria", false),
     ] {
         let task = h.task().await?;
         let section = h.child(&task, "header", heading).await?;
         h.child(&section, "checkbox", "- [ ] Open").await?;
-        cases.push((heading, task));
+        cases.push((format!("{heading:?}"), task, counts));
     }
+
+    // Archived: a direct checkbox, a checkbox under the heading, and the
+    // heading itself.
+    let archived_direct = h.task().await?;
+    let item = h.child(&archived_direct, "checkbox", "- [ ] Open").await?;
+    h.archive(&item).await?;
+    cases.push(("an archived direct checkbox".into(), archived_direct, false));
+    let archived_item = h.task().await?;
+    let section = h
+        .child(&archived_item, "header", "## Acceptance Criteria")
+        .await?;
+    let item = h.child(&section, "checkbox", "- [ ] Open").await?;
+    h.archive(&item).await?;
+    cases.push((
+        "an archived checkbox under the heading".into(),
+        archived_item,
+        false,
+    ));
+    let archived_heading = h.task().await?;
+    let section = h
+        .child(&archived_heading, "header", "## Acceptance Criteria")
+        .await?;
+    h.child(&section, "checkbox", "- [ ] Open").await?;
+    h.archive(&section).await?;
+    cases.push(("an archived heading".into(), archived_heading, false));
+
     let direct = h.task().await?;
     h.child(&direct, "checkbox", "- [ ] Open").await?;
     let none = h.task().await?;
@@ -892,17 +935,14 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
     assert!(listed.contains(&direct), "a direct checkbox is a checklist");
     assert!(!listed.contains(&none), "a text child is not a checklist");
 
-    for (heading, task) in cases {
+    for (case, task, counts) in cases {
         let held_open = match h.set_status(&task, "done").await {
             Ok(_) => false,
             Err(e) if e.to_string().contains(TASK_HAS_UNCHECKED_ITEM) => true,
-            Err(e) => panic!("{heading:?}: refused for another reason: {e}"),
+            Err(e) => panic!("{case}: refused for another reason: {e}"),
         };
-        assert_eq!(
-            listed.contains(&task),
-            held_open,
-            "{heading:?}: the query and the rule disagree (rule holds it open: {held_open})"
-        );
+        assert_eq!(held_open, counts, "{case}: the rule's answer");
+        assert_eq!(listed.contains(&task), counts, "{case}: the query's answer");
     }
     h.stop().await;
     Ok(())

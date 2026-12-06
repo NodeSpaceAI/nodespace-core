@@ -1245,16 +1245,37 @@ impl QueryService {
     /// The heading is the one the rules for finishing a task and approving a
     /// spec read ([`crate::playbook::core_plays::AC_HEADING`]): a header
     /// whose text, after its `#` prefix and surrounding whitespace, is
-    /// `acceptance criteria` or `ac` in any letter case. Both selects are
-    /// uncorrelated, so each runs once for the statement. Like a related
-    /// filter's walk, they pass through archived nodes: which rows a query
-    /// returns is its own participation condition, on the candidate.
+    /// `acceptance criteria` or `ac` in any letter case. The whitespace
+    /// trimmed is Unicode `White_Space`, the set the rule's `\s` matches.
+    ///
+    /// The rules read only participating children (ADR-087), so an archived
+    /// checkbox or heading is no part of a checklist here either. Both
+    /// selects are uncorrelated, so each runs once for the statement.
     fn checklist_condition(id_field: &str) -> String {
         use crate::db::schema::is_a_sql;
+        use crate::governance::participates_sql;
         use crate::models::CoreNodeType;
-        let checkbox = is_a_sql("c.node_type", &[CoreNodeType::Checkbox]);
-        let header = is_a_sql("h.node_type", &[CoreNodeType::Header]);
-        let whitespace = "' ' || char(9) || char(10) || char(13)";
+        /// Every Unicode `White_Space` code point, the set Rust regex's `\s`
+        /// matches.
+        const WHITE_SPACE: [u32; 25] = [
+            0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003,
+            0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F,
+            0x3000,
+        ];
+        let checkbox = format!(
+            "{} AND {}",
+            is_a_sql("c.node_type", &[CoreNodeType::Checkbox]),
+            participates_sql("c")
+        );
+        let header = format!(
+            "{} AND {}",
+            is_a_sql("h.node_type", &[CoreNodeType::Header]),
+            participates_sql("h")
+        );
+        let whitespace = format!(
+            "char({})",
+            WHITE_SPACE.map(|point| point.to_string()).join(", ")
+        );
         format!(
             "{id_field} IN (\
              SELECT r.in_node FROM relationship r JOIN node c ON c.id = r.out_node \

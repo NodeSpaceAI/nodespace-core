@@ -588,6 +588,18 @@ mod tests {
     }
 
     #[test]
+    fn a_checklist_filter_says_whether_the_node_has_one() {
+        assert_eq!(
+            filters(json!([{ "type": "checklist", "operator": "exists" }])),
+            "Lists tasks that have a checklist."
+        );
+        assert_eq!(
+            filters(json!([{ "type": "checklist", "operator": "exists", "negate": true }])),
+            "Lists tasks that have no checklist."
+        );
+    }
+
+    #[test]
     fn several_filters_are_listed_and_joined() {
         let two = filters(json!([
             { "type": "property", "operator": "equals", "property": "status", "value": "open" },

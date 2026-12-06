@@ -265,8 +265,8 @@ function filterSubject(node: Node, filter: QueryFilter): unknown {
  * Any other path (`child_of`, `has_child`, a schema-declared relationship,
  * several hops, an open-ended hop) needs graph traversal the node doesn't
  * carry, a `permitted` filter needs the rules evaluated, and a `checklist`
- * filter needs the node's children, so each returns false: unverifiable is not the same as matching. The
- * caller is
+ * filter needs the node's children, so each is unverifiable here and the
+ * node is declined. Unverifiable is not the same as matching. The caller is
  * deciding whether to *add* a node to a settled result set, and the cost of
  * being wrong is asymmetric — declining leaves the node out until the next
  * query load includes it (the backend evaluates these filters in SQL), while
