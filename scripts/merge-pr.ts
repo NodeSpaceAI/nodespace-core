@@ -516,8 +516,15 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
       // Through the API rather than `gh pr merge --delete-branch`, which also
       // tries to delete the local branch — checked out in the PR's worktree.
       await $`gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`.quiet().nothrow();
-      const recorded = await recordLandedCommit(pr, repo).catch(() => []);
-      if (recorded.length > 0) console.log(`  Recorded the commit on ${recorded.join(", ")}.`);
+      const outcome = await recordLandedCommit(pr, repo).catch((err) => ({
+        recorded: [],
+        failed: [{ id: "the issues the PR names", reason: err instanceof Error ? err.message : String(err) }],
+        commit: null,
+      }));
+      if (outcome.recorded.length > 0) console.log(`  Recorded the commit on ${outcome.recorded.join(", ")}.`);
+      for (const { id, reason } of outcome.failed) {
+        console.log(`  ⚠ Did not record ${outcome.commit?.url ?? `the commit of #${pr}`} on ${id}: ${reason}. Record it by hand.`);
+      }
     },
     eject: (pr, reason) => eject(queue, pr, reason),
   };
