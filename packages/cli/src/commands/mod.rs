@@ -1,3 +1,4 @@
+pub mod comment;
 pub mod conflicts;
 pub mod database;
 pub mod diagnostics;

@@ -467,6 +467,7 @@ async fn create_get_update_children_delete_round_trip() {
         commands::node::NodeAction::Get(commands::node::GetArgs {
             id: parent_id.clone(),
             read: Default::default(),
+            comments: false,
         }),
         false,
     )
@@ -592,6 +593,7 @@ async fn get_missing_node_surfaces_not_found() {
         commands::node::NodeAction::Get(commands::node::GetArgs {
             id: "does-not-exist".into(),
             read: Default::default(),
+            comments: false,
         }),
         false,
     )
@@ -3620,6 +3622,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
                     follow: vec!["project".parse().unwrap(), "has_child".parse().unwrap()],
                     ..Default::default()
                 },
+                comments: false,
             }),
             json,
         )
@@ -3633,6 +3636,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
                     version_only: true,
                     ..Default::default()
                 },
+                comments: false,
             }),
             json,
         )
@@ -3670,6 +3674,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
                 follow: vec!["sponsor".parse().unwrap()],
                 ..Default::default()
             },
+            comments: false,
         }),
         false,
     )
@@ -7548,6 +7553,7 @@ async fn a_context_read_of_a_missing_node_is_an_error_naming_it() {
                 version_only: true,
                 ..Default::default()
             },
+            comments: false,
         }),
         true,
     )
@@ -7885,6 +7891,206 @@ async fn saving_a_skill_prints_its_comparison() {
         value["skill_comparison"],
         serde_json::json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
     );
+
+    let _ = shutdown.send(());
+}
+
+/// `comment add`, `reply`, `edit` and `delete` go through the daemon, and
+/// `node get` and `node context` read the node with its comments; a refused
+/// rule comes back as the daemon's message.
+#[tokio::test]
+async fn comment_add_reply_edit_delete_and_read_through_node_get() {
+    use commands::comment::{AddArgs, CommentAction, DeleteArgs, EditArgs, ReplyArgs};
+    use nodespace_daemon::nodespace::GetCommentsRequest;
+
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let mut raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
+
+    let target = raw
+        .create_node(CreateNodeRequest {
+            node_type: "text".into(),
+            content: "commented on".into(),
+            parent_id: None,
+            properties: String::new(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: None,
+            position: None,
+            relationships: Vec::new(),
+            compare_skills: false,
+        })
+        .await
+        .expect("seed target")
+        .into_inner()
+        .node_data
+        .expect("node data");
+
+    for json in [false, true] {
+        commands::comment::run(
+            &mut client,
+            CommentAction::Add(AddArgs {
+                node_id: target.id.clone(),
+                content: format!("comment (json: {json})"),
+            }),
+            json,
+        )
+        .await
+        .expect("add a comment");
+    }
+    let threads = |raw: &mut NodeClient| {
+        let mut raw = raw.clone();
+        let node_id = target.id.clone();
+        async move {
+            raw.get_comments(GetCommentsRequest { node_id })
+                .await
+                .expect("read the comments")
+                .into_inner()
+                .comments
+        }
+    };
+    let added = threads(&mut raw).await;
+    assert_eq!(added.len(), 2);
+    let comment = added[0].comment.clone().expect("a comment");
+
+    commands::comment::run(
+        &mut client,
+        CommentAction::Reply(ReplyArgs {
+            comment_id: comment.id.clone(),
+            content: "a reply".into(),
+        }),
+        true,
+    )
+    .await
+    .expect("reply");
+    let reply = threads(&mut raw).await[0].replies[0].clone();
+
+    let refused = commands::comment::run(
+        &mut client,
+        CommentAction::Reply(ReplyArgs {
+            comment_id: reply.id.clone(),
+            content: "a reply to a reply".into(),
+        }),
+        false,
+    )
+    .await
+    .expect_err("a reply cannot be replied to");
+    assert!(
+        !refused.to_string().contains("RPC failed"),
+        "the refusal is the daemon's message alone: {refused}"
+    );
+
+    commands::comment::run(
+        &mut client,
+        CommentAction::Edit(EditArgs {
+            id: reply.id.clone(),
+            content: "an edited reply".into(),
+            version: None,
+        }),
+        false,
+    )
+    .await
+    .expect("edit");
+    assert_eq!(
+        threads(&mut raw).await[0].replies[0].content,
+        "an edited reply"
+    );
+
+    for comments in [false, true] {
+        for json in [false, true] {
+            node_run(
+                &mut client,
+                commands::node::NodeAction::Get(commands::node::GetArgs {
+                    id: target.id.clone(),
+                    read: Default::default(),
+                    comments,
+                }),
+                json,
+            )
+            .await
+            .expect("node get");
+        }
+    }
+
+    // What node get renders: the count always, the text only when asked for.
+    let read = raw
+        .get_node_context(nodespace_daemon::nodespace::GetNodeContextRequest {
+            node_id: target.id.clone(),
+            paths_json: None,
+            version_only: false,
+            depth: None,
+        })
+        .await
+        .expect("read the node")
+        .into_inner();
+    let comments = threads(&mut raw).await;
+    let markdown = |comments: Option<&[nodespace_daemon::nodespace::CommentThreadData]>| {
+        nodespace_cli::output::render_node_read(
+            &read,
+            comments,
+            nodespace_cli::output::ReadFormat::Markdown,
+        )
+        .expect("render")
+    };
+    let counted = markdown(None);
+    assert!(
+        counted.contains("comments:        2 (1 reply)"),
+        "{counted}"
+    );
+    assert!(!counted.contains("an edited reply"), "{counted}");
+    let listed = markdown(Some(&comments));
+    assert!(listed.contains("an edited reply"), "{listed}");
+    assert!(
+        listed.contains(&format!("comment {}", comment.id)),
+        "{listed}"
+    );
+    let json: serde_json::Value = serde_json::from_str(
+        &nodespace_cli::output::render_node_read(
+            &read,
+            Some(&comments),
+            nodespace_cli::output::ReadFormat::Json,
+        )
+        .expect("render json"),
+    )
+    .expect("json");
+    assert_eq!(
+        json["comment_count"],
+        serde_json::json!({ "comments": 2, "replies": 1 })
+    );
+    assert_eq!(
+        json["comments"][0]["replies"][0]["content"],
+        "an edited reply"
+    );
+    // This daemon records no author.
+    assert_eq!(json["comments"][0]["author"], serde_json::Value::Null);
+
+    commands::comment::run(
+        &mut client,
+        CommentAction::Delete(DeleteArgs {
+            id: comment.id.clone(),
+            version: None,
+        }),
+        true,
+    )
+    .await
+    .expect("delete");
+    assert_eq!(threads(&mut raw).await.len(), 1);
+
+    let after = raw
+        .get_node(GetNodeRequest {
+            node_id: target.id.clone(),
+        })
+        .await
+        .expect("get target")
+        .into_inner()
+        .node_data
+        .expect("node data");
+    assert_eq!(after.version, target.version, "commenting leaves the node");
 
     let _ = shutdown.send(());
 }

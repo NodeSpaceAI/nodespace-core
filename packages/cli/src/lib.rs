@@ -184,6 +184,12 @@ pub enum Command {
         #[command(subcommand)]
         action: commands::relationship::RelationshipAction,
     },
+    /// Add, reply to, edit and delete the comments on a node. Read them with
+    /// `node get <id> --comments`.
+    Comment {
+        #[command(subcommand)]
+        action: commands::comment::CommentAction,
+    },
     /// Inspect and resolve the local conflict journal (list, show, dismiss, adopt, merge).
     Conflicts {
         #[command(subcommand)]
@@ -970,6 +976,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
             let (interceptor, _) = resolve_routing(&sock, selection).await?;
             let mut client = connect(&sock, interceptor).await?;
             commands::relationship::run(&mut client, action, json).await
+        }
+        Command::Comment { action } => {
+            let (interceptor, _) = resolve_routing(&sock, selection).await?;
+            let mut client = connect(&sock, interceptor).await?;
+            commands::comment::run(&mut client, action, json).await
         }
         Command::Conflicts { action } => {
             let (interceptor, _) = resolve_routing(&sock, selection).await?;

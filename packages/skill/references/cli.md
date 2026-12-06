@@ -1122,6 +1122,7 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--follow <RELATIONSHIP_PATH>` — A relationship path to follow from the node besides the context paths its type declares (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error
 - `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns (its body included), or a skill that applies to it changes: compare it with the one an earlier read with the same flags printed
 - `--export <FILE>` — Write the result to this file, in the chosen form, instead of printing it
+- `--comments` — Also show every comment on the node, oldest first, each with its author and replies. Without it only the number of comments and replies is shown
 
 **`nodespace node create`** — Create a new node
 
@@ -1376,6 +1377,31 @@ Manage typed relationship edges between nodes (distinct from mentions)
 - `<ID>` — Node ID to query relationships for (required)
 - `--type <RELATIONSHIP_NAME>` — Relationship name: one declared on the node's schema, its declared reverse name, or a built-in one (required)
 - `--direction <DIRECTION>` — Direction to traverse
+
+### `nodespace comment`
+
+Add, reply to, edit and delete the comments on a node. Read them with `node get <id> --comments`
+
+**`nodespace comment add`** — Add a comment on the whole of a node. The node itself is not changed
+
+- `<NODE_ID>` — The node the comment is on (required)
+- `--content <CONTENT>` — The comment's text (markdown) (required)
+
+**`nodespace comment reply`** — Reply to a comment. A reply cannot be replied to
+
+- `<COMMENT_ID>` — The comment replied to (required)
+- `--content <CONTENT>` — The reply's text (markdown) (required)
+
+**`nodespace comment edit`** — Replace the text of a comment or a reply
+
+- `<ID>` — A comment or a reply (required)
+- `--content <CONTENT>` — The new text (markdown) (required)
+- `--version <VERSION>` — The version the edit applies to; refused when the comment has changed since. Without it the current version is used
+
+**`nodespace comment delete`** — Delete a comment with its replies, or one reply
+
+- `<ID>` — A comment or a reply (required)
+- `--version <VERSION>` — The version the delete applies to; refused when the comment has changed since. Without it the current version is used
 
 ### `nodespace conflicts`
 

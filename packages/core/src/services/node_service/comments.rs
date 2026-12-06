@@ -10,7 +10,9 @@
 
 use super::crud::CreateAs;
 use super::*;
-use crate::models::{CommentRange, CoreNodeType};
+use crate::models::schema::CREATED_BY_RELATIONSHIP;
+use crate::models::{CommentRange, CoreNodeType, NodeReference};
+use std::collections::HashMap;
 
 /// A comment on a node, as [`NodeService::get_comments`] returns it.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +23,18 @@ pub struct CommentThread {
     pub range: Option<CommentRange>,
     /// Its replies, in order.
     pub replies: Vec<Node>,
+    /// Who wrote the comment and each reply: the person its `created_by`
+    /// names, keyed by the comment's or the reply's id. One with no author,
+    /// as in a database that records none, is absent.
+    pub authors: HashMap<String, NodeReference>,
+}
+
+/// How many comments are on a node and how many replies they have, as
+/// [`NodeService::count_comments`] returns it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommentCount {
+    pub comments: u64,
+    pub replies: u64,
 }
 
 impl NodeService {
@@ -159,9 +173,74 @@ impl NodeService {
                 comment,
                 range,
                 replies,
+                authors: HashMap::new(),
             });
         }
+        let written: Vec<String> = threads
+            .iter()
+            .flat_map(|thread| {
+                std::iter::once(thread.comment.id.clone())
+                    .chain(thread.replies.iter().map(|reply| reply.id.clone()))
+            })
+            .collect();
+        let authors = self.creators_of(&written).await?;
+        for thread in &mut threads {
+            for id in
+                std::iter::once(&thread.comment.id).chain(thread.replies.iter().map(|r| &r.id))
+            {
+                if let Some(author) = authors.get(id) {
+                    thread.authors.insert(id.clone(), author.clone());
+                }
+            }
+        }
         Ok(threads)
+    }
+
+    /// The person each of `ids` was created by, read in one pass: a node with
+    /// no `created_by`, or whose author is gone, is absent.
+    async fn creators_of(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, NodeReference>, NodeServiceError> {
+        let links = self
+            .store
+            .get_edge_targets_by_source(ids, CREATED_BY_RELATIONSHIP)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        let mut person_ids: Vec<String> = links.values().flatten().cloned().collect();
+        person_ids.sort();
+        person_ids.dedup();
+        let people = self
+            .store
+            .get_nodes_by_ids(&person_ids)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        Ok(links
+            .into_iter()
+            .filter_map(|(id, targets)| {
+                let person = targets.first().and_then(|target| people.get(target))?;
+                Some((
+                    id,
+                    NodeReference {
+                        id: person.id.clone(),
+                        title: person.title.clone(),
+                        node_type: person.node_type.clone(),
+                    },
+                ))
+            })
+            .collect())
+    }
+
+    /// How many comments are on `node_id` and how many replies they have,
+    /// without reading their text: what a read of the node shows so a
+    /// reader can tell whether fetching them is worth it.
+    pub async fn count_comments(&self, node_id: &str) -> Result<CommentCount, NodeServiceError> {
+        let (comments, replies) = self
+            .store
+            .count_comments_on(node_id)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        Ok(CommentCount { comments, replies })
     }
 
     /// Refuse a merge whose comments cannot move: `survivor_id` must exist,
@@ -376,6 +455,98 @@ mod tests {
         assert!(ranged_thread.replies.is_empty());
         // A comment is a root.
         assert!(svc.get_parent(&whole).await.unwrap().is_none());
+    }
+
+    /// An author that answers one person for every database.
+    struct Always(String);
+
+    impl crate::extensions::WriteAuthor for Always {
+        fn author(&self, _database: &std::path::Path) -> Option<String> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn each_comment_and_reply_carries_the_person_who_wrote_it_and_none_without_one() {
+        let tmp = TempDir::new().unwrap();
+        let mut store = Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+        let plain = NodeService::new(&mut store).await.unwrap();
+        let person = plain.get_local_person().await.unwrap().unwrap();
+        let target = text(&plain, "commented on", None).await;
+        // Written where no author is recorded.
+        let unsigned = plain
+            .create_comment(&target, "unsigned", None)
+            .await
+            .unwrap();
+        drop(plain);
+
+        let svc = NodeService::new_with_extensions(
+            &mut store,
+            &crate::extensions::DataExtensions::none()
+                .write_author(Arc::new(Always(person.id.clone()))),
+        )
+        .await
+        .unwrap();
+        let signed = svc.create_comment(&target, "signed", None).await.unwrap();
+        let reply = svc.reply_to_comment(&signed, "a reply").await.unwrap();
+        let unsigned_reply = svc.reply_to_comment(&unsigned, "late").await.unwrap();
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        let thread = |id: &str| threads.iter().find(|t| t.comment.id == id).unwrap();
+        let author =
+            |thread: &CommentThread, id: &str| thread.authors.get(id).map(|a| a.id.clone());
+
+        assert_eq!(author(thread(&signed), &signed), Some(person.id.clone()));
+        assert_eq!(author(thread(&signed), &reply), Some(person.id.clone()));
+        assert_eq!(
+            thread(&signed).authors[&signed].title,
+            person.title,
+            "the author is named as the person's title"
+        );
+        assert_eq!(author(thread(&unsigned), &unsigned), None);
+        assert_eq!(
+            author(thread(&unsigned), &unsigned_reply),
+            Some(person.id.clone())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_count_is_of_this_nodes_comments_and_their_replies_only() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "counted", None).await;
+        let other = text(&svc, "elsewhere", None).await;
+        // A child of the target is not a comment on it.
+        text(&svc, "a child", Some(&target)).await;
+        assert_eq!(
+            svc.count_comments(&target).await.unwrap(),
+            CommentCount::default()
+        );
+
+        let first = svc.create_comment(&target, "one", None).await.unwrap();
+        let second = svc
+            .create_comment(&target, "two", Some(range(0, 7, "counted")))
+            .await
+            .unwrap();
+        svc.reply_to_comment(&first, "a").await.unwrap();
+        svc.reply_to_comment(&first, "b").await.unwrap();
+        svc.reply_to_comment(&second, "c").await.unwrap();
+        let on_other = svc.create_comment(&other, "not here", None).await.unwrap();
+        svc.reply_to_comment(&on_other, "nor here").await.unwrap();
+
+        assert_eq!(
+            svc.count_comments(&target).await.unwrap(),
+            CommentCount {
+                comments: 2,
+                replies: 3
+            }
+        );
+        assert_eq!(
+            svc.count_comments(&other).await.unwrap(),
+            CommentCount {
+                comments: 1,
+                replies: 1
+            }
+        );
     }
 
     #[tokio::test]

@@ -3,10 +3,10 @@
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{
-    CreateNodeRequest, DeleteNodeRequest, GetChildrenRequest, GetNodeContextRequest,
-    GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest, NewNodeRelationship, NodeData,
-    NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest, UpdateNodeRequest,
-    UpdateNodesBatchRequest,
+    CreateNodeRequest, DeleteNodeRequest, GetChildrenRequest, GetCommentsRequest,
+    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest,
+    NewNodeRelationship, NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest,
+    UpdateNodeRequest, UpdateNodesBatchRequest,
 };
 use nodespace_types::RelationshipPath;
 use serde_json::json;
@@ -60,6 +60,11 @@ pub struct GetArgs {
     pub id: String,
     #[command(flatten)]
     pub read: ReadArgs,
+    /// Also show every comment on the node, oldest first, each with its
+    /// author and replies. Without it only the number of comments and
+    /// replies is shown.
+    #[arg(long, conflicts_with = "version_only")]
+    pub comments: bool,
 }
 
 /// How a node is read: by `node get`, and for each item by
@@ -157,7 +162,7 @@ fn parse_content(s: &str) -> Result<String, String> {
 /// `--version=3`): the flag's own value was left out, and taking it would
 /// write those characters and drop what the other flag asked for
 /// (`--content --dry-run` would write, not preview).
-fn refuse_flag_as_value(flag: &str, s: &str) -> Result<String, String> {
+pub(crate) fn refuse_flag_as_value(flag: &str, s: &str) -> Result<String, String> {
     let is_one_word = !s.contains(char::is_whitespace);
     let is_flag = is_one_word
         && s.strip_prefix("--").is_some_and(|rest| {
@@ -648,8 +653,27 @@ async fn get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<()> {
     if args.read.version_only {
         return emit(&output::render_node_read_version(&response, format)?, None);
     }
+    // The id the read resolved, since the one given may be a prefix.
+    let comments = if args.comments {
+        let node_id = response
+            .node
+            .as_ref()
+            .and_then(|node| node.node.as_ref())
+            .map(|node| node.id.clone())
+            .context("daemon returned no node")?;
+        Some(
+            client
+                .get_comments(GetCommentsRequest { node_id })
+                .await
+                .context("GetComments RPC failed")?
+                .into_inner()
+                .comments,
+        )
+    } else {
+        None
+    };
     emit(
-        &output::render_node_read(&response, format)?,
+        &output::render_node_read(&response, comments.as_deref(), format)?,
         args.read.export.as_deref(),
     )
 }
