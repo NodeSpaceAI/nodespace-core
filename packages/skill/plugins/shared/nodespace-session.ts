@@ -834,7 +834,8 @@ export function createSession(
     }
 
     return {
-      id: target.id,
+      // The node's own id, not the prefix the read may have named it by.
+      id: text(node.id) || target.id,
       paths: [...target.paths],
       title: labelOf(node),
       contextVersion: text(parsed.version),
@@ -1220,14 +1221,17 @@ export function createSession(
           fetched = [...new Set([...fetched, ...skillsIn(output, skills)])]
         }
 
-        // The item the session read with its context is the one it is working
-        // on: the latest such read, whatever node it names.
+        // The item the session works on. Taking one item from a queue picks it
+        // up, and replaces any item held. A `node get` is also how any page,
+        // decision or skill is read, so it becomes the item only while none is
+        // held: a read of a design page never moves the watch off the task.
         let target: Target | null = null
 
         for (const words of invocations) {
           const queued = singleQueueItem(words, output)
+          const named = item === null ? contextRead(words) : null
 
-          target = contextRead(words) ?? (queued ? { id: queued, paths: [] } : null) ?? target
+          target = (queued ? { id: queued, paths: [] } : null) ?? named ?? target
         }
 
         const read = target ? await readItem(target) : null

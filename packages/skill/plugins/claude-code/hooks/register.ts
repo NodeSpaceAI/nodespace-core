@@ -848,7 +848,8 @@ async function readItem(
   }
 
   return {
-    id: target.id,
+    // The node's own id, not the prefix the read may have named it by.
+    id: text(node.id) || target.id,
     paths: [...target.paths],
     title: labelOf(node),
     contextVersion: text(parsed.version),
@@ -1313,9 +1314,11 @@ export const register: Register = (on, options) => {
 }
 
 /**
- * What the session's own NodeSpace commands say about its work: the item it
- * read with its context is the one it is working on (the latest such read,
- * whatever node it names), and a skill printed in full has been fetched.
+ * What the session's own NodeSpace commands say about its work: an item taken
+ * from a queue is the one it is working on, and so is the node a `node get`
+ * read while no item is held (a `node get` also reads pages, decisions and
+ * skills, which must not move the watch off the task); and a skill printed in
+ * full has been fetched.
  * Which commands wrote is not read here: the CLI's journal says so.
  */
 async function learn(
@@ -1339,12 +1342,14 @@ async function learn(
     }
   }
 
+  const isHolding = (await read($, watch)).item !== null
   let target: { id: string; paths: readonly string[] } | null = null
 
   for (const words of invocations) {
     const queued = singleQueueItem(words, output)
+    const named = isHolding ? null : contextRead(words)
 
-    target = contextRead(words) ?? (queued ? { id: queued, paths: [] } : null) ?? target
+    target = (queued ? { id: queued, paths: [] } : null) ?? named ?? target
   }
 
   if (!target) {

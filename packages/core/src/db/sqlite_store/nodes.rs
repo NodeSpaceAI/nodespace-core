@@ -3054,6 +3054,18 @@ impl SqliteStore {
         &self,
         root_id: &str,
     ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
+        self.get_subtree_with_relationships_to_depth(root_id, 100)
+            .await
+    }
+
+    /// [`Self::get_subtree_with_relationships`] for the descendants at most
+    /// `max_depth` levels below the root (its children are level 1), so a
+    /// read that keeps only the top of a tree does not fetch the rest.
+    pub async fn get_subtree_with_relationships_to_depth(
+        &self,
+        root_id: &str,
+        max_depth: usize,
+    ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
         let start = std::time::Instant::now();
 
         // WITH RECURSIVE to collect all descendants. Scoped so the cursor drops
@@ -3067,10 +3079,10 @@ impl SqliteStore {
                 UNION ALL
                 SELECT r.out_node, s.depth + 1 FROM relationship r
                 JOIN subtree s ON r.in_node = s.node_id
-                WHERE r.relationship_type = 'has_child' AND s.depth < 100
+                WHERE r.relationship_type = 'has_child' AND s.depth < ?2
             )
             SELECT DISTINCT node_id FROM subtree"#,
-                libsql::params![root_id.to_string()],
+                libsql::params![root_id.to_string(), max_depth as i64],
             ).await.context("Failed to query descendants")?;
 
             while let Some(row) = id_rows.next().await? {

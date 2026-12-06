@@ -1786,9 +1786,8 @@ async fn create_node(
 
 /// Parameters for get_markdown_from_node_id method.
 ///
-/// Both call sites (the agent's `get_node` tool with `format="markdown"`, and
-/// the daemon's `export_markdown` gRPC handler) build these params in Rust
-/// from already-validated fields — never deserialized directly from raw
+/// Its one call site, the agent's `get_node` tool with `format="markdown"`,
+/// builds these params in Rust from already-validated fields — never deserialized directly from raw
 /// model-supplied tool-call JSON. `deny_unknown_fields` is added anyway for
 /// consistency with the rest of this module and in case a future tool wires
 /// directly to it; it is a no-op today.

@@ -143,6 +143,11 @@ function answer(w: World, argv: readonly string[]) {
       return failed('node not found')
     }
 
+    // A design page: a node that is read, never worked on.
+    if (args[2] === 'd1') {
+      return ok({ node: { id: 'd1', version: 1, title: 'The data layer', children: [] }, paths: [], attached_skills: { skills: [] }, version: 'd' })
+    }
+
     // A deleted node, as the CLI reports it: structured on stdout, exit 1.
     if (!w.item) {
       return { ...ok({ error: 'not_found', node_id: args[2] }), exitCode: 1, stderr: `Error: Not found: ${args[2]}` }
@@ -786,6 +791,33 @@ describe('the item being worked on', () => {
 
     await $.tool.call(bash('ls'))
     expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'node', 'get', 't1', '--version-only']])
+  })
+
+  test('reading another node leaves the watch on the task', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(bash('nodespace node get d1'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c2'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('the id of a node get is read past the values of its flags', async ($, on) => {
+    const w = world()
+
+    host(on, w)
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get --depth 2 --format json --export out.md t1'))
+
+    const reads = nodespaceCalls(w).map(argv => argv.join(' ')).filter(line => line.includes('node get'))
+
+    expect(reads.slice(-1)[0]).toMatch(/node get t1( |$)/)
   })
 
   test('the interval is configurable', { options: { watch_interval_seconds: 5 } }, async ($, on) => {

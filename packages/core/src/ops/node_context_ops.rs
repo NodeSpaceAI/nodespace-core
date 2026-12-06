@@ -867,9 +867,14 @@ async fn read_body(
     root: &Node,
     depth: usize,
 ) -> Result<NodeBody, OpsError> {
-    let (_, node_map, adjacency) = node_service.get_subtree_data(&root.id).await.map_err(|e| {
-        OpsError::Internal(format!("Failed to read the body of '{}': {e}", root.id))
-    })?;
+    // One level more than is kept, so the walk can tell a body that goes
+    // deeper than the read from one that ends at it.
+    let (_, node_map, adjacency) = node_service
+        .get_subtree_data_to_depth(&root.id, depth + 1)
+        .await
+        .map_err(|e| {
+            OpsError::Internal(format!("Failed to read the body of '{}': {e}", root.id))
+        })?;
     let mut walk = BodyWalk {
         node_map: &node_map,
         adjacency: &adjacency,
@@ -1068,5 +1073,91 @@ async fn resolve_from(
     {
         HopResolution::Resolved(resolved) => Ok(Some(resolved)),
         HopResolution::Undeclared | HopResolution::TypeUnknown => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str) -> Node {
+        let mut node = Node::new("text".to_string(), id.to_string(), serde_json::json!({}));
+        node.id = id.to_string();
+        node.version = 1;
+        node
+    }
+
+    fn leaf(id: &str) -> BodyNode {
+        BodyNode {
+            node: node(id),
+            children: Vec::new(),
+        }
+    }
+
+    fn version_of(children: Vec<BodyNode>) -> String {
+        let read = ContextNode {
+            node: node("root"),
+            checkboxes: Vec::new(),
+        };
+        let body = NodeBody {
+            children,
+            markdown: String::new(),
+            node_count: 3,
+            depth_reached: false,
+            limit_reached: false,
+        };
+        context_version(
+            &read,
+            Some(&body),
+            &[],
+            &[],
+            false,
+            &AttachedSkills::default(),
+        )
+    }
+
+    /// The same nodes at the same versions in another shape are another
+    /// read: a move or a reorder that left every version as it was still
+    /// changes the digest.
+    #[test]
+    fn the_version_covers_the_body_shape_and_not_only_its_nodes() {
+        let nested = version_of(vec![BodyNode {
+            node: node("a"),
+            children: vec![leaf("b"), leaf("c")],
+        }]);
+        let moved = version_of(vec![
+            BodyNode {
+                node: node("a"),
+                children: vec![leaf("b")],
+            },
+            leaf("c"),
+        ]);
+        // The same nodes in the same order, and two at the top as in
+        // `moved`: only the nesting differs.
+        let regrouped = version_of(vec![
+            leaf("a"),
+            BodyNode {
+                node: node("b"),
+                children: vec![leaf("c")],
+            },
+        ]);
+        let flat = version_of(vec![leaf("a"), leaf("b"), leaf("c")]);
+        let reordered = version_of(vec![BodyNode {
+            node: node("a"),
+            children: vec![leaf("c"), leaf("b")],
+        }]);
+
+        assert_ne!(nested, moved);
+        assert_ne!(nested, flat);
+        assert_ne!(moved, flat);
+        assert_ne!(moved, regrouped);
+        assert_ne!(nested, reordered);
+        assert_eq!(
+            nested,
+            version_of(vec![BodyNode {
+                node: node("a"),
+                children: vec![leaf("b"), leaf("c")],
+            }])
+        );
     }
 }

@@ -1599,7 +1599,7 @@ mod tests {
     #[test]
     fn node_to_json_inlines_properties_as_nested_object() {
         let json = node_to_json(&sample_node());
-        // Scripts pipe `nodespace node get --json ID | jq '.properties.foo'`;
+        // Scripts pipe `nodespace node batch-get --id ID --json | jq '.nodes[0].properties.foo'`;
         // if this regresses to a JSON-encoded string they'd need a double
         // decode. Lock the inlined shape in.
         assert_eq!(json["properties"]["foo"], "bar");
@@ -1608,7 +1608,7 @@ mod tests {
         assert_eq!(json["version"], 7);
     }
 
-    /// `NodeData.title` must reach `nodespace node get --json` /
+    /// `NodeData.title` must reach `nodespace node batch-get --json` /
     /// `nodespace query --json` output, not be silently dropped the way it
     /// was when `NodeData` carried no `title` field at all.
     #[test]

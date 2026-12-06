@@ -11,7 +11,7 @@ use nodespace_core::ops::node_context_ops::{
 };
 use nodespace_core::ops::query_ops::{run_saved_query_nodes, RunSavedQueryInput};
 use nodespace_core::ops::OpsError;
-use nodespace_core::services::NodeService;
+use nodespace_core::services::{InsertPosition, NodeService};
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -265,11 +265,71 @@ async fn the_version_covers_the_body() -> Result<()> {
 
     // So does a node added under the checklist.
     create_child(&service, &criteria, "checkbox", "- [ ] It is fast").await;
+    let added = read(&service, &task, DEFAULT_BODY_DEPTH).await.version;
+    assert_ne!(added, edited);
+
+    // A reorder of two criteria.
+    let version = node_version(&service, &first).await;
+    service
+        .reorder_node(&first, version, InsertPosition::End)
+        .await
+        .expect("reordering a criterion");
+    let reordered = read(&service, &task, DEFAULT_BODY_DEPTH).await.version;
+    assert_ne!(reordered, added);
+
+    // A move of a criterion under the Behaviour heading.
+    let behaviour = node_service_child(&service, &task, "## Behaviour").await;
+    let version = node_version(&service, &first).await;
+    service
+        .move_node(&first, version, Some(&behaviour), InsertPosition::End)
+        .await
+        .expect("moving a criterion");
     assert_ne!(
         read(&service, &task, DEFAULT_BODY_DEPTH).await.version,
-        edited
+        reordered
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn a_shallow_read_fetches_no_deeper_than_one_level_past_its_depth() -> Result<()> {
+    let (service, _temp) = test_service().await?;
+    let (task, criteria, first) = task_with_body(&service).await;
+    let below = create_child(&service, &first, "text", "A note under the criterion").await;
+
+    let (_, nodes, _) = service.get_subtree_data_to_depth(&task, 2).await?;
+    assert!(nodes.contains_key(&criteria));
+    assert!(nodes.contains_key(&first));
+    assert!(
+        !nodes.contains_key(&below),
+        "a node three levels down was fetched"
+    );
+
+    // The one level past the depth is what tells the walk the body goes on.
+    let body = read(&service, &task, 1).await.body.expect("a body");
+    assert!(body.depth_reached);
+    Ok(())
+}
+
+async fn node_version(service: &NodeService, id: &str) -> i64 {
+    service
+        .get_node(id)
+        .await
+        .expect("reading a node")
+        .expect("the node exists")
+        .version
+}
+
+/// The child of `parent` whose content is `content`.
+async fn node_service_child(service: &NodeService, parent: &str, content: &str) -> String {
+    service
+        .get_children(parent)
+        .await
+        .expect("reading the children")
+        .into_iter()
+        .find(|child| child.content == content)
+        .unwrap_or_else(|| panic!("no child '{content}' under {parent}"))
+        .id
 }
 
 #[tokio::test]
