@@ -448,7 +448,7 @@ impl NodeService {
     /// # }
     /// ```
     pub async fn create_node(&self, node: Node) -> Result<String, NodeServiceError> {
-        self.create_node_in_collections(node, Vec::new()).await
+        self.create_node_in_collections(node, Vec::new(), Vec::new()).await
     }
 
     /// [`Self::create_node`] that also files the new node into each collection
@@ -462,6 +462,7 @@ impl NodeService {
         &self,
         mut node: Node,
         collection_ids: Vec<String>,
+        links: Vec<NewNodeLink>,
     ) -> Result<String, NodeServiceError> {
         let start = std::time::Instant::now();
         tracing::debug!(node_type = %node.node_type, node_id = %node.id, "create_node: START");
@@ -546,6 +547,9 @@ impl NodeService {
                         .await?;
                     service_for_tx
                         .join_collections_in_tx(tx, &created_id, &collection_ids)
+                        .await?;
+                    service_for_tx
+                        .create_new_relationships_in_tx(tx, &created_id, &links)
                         .await?;
                     Ok(created_id)
                 })
@@ -913,17 +917,19 @@ impl NodeService {
         &self,
         params: CreateNodeParams,
     ) -> Result<(String, Option<crate::db::ChildPlacement>), NodeServiceError> {
-        self.create_placed_node_in_collections(params, Vec::new())
+        self.create_placed_node_in_collections(params, Vec::new(), Vec::new())
             .await
     }
 
     /// [`Self::create_placed_node`] that also files the new node into each
-    /// collection in `collection_ids`, in the same transaction as the insert
-    /// and the parent edge. A failed join rolls the whole create back.
+    /// collection in `collection_ids` and links it to each of `relationships`,
+    /// in the same transaction as the insert and the parent edge. A failed
+    /// join or link rolls the whole create back.
     pub async fn create_placed_node_in_collections(
         &self,
         params: CreateNodeParams,
         collection_ids: Vec<String>,
+        links: Vec<NewNodeLink>,
     ) -> Result<(String, Option<crate::db::ChildPlacement>), NodeServiceError> {
         let (node, parent, node_type) = self.prepare_create_node_with_parent(params).await?;
         let has_parent = parent.is_some();
@@ -950,13 +956,16 @@ impl NodeService {
                         service_for_tx
                             .join_collections_in_tx(tx, &created_id, &collection_ids)
                             .await?;
+                        service_for_tx
+                            .create_new_relationships_in_tx(tx, &created_id, &links)
+                            .await?;
                         Ok((created_id, Some(placement)))
                     })
                 })
                 .await?
         } else {
             (
-                self.create_node_in_collections(node, collection_ids)
+                self.create_node_in_collections(node, collection_ids, links)
                     .await?,
                 None,
             )

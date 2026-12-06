@@ -172,6 +172,7 @@ async fn create_second_database_then_route_a_write_to_it() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             },
             &second_id,
         ))
@@ -227,6 +228,7 @@ async fn create_second_database_then_route_a_write_to_it() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             },
             "ZZZ-NOT-REGISTERED",
         ))
@@ -300,6 +302,7 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             },
             &second_id,
         ))
@@ -324,6 +327,7 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         }))
         .await
         .unwrap()

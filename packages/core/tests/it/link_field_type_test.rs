@@ -50,6 +50,7 @@ async fn create_repo(svc: &Arc<NodeService>, properties: Value) -> Result<String
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -286,6 +287,7 @@ async fn a_link_in_a_title_template_renders_as_its_title() -> Result<()> {
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;

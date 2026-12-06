@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{
     CreateNodeRequest, DeleteNodeRequest, ExportMarkdownRequest, GetChildrenRequest,
-    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest, NodeData,
-    NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest, UpdateNodeRequest,
+    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest, NewNodeRelationship,
+    NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest, UpdateNodeRequest,
     UpdateNodesBatchRequest,
 };
 use nodespace_types::RelationshipPath;
@@ -168,6 +168,14 @@ pub struct CreateArgs {
     /// --collection, which takes a readable path and needs no lookup.
     #[arg(long = "collection-id", value_name = "ID")]
     pub collection_ids: Vec<String>,
+    /// Link the new node to another as it is created:
+    /// `--relationship <relationship-name>=<id>` (repeatable). The name is any
+    /// relationship the new node's type may use, a reverse name such as
+    /// `project` included, or a built-in one (`member_of`, `mentions`). The
+    /// node and its links are created together: when a name, a target or a
+    /// rule refuses one, nothing is created and the error names the pair.
+    #[arg(long = "relationship", value_name = "NAME=ID", value_parser = parse_relationship)]
+    pub relationships: Vec<(String, String)>,
 }
 
 #[derive(Args, Debug)]
@@ -369,6 +377,20 @@ fn parse_property(s: &str) -> Result<(String, serde_json::Value), String> {
     let parsed = serde_json::from_str(value)
         .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
     Ok((key.to_string(), parsed))
+}
+
+/// Parses one `--relationship name=id`: the name before the first `=`, the
+/// target node's id after it.
+fn parse_relationship(s: &str) -> Result<(String, String), String> {
+    let (name, target) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected <relationship-name>=<id>, got '{s}'"))?;
+    if name.is_empty() || target.is_empty() {
+        return Err(format!(
+            "expected <relationship-name>=<id> with both parts given, got '{s}'"
+        ));
+    }
+    Ok((name.to_string(), target.to_string()))
 }
 
 /// Parses the `--properties` JSON object. Anything but an object is refused
@@ -625,6 +647,11 @@ async fn create(
             lifecycle_status: None,
             id: None,
             position: None, // CLI create defaults to End
+            relationships: args
+                .relationships
+                .into_iter()
+                .map(|(name, target_id)| NewNodeRelationship { name, target_id })
+                .collect(),
         })
         .await
         .context("CreateNode RPC failed")?
@@ -1329,6 +1356,29 @@ mod tests {
                 replace_only_occurrence(content, old, "new"),
                 Err(found),
                 "{old:?} in {content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn create_takes_a_repeated_relationship_as_name_and_id() {
+        let args = create_args(&["--relationship", "blocks=a-1", "--relationship", "project=p=2"])
+            .expect("two links");
+        assert_eq!(
+            args.relationships,
+            vec![
+                ("blocks".to_string(), "a-1".to_string()),
+                ("project".to_string(), "p=2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn create_refuses_a_relationship_without_both_parts() {
+        for value in ["blocks", "=a-1", "blocks=", ""] {
+            assert!(
+                create_args(&["--relationship", value]).is_err(),
+                "{value:?}"
             );
         }
     }

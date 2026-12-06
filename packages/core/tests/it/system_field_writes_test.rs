@@ -151,6 +151,7 @@ async fn every_create_path_refuses_a_system_field() {
                 collections: vec![],
                 collection_ids: vec![],
                 lifecycle_status: None,
+                relationships: Vec::new(),
             },
         )
         .await,

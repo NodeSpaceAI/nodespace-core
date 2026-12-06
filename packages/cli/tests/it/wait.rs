@@ -163,6 +163,7 @@ async fn create(
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create node")

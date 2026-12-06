@@ -59,6 +59,7 @@ async fn closed_stdout_exits_quietly_without_a_panic() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed node");

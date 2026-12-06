@@ -38,6 +38,7 @@ fn input(node_type: &str, content: &str) -> CreateNodeInput {
         collections: Vec::new(),
         collection_ids: Vec::new(),
         lifecycle_status: None,
+        relationships: Vec::new(),
     }
 }
 

@@ -277,6 +277,7 @@ async fn create_templated_type_without_content_and_reject_content() {
             ],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -293,6 +294,7 @@ async fn create_templated_type_without_content_and_reject_content() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -302,6 +304,91 @@ async fn create_templated_type_without_content_and_reject_content() {
         format!("{err:#}").contains("person takes its name from first_name/last_name"),
         "error should name the template fields, got: {err:#}"
     );
+
+    let _ = shutdown.send(());
+}
+
+/// `node create --relationship name=id` links the new node as it is created,
+/// and a link that is refused leaves no node behind.
+#[tokio::test]
+async fn create_with_relationship_links_the_node_or_creates_nothing() {
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let mut raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw client connect");
+
+    let target = raw
+        .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
+            node_type: "task".into(),
+            content: "target".into(),
+            parent_id: None,
+            properties: String::new(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: None,
+            position: None,
+            relationships: Vec::new(),
+        })
+        .await
+        .expect("seed target")
+        .into_inner()
+        .node_id;
+
+    let create = |content: &str, relationships: Vec<(String, String)>| {
+        commands::node::NodeAction::Create(commands::node::CreateArgs {
+            properties_json: None,
+            node_type: "task".into(),
+            content: Some(content.into()),
+            parent: None,
+            properties: vec![],
+            collections: vec![],
+            collection_ids: vec![],
+            relationships,
+        })
+    };
+    let tasks = |mut raw: NodeClient| async move {
+        raw.query_nodes_simple(QueryNodesSimpleRequest {
+            node_type: Some("task".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("query tasks")
+        .into_inner()
+        .nodes
+        .len()
+    };
+
+    node_run(
+        &mut client,
+        create("linked", vec![("blocks".into(), target.clone())]),
+        true,
+    )
+    .await
+    .expect("a declared name and an existing target create the node and its link");
+    assert_eq!(tasks(raw.clone()).await, 2);
+
+    let err = node_run(
+        &mut client,
+        create(
+            "refused",
+            vec![
+                ("blocks".into(), target.clone()),
+                ("no_such_link".into(), target.clone()),
+            ],
+        ),
+        true,
+    )
+    .await
+    .expect_err("an undeclared name is refused");
+    assert!(
+        format!("{err:#}").contains("no_such_link"),
+        "the error names the pair, got: {err:#}"
+    );
+    assert_eq!(tasks(raw.clone()).await, 2, "a refused link creates nothing");
 
     let _ = shutdown.send(());
 }
@@ -323,6 +410,7 @@ async fn create_get_update_children_delete_round_trip() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -344,6 +432,7 @@ async fn create_get_update_children_delete_round_trip() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed parent")
@@ -360,6 +449,7 @@ async fn create_get_update_children_delete_round_trip() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         false,
     )
@@ -1331,6 +1421,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed root")
@@ -1350,6 +1441,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .unwrap_or_else(|e| panic!("seed {label}: {e}"))
@@ -1479,6 +1571,7 @@ async fn node_query_by_type() {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed task");
@@ -1493,6 +1586,7 @@ async fn node_query_by_type() {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed text");
@@ -1537,6 +1631,7 @@ async fn node_export_markdown() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed root")
@@ -1552,6 +1647,7 @@ async fn node_export_markdown() {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed child");
@@ -1593,6 +1689,7 @@ async fn node_batch_get_and_update() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed a")
@@ -1610,6 +1707,7 @@ async fn node_batch_get_and_update() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed b")
@@ -1668,6 +1766,7 @@ async fn mention_create_query_delete() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed source")
@@ -1685,6 +1784,7 @@ async fn mention_create_query_delete() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed target")
@@ -1933,6 +2033,7 @@ async fn schema_delete_refuses_a_node_that_is_not_a_schema() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed node")
@@ -2014,6 +2115,7 @@ async fn seed_text_node(raw: &mut NodeClient, content: &str, parent: Option<&str
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed text node")
@@ -2393,6 +2495,7 @@ async fn seed_colliding_people(raw: &mut NodeClient, email_local_part: &str) -> 
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed alice")
@@ -2410,6 +2513,7 @@ async fn seed_colliding_people(raw: &mut NodeClient, email_local_part: &str) -> 
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed bob (colliding email)")
@@ -2668,6 +2772,7 @@ async fn execute_query_filters_by_property() {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed open task");
@@ -2682,6 +2787,7 @@ async fn execute_query_filters_by_property() {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .expect("seed done task");
@@ -2776,6 +2882,7 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         };
         let mut raw = raw.clone();
         async move {
@@ -3397,6 +3504,7 @@ async fn relationship_create_and_get() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed source")
@@ -3414,6 +3522,7 @@ async fn relationship_create_and_get() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed target")
@@ -3494,6 +3603,7 @@ async fn relationship_get_emits_flat_properties() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         };
         async move {
             raw.create_node(req)
@@ -3570,6 +3680,7 @@ async fn relationship_create_rejects_relationship_undefined_on_source_schema() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed source")
@@ -3587,6 +3698,7 @@ async fn relationship_create_rejects_relationship_undefined_on_source_schema() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed target")
@@ -3666,6 +3778,7 @@ async fn node_update_sets_properties_and_preserves_content() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed node")
@@ -3743,6 +3856,7 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create task")
@@ -3811,6 +3925,7 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("create venue")
@@ -3889,6 +4004,7 @@ async fn node_set_status_updates_status_property() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed task")
@@ -4011,6 +4127,7 @@ async fn a_dry_run_update_or_set_status_writes_nothing() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed task")
@@ -4259,6 +4376,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed task")
@@ -4411,6 +4529,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed large node")
@@ -4496,6 +4615,7 @@ async fn node_set_status_rejects_invalid_status() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed task")
@@ -4581,6 +4701,7 @@ async fn node_set_status_accepts_schema_extended_status() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed task")
@@ -4680,6 +4801,7 @@ async fn database_registry_round_trip() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("open second database");
@@ -4886,6 +5008,7 @@ async fn database_routing_isolates_writes() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -4994,6 +5117,7 @@ async fn query_nodes_simple_handles_response_over_the_default_grpc_limit() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed large node");
@@ -5054,6 +5178,7 @@ async fn diagnostics_reports_unknown_counts_when_the_node_query_fails() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .unwrap_or_else(|e| panic!("seed {label}: {e}"));
@@ -5150,6 +5275,7 @@ async fn node_create_collection_paths_are_repeatable_and_auto_create() {
             // `rust` are both created and wired member_of.
             collections: vec!["docs:rust".into(), "reference".into()],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -5242,6 +5368,7 @@ async fn node_update_collection_adds_and_removes_membership() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed node")
@@ -5343,6 +5470,7 @@ async fn removing_by_path_instead_of_id_does_not_silently_drop_membership() {
             lifecycle_status: None,
             id: None,
             position: None,
+            relationships: Vec::new(),
         })
         .await
         .expect("seed node")
@@ -5446,6 +5574,7 @@ async fn node_create_unresolvable_collection_is_an_error() {
             // An empty path has no segments to resolve.
             collections: vec!["".into()],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -5505,6 +5634,7 @@ async fn node_create_required_field_without_default_needs_property_flag() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -5527,6 +5657,7 @@ async fn node_create_required_field_without_default_needs_property_flag() {
             properties: vec![("company_name".into(), serde_json::json!("Northwind Labs"))],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -5613,6 +5744,7 @@ async fn node_property_sets_reads_and_clears_a_link() {
             properties_json: None,
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         })
     };
     let err = node_run(
@@ -5732,6 +5864,7 @@ async fn node_create_multiple_property_flags_set_multiple_fields() {
             ],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
     )
@@ -6884,6 +7017,7 @@ async fn node_create_and_update_set_a_collection_description() {
             properties: vec![("description".into(), serde_json::json!("Accounts we bill"))],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         })
     };
     node_run(&mut client, create("Clients"), true)
@@ -7081,6 +7215,7 @@ async fn every_node_write_is_journaled_at_the_version_it_leaves_the_node() {
             properties: vec![],
             collections: vec![],
             collection_ids: vec![],
+            relationships: Vec::new(),
         }),
         true,
         &journal,
@@ -7214,6 +7349,7 @@ async fn seed_tickets() -> (
                 lifecycle_status: None,
                 id: None,
                 position: None,
+                relationships: Vec::new(),
             })
             .await
             .expect("seed ticket")

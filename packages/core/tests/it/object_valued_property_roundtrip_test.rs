@@ -82,6 +82,7 @@ async fn create_venue(svc: &Arc<NodeService>) -> Result<String> {
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;

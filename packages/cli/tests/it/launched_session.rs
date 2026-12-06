@@ -201,6 +201,7 @@ async fn create(node: &mut NodeClient, node_type: &str, content: &str, propertie
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     })
     .await
     .unwrap_or_else(|e| panic!("create {node_type}: {e}"))

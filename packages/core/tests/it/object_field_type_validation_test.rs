@@ -96,6 +96,7 @@ async fn create_req_widget(
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -115,6 +116,7 @@ async fn create_widget(svc: &Arc<NodeService>, properties: serde_json::Value) ->
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await?;
@@ -427,6 +429,7 @@ async fn a_wrongly_typed_default_bricks_creation_for_omitted_fields() -> Result<
             collections: vec![],
             collection_ids: vec![],
             lifecycle_status: None,
+            relationships: Vec::new(),
         },
     )
     .await

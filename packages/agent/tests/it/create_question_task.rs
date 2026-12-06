@@ -362,6 +362,7 @@ async fn an_archived_person_named_by_id_is_a_missing_node() {
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: Some("archived".to_string()),
+            relationships: Vec::new(),
         },
     )
     .await

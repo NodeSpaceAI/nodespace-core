@@ -5635,6 +5635,7 @@ impl GraphToolExecutor {
                 .unwrap_or_default(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         };
 
         // The same entry point as the CLI's `node create`: for a document type
@@ -6399,6 +6400,7 @@ impl GraphToolExecutor {
                 collections: Vec::new(),
                 collection_ids: Vec::new(),
                 lifecycle_status: None,
+                relationships: Vec::new(),
             },
         )
         .await
@@ -6569,6 +6571,7 @@ impl GraphToolExecutor {
                 collections: Vec::new(),
                 collection_ids: Vec::new(),
                 lifecycle_status: None,
+                relationships: Vec::new(),
             }
         };
 
@@ -11225,6 +11228,7 @@ mod tests {
                 collections: Vec::new(),
                 collection_ids: Vec::new(),
                 lifecycle_status: None,
+                relationships: Vec::new(),
             }
         }
 

@@ -57,6 +57,7 @@ fn create_request(properties: &str) -> CreateNodeRequest {
         lifecycle_status: None,
         id: None,
         position: None,
+        relationships: Vec::new(),
     }
 }
 

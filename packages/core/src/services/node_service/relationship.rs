@@ -56,6 +56,16 @@ pub struct NewRelationship {
     pub edge_data: serde_json::Value,
 }
 
+/// A link a node is created with. See [`NodeService::create_placed_node_in_collections`].
+#[derive(Debug, Clone)]
+pub struct NewNodeLink {
+    pub relationship: NewRelationship,
+    /// Whether the new node is the edge's target. The edge is stored under the
+    /// forward name, so a link a caller spelled with a reverse name is written
+    /// from the other node to the new one.
+    pub new_node_is_target: bool,
+}
+
 /// An invariant-rule dispatch a relationship write owes, deferred until the
 /// whole write has landed: the edge's forward source, and the
 /// `RelationshipCreated`/`RelationshipDeleted` event describing the change.
@@ -1227,6 +1237,41 @@ impl NodeService {
                 serde_json::json!({ "order": order }),
             )
             .await?;
+        }
+        Ok(())
+    }
+
+    /// Link `node_id` to each of `links` on the caller's transaction. The
+    /// first edge a rule refuses
+    /// (an undeclared name, a missing target, a cardinality or type rule)
+    /// fails with the pair named, so the caller's transaction rolls back.
+    pub(crate) async fn create_new_relationships_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        node_id: &str,
+        links: &[NewNodeLink],
+    ) -> Result<(), NodeServiceError> {
+        for link in links {
+            let relationship = &link.relationship;
+            let (source_id, target_id) = if link.new_node_is_target {
+                (relationship.target_id.as_str(), node_id)
+            } else {
+                (node_id, relationship.target_id.as_str())
+            };
+            self.create_relationship_in_tx(
+                tx,
+                source_id,
+                &relationship.name,
+                target_id,
+                relationship.edge_data.clone(),
+            )
+            .await
+            .map_err(|e| {
+                NodeServiceError::invalid_update(format!(
+                    "Cannot link the new node with {}={}: {e}",
+                    relationship.name, relationship.target_id
+                ))
+            })?;
         }
         Ok(())
     }

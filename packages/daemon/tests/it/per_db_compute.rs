@@ -337,6 +337,7 @@ async fn ai_chat_nodes_do_not_leak_across_databases() {
         lifecycle_status: None,
         properties: serde_json::json!({ "agent": "nodespace" }).to_string(),
         position: None,
+        relationships: Vec::new(),
     });
     create.extensions_mut().insert(manager.clone());
     create

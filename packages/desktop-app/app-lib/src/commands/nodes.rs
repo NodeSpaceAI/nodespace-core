@@ -513,6 +513,7 @@ pub async fn create_node(
             collections: Vec::new(),
             collection_ids: node.collection_id.into_iter().collect(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         }))
         .await
         .map_err(status_to_command_error)?
@@ -545,6 +546,7 @@ pub async fn create_root_node(
             collections: Vec::new(),
             collection_ids: Vec::new(),
             lifecycle_status: None,
+            relationships: Vec::new(),
         }))
         .await
         .map_err(status_to_command_error)?;
