@@ -1039,7 +1039,7 @@ export class SharedNodeStore {
   // 1. STRUCTURAL: a node is reachable when walking its `structureTree`
   //    ancestor chain reaches a node id present in `openDocumentRootIds`.
   //    This reuses the parent index every viewer's tree-loading path already
-  //    populates (loadChildrenForParent / loadChildrenTree).
+  //    populates (loadChildrenTree).
   // 2. PINNED: a node is reachable when its id is in `pinnedNodeRefCounts`
   //    (count > 0) — reported directly by a component that displays it
   //    WITHOUT it being a structureTree descendant of any open tab's root.
@@ -1644,7 +1644,7 @@ export class SharedNodeStore {
    *
    * Use this when you need Node objects, not just IDs.
    * For IDs only, use structureTree.getChildren() directly (more efficient).
-   * For async DB loading, use loadChildrenForParent().
+   * For async DB loading, use loadChildrenTree().
    *
    * NOTE: Returns empty array in tests without ReactiveStructureTree initialized.
    *
@@ -3987,78 +3987,11 @@ export class SharedNodeStore {
   // ========================================================================
 
   /**
-   * Load direct child nodes from database for a parent
-   *
-   * Note: This loads only direct children, not all descendants.
-   * For recursive loading, use getDescendants().
-   *
-   * @param parentId - The parent node ID
-   * @returns Array of direct child nodes loaded from database
-   */
-  async loadChildrenForParent(parentId: string): Promise<Node[]> {
-    try {
-      // databaseSource is reused for both the parent prefetch and the children below.
-      const databaseSource = { type: 'database' as const, reason: 'loaded-from-db' };
-
-      // ADR-053: capture the database generation before any daemon read so a
-      // switch mid-flight is detectable below and the results are dropped
-      // rather than written into the now-active database's store.
-      const epoch = this.databaseEpoch;
-
-      // Ensure the parent node itself is in the store before loading children.
-      // This prevents BaseNodeViewer from treating a not-yet-loaded parent as a
-      // stale/deleted node and closing the tab prematurely. Backlinks are a
-      // separate resource — see mentions-and-references.md — fetched here
-      // alongside the parent prefetch and children, all in parallel rather
-      // than as sequential round-trips.
-      const needsParentFetch = !this.nodes.has(parentId);
-      const [parentNode, nodes, mentionedIn] = await Promise.all([
-        needsParentFetch ? backendAdapter.getNode(parentId) : Promise.resolve(null),
-        backendAdapter.getChildren(parentId),
-        backendAdapter.getMentioningContainers(parentId)
-      ]);
-
-      // The active database switched while these reads were in flight — the
-      // rows belong to the previous database, so apply none of them (writing
-      // them, or their structureTree edges, would orphan the previous
-      // database's nodes into the now-active store).
-      if (this.databaseEpoch !== epoch) return [];
-
-      if (parentNode) {
-        this.setNode({ ...parentNode, mentionedIn }, databaseSource);
-      } else {
-        this.applyMentionedIn(parentId, mentionedIn);
-      }
-
-      // Add nodes to store with database source
-      // Database source type will automatically mark nodes as persisted (see determinePersistenceBehavior)
-      for (let i = 0; i < nodes.length; i++) {
-        const node = nodes[i];
-        this.setNode(node, databaseSource); // skipPersistence removed - database source handles it
-
-        // Register the parent-child edge in structureTree now, rather than waiting
-        // for the domain event to populate it.
-        // Use index as order since backend returns children in sorted order.
-        structureTree.addInMemoryRelationship(parentId, node.id, i + 1);
-      }
-
-      return nodes;
-    } catch (error) {
-      // Suppress expected errors in in-memory test mode
-      if (shouldLogDatabaseErrors()) {
-        log.error(`Failed to load children for parent ${parentId}:`, error);
-      }
-
-      throw error;
-    }
-  }
-
-  /**
    * Merge a freshly-fetched `mentionedIn` list onto an already-cached node and
    * notify subscribers. No-ops if the node isn't cached (nothing to merge onto).
    *
    * Backlinks are fetched independently of the node payload (see
-   * `loadChildrenForParent`/`doLoadChildrenTree`/`refreshMentionedIn`), so every
+   * `doLoadChildrenTree`/`refreshMentionedIn`), so every
    * caller that fetches them needs this same "merge onto whatever's cached, keep
    * everything else" step rather than overwriting the whole node.
    */
@@ -4078,7 +4011,7 @@ export class SharedNodeStore {
    *
    * No-ops if the node isn't currently cached: nothing is displaying it, so
    * there's nothing to refresh (and no risk of missing the refresh later —
-   * the node's next `loadChildrenForParent`/`loadChildrenTree` call fetches
+   * the node's next `loadChildrenTree` call fetches
    * backlinks fresh regardless).
    */
   async refreshMentionedIn(nodeId: string): Promise<void> {
@@ -4191,34 +4124,30 @@ export class SharedNodeStore {
       // Helper to recursively process NodeWithChildren and collect nodes + edges
       // OPTIMIZED: Collects all nodes first, then batch adds them
       const processNode = (
-        nodeWithChildren: import('$lib/types').NodeWithChildren,
-        nodeParentId: string,
-        order: number
+        child: import('$lib/types').ChildTreeNode,
+        nodeParentId: string
       ) => {
-        // Extract Node fields (exclude 'children' property)
-
-        const { children, ...nodeFields } = nodeWithChildren;
+        // Extract Node fields (the nesting and the edge's key are not the node's)
+        const { children, siblingOrder, ...nodeFields } = child;
         const node: Node = nodeFields as Node;
 
         // Collect node (don't add to store yet - batched later)
         allNodes.push(node);
 
-        // Collect parent-child edge (don't add to structureTree yet)
-        allRelationships.push({ parentId: nodeParentId, childId: node.id, order });
+        // Collect parent-child edge (don't add to structureTree yet). The
+        // order is the stored key, never the child's position in this read:
+        // later events and placements are compared against it.
+        allRelationships.push({ parentId: nodeParentId, childId: node.id, order: siblingOrder });
 
         // Recursively process children
-        if (children && children.length > 0) {
-          for (let i = 0; i < children.length; i++) {
-            processNode(children[i], node.id, i + 1);
-          }
+        for (const grandchild of children ?? []) {
+          processNode(grandchild, node.id);
         }
       };
 
       // Process all direct children of the parent
-      if (tree.children && tree.children.length > 0) {
-        for (let i = 0; i < tree.children.length; i++) {
-          processNode(tree.children[i], parentId, i + 1);
-        }
+      for (const child of tree.children ?? []) {
+        processNode(child, parentId);
       }
 
       // OPTIMIZATION: Batch add all nodes at once (single notification cycle)

@@ -606,81 +606,6 @@ describe('SharedNodeStore', () => {
 
   describe('BaseNodeViewer Migration Methods', () => {
     // --------------------------------------------------------------------
-    // loadChildrenForParent()
-    // --------------------------------------------------------------------
-    describe('loadChildrenForParent', () => {
-      it('should not call getNode when parent is already in store', async () => {
-        // Pre-populate the store so the parent-prefetch guard short-circuits
-        const parentNode: Node = {
-          ...mockNode,
-          id: 'parent-already-loaded',
-          nodeType: 'text',
-          content: 'Parent already in store'
-        };
-        store.setNode(parentNode, viewerSource);
-
-        const getNodeSpy = vi.spyOn(backendAdapter, 'getNode');
-        const getChildrenSpy = vi.spyOn(backendAdapter, 'getChildren').mockResolvedValue([]);
-
-        await store.loadChildrenForParent('parent-already-loaded');
-
-        expect(getNodeSpy).not.toHaveBeenCalled();
-
-        getNodeSpy.mockRestore();
-        getChildrenSpy.mockRestore();
-      });
-
-      it('should fetch parent via getNode and add it to store when not present', async () => {
-        const parentNode: Node = {
-          ...mockNode,
-          id: 'parent-not-in-store',
-          nodeType: 'text',
-          content: 'Fetched parent'
-        };
-
-        const getNodeSpy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(parentNode);
-        const getChildrenSpy = vi.spyOn(backendAdapter, 'getChildren').mockResolvedValue([]);
-
-        await store.loadChildrenForParent('parent-not-in-store');
-
-        // Parent should now be in the store
-        expect(store.hasNode('parent-not-in-store')).toBe(true);
-        expect(store.getNode('parent-not-in-store')?.content).toBe('Fetched parent');
-        expect(getNodeSpy).toHaveBeenCalledWith('parent-not-in-store');
-
-        getNodeSpy.mockRestore();
-        getChildrenSpy.mockRestore();
-      });
-
-      it('should not throw and should still load children when getNode returns null', async () => {
-        const childNode: Node = {
-          ...mockNode,
-          id: 'child-of-unknown-parent',
-          nodeType: 'text',
-          content: 'Child content'
-        };
-
-        const getNodeSpy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(null);
-        const getChildrenSpy = vi
-          .spyOn(backendAdapter, 'getChildren')
-          .mockResolvedValue([childNode]);
-
-        // Should not throw even though getNode returned null
-        const result = await store.loadChildrenForParent('parent-missing-from-db');
-
-        // Parent is not in store (getNode returned null)
-        expect(store.hasNode('parent-missing-from-db')).toBe(false);
-        // Children are still loaded
-        expect(result).toHaveLength(1);
-        expect(result[0].id).toBe('child-of-unknown-parent');
-        expect(store.hasNode('child-of-unknown-parent')).toBe(true);
-
-        getNodeSpy.mockRestore();
-        getChildrenSpy.mockRestore();
-      });
-    });
-
-    // --------------------------------------------------------------------
     // Persistence delegation to PersistenceCoordinator
     // --------------------------------------------------------------------
     describe('Persistence Delegation', () => {
@@ -1121,6 +1046,7 @@ describe('SharedNodeStore', () => {
         children: [
           {
             id: 'child-1',
+            siblingOrder: 1,
             nodeType: 'text',
             content: 'Child 1',
             version: 1,
@@ -1130,6 +1056,7 @@ describe('SharedNodeStore', () => {
             children: [
               {
                 id: 'grandchild-1',
+                siblingOrder: 1,
                 nodeType: 'text',
                 content: 'Grandchild 1',
                 version: 1,
@@ -1141,6 +1068,7 @@ describe('SharedNodeStore', () => {
           },
           {
             id: 'child-2',
+            siblingOrder: 2,
             nodeType: 'text',
             content: 'Child 2',
             version: 1,
@@ -1284,6 +1212,7 @@ describe('SharedNodeStore', () => {
         children: [
           {
             id: 'child-1',
+            siblingOrder: 1,
             nodeType: 'text',
             content: 'Child 1',
             version: 1,

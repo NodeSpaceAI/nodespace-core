@@ -327,7 +327,16 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
 
     const treeNode = (id: string, children: NodeWithChildren[] = []): NodeWithChildren => {
       const { id: _id, nodeType, content, version, createdAt, modifiedAt, properties } = createTestNode({ id });
-      return { id, nodeType, content, version, createdAt, modifiedAt, properties, children };
+      return {
+        id,
+        nodeType,
+        content,
+        version,
+        createdAt,
+        modifiedAt,
+        properties,
+        children: children.map((child, index) => ({ ...child, siblingOrder: index + 1 }))
+      };
     };
 
     /** Seed a cached document: `root` with `child-1` (itself with a child)

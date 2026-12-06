@@ -135,7 +135,7 @@
 
   onMount(async () => {
     try {
-      await sharedNodeStore.loadChildrenForParent(nodeId);
+      await sharedNodeStore.loadChildrenTree(nodeId);
     } catch (err) {
       log.warn('Failed to load chat messages', { error: toError(err).message });
     }

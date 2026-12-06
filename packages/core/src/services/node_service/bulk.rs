@@ -14,6 +14,25 @@ pub struct TrustedImportFollowUp {
     pub prune_ids: Vec<String>,
 }
 
+/// The `has_child` edges a bulk insert adds under a node that existed before
+/// it, as `(parent, child, order)` in row order: the edges that attach rows to
+/// an existing node.
+///
+/// Those are the edges someone may already be looking at, so they are
+/// announced like any other new edge. The edges below the attached rows join
+/// nodes nobody holds yet; a client that is shown an attached row reads its
+/// subtree, so an event per edge of a large import, which would double what
+/// the bounded event channel has to carry, is not sent.
+fn edges_attached_to_existing_nodes(rows: &[crate::db::BulkNodeRow]) -> Vec<(String, String, f64)> {
+    let new_ids: std::collections::HashSet<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+    rows.iter()
+        .filter_map(|(id, _, _, parent_id, order, _, _)| {
+            let parent = parent_id.as_deref()?;
+            (!new_ids.contains(parent)).then(|| (parent.to_string(), id.clone(), *order))
+        })
+        .collect()
+}
+
 impl NodeService {
     /// Attach each bulk row's title, derived by the same rule as single-node
     /// creation ([`Self::derive_title`]), with one schema lookup per type
@@ -394,6 +413,8 @@ impl NodeService {
             .map(|(_, node_type, ..)| node_type.clone())
             .collect();
 
+        let attached = edges_attached_to_existing_nodes(&rows);
+
         let ids = self
             .store
             .bulk_create_hierarchy_in_tx(tx.store_tx(), rows)
@@ -406,6 +427,21 @@ impl NodeService {
                 DomainEvent::NodeCreated {
                     node_id: id.clone(),
                     node_type,
+                },
+            );
+        }
+
+        for (parent_id, child_id, order) in attached {
+            self.emit_event_in_tx(
+                tx,
+                DomainEvent::RelationshipCreated {
+                    relationship: crate::db::events::RelationshipEvent::new(
+                        format!("relationship:{}:{}", parent_id, child_id),
+                        &parent_id,
+                        &child_id,
+                        "has_child",
+                        serde_json::json!({ "order": order }),
+                    ),
                 },
             );
         }

@@ -3,7 +3,7 @@ import { initializeTauriSyncListeners } from '$lib/services/tauri-sync-listener'
 import { SharedNodeStore, sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { onRelationshipChanged } from '$lib/services/relationship-changes';
-import type { Node } from '$lib/types';
+import type { Node, NodeWithChildren } from '$lib/types';
 import type { SchemaNode } from '$lib/types/schema-node';
 import * as backendAdapterModule from '$lib/services/backend-adapter';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
@@ -1552,6 +1552,141 @@ describe('TauriSyncListener', () => {
         }
         expect((storedNode as TaskNode).status).toBeDefined();
       });
+    });
+  });
+
+  // A page is loaded by one tree read and kept up to date by the events of
+  // other clients' writes.
+  describe('An open page against another client’s writes', () => {
+    const treeNode = (id: string, siblingOrder: number) => ({
+      ...createTestNode(id),
+      siblingOrder
+    });
+
+    const hasChild = (event: string, parentId: string, childId: string, order?: number) =>
+      emitTauriEvent(`relationship:${event}`, {
+        id: `relationship:${parentId}:${childId}`,
+        fromId: `node:${parentId}`,
+        toId: `node:${childId}`,
+        relationshipType: 'has_child',
+        properties: order === undefined ? undefined : { order }
+      });
+
+    /** Serve each tree read from `trees`, keyed by the node read. */
+    function mockTrees(trees: Record<string, NodeWithChildren>) {
+      vi.spyOn(backendAdapterModule.backendAdapter, 'getMentioningContainers').mockResolvedValue(
+        []
+      );
+      return vi
+        .spyOn(backendAdapterModule.backendAdapter, 'getChildrenTree')
+        .mockImplementation(async (id: string) => trees[id] ?? null);
+    }
+
+    async function openPage(trees: Record<string, NodeWithChildren>) {
+      const reads = mockTrees(trees);
+      await initializeTauriSyncListeners();
+      await sharedNodeStore.loadChildrenTree('page');
+      reads.mockClear();
+      return reads;
+    }
+
+    it('places a reordered item among the stored keys the page was loaded with', async () => {
+      await openPage({
+        page: {
+          ...createTestNode('page'),
+          children: [treeNode('d', -1), treeNode('a', 1), treeNode('b', 2), treeNode('c', 3)]
+        }
+      });
+
+      hasChild('updated', 'page', 'a', -0.5);
+      await settleCoalescer();
+
+      expect(structureTree.getChildren('page')).toEqual(['d', 'a', 'b', 'c']);
+
+      hasChild('updated', 'page', 'c', 1.5);
+      await settleCoalescer();
+
+      expect(structureTree.getChildren('page')).toEqual(['d', 'a', 'c', 'b']);
+    });
+
+    it('shows every item moved under a new heading, in the stored order', async () => {
+      const items = ['a', 'b', 'c', 'd', 'e'];
+      const reads = await openPage({
+        page: { ...createTestNode('page'), children: items.map((id, i) => treeNode(id, i + 1)) }
+      });
+
+      registerMockNode(createTestNode('heading', '## Acceptance'));
+      emitTauriEvent('node:created', { id: 'heading', nodeType: 'header' });
+      hasChild('created', 'page', 'heading', 6);
+      items.forEach((id, i) => {
+        emitTauriEvent('node:updated', { id });
+        hasChild('created', 'heading', id, i + 1);
+        hasChild('deleted', 'page', id);
+      });
+      await settleCoalescer();
+
+      expect(structureTree.getChildren('page')).toEqual(['heading']);
+      expect(structureTree.getChildren('heading')).toEqual(items);
+      // Everything moved is already held: nothing is read for it.
+      expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('reads what is nested in an existing node moved onto the page from elsewhere', async () => {
+      const reads = await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1)] },
+        moved: {
+          ...createTestNode('moved'),
+          children: [treeNode('second', 2), treeNode('first', 1.5)].reverse()
+        }
+      });
+
+      hasChild('created', 'page', 'moved', 2);
+      await settleCoalescer();
+
+      expect(reads).toHaveBeenCalledWith('moved');
+      expect(sharedNodeStore.getNode('moved')).toBeDefined();
+      expect(structureTree.getChildren('page')).toEqual(['a', 'moved']);
+      expect(structureTree.getChildren('moved')).toEqual(['first', 'second']);
+    });
+
+    it('reads the subtree of a node moved twice within one burst from where it ended up', async () => {
+      await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1), treeNode('b', 2)] },
+        outside: { ...createTestNode('outside'), children: [treeNode('inner', 1)] }
+      });
+
+      hasChild('created', 'a', 'outside', 1);
+      hasChild('created', 'b', 'outside', 1);
+      hasChild('deleted', 'a', 'outside');
+      await settleCoalescer();
+
+      expect(structureTree.getParent('outside')).toBe('b');
+      expect(structureTree.getChildren('outside')).toEqual(['inner']);
+    });
+
+    it('reads what is nested in a node announced only by its edge under the page', async () => {
+      await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1)] },
+        section: { ...createTestNode('section'), children: [treeNode('line', 1)] }
+      });
+
+      emitTauriEvent('node:created', { id: 'section', nodeType: 'text' });
+      hasChild('created', 'page', 'section', 2);
+      await settleCoalescer();
+
+      expect(structureTree.getChildren('page')).toEqual(['a', 'section']);
+      expect(structureTree.getChildren('section')).toEqual(['line']);
+    });
+
+    it('does not read a subtree attached under a node no view holds', async () => {
+      const reads = await openPage({
+        page: { ...createTestNode('page'), children: [treeNode('a', 1)] }
+      });
+
+      hasChild('created', 'unopened', 'other', 1);
+      await settleCoalescer();
+
+      expect(reads).not.toHaveBeenCalled();
     });
   });
 });

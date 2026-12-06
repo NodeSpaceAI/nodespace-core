@@ -366,7 +366,8 @@ mod event_emission_tests {
     }
 
     #[tokio::test]
-    async fn test_move_node_to_new_parent_emits_relationship_updated_event() -> Result<()> {
+    async fn test_move_node_to_new_parent_announces_the_new_edge_and_the_replaced_one() -> Result<()>
+    {
         let (service, _temp_dir) = create_test_service().await?;
 
         // Create parent and child nodes
@@ -403,9 +404,10 @@ mod event_emission_tests {
             .expect("Event should be emitted within 1 second")
             .expect("Should receive event");
 
-        // Verify it's a RelationshipUpdated event for has_child with correct client_id in metadata
+        // A client does not hold the new edge, so it arrives as a creation, with
+        // the correct client_id in metadata
         match &envelope.event {
-            DomainEvent::RelationshipUpdated { relationship } => {
+            DomainEvent::RelationshipCreated { relationship } => {
                 assert_eq!(relationship.relationship_type, "has_child");
                 assert_eq!(relationship.from_id, format!("node:{}", parent2.id));
                 assert_eq!(relationship.to_id, format!("node:{}", child.id));
@@ -415,7 +417,23 @@ mod event_emission_tests {
                 );
             }
             _ => panic!(
-                "Expected RelationshipUpdated event, got {:?}",
+                "Expected RelationshipCreated event, got {:?}",
+                envelope.event
+            ),
+        }
+
+        // Followed by the removal of the edge it replaced
+        let envelope = timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("Event should be emitted within 1 second")
+            .expect("Should receive event");
+        match &envelope.event {
+            DomainEvent::RelationshipDeleted { from_id, to_id, .. } => {
+                assert_eq!(from_id, &format!("node:{}", parent1.id));
+                assert_eq!(to_id, &format!("node:{}", child.id));
+            }
+            _ => panic!(
+                "Expected RelationshipDeleted event, got {:?}",
                 envelope.event
             ),
         }

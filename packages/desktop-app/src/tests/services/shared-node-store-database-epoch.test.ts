@@ -3,7 +3,7 @@
  *
  * ADR-053 ("One Daemon, Multiple Local Databases") lets the desktop hot-swap
  * the active database. `clearAll()` (invoked by the switch) bumps a monotonic
- * database epoch. A read (e.g. loadChildren/getNode) dispatched against the
+ * database epoch. A read (e.g. a tree load or getNode) dispatched against the
  * previous database whose response resolves *after* the switch captured the
  * old epoch and must be dropped — otherwise the previous database's rows are
  * written into the now-active store as orphans (invisible in the outliner but
@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
-import type { Node } from '../../lib/types';
+import type { Node, NodeWithChildren } from '../../lib/types';
 
 describe('SharedNodeStore - ADR-053 database epoch guard', () => {
   let store: SharedNodeStore;
@@ -32,6 +32,11 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
     version: 1,
     properties: {},
     mentions: []
+  });
+
+  const treeOf = (parentId: string, childId: string): NodeWithChildren => ({
+    ...makeNode(parentId),
+    children: [{ ...makeNode(childId), siblingOrder: 1 }]
   });
 
   beforeEach(() => {
@@ -52,20 +57,19 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
   });
 
   it('drops a read whose response resolves after the active database switched', async () => {
-    // Defer getChildren so the epoch can advance while the read is in flight.
-    let resolveChildren: (nodes: Node[]) => void = () => {};
-    const childrenPromise = new Promise<Node[]>((resolve) => {
-      resolveChildren = resolve;
+    // Defer the tree read so the epoch can advance while it is in flight.
+    let resolveTree: (tree: NodeWithChildren) => void = () => {};
+    const treePromise = new Promise<NodeWithChildren>((resolve) => {
+      resolveTree = resolve;
     });
-    vi.spyOn(backendAdapter, 'getChildren').mockReturnValue(childrenPromise);
+    vi.spyOn(backendAdapter, 'getChildrenTree').mockReturnValue(treePromise);
+    vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
 
-    // Seed the parent so loadChildrenForParent skips the parent prefetch and the
-    // only in-flight read is getChildren.
     store.setNode(makeNode('parent'), { type: 'database', reason: 'seed' });
     const epochBefore = store.currentEpoch();
 
     // Read dispatched under epoch N (against "database A").
-    const loadPromise = store.loadChildrenForParent('parent');
+    const loadPromise = store.loadChildrenTree('parent');
 
     // The active database switches while the read is in flight: clearAll bumps
     // the epoch to N+1 and empties the store (as the real switch does).
@@ -73,7 +77,7 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
     expect(store.currentEpoch()).toBe(epochBefore + 1);
 
     // Database A's response lands after the switch.
-    resolveChildren([makeNode('stale-child')]);
+    resolveTree(treeOf('parent', 'stale-child'));
     const result = await loadPromise;
 
     // The stale row must NOT have populated the now-active (empty) store.
@@ -83,12 +87,13 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
   });
 
   it('applies a read that resolves within the same epoch', async () => {
-    vi.spyOn(backendAdapter, 'getChildren').mockResolvedValue([makeNode('fresh-child')]);
+    vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue(treeOf('parent', 'fresh-child'));
+    vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
 
     store.setNode(makeNode('parent'), { type: 'database', reason: 'seed' });
 
     // No intervening switch: the read applies exactly as before.
-    const result = await store.loadChildrenForParent('parent');
+    const result = await store.loadChildrenTree('parent');
 
     expect(store.hasNode('fresh-child')).toBe(true);
     expect(result.map((n) => n.id)).toEqual(['fresh-child']);

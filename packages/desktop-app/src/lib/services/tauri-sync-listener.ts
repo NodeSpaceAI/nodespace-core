@@ -338,6 +338,15 @@ function flushPendingHasChildOps(): void {
 
   const epoch = sharedNodeStore.currentEpoch();
   let applied = 0;
+  // A child this window holds under no parent came from outside the tree it
+  // shows, so what is nested in it is not known either. Decided before the
+  // burst is applied, so a child moved twice within it is still read.
+  const unplaced = new Set(
+    ops
+      .filter((op) => op.kind === 'created' && structureTree.getParent(op.childId) === null)
+      .map((op) => op.childId)
+  );
+  const attached: { parentId: string; childId: string }[] = [];
   structureTree.runBatch(() => {
     for (const op of ops) {
       if (op.epoch !== epoch) continue;
@@ -347,6 +356,7 @@ function flushPendingHasChildOps(): void {
           childId: op.childId,
           order: op.order
         });
+        if (unplaced.has(op.childId)) attached.push(op);
       } else if (op.kind === 'updated') {
         applyHasChildUpdated(structureTree, {
           parentId: op.parentId,
@@ -363,6 +373,24 @@ function flushPendingHasChildOps(): void {
     queued: ops.length,
     applied
   });
+  for (const { parentId, childId } of attached) loadAttachedSubtree(parentId, childId);
+}
+
+/**
+ * Read the subtree of a node another writer attached under a node this window
+ * holds. The edge event names only that node: neither it nor what is nested in
+ * it has been read if it came from somewhere no view showed, or was just
+ * created with everything under it.
+ */
+function loadAttachedSubtree(parentId: string, childId: string): void {
+  // A later op in the same burst may have moved it on.
+  if (structureTree.getParent(childId) !== parentId) return;
+  const parentHeld = sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
+  // A node whose children are in the tree has been read already.
+  if (!parentHeld || structureTree.hasChildren(childId)) return;
+  sharedNodeStore
+    .loadChildrenTree(childId)
+    .catch((error) => log.error('failed to load an attached subtree', { nodeId: childId, error }));
 }
 
 /**

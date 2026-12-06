@@ -3,8 +3,9 @@
 //! Regression-locks the contract that the frontend depends on after removing
 //! client-side fractional order math:
 //!
-//! - `move_node` with `InsertPosition::After(oldParentId)` emits a
-//!   `RelationshipUpdated` event whose payload contains `{"order": <real_number>}`.
+//! - `move_node` emits the moved edge (`RelationshipCreated` under a new
+//!   parent, `RelationshipUpdated` under the same one) with a payload containing
+//!   `{"order": <real_number>}`.
 //! - The emitted order places the moved node between its left and right siblings
 //!   (i.e., left_order < emitted_order < right_order or emitted_order > left_order
 //!   when no right sibling exists).
@@ -48,9 +49,11 @@ mod move_node_ordering_tests {
         Ok(created)
     }
 
-    /// Extract the `order` field from a `RelationshipUpdated` event payload.
+    /// Extract the `order` field from a moved edge's event payload.
     fn extract_order_from_event(event: &DomainEvent) -> Option<f64> {
-        if let DomainEvent::RelationshipUpdated { relationship } = event {
+        if let DomainEvent::RelationshipCreated { relationship }
+        | DomainEvent::RelationshipUpdated { relationship } = event
+        {
             relationship
                 .properties
                 .get("order")
@@ -61,9 +64,9 @@ mod move_node_ordering_tests {
     }
 
     /// C3a contract: move_node with InsertPosition::After(sibling) emits
-    /// RelationshipUpdated with a real `order` value greater than the sibling's order.
+    /// the moved edge with a real `order` value greater than the sibling's order.
     #[tokio::test]
-    async fn test_move_node_after_sibling_emits_order_in_relationship_updated() -> Result<()> {
+    async fn test_move_node_after_sibling_emits_order_on_the_moved_edge() -> Result<()> {
         let (service, _temp_dir) = create_test_service().await?;
 
         // Setup: grandparent > [parent, right_sibling]
@@ -112,11 +115,11 @@ mod move_node_ordering_tests {
             )
             .await?;
 
-        // Loop until we receive a RelationshipUpdated event (defensive against unrelated events)
+        // Loop until we receive the moved edge's event (defensive against unrelated events)
         let order = loop {
             let envelope = timeout(Duration::from_secs(2), rx.recv())
                 .await
-                .expect("RelationshipUpdated event should arrive within 2 seconds")
+                .expect("the moved edge's event should arrive within 2 seconds")
                 .expect("Channel should not close");
             if let Some(o) = extract_order_from_event(&envelope.event) {
                 break o;
@@ -149,12 +152,12 @@ mod move_node_ordering_tests {
         let mut rx = service.subscribe_to_events();
 
         // Read events defensively (loop until the wanted variant arrives)
-        // rather than assuming the very next event on the channel is a
-        // `RelationshipUpdated` — ADR-069 §2/S4 made `move_node` bump the
+        // rather than assuming the very next event on the channel is the
+        // moved edge's — ADR-069 §2/S4 made `move_node` bump the
         // node's version BEFORE emitting its relationship event, so a
         // `NodeUpdated` from that bump now legitimately arrives first on
         // every one of these moves. This mirrors the sibling test
-        // (`test_move_node_after_sibling_emits_order_in_relationship_updated`),
+        // (`test_move_node_after_sibling_emits_order_on_the_moved_edge`),
         // which already used this pattern.
         async fn next_order_event(
             rx: &mut tokio::sync::broadcast::Receiver<nodespace_core::db::EventEnvelope>,
@@ -162,7 +165,7 @@ mod move_node_ordering_tests {
             loop {
                 let envelope = timeout(Duration::from_secs(2), rx.recv())
                     .await
-                    .expect("RelationshipUpdated event should arrive within 2 seconds")
+                    .expect("the moved edge's event should arrive within 2 seconds")
                     .expect("channel should not close");
                 if let Some(order) = extract_order_from_event(&envelope.event) {
                     return order;

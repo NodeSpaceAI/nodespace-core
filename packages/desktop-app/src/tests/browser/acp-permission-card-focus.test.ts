@@ -60,7 +60,7 @@ async function focusSettled(): Promise<void> {
 describe('AcpPermissionCard focus and keyboard (real browser)', () => {
   beforeEach(() => {
     labsFlags.aiChatEnabled = true;
-    vi.spyOn(sharedNodeStore, 'loadChildrenForParent').mockResolvedValue([]);
+    vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
     seedChat();
   });
   afterEach(() => {

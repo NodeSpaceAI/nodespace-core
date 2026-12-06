@@ -195,11 +195,8 @@ export class ReactiveStructureTree {
     // A node has exactly one parent, so a new has_child edge under a different
     // parent means the node moved (indent/outdent/drag). Another writer (a second
     // window, the CLI, the agent) delivers the new-parent edge and the old-parent
-    // edge-delete as independent events that can arrive in either order — and a
-    // move the daemon applies emits a RelationshipCreated for the new parent but no
-    // delete for the old (the daemon reparents in one step). Rejecting here left the
-    // node stranded under its old parent on every OTHER window (indent/outdent not
-    // reflected across windows). Prune the old parent, then add below.
+    // edge-delete as separate events, so the new edge can arrive while the old one
+    // is still here. Prune the old parent, then add below.
     const currentParent = this.getParent(childId);
     if (currentParent && currentParent !== parentId) {
       const oldChildren = this.children.get(currentParent);

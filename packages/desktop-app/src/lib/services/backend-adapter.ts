@@ -31,6 +31,7 @@ import type {
   Node,
   NodeReference,
   NodeWithChildren,
+  ChildTreeNode,
   PersonNode,
   PersonNodeUpdate,
   PlanNode,
@@ -523,7 +524,7 @@ class TauriAdapter implements BackendAdapter {
  */
 function flattenChildrenTree(tree: NodeWithChildren): Node[] {
   const allNodes: Node[] = [];
-  const queue: NodeWithChildren[] = [...(tree.children ?? [])];
+  const queue: ChildTreeNode[] = [...(tree.children ?? [])];
 
   while (queue.length > 0) {
     const current = queue.shift()!;
@@ -532,7 +533,7 @@ function flattenChildrenTree(tree: NodeWithChildren): Node[] {
     // the rest as the wire-shaped Node) — traversal order here is
     // breadth-first via an explicit queue, not loadChildrenTree's
     // depth-first recursion.
-    const { children, ...nodeFields } = current;
+    const { children, siblingOrder: _siblingOrder, ...nodeFields } = current;
     allNodes.push(nodeFields as Node);
     if (children && children.length > 0) {
       queue.push(...children);
