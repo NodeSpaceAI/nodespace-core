@@ -74,10 +74,10 @@ pub struct CommentHighlight {
     pub highlight: Option<CommentRange>,
 }
 
-/// Where a new comment is: the whole node, a range of its displayed text as
-/// selected, or the only occurrence of a quote in that text.
+/// Where a new comment on part of a node is: a range of its displayed text
+/// as selected, or the only occurrence of a quote in that text. A comment
+/// on the whole node has none.
 enum Anchor {
-    Node,
     Range(CommentRange),
     Quote(String),
 }
@@ -98,7 +98,7 @@ impl NodeService {
         content: &str,
         range: Option<CommentRange>,
     ) -> Result<String, NodeServiceError> {
-        let anchor = range.map_or(Anchor::Node, Anchor::Range);
+        let anchor = range.map(Anchor::Range);
         self.create_anchored_comment(target_id, content, anchor)
             .await
     }
@@ -114,7 +114,7 @@ impl NodeService {
         content: &str,
         quote: &str,
     ) -> Result<String, NodeServiceError> {
-        self.create_anchored_comment(target_id, content, Anchor::Quote(quote.to_string()))
+        self.create_anchored_comment(target_id, content, Some(Anchor::Quote(quote.to_string())))
             .await
     }
 
@@ -122,7 +122,7 @@ impl NodeService {
         &self,
         target_id: &str,
         content: &str,
-        anchor: Anchor,
+        anchor: Option<Anchor>,
     ) -> Result<String, NodeServiceError> {
         let comment = Node::new(
             CoreNodeType::Comment.as_str().to_string(),
@@ -319,12 +319,12 @@ impl NodeService {
             .count_comments_on(node_id)
             .await
             .map_err(NodeServiceError::from_store)?;
+        // The node's text is read only when one of its comments has a range.
         let lost_highlights = if comments == 0 {
             0
         } else {
-            self.get_highlights(node_id)
+            self.resolve_highlights(node_id, &mut Shown::Unread)
                 .await?
-                .highlights
                 .iter()
                 .filter(|h| h.highlight.is_none())
                 .count() as u64
@@ -339,23 +339,8 @@ impl NodeService {
     /// `node_id`'s displayed text and where each of its range comments is
     /// highlighted in it now. Worked out on each read; nothing is written.
     pub async fn get_highlights(&self, node_id: &str) -> Result<NodeHighlights, NodeServiceError> {
-        let comments = self
-            .store
-            .get_comments_on(node_id)
-            .await
-            .map_err(NodeServiceError::from_store)?;
         let mut shown = Shown::Unread;
-        let mut highlights = Vec::new();
-        for (comment, edge) in comments {
-            if let Some(range) = comment_range(&comment.id, edge)? {
-                let highlight = self.resolve(node_id, &mut shown, &range).await?;
-                highlights.push(CommentHighlight {
-                    comment_id: comment.id,
-                    range,
-                    highlight,
-                });
-            }
-        }
+        let highlights = self.resolve_highlights(node_id, &mut shown).await?;
         let displayed_text = match shown {
             Shown::Read(text) => text,
             Shown::Unread => self.displayed_text_of(node_id).await?,
@@ -364,6 +349,32 @@ impl NodeService {
             displayed_text,
             highlights,
         })
+    }
+
+    /// Each range comment on `node_id` with where it is drawn now, reading
+    /// the node's displayed text into `shown` at the first range comment.
+    async fn resolve_highlights(
+        &self,
+        node_id: &str,
+        shown: &mut Shown,
+    ) -> Result<Vec<CommentHighlight>, NodeServiceError> {
+        let comments = self
+            .store
+            .get_comments_on(node_id)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        let mut highlights = Vec::new();
+        for (comment, edge) in comments {
+            if let Some(range) = comment_range(&comment.id, edge)? {
+                let highlight = self.resolve(node_id, shown, &range).await?;
+                highlights.push(CommentHighlight {
+                    comment_id: comment.id,
+                    range,
+                    highlight,
+                });
+            }
+        }
+        Ok(highlights)
     }
 
     /// What a reader sees of `node_id`'s content: `None` when the node is
@@ -460,11 +471,11 @@ enum Shown {
 async fn anchored_range(
     tx: &crate::db::Tx<'_>,
     target: &Node,
-    anchor: Anchor,
+    anchor: Option<Anchor>,
 ) -> Result<Option<CommentRange>, NodeServiceError> {
-    if let Anchor::Node = anchor {
+    let Some(anchor) = anchor else {
         return Ok(None);
-    }
+    };
     let core = crate::db::SqliteStore::core_type_of_in_tx(tx, &target.node_type)
         .await
         .map_err(NodeServiceError::from_store)?;
@@ -477,7 +488,6 @@ async fn anchored_range(
         )));
     };
     match anchor {
-        Anchor::Node => Ok(None),
         Anchor::Range(range) => match crate::utils::text_between(&shown, range.start, range.end) {
             Some(text) if text == range.quote => Ok(Some(range)),
             found => Err(NodeServiceError::invalid_update(format!(

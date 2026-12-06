@@ -1,13 +1,16 @@
 //! A node's displayed text, and where a range comment's highlight falls in it.
 //!
 //! The displayed text is what a reader sees of a node's content in the app's
-//! inline view: markdown syntax is removed, a code span keeps its text, a link
+//! inline view, and this module is its one definition: the app maps these
+//! positions onto its rendered text and draws no highlight where the two
+//! differ. Markdown syntax is removed, a code span keeps its text, a link
 //! keeps its label, and a mention (a `nodespace://` link or a `[[id]]`
 //! wikilink) is the one character [`MENTION_PLACEHOLDER`], whatever the title
-//! of the node it names, so renaming that node never shifts a position. Line
-//! breaks stay as they are written; a heading or list marker inside a node's
-//! text stays as text, and a fenced block, a quote and a table stay as their
-//! source, as the app shows them.
+//! of the node it names, so renaming that node never shifts a position. Every
+//! line break in the source is one line break here, including the one before
+//! a line that starts a list, a heading or a fenced block; a heading or list
+//! marker inside a node's text stays as text, and a fenced block, a quote and
+//! a table stay as their source.
 //!
 //! A range comment stores `start` and `end` in UTF-16 code units of the
 //! displayed text and the `quote` they covered. Its highlight is worked out
@@ -171,6 +174,8 @@ impl<'a> Walker<'a> {
                     self.end_block(&range);
                 }
             }
+            // Not produced with the options above; kept as their source should
+            // those options change.
             Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {
                 self.pending.push_str(&self.source[range]);
             }

@@ -1916,6 +1916,8 @@ message CommentThreadData {
   CommentRange highlight = 5;
   // True for a range comment whose highlight is lost: its quote is no longer
   // in the displayed text, or occurs there more than once away from range.
+  // The same as range set and highlight unset, given so a reader need not
+  // work it out.
   bool highlight_lost = 6;
 }
 
