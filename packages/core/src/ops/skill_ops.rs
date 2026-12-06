@@ -1209,6 +1209,133 @@ async fn participating_skills(node_service: &NodeService) -> Result<Vec<Node>, O
         .map_err(|e| OpsError::Internal(format!("Failed to list skills: {}", e)))
 }
 
+/// How many skills [`closest_skills`] lists.
+///
+/// Five, as [Saving a skill returns its closest skills for
+/// review](nodespace://6b18516f-3b82-4989-99d8-c0470d431f04) measured: on the
+/// shipped skills the closest five held 12 of the 13 pairs that took each
+/// other's requests, where the closest three held 9.
+pub const CLOSEST_SKILL_COUNT: usize = 5;
+
+/// A skill close to one just saved, as [`closest_skills`] lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloseSkill {
+    pub id: String,
+    pub name: String,
+    /// Plain cosine similarity of the two skills' texts. It orders the list
+    /// and is not a pass mark.
+    pub similarity: f64,
+    pub use_for: String,
+    pub not_for: Option<String>,
+}
+
+/// What saving a skill says about the skills closest to it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SkillComparison {
+    /// The closest skills of the same role, most similar first.
+    Compared(Vec<CloseSkill>),
+    /// The comparison could not run, and why. The save went through.
+    Unavailable(String),
+}
+
+/// Whether a save changed what a skill is found by: its name, `use_for` or
+/// `not_for`. A save that changes only something else, such as its tools or
+/// its procedure, gets no comparison.
+pub fn skill_text_changed(before: &Node, after: &Node) -> bool {
+    let fields = |node: &Node| {
+        SkillFields::from_node(node)
+            .map(|f| (f.use_for, f.not_for))
+            .ok()
+    };
+    before.content != after.content || fields(before) != fields(after)
+}
+
+/// The [`CLOSEST_SKILL_COUNT`] skills closest to `skill`, of its role, most
+/// similar first.
+///
+/// Each skill's text is what it is found by, its name and `use_for` as the
+/// index embeds them, and the score is the plain cosine similarity of two
+/// such texts, with no `not_for` penalty. Every text is embedded here rather
+/// than read from the index, so the list reflects what was just saved, and
+/// what any other skill holds now, without waiting for delayed indexing. An
+/// archived skill is not listed. A skill that does not decode is left out.
+///
+/// It never fails: a save goes through whatever the comparison finds, so a
+/// model that is not loaded, or any other failure, is returned as
+/// [`SkillComparison::Unavailable`] with its reason.
+pub async fn closest_skills(
+    embedding_service: Option<&NodeEmbeddingService>,
+    node_service: &NodeService,
+    skill: &Node,
+) -> SkillComparison {
+    match compare_skill(embedding_service, node_service, skill).await {
+        Ok(closest) => SkillComparison::Compared(closest),
+        Err(reason) => {
+            tracing::info!(skill_id = %skill.id, %reason, "closest skills: comparison did not run");
+            SkillComparison::Unavailable(reason)
+        }
+    }
+}
+
+async fn compare_skill(
+    embedding_service: Option<&NodeEmbeddingService>,
+    node_service: &NodeService,
+    skill: &Node,
+) -> Result<Vec<CloseSkill>, String> {
+    use crate::behaviors::NodeBehavior;
+
+    // An archived skill is found by nothing, so nothing can clash with it.
+    if !crate::governance::participates(skill) {
+        return Ok(Vec::new());
+    }
+    let embedding_service =
+        embedding_service.ok_or_else(|| "the embedding model is not loaded".to_string())?;
+    let role = SkillFields::from_node(skill)
+        .map_err(|e| format!("the skill's fields could not be read: {e}"))?
+        .role;
+    let embed = |node: &Node| -> Result<Option<Vec<f32>>, String> {
+        let Some(text) = crate::behaviors::SkillNodeBehavior.get_embeddable_content(node) else {
+            return Ok(None);
+        };
+        embedding_service
+            .embed_query_text(&text)
+            .map(Some)
+            .map_err(|e| match e {
+                crate::services::NodeServiceError::EmbeddingUnavailable(reason) => reason,
+                e => format!("a skill could not be embedded: {e}"),
+            })
+    };
+    let Some(saved) = embed(skill)? else {
+        return Ok(Vec::new());
+    };
+
+    let others = participating_skills(node_service)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut closest = Vec::new();
+    for node in others.iter().filter(|node| node.id != skill.id) {
+        let Some(fields) = skill_fields(node) else {
+            continue;
+        };
+        if fields.role != role {
+            continue;
+        }
+        let Some(vector) = embed(node)? else {
+            continue;
+        };
+        closest.push(CloseSkill {
+            id: node.id.clone(),
+            name: node.content.clone(),
+            similarity: crate::db::cosine_similarity(&saved, &vector),
+            use_for: fields.use_for,
+            not_for: fields.not_for,
+        });
+    }
+    closest.sort_by(|a, b| b.similarity.total_cmp(&a.similarity));
+    closest.truncate(CLOSEST_SKILL_COUNT);
+    Ok(closest)
+}
+
 /// One skill, by its exact name or its id, with what a match returns for it:
 /// its procedure, the schemas it is linked to through `applies_to` (and their
 /// subtypes), and the command of every registry tool it lists or names.
@@ -1493,6 +1620,42 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(tools(true), tools(false));
+    }
+
+    #[test]
+    fn only_the_name_use_for_and_not_for_are_a_skills_text() {
+        let skill = |name: &str, fields: SkillFields| {
+            let mut node = fields.into_node(name);
+            node.id = "skill-1".to_string();
+            node
+        };
+        let before = skill(
+            "Invoices",
+            SkillFields::new("Chase invoices", &["get_node"], 2),
+        );
+        let same = |f: SkillFields| !skill_text_changed(&before, &skill("Invoices", f));
+
+        assert!(same(SkillFields::new("Chase invoices", &["get_node"], 2)));
+        assert!(same(SkillFields::new(
+            "Chase invoices",
+            &["update_node"],
+            5
+        )));
+        assert!(!same(SkillFields::new(
+            "Chase overdue invoices",
+            &["get_node"],
+            2
+        )));
+        assert!(!same(
+            SkillFields::new("Chase invoices", &["get_node"], 2).with_not_for("Write an invoice")
+        ));
+        assert!(skill_text_changed(
+            &before,
+            &skill(
+                "Dunning",
+                SkillFields::new("Chase invoices", &["get_node"], 2)
+            )
+        ));
     }
 
     #[test]

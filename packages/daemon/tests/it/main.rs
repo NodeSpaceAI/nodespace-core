@@ -10,6 +10,7 @@
 //! `cargo test` runs the whole binary's tests as threads of one process.
 
 mod agent_session_grpc;
+mod closest_skills_on_save;
 mod database_service_e2e;
 mod extension_points_fixture;
 mod golden_reassignment_restore_real_pipeline;

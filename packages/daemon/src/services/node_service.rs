@@ -49,7 +49,7 @@ use tonic::{Request, Response, Status};
 use crate::nodespace::{
     node_event::Event as NodeEventKind, node_service_server::NodeService as GrpcNodeService,
     AddNodeToCollectionByPathRequest, AddNodeToCollectionRequest, AttachedSkillEntry,
-    BatchUpdateFailure, CollectionIdResponse, CollectionIdsResponse, CollectionInfo,
+    BatchUpdateFailure, CloseSkill, CollectionIdResponse, CollectionIdsResponse, CollectionInfo,
     CollectionListResponse, CollectionMembersRequest, ConflictListResponse,
     ConflictRecord as ConflictRecordProto, ConflictResponse, ConflictsForNodeRequest, ContextItem,
     ContextItemSkill, ContextNode, CountNodesResponse, CreateCollectionRequest,
@@ -79,11 +79,11 @@ use crate::nodespace::{
     ResolvePendingSeedUpdateResponse, RunSavedQueryRequest, RunSavedQueryResponse,
     SchemaGuidanceEntry, SchemaListResponse, SchemaParamsRequest, SchemaResponse,
     SchemaResultResponse, SearchRequest, SeedUpdateChoice, SetLocalPersonIdentityRequest,
-    SkillGuidanceEntry, SkillGuidanceRequest, SkillGuidanceResponse, ToolCommandEntry,
-    UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest, UpdateDecisionNodeRequest,
-    UpdateIssueNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest, UpdateNodesBatchResponse,
-    UpdatePersonNodeRequest, UpdatePlayNodeRequest, UpdateProjectNodeRequest,
-    UpdateQueryNodeRequest, UpdateRelationshipPropertiesRequest,
+    SkillComparison, SkillGuidanceEntry, SkillGuidanceRequest, SkillGuidanceResponse,
+    ToolCommandEntry, UpdateCollectionNodeRequest, UpdateDatabaseSettingsNodeRequest,
+    UpdateDecisionNodeRequest, UpdateIssueNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest,
+    UpdateNodesBatchResponse, UpdatePersonNodeRequest, UpdatePlayNodeRequest,
+    UpdateProjectNodeRequest, UpdateQueryNodeRequest, UpdateRelationshipPropertiesRequest,
     UpdateRelationshipPropertiesResponse, UpdateSkillNodeRequest, UpdateSoftwareProjectNodeRequest,
     UpdateSpecNodeRequest, UpdateTaskNodeRequest, WatchRequest,
 };
@@ -268,6 +268,49 @@ impl NodeServiceImpl {
     /// it up without individually touching the client-id header. The id is
     /// only a label: it never sets the service's write context, and a
     /// reserved id is refused (see [`Self::client_id_header`]).
+    /// The skills closest to `after`, when a write created it as a skill
+    /// (`before` is `None`) or changed its name, `use_for` or `not_for`;
+    /// `None` for every other write. The write has gone through whatever
+    /// this returns, so a failure is reported in the comparison and never as
+    /// an error.
+    async fn skill_comparison(
+        &self,
+        before: Option<&Node>,
+        after: &Node,
+    ) -> Option<SkillComparison> {
+        match self
+            .node_service
+            .type_is_a(
+                &after.node_type,
+                nodespace_core::models::CoreNodeType::Skill,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                return Some(skill_comparison_to_proto(
+                    skill_ops::SkillComparison::Unavailable(format!(
+                        "the node's type could not be read: {e}"
+                    )),
+                ))
+            }
+        }
+        if before.is_some_and(|before| !skill_ops::skill_text_changed(before, after)) {
+            return None;
+        }
+        // Cloned out of the guard, as in `search_nodes`: embedding every
+        // skill must not hold up a swap of the embedding model.
+        let embedding_service = {
+            let guard = self.embedding_state.read().await;
+            guard.as_ref().map(|r| Arc::clone(&r.embedding_service))
+        };
+        let comparison =
+            skill_ops::closest_skills(embedding_service.as_deref(), &self.node_service, after)
+                .await;
+        Some(skill_comparison_to_proto(comparison))
+    }
+
     async fn route<T>(&self, request: &Request<T>) -> Result<NodeServiceImpl, Status> {
         let client_id = self.client_id_header(request).map_err(|e| *e)?;
         let mut this =
@@ -386,8 +429,10 @@ impl NodeServiceImpl {
             .as_deref()
             .zip(output.placement.as_ref())
             .map(|(parent_id, placement)| child_placement_to_proto(parent_id, placement));
+        let skill_comparison = this.skill_comparison(None, &node).await;
 
         Ok(Response::new(NodeResponse {
+            skill_comparison,
             node_id: output.node_id,
             node_type,
             node_data: Some(node_to_proto_collapsed(&this.node_service, node).await?),
@@ -423,6 +468,7 @@ impl GrpcNodeService for NodeServiceImpl {
         let node_type = node.node_type.clone();
 
         Ok(Response::new(NodeResponse {
+            skill_comparison: None,
             placement: None,
             node_id: req.node_id,
             node_type,
@@ -509,6 +555,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 let node_id = node.id.clone();
                 let node_type = node.node_type.clone();
                 Ok(Response::new(NodeResponse {
+                    skill_comparison: None,
                     placement: None,
                     node_id,
                     node_type,
@@ -516,6 +563,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 }))
             }
             None => Ok(Response::new(NodeResponse {
+                skill_comparison: None,
                 placement: None,
                 node_id: String::new(),
                 node_type: String::new(),
@@ -687,14 +735,27 @@ impl GrpcNodeService for NodeServiceImpl {
             unset_properties: req.unset_properties,
         };
 
+        // Read before the write, so the comparison below runs only when the
+        // write changed what a skill is found by.
+        let before = this
+            .node_service
+            .get_node(&input.node_id)
+            .await
+            .map_err(service_error_to_status)?;
+
         let output = node_ops::update_node(&this.node_service, input)
             .await
             .map_err(ops_error_to_status)?;
 
         let node = fetch_node(&this.node_service, &output.node_id).await?;
         let node_type = node.node_type.clone();
+        let skill_comparison = match before {
+            Some(before) => this.skill_comparison(Some(&before), &node).await,
+            None => None,
+        };
 
         Ok(Response::new(NodeResponse {
+            skill_comparison,
             placement: None,
             node_id: output.node_id,
             node_type,
@@ -1764,6 +1825,7 @@ impl GrpcNodeService for NodeServiceImpl {
 
         let node_type = node.node_type.clone();
         Ok(Response::new(NodeResponse {
+            skill_comparison: None,
             node_id: node.id.clone(),
             node_type,
             node_data: Some(node_to_proto_collapsed(&this.node_service, node).await?),
@@ -2378,6 +2440,7 @@ impl GrpcNodeService for NodeServiceImpl {
             let node_type = n.node_type.clone();
             let node_id = n.id.clone();
             NodeResponse {
+                skill_comparison: None,
                 placement: None,
                 node_id,
                 node_type,
@@ -2405,6 +2468,7 @@ impl GrpcNodeService for NodeServiceImpl {
         let node_type = node.node_type.clone();
         let node_id = node.id.clone();
         Ok(Response::new(NodeResponse {
+            skill_comparison: None,
             placement: None,
             node_id,
             node_type,
@@ -2930,6 +2994,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 let node_type = n.node_type.clone();
                 let node_id = n.id.clone();
                 Some(NodeResponse {
+                    skill_comparison: None,
                     placement: None,
                     node_id,
                     node_type,
@@ -2961,6 +3026,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 let node_type = n.node_type.clone();
                 let node_id = n.id.clone();
                 Some(NodeResponse {
+                    skill_comparison: None,
                     placement: None,
                     node_id,
                     node_type,
@@ -3016,6 +3082,7 @@ impl GrpcNodeService for NodeServiceImpl {
         let node_type = node.node_type.clone();
         let node_id = node.id.clone();
         Ok(Response::new(NodeResponse {
+            skill_comparison: None,
             placement: None,
             node_id,
             node_type,
@@ -4084,8 +4151,31 @@ fn child_placement_to_proto(
     }
 }
 
+fn skill_comparison_to_proto(comparison: skill_ops::SkillComparison) -> SkillComparison {
+    match comparison {
+        skill_ops::SkillComparison::Compared(closest) => SkillComparison {
+            closest: closest
+                .into_iter()
+                .map(|skill| CloseSkill {
+                    id: skill.id,
+                    name: skill.name,
+                    similarity: skill.similarity,
+                    use_for: skill.use_for,
+                    not_for: skill.not_for,
+                })
+                .collect(),
+            unavailable: None,
+        },
+        skill_ops::SkillComparison::Unavailable(reason) => SkillComparison {
+            closest: Vec::new(),
+            unavailable: Some(reason),
+        },
+    }
+}
+
 fn node_response(node: Node) -> NodeResponse {
     NodeResponse {
+        skill_comparison: None,
         placement: None,
         node_id: node.id.clone(),
         node_type: node.node_type.clone(),
