@@ -388,7 +388,11 @@ async fn create_with_relationship_links_the_node_or_creates_nothing() {
         format!("{err:#}").contains("no_such_link"),
         "the error names the pair, got: {err:#}"
     );
-    assert_eq!(tasks(raw.clone()).await, 2, "a refused link creates nothing");
+    assert_eq!(
+        tasks(raw.clone()).await,
+        2,
+        "a refused link creates nothing"
+    );
 
     let _ = shutdown.send(());
 }

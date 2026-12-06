@@ -8,8 +8,8 @@ use crate::models::{
     CoreNodeType, FilterOperator, Node, NodeFilter, NodeUpdate, OrderBy, PropertyFilter,
 };
 use crate::ops::collection_ops::new_collection_id;
-use crate::ops::OpsError;
 use crate::ops::rel_ops;
+use crate::ops::OpsError;
 use crate::services::{
     CollectionService, InsertPositionOwned, NewNodeLink, NewRelationship, NodeService,
 };

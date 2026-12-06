@@ -448,7 +448,8 @@ impl NodeService {
     /// # }
     /// ```
     pub async fn create_node(&self, node: Node) -> Result<String, NodeServiceError> {
-        self.create_node_in_collections(node, Vec::new(), Vec::new()).await
+        self.create_node_in_collections(node, Vec::new(), Vec::new())
+            .await
     }
 
     /// [`Self::create_node`] that also files the new node into each collection

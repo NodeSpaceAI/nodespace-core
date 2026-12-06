@@ -4,9 +4,9 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{
     CreateNodeRequest, DeleteNodeRequest, ExportMarkdownRequest, GetChildrenRequest,
-    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest, NewNodeRelationship,
-    NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest, UpdateNodeRequest,
-    UpdateNodesBatchRequest,
+    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest,
+    NewNodeRelationship, NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest,
+    UpdateNodeRequest, UpdateNodesBatchRequest,
 };
 use nodespace_types::RelationshipPath;
 use serde_json::json;
@@ -1362,8 +1362,13 @@ mod tests {
 
     #[test]
     fn create_takes_a_repeated_relationship_as_name_and_id() {
-        let args = create_args(&["--relationship", "blocks=a-1", "--relationship", "project=p=2"])
-            .expect("two links");
+        let args = create_args(&[
+            "--relationship",
+            "blocks=a-1",
+            "--relationship",
+            "project=p=2",
+        ])
+        .expect("two links");
         assert_eq!(
             args.relationships,
             vec![
