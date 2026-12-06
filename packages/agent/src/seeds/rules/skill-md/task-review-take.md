@@ -1,1 +1,1 @@
-Run `nodespace query run "Awaiting review" --limit 10`: it lists each issue awaiting review with its `id`. Choose the first one this conversation did not implement, and read it with context as below. No task means nothing is waiting for review: say so and stop.
+Run `nodespace query run "Awaiting review" --limit 10`: it lists each issue awaiting review with its `id`. Choose the first one this conversation did not implement, and read it with context as below. No issue means nothing is waiting for review: say so and stop.

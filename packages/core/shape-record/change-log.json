@@ -522,6 +522,22 @@
         "affectedData": "The person schema's reported_tasks declaration row and every reported_tasks edge in each database an earlier build created. Nothing fills the relationship in, so the edges are only those a person or an agent linked by hand.",
         "transformation": "Delete the reported_tasks declaration of the person schema and every reported_tasks edge; the links are not carried over to created_by."
       }
+    },
+    {
+      "id": "finding-decision-play-names-reviewing-an-issue",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The Play that keeps an issue in review while a finding has no decision names the Reviewing an Issue skill in its refusal message, after the skill was renamed from Reviewing a Task. A user who edited the Play keeps the edit and the shipped change is recorded for them to decide on.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

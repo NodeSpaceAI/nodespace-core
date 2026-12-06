@@ -1609,7 +1609,7 @@ mod tests {
     #[test]
     fn procedures_fill_one_place_after_the_tool_skills() {
         let ranked = vec![
-            ranked_skill("Completing a Task", SkillRole::Procedure, 0.95),
+            ranked_skill("Completing an Issue", SkillRole::Procedure, 0.95),
             ranked_skill("Node Deletion", SkillRole::Tool, 0.9),
             ranked_skill("Writing a Spec", SkillRole::Procedure, 0.85),
             ranked_skill("Graph Editing", SkillRole::Tool, 0.8),
@@ -1617,7 +1617,7 @@ mod tests {
         ];
         assert_eq!(
             lane_names(ranked, 2),
-            ["Node Deletion", "Graph Editing", "Completing a Task"]
+            ["Node Deletion", "Graph Editing", "Completing an Issue"]
         );
     }
 

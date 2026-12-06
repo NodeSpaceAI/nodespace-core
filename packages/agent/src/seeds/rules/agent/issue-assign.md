@@ -1,0 +1,1 @@
+Call create_relationship with from_id the person's id, relationship_type "tasks" and to_id the issue's id: the issue reads it as its assignee. Find the person first with search_nodes, node_type "person" and their name as query.

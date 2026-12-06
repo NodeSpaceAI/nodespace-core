@@ -835,14 +835,14 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("task-breakdown-link"),
     procedure_rule!("task-breakdown-project"),
     procedure_rule!("task-breakdown-blocks"),
-    // Implementing a Task
+    // Implementing an Issue
     procedure_rule!("task-implement-list"),
     procedure_rule!("task-implement-start"),
     procedure_rule!("task-implement-tick"),
     procedure_rule!("task-implement-links"),
     procedure_rule!("task-implement-review"),
     procedure_rule!("task-implement-wait"),
-    // Reviewing a Task
+    // Reviewing an Issue
     procedure_rule!("task-review-take"),
     procedure_rule!("task-review-read"),
     procedure_rule!("task-review-finding"),
@@ -854,16 +854,22 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     // Addressing Review Findings
     procedure_rule!("task-fix-take"),
     procedure_rule!("task-fix-resubmit"),
-    // Creating a Task
+    // Creating an Issue
     procedure_rule!("task-create-find-built"),
     procedure_rule!("task-create-whole"),
     procedure_rule!("task-question-create"),
     // Answering a Question
     procedure_rule!("task-question-take"),
     procedure_rule!("task-question-answer"),
-    // Completing a Task
+    // Completing an Issue
     procedure_rule!("task-complete-read"),
+    procedure_rule!("task-complete-commits"),
     procedure_rule!("task-complete-done"),
+    // Editing an Issue
+    procedure_rule!("issue-find"),
+    procedure_rule!("issue-edit"),
+    procedure_rule!("issue-cancel"),
+    procedure_rule!("issue-assign"),
     // Recording a Decision
     procedure_rule!("decision-find-first"),
     procedure_rule!("decision-create"),

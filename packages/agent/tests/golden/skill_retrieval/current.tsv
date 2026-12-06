@@ -7,45 +7,45 @@ keep a history of decisions made about how the system is built	Schema Creation	W
 track equipment checkout and return status	Schema Creation	Window	2	0.796	Shipping a Change	0.849	Shipping a Change	-0.053	Schema Creation
 track albums I mean to listen to	Schema Creation	Window	4	0.711	Researching	0.777	Researching	-0.066	Schema Creation
 I need a tracker for the venues I book	Schema Creation	Window	2	0.849	Researching	0.885	Researching	-0.036	Schema Creation
-start keeping tabs on who owes me money	Schema Creation	Window	4	0.805	Answering a Question	0.885	Answering a Question	-0.080	Graph Editing
-set up something to log my freelance gigs	Schema Creation	Window	1	0.849	Schema Creation	0.849	Creating a Task	+0.008	Schema Creation
-add a priority field to my invoices	Schema Creation	Window	2	0.820	Implementing a Task	0.842	Implementing a Task	-0.021	Schema Creation
-point rebuild task at the decision it has to respect	Recording a Decision	Window	1	0.912	Recording a Decision	0.912	Graph Editing	+0.044	Graph Editing
+start keeping tabs on who owes me money	Schema Creation	Window	4	0.805	Answering a Question	0.919	Answering a Question	-0.113	Graph Editing
+set up something to log my freelance gigs	Schema Creation	Window	1	0.849	Schema Creation	0.849	Researching	+0.009	Schema Creation
+add a priority field to my invoices	Schema Creation	Window	2	0.820	Editing an Issue	0.851	Editing an Issue	-0.031	Schema Creation
+point rebuild task at the decision it has to respect	Relationship Management	Window	3	0.846	Prototyping	0.903	Prototyping	-0.057	Graph Editing
 link this invoice to the Acme account	Relationship Management	Window	1	0.776	Relationship Management	0.776	Addressing Review Findings	+0.041	Relationship Management
-Add a new task to follow up with the vendor next week	Node Creation	Window	2	0.864	Implementing a Task	0.981	Implementing a Task	-0.117	Node Creation
+Add a new task to follow up with the vendor next week	Node Creation	Window	2	0.864	Answering a Question	0.926	Answering a Question	-0.062	Node Creation
 put down Kind of Blue, it's by Miles Davis	Node Creation	Window	2	0.715	Node Deletion	0.716	Node Deletion	-0.002	Node Deletion
-add a task to call the roofer on Friday	Node Creation	Window	3	0.765	Creating a Task	0.832	Creating a Task	-0.066	Graph Editing
+add a task to call the roofer on Friday	Node Creation	Window	3	0.765	Answering a Question	0.857	Answering a Question	-0.092	Graph Editing
 log a new invoice for Acme, $2400, due next month	Node Creation	Window	7	0.647	Instrumenting a Change	0.725	Instrumenting a Change	-0.078	Schema Creation
 Add this note to my reading list collection	Organization	Window	4	0.809	Researching	0.882	Researching	-0.074	Node Creation
 file these under the Q3 folder	Organization	Window	2	0.834	Bulk Import	0.837	Bulk Import	-0.003	Bulk Import
 put the roofing notes in with the house stuff	Organization	Window	7	0.748	Node Creation	0.817	Node Creation	-0.069	Node Creation
-The incident Rowan was on call for — mark it resolved	Graph Editing	Window	3	0.784	Answering a Question	0.825	Answering a Question	-0.041	Conflict Journal
-mark the incident as resolved	Graph Editing	Window	2	0.891	Answering a Question	0.912	Answering a Question	-0.021	Graph Editing
-mark incident resolved	Graph Editing	Window	3	0.821	Completing a Task	0.844	Completing a Task	-0.023	Conflict Journal
-set the incident's resolved field to true	Graph Editing	Window	1	0.879	Graph Editing	0.879	Splitting a Spec into Issues	+0.017	Graph Editing
-mark the invoice as paid	Graph Editing	Window	2	0.811	Answering a Question	0.839	Answering a Question	-0.028	Graph Editing
-close out the support ticket	Graph Editing	Window	2	0.835	Completing a Task	0.916	Completing a Task	-0.081	Graph Editing
+The incident Rowan was on call for — mark it resolved	Graph Editing	Window	3	0.784	Completing an Issue	0.874	Completing an Issue	-0.090	Conflict Journal
+mark the incident as resolved	Graph Editing	Window	2	0.891	Editing an Issue	0.973	Editing an Issue	-0.082	Graph Editing
+mark incident resolved	Graph Editing	Window	3	0.821	Editing an Issue	0.896	Editing an Issue	-0.074	Conflict Journal
+set the incident's resolved field to true	Graph Editing	Window	2	0.879	Editing an Issue	0.913	Editing an Issue	-0.034	Graph Editing
+mark the invoice as paid	Graph Editing	Window	2	0.811	Answering a Question	0.835	Answering a Question	-0.024	Graph Editing
+close out the support ticket	Graph Editing	Window	2	0.835	Completing an Issue	0.906	Completing an Issue	-0.071	Graph Editing
 mark the outage report done	Graph Editing	Window	2	0.837	Instrumenting a Change	0.886	Instrumenting a Change	-0.049	Graph Editing
-remove the due date from the launch task	Graph Editing	Window	3	0.791	Implementing a Task	0.863	Implementing a Task	-0.073	Node Deletion
-clear the assignee on the onboarding ticket	Graph Editing	Window	2	0.831	Shipping a Change	0.849	Shipping a Change	-0.018	Graph Editing
-the 2400 one came back, set it to returned	Graph Editing	Window	5	0.729	Diagnosing a Bug	0.780	Diagnosing a Bug	-0.051	Node Merge
-mark the Camden invoice as paid	Graph Editing	Window	2	0.774	Answering a Question	0.778	Answering a Question	-0.004	Graph Editing
+remove the due date from the launch task	Graph Editing	Window	3	0.791	Editing an Issue	0.857	Editing an Issue	-0.066	Node Deletion
+clear the assignee on the onboarding ticket	Graph Editing	Window	2	0.831	Editing an Issue	0.885	Editing an Issue	-0.054	Graph Editing
+the 2400 one came back, set it to returned	Graph Editing	Window	5	0.729	Creating an Issue	0.783	Creating an Issue	-0.054	Node Merge
+mark the Camden invoice as paid	Graph Editing	Window	2	0.774	Answering a Question	0.788	Answering a Question	-0.014	Graph Editing
 that rehearsal got cancelled, update it	Graph Editing	Window	2	0.762	Shipping a Change	0.812	Shipping a Change	-0.050	Graph Editing
 resolve the conflict between the two Sarah Chen records	Conflict Journal	Window	1	0.918	Conflict Journal	0.918	Node Merge	+0.039	Conflict Journal
-show me the open conflicts	Conflict Journal	Window	1	0.955	Conflict Journal	0.955	Answering a Question	+0.107	Conflict Journal
+show me the open conflicts	Conflict Journal	Window	1	0.955	Conflict Journal	0.955	Implementing an Issue	+0.106	Conflict Journal
 dismiss that duplicate collision, it's fine	Conflict Journal	Window	1	0.961	Conflict Journal	0.961	Node Merge	+0.086	Conflict Journal
-are there any unresolved conflicts?	Conflict Journal	Window	1	0.906	Conflict Journal	0.906	Answering a Question	+0.056	Conflict Journal
+are there any unresolved conflicts?	Conflict Journal	Window	1	0.906	Conflict Journal	0.906	Editing an Issue	+0.036	Conflict Journal
 keep the existing node for that conflict	Conflict Journal	Window	1	0.977	Conflict Journal	0.977	Node Deletion	+0.012	Conflict Journal
-delete the resolved incidents	Node Deletion	Window	1	0.904	Node Deletion	0.904	Splitting a Spec into Issues	+0.045	Node Deletion
-get rid of all the resolved bugs	Node Deletion	Window	2	0.893	Diagnosing a Bug	0.915	Diagnosing a Bug	-0.021	Node Deletion
-purge resolved alerts from last month	Node Deletion	Window	1	0.869	Node Deletion	0.869	Addressing Review Findings	+0.004	Node Deletion
-delete the incident, it's resolved	Node Deletion	Window	1	0.924	Node Deletion	0.924	Splitting a Spec into Issues	+0.036	Node Deletion
-remove the resolved tickets	Node Deletion	Window	2	0.841	Building and Changing a View	0.849	Building and Changing a View	-0.008	Node Deletion
-remove the closed tickets	Node Deletion	Window	2	0.807	Building and Changing a View	0.809	Building and Changing a View	-0.002	Node Deletion
-remove the done tasks	Node Deletion	Window	2	0.917	Completing a Task	0.974	Completing a Task	-0.057	Node Deletion
-remove the completed items	Node Deletion	Window	1	0.933	Node Deletion	0.933	Completing a Task	+0.030	Node Deletion
-remove the paid invoices	Node Deletion	Window	1	0.800	Node Deletion	0.800	Play Authoring	+0.046	Node Deletion
-get rid of the paid invoices	Node Deletion	Window	1	0.814	Node Deletion	0.814	Answering a Question	+0.023	Node Deletion
+delete the resolved incidents	Node Deletion	Window	2	0.904	Editing an Issue	0.925	Editing an Issue	-0.020	Node Deletion
+get rid of all the resolved bugs	Node Deletion	Window	2	0.893	Editing an Issue	0.909	Editing an Issue	-0.015	Node Deletion
+purge resolved alerts from last month	Node Deletion	Window	1	0.869	Node Deletion	0.869	Addressing Review Findings	+0.006	Node Deletion
+delete the incident, it's resolved	Node Deletion	Window	2	0.924	Editing an Issue	0.982	Editing an Issue	-0.059	Node Deletion
+remove the resolved tickets	Node Deletion	Window	2	0.841	Completing an Issue	0.851	Completing an Issue	-0.010	Node Deletion
+remove the closed tickets	Node Deletion	Window	2	0.807	Completing an Issue	0.815	Completing an Issue	-0.008	Node Deletion
+remove the done tasks	Node Deletion	Window	1	0.917	Node Deletion	0.917	Completing an Issue	+0.063	Node Deletion
+remove the completed items	Node Deletion	Window	1	0.933	Node Deletion	0.933	Completing an Issue	+0.043	Node Deletion
+remove the paid invoices	Node Deletion	Window	1	0.800	Node Deletion	0.800	Editing an Issue	+0.018	Node Deletion
+get rid of the paid invoices	Node Deletion	Window	1	0.814	Node Deletion	0.814	Editing an Issue	+0.007	Node Deletion
 get rid of the duplicate customer record	Node Deletion	Window	5	0.850	Conflict Journal	0.895	Conflict Journal	-0.045	Conflict Journal
 what did I write about the Halvorsen meeting?	Research & Search	Window	3	0.734	Recording a Decision	0.790	Recording a Decision	-0.056	Conflict Journal
 what equipment is on the books?	Research & Search	Window	2	0.821	Researching	0.926	Researching	-0.105	Research & Search
@@ -61,36 +61,36 @@ find, look up, or search stored knowledge for what is due this week	Research & S
 find, look up, or search stored knowledge for duplicate customer records	Research & Search	First	1	1.024	Research & Search	1.024	Researching	+0.097	Research & Search
 find, look up, or search stored knowledge for tasks that depend on the API migration	Research & Search	First	1	1.061	Research & Search	1.061	Researching	+0.125	Research & Search
 find, look up, or search stored knowledge for notes in the Cooking collection	Research & Search	First	1	1.060	Research & Search	1.060	Researching	+0.100	Research & Search
-create a ticket for the login bug	Node Creation	First	1	0.921	Node Creation	0.921	Creating a Task	+0.033	Node Creation
+create a ticket for the login bug	Node Creation	First	2	0.921	Creating an Issue	0.927	Creating an Issue	-0.006	Node Creation
 add a new customer called Harbor Freight	Node Creation	First	2	0.737	Shipping a Change	0.808	Shipping a Change	-0.071	Node Creation
-new note: call the plumber	Node Creation	LeadCreates	3	0.800	Instrumenting a Change	0.805	Instrumenting a Change	-0.005	Graph Editing
+new note: call the plumber	Node Creation	LeadCreates	3	0.800	Answering a Question	0.834	Answering a Question	-0.034	Graph Editing
 make a task to renew the domain	Node Creation	LeadCreates	3	0.888	Graph Editing	0.933	Graph Editing	-0.045	Graph Editing
-log today's gig at the Blue Room, paid 300	Node Creation	LeadCreates	5	0.648	Implementing a Task	0.690	Implementing a Task	-0.042	Graph Editing
+log today's gig at the Blue Room, paid 300	Node Creation	LeadCreates	5	0.648	Graph Editing	0.685	Graph Editing	-0.037	Graph Editing
 add another album: Blue Train by Coltrane	Node Creation	LeadCreates	4	0.705	Conflict Journal	0.732	Conflict Journal	-0.027	Conflict Journal
 add a severity field to tickets	Schema Creation	First	2	0.836	Graph Editing	0.839	Graph Editing	-0.003	Graph Editing
-rename the owner field on projects to lead	Schema Creation	First	3	0.814	Graph Editing	0.838	Graph Editing	-0.024	Graph Editing
+rename the owner field on projects to lead	Schema Creation	First	4	0.814	Editing an Issue	0.846	Editing an Issue	-0.032	Graph Editing
 I want to keep a record of the books I lend out	Schema Creation	First	4	0.848	Researching	0.957	Researching	-0.109	Research & Search
 define a new type for vendors with a name and a contact	Schema Creation	First	2	0.870	Understanding and Changing a Type	0.911	Understanding and Changing a Type	-0.041	Schema Creation
 tickets should also have an environment, staging or production	Schema Creation	First	1	0.832	Schema Creation	0.832	Node Creation	+0.003	Schema Creation
-set up Postmortems with a severity and review date	Schema Creation	First	3	0.856	Reviewing a Task	0.880	Reviewing a Task	-0.024	Schema Creation
-keep track of merge requests with a reviewer and a status	Schema Creation	First	5	0.866	Reviewing a Task	1.008	Reviewing a Task	-0.142	Schema Creation
-set up Deletion requests with a requester and a due date	Schema Creation	First	2	0.853	Node Deletion	0.920	Node Deletion	-0.067	Schema Creation
+set up Postmortems with a severity and review date	Schema Creation	First	3	0.856	Reviewing an Issue	0.886	Reviewing an Issue	-0.030	Schema Creation
+keep track of merge requests with a reviewer and a status	Schema Creation	First	5	0.866	Reviewing an Issue	1.009	Reviewing an Issue	-0.143	Schema Creation
+set up Deletion requests with a requester and a due date	Schema Creation	First	3	0.853	Node Deletion	0.920	Node Deletion	-0.067	Schema Creation
 rename the Q3 plan to Q3 roadmap	Graph Editing	First	2	0.750	Prototyping	0.803	Prototyping	-0.053	Graph Editing
-set the due date on the roofing task to Friday	Graph Editing	First	2	0.783	Implementing a Task	0.826	Implementing a Task	-0.043	Graph Editing
-bump the priority on the login bug to high	Graph Editing	First	2	0.853	Diagnosing a Bug	0.876	Diagnosing a Bug	-0.023	Graph Editing
-the Camden invoice came in, mark it paid	Graph Editing	First	2	0.752	Shipping a Change	0.759	Shipping a Change	-0.007	Graph Editing
+set the due date on the roofing task to Friday	Graph Editing	First	2	0.783	Answering a Question	0.833	Answering a Question	-0.050	Graph Editing
+bump the priority on the login bug to high	Graph Editing	First	2	0.853	Editing an Issue	0.882	Editing an Issue	-0.029	Graph Editing
+the Camden invoice came in, mark it paid	Graph Editing	First	2	0.752	Answering a Question	0.769	Answering a Question	-0.017	Graph Editing
 change the amount on the Acme invoice to 2600	Graph Editing	First	3	0.684	Instrumenting a Change	0.713	Instrumenting a Change	-0.029	Play Authoring
-record an edge between the rebuild task and the storage decision	Relationship Management	Window	2	0.902	Recording a Decision	0.981	Recording a Decision	-0.080	Relationship Management
+record an edge between the rebuild task and the storage decision	Relationship Management	Window	2	0.902	Recording a Decision	0.967	Recording a Decision	-0.066	Relationship Management
 connect the retro notes to the sprint they belong to	Relationship Management	First	1	0.806	Relationship Management	0.806	Node Merge	+0.005	Relationship Management
 this task depends on the API migration	Relationship Management	First	4	0.814	Deprecating and Migrating	0.906	Deprecating and Migrating	-0.093	Node Creation
-the launch task is blocked by the security review	Relationship Management	First	4	0.763	Reviewing a Task	0.947	Reviewing a Task	-0.184	Play Workflow State
+the launch task is blocked by the security review	Relationship Management	First	4	0.763	Reviewing an Issue	0.900	Reviewing an Issue	-0.138	Play Workflow State
 attach the contract to the Harbor Freight account	Relationship Management	First	2	0.716	Shipping a Change	0.736	Shipping a Change	-0.020	Relationship Management
-which tasks depend on the API migration?	Relationship Management	Window	2	0.799	Creating a Task	0.872	Creating a Task	-0.073	Relationship Management
+which tasks depend on the API migration?	Relationship Management	Window	2	0.799	Deprecating and Migrating	0.864	Deprecating and Migrating	-0.065	Relationship Management
 group these notes under Travel	Organization	First	1	0.864	Organization	0.864	Researching	+0.049	Organization
 move the recipe notes into the Cooking collection	Organization	First	1	0.840	Organization	0.840	Building and Changing a View	+0.000	Organization
 categorize these receipts as business expenses	Organization	First	1	0.772	Organization	0.772	Shipping a Change	+0.009	Organization
 add the roofing quote to the House collection	Organization	First	6	0.720	Researching	0.796	Researching	-0.076	Play Authoring
-delete the note about the plumber	Node Deletion	First	1	0.862	Node Deletion	0.862	Building and Changing a View	+0.059	Node Deletion
+delete the note about the plumber	Node Deletion	First	1	0.862	Node Deletion	0.862	Editing an Issue	+0.046	Node Deletion
 trash the old meeting notes	Node Deletion	First	1	0.853	Node Deletion	0.853	Node Merge	+0.004	Node Deletion
 erase that draft	Node Deletion	First	1	0.884	Node Deletion	0.884	Writing a Spec	+0.023	Node Deletion
 drop the cancelled gigs	Node Deletion	First	1	0.817	Node Deletion	0.817	Shipping a Change	+0.023	Node Deletion
@@ -101,13 +101,13 @@ combine these duplicate customer records into one	Node Merge	First	1	0.983	Node 
 these two contacts are the same person, merge them	Node Merge	First	1	0.937	Node Merge	0.937	Conflict Journal	+0.077	Node Merge
 fold the duplicate Acme account into the original	Node Merge	First	1	0.822	Node Merge	0.822	Conflict Journal	+0.054	Node Merge
 dedupe the two vendor entries for Harbor Freight	Node Merge	First	3	0.738	Deprecating and Migrating	0.825	Deprecating and Migrating	-0.087	Bulk Import
-why didn't the play trigger for this task?	Play Workflow State	First	1	0.923	Play Workflow State	0.923	Implementing a Task	+0.046	Play Workflow State
-why hasn't the automation fired on the invoice?	Play Workflow State	First	1	0.867	Play Workflow State	0.867	Implementing a Task	+0.076	Play Workflow State
-what's still missing before the rule runs for this ticket?	Play Workflow State	First	2	0.851	Answering a Question	0.876	Answering a Question	-0.024	Play Workflow State
+why didn't the play trigger for this task?	Play Workflow State	First	1	0.923	Play Workflow State	0.923	Play Authoring	+0.068	Play Workflow State
+why hasn't the automation fired on the invoice?	Play Workflow State	First	1	0.867	Play Workflow State	0.867	Implementing an Issue	+0.072	Play Workflow State
+what's still missing before the rule runs for this ticket?	Play Workflow State	First	2	0.851	Answering a Question	0.866	Answering a Question	-0.015	Play Workflow State
 turn off the rollover play	Play Authoring	First	1	0.880	Play Authoring	0.880	Shipping a Change	+0.063	Play Authoring
-change the play so it runs when a task is marked done	Play Authoring	First	1	1.071	Play Authoring	1.071	Implementing a Task	+0.112	Play Authoring
-add a rule that archives invoices once they're paid	Play Authoring	First	3	0.841	Answering a Question	0.865	Answering a Question	-0.024	Graph Editing
-make the automation skip cancelled tasks	Play Authoring	First	2	0.846	Completing a Task	0.897	Completing a Task	-0.051	Play Authoring
+change the play so it runs when a task is marked done	Play Authoring	First	1	1.071	Play Authoring	1.071	Play Workflow State	+0.133	Play Authoring
+add a rule that archives invoices once they're paid	Play Authoring	First	3	0.841	Answering a Question	0.875	Answering a Question	-0.034	Graph Editing
+make the automation skip cancelled tasks	Play Authoring	First	2	0.846	Answering a Question	0.854	Answering a Question	-0.008	Play Authoring
 import my notes folder	Bulk Import	First	1	0.894	Bulk Import	0.894	Organization	+0.083	Bulk Import
 bring in this markdown file as a document	Bulk Import	First	1	0.945	Bulk Import	0.945	Writing a Spec	+0.121	Bulk Import
 create nodes from this markdown outline	Bulk Import	First	1	1.002	Bulk Import	1.002	Node Creation	+0.010	Bulk Import
@@ -126,16 +126,16 @@ I'm not sure what I want	Asking the User	Window	1	0.948	Asking the User	0.948	Re
 help me think this through	Asking the User	Window	1	0.871	Asking the User	0.871	Research & Search	+0.022	Research & Search
 I don't understand	Explaining	Window	1	0.946	Explaining	0.946	Research & Search	+0.061	Research & Search
 I don't follow what you mean	Explaining	Window	1	0.893	Explaining	0.893	Research & Search	+0.141	Research & Search
-pick up the next ready task	Implementing a Task	First	1	1.070	Implementing a Task	1.070	Graph Editing	+0.198	Graph Editing
-start working on the next task in the queue	Implementing a Task	First	1	1.078	Implementing a Task	1.078	Graph Editing	+0.197	Graph Editing
-implement the export task	Implementing a Task	First	1	0.995	Implementing a Task	0.995	Node Creation	+0.166	Node Creation
-continue the task I was working on	Implementing a Task	First	1	0.985	Implementing a Task	0.985	Graph Editing	+0.058	Graph Editing
-review the task that is awaiting review	Reviewing a Task	First	1	1.140	Reviewing a Task	1.140	Graph Editing	+0.269	Graph Editing
-work the review queue	Reviewing a Task	First	1	1.055	Reviewing a Task	1.055	Research & Search	+0.203	Research & Search
-check the finished work on the export task	Reviewing a Task	First	1	1.033	Reviewing a Task	1.033	Play Workflow State	+0.182	Play Workflow State
-close out the export task	Completing a Task	First	1	1.025	Completing a Task	1.025	Graph Editing	+0.201	Graph Editing
-it won't let me mark this task done	Completing a Task	First	1	0.947	Completing a Task	0.947	Graph Editing	+0.081	Graph Editing
-mark the export task done	Completing a Task	Window	1	0.943	Completing a Task	0.943	Graph Editing	+0.091	Graph Editing
+pick up the next ready task	Implementing an Issue	First	1	0.983	Implementing an Issue	0.983	Graph Editing	+0.111	Graph Editing
+start working on the next task in the queue	Implementing an Issue	First	1	0.977	Implementing an Issue	0.977	Graph Editing	+0.096	Graph Editing
+implement the export task	Implementing an Issue	First	1	0.895	Implementing an Issue	0.895	Node Creation	+0.067	Node Creation
+continue the issue I was working on	Implementing an Issue	First	1	1.035	Implementing an Issue	1.035	Graph Editing	+0.101	Graph Editing
+review the task that is awaiting review	Reviewing an Issue	First	1	1.086	Reviewing an Issue	1.086	Graph Editing	+0.216	Graph Editing
+work the review queue	Reviewing an Issue	First	1	1.012	Reviewing an Issue	1.012	Research & Search	+0.161	Research & Search
+check the finished work on the export task	Reviewing an Issue	First	1	0.924	Reviewing an Issue	0.924	Play Workflow State	+0.073	Play Workflow State
+close out the export issue	Completing an Issue	First	1	1.011	Completing an Issue	1.011	Graph Editing	+0.189	Graph Editing
+it won't let me mark this issue done	Completing an Issue	First	1	0.944	Completing an Issue	0.944	Graph Editing	+0.068	Graph Editing
+mark the export issue done	Completing an Issue	Window	1	0.965	Completing an Issue	0.965	Graph Editing	+0.095	Graph Editing
 record the decision to use Postgres for sessions	Recording a Decision	First	1	0.998	Recording a Decision	0.998	Graph Editing	+0.133	Graph Editing
 log an architecture decision: we are going with gRPC	Recording a Decision	First	1	0.997	Recording a Decision	0.997	Bulk Import	+0.197	Node Creation
 supersede the old caching decision with this one	Recording a Decision	First	1	0.911	Recording a Decision	0.911	Node Deletion	+0.071	Node Deletion
@@ -161,28 +161,34 @@ write a skill for how we cut releases	Authoring a Skill	First	1	1.030	Authoring 
 save this procedure so the agent follows it next time	Authoring a Skill	First	1	0.945	Authoring a Skill	0.945	Graph Editing	+0.059	Graph Editing
 teach the agent our naming conventions	Authoring a Skill	First	1	0.949	Authoring a Skill	0.949	Schema Creation	+0.144	Schema Creation
 update the release skill to mention the changelog	Authoring a Skill	First	1	0.987	Authoring a Skill	0.987	Graph Editing	+0.032	Graph Editing
-file a bug: the export button does nothing	Creating a Task	Window	1	0.844	Creating a Task	0.844	Bulk Import	+0.016	Bulk Import
-record a chore to upgrade the build tooling	Creating a Task	Window	1	0.960	Creating a Task	0.960	Graph Editing	+0.025	Graph Editing
-create a task for Anoop regarding v1 export format or only v2 coverage of the migration guide	Creating a Task	Window	1	0.924	Creating a Task	0.924	Node Creation	+0.006	Node Creation
-create a task for Priya to confirm the API rate limit before finishing SDK docs	Creating a Task	Window	1	0.911	Creating a Task	0.911	Node Creation	+0.050	Node Creation
-create a task for Marcus about which database region we picked that is blocking the deploy checklist	Creating a Task	Window	1	0.925	Creating a Task	0.925	Play Workflow State	+0.049	Play Workflow State
-create a task for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies	Creating a Task	Window	-	-	Reviewing a Task	0.937	Reviewing a Task	-	Play Authoring
-mark the checklist item for Query engine rewrite release branch as work to be tracked	Creating a Task	First	1	0.923	Creating a Task	0.923	Schema Creation	+0.005	Schema Creation
-find out why a checklist box on the release branch is unticked after being marked done and write up what was found as work in Query engine rewrite	Creating a Task	First	1	0.956	Creating a Task	0.956	Play Workflow State	+0.002	Play Workflow State
-raise the unticked checklist box on the release branch as a task in Query engine rewrite	Creating a Task	First	-	-	Implementing a Task	0.940	Implementing a Task	-	Graph Editing
-investigate why a task can be done with an unticked checklist box and record the cause and a regression check as a task under Query engine rewrite	Creating a Task	First	-	-	Reviewing a Task	0.981	Reviewing a Task	-	Play Workflow State
-what is waiting on me?	Answering a Question	Window	1	0.862	Answering a Question	0.862	Research & Search	+0.080	Research & Search
-show me the questions I still have to answer	Answering a Question	Window	1	0.962	Answering a Question	0.962	Research & Search	+0.134	Research & Search
-create a ticket for the login bug	not Schema Creation	NotFirst	-	0.867	Node Creation	0.921	-	-	Node Creation
+file a bug: the export button does nothing	Creating an Issue	Window	1	0.878	Creating an Issue	0.878	Bulk Import	+0.051	Bulk Import
+record a chore to upgrade the build tooling	Creating an Issue	Window	1	0.944	Creating an Issue	0.944	Graph Editing	+0.009	Graph Editing
+ask Priya to confirm the API rate limit before I finish the SDK docs	Answering a Question	Window	-	-	Researching	0.847	Researching	-	Schema Creation
+put a question to Marcus about which database region we picked, the deploy checklist waits on his answer	Answering a Question	Window	1	0.902	Answering a Question	0.902	Play Workflow State	+0.019	Play Workflow State
+create an issue for Anoop regarding v1 export format or only v2 coverage of the migration guide	Creating an Issue	Window	1	0.914	Creating an Issue	0.914	Bulk Import	+0.016	Bulk Import
+create an issue for Priya to confirm the API rate limit before finishing SDK docs	Creating an Issue	Window	1	0.922	Creating an Issue	0.922	Node Creation	+0.065	Node Creation
+create an issue for Marcus about which database region we picked that is blocking the deploy checklist	Creating an Issue	Window	1	0.911	Creating an Issue	0.911	Play Workflow State	+0.043	Graph Editing
+create an issue for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies	Creating an Issue	Window	1	0.956	Creating an Issue	0.956	Play Authoring	+0.123	Play Authoring
+mark the checklist item for Query engine rewrite release branch as work to be tracked	Creating an Issue	First	1	0.932	Creating an Issue	0.932	Schema Creation	+0.014	Schema Creation
+find out why a checklist box on the release branch is unticked after being marked done and write up what was found as an issue in Query engine rewrite	Creating an Issue	First	1	0.978	Creating an Issue	0.978	Play Workflow State	+0.041	Play Workflow State
+raise the unticked checklist box on the release branch as an issue in Query engine rewrite	Creating an Issue	First	1	0.954	Creating an Issue	0.954	Graph Editing	+0.051	Graph Editing
+investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite	Creating an Issue	First	-	-	Diagnosing a Bug	0.988	Diagnosing a Bug	-	Play Workflow State
+change the priority of the export issue to high	Editing an Issue	Window	1	1.024	Editing an Issue	1.024	Graph Editing	+0.126	Graph Editing
+cancel the issue for the login bug	Editing an Issue	Window	1	0.952	Editing an Issue	0.952	Node Deletion	+0.095	Node Deletion
+retitle the CSV export issue	Editing an Issue	Window	1	0.919	Editing an Issue	0.919	Graph Editing	+0.118	Graph Editing
+assign the export issue to Priya	Editing an Issue	Window	1	0.958	Editing an Issue	0.958	Graph Editing	+0.138	Graph Editing
+what is waiting on me?	Answering a Question	Window	1	0.852	Answering a Question	0.852	Research & Search	+0.069	Research & Search
+show me the questions I still have to answer	Answering a Question	Window	1	0.945	Answering a Question	0.945	Research & Search	+0.117	Research & Search
+create a ticket for the login bug	not Schema Creation	NotFirst	-	0.867	Creating an Issue	0.927	-	-	Node Creation
 add a new customer called Harbor Freight	not Schema Creation	NotFirst	-	0.718	Shipping a Change	0.808	-	-	Node Creation
 add another album: Blue Train by Coltrane	not Schema Creation	NotFirst	-	0.655	Conflict Journal	0.732	-	-	Conflict Journal
-log today's gig at the Blue Room, paid 300	not Schema Creation	NotFirst	-	0.658	Implementing a Task	0.690	-	-	Graph Editing
-save a view of my overdue invoices	not Schema Creation	NotFirst	-	-	Building and Changing a View	0.868	-	-	Graph Editing
+log today's gig at the Blue Room, paid 300	not Schema Creation	NotFirst	-	0.658	Graph Editing	0.685	-	-	Graph Editing
+save a view of my overdue invoices	not Schema Creation	NotFirst	-	-	Reviewing an Issue	0.869	-	-	Graph Editing
 create a saved query for open tickets	not Schema Creation	NotFirst	-	0.803	Building and Changing a View	0.878	-	-	Node Creation
-make a filter for tasks due this week	not Schema Creation	NotFirst	-	0.771	Implementing a Task	0.918	-	-	Node Creation
+make a filter for tasks due this week	not Schema Creation	NotFirst	-	0.771	Answering a Question	0.919	-	-	Node Creation
 set up a board of tickets by status	not Schema Creation	NotFirst	-	0.843	Graph Editing	0.849	-	-	Graph Editing
 I need a tracker for the venues I book	not Node Creation	NotFirst	-	0.787	Researching	0.885	-	-	Schema Creation
-start keeping tabs on who owes me money	not Node Creation	NotFirst	-	0.763	Answering a Question	0.885	-	-	Graph Editing
+start keeping tabs on who owes me money	not Node Creation	NotFirst	-	0.763	Answering a Question	0.919	-	-	Graph Editing
 link this invoice to the Acme account	not Graph Editing	NotFirst	-	0.682	Relationship Management	0.776	-	-	Relationship Management
 attach the contract to the Harbor Freight account	not Graph Editing	NotFirst	-	0.672	Shipping a Change	0.736	-	-	Relationship Management
 Add this note to my reading list collection	not Relationship Management	NotFirst	-	0.778	Researching	0.882	-	-	Node Creation
@@ -190,5 +196,5 @@ move the recipe notes into the Cooking collection	not Relationship Management	No
 merge the two Sarah Chen records	not Conflict Journal	NotFirst	-	0.838	Node Merge	0.955	-	-	Node Merge
 combine these duplicate customer records into one	not Conflict Journal	NotFirst	-	0.900	Node Merge	0.983	-	-	Node Merge
 show me the open conflicts	not Node Merge	NotFirst	-	0.740	Conflict Journal	0.955	-	-	Conflict Journal
-add a task to call the roofer on Friday	not Bulk Import	NotFirst	-	0.708	Creating a Task	0.832	-	-	Graph Editing
-new note: call the plumber	not Bulk Import	NotFirst	-	0.720	Instrumenting a Change	0.805	-	-	Graph Editing
+add a task to call the roofer on Friday	not Bulk Import	NotFirst	-	0.708	Answering a Question	0.857	-	-	Graph Editing
+new note: call the plumber	not Bulk Import	NotFirst	-	0.720	Answering a Question	0.834	-	-	Graph Editing

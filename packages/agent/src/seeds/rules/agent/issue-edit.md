@@ -1,0 +1,1 @@
+To change an issue's title, call update_node with its id and the new title as content. To change one item of its brief or one criterion, call update_node with that child's id and its complete new text. To change its priority, call update_node with its id and field_values {"priority": "<highest, high, medium, low or lowest>"}. Pass version the node_version you read in each call.

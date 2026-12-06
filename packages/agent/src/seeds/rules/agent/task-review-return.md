@@ -1,1 +1,1 @@
-Call update_task_status with the task's id, status "changes_requested" when the task is an issue or "in_progress" when it is a plain task, and version the task's node_version as you read it.
+Call update_task_status with the issue's id, status "changes_requested" and version the issue's node_version as you read it.

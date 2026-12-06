@@ -338,32 +338,32 @@ const CASES: &[Case] = &[
     // Explaining: a request to be told again, which a question does not answer.
     window("I don't understand", "Explaining"),
     window("I don't follow what you mean", "Explaining"),
-    // Implementing a Task: the work itself, from the queue to review.
-    first("pick up the next ready task", "Implementing a Task"),
+    // Implementing an Issue: the work itself, from the queue to review.
+    first("pick up the next ready task", "Implementing an Issue"),
     first(
         "start working on the next task in the queue",
-        "Implementing a Task",
+        "Implementing an Issue",
     ),
-    first("implement the export task", "Implementing a Task"),
-    first("continue the task I was working on", "Implementing a Task"),
-    // Reviewing a Task: the review queue.
+    first("implement the export task", "Implementing an Issue"),
+    first("continue the issue I was working on", "Implementing an Issue"),
+    // Reviewing an Issue: the review queue.
     first(
         "review the task that is awaiting review",
-        "Reviewing a Task",
+        "Reviewing an Issue",
     ),
-    first("work the review queue", "Reviewing a Task"),
+    first("work the review queue", "Reviewing an Issue"),
     first(
         "check the finished work on the export task",
-        "Reviewing a Task",
+        "Reviewing an Issue",
     ),
     // Addressing Review Findings has no requests here: a procedure ranks in
-    // a lane that surfaces one skill, and its sibling Reviewing a Task owns
+    // a lane that surfaces one skill, and its sibling Reviewing an Issue owns
     // the review vocabulary. It reaches an agent through the Changes
     // requested queue it is attached to, and is not found by request.
-    // Completing a Task: closing one, and a close that was refused.
-    first("close out the export task", "Completing a Task"),
-    first("it won't let me mark this task done", "Completing a Task"),
-    window("mark the export task done", "Completing a Task"),
+    // Completing an Issue: closing one, and a close that was refused.
+    first("close out the export issue", "Completing an Issue"),
+    first("it won't let me mark this issue done", "Completing an Issue"),
+    window("mark the export issue done", "Completing an Issue"),
     // Recording a Decision.
     first(
         "record the decision to use Postgres for sessions",
@@ -469,32 +469,41 @@ const CASES: &[Case] = &[
         "update the release skill to mention the changelog",
         "Authoring a Skill",
     ),
-    // Creating a Task: work found outside a spec, and the questions waiting
+    // Creating an Issue: work found outside a spec, and the questions waiting
     // on the user.
     window(
         "file a bug: the export button does nothing",
-        "Creating a Task",
+        "Creating an Issue",
     ),
     window(
         "record a chore to upgrade the build tooling",
-        "Creating a Task",
+        "Creating an Issue",
     ),
-    // A question put down for a person, as Stage 1 words it: a task for them.
+    // A question that work waits on, put to the person who owes the answer.
     window(
-        "create a task for Anoop regarding v1 export format or only v2 coverage of the migration guide",
-        "Creating a Task",
-    ),
-    window(
-        "create a task for Priya to confirm the API rate limit before finishing SDK docs",
-        "Creating a Task",
+        "ask Priya to confirm the API rate limit before I finish the SDK docs",
+        "Answering a Question",
     ),
     window(
-        "create a task for Marcus about which database region we picked that is blocking the deploy checklist",
-        "Creating a Task",
+        "put a question to Marcus about which database region we picked, the deploy checklist waits on his answer",
+        "Answering a Question",
+    ),
+    // Work put down for a person, as Stage 1 words it: an issue for them.
+    window(
+        "create an issue for Anoop regarding v1 export format or only v2 coverage of the migration guide",
+        "Creating an Issue",
     ),
     window(
-        "create a task for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies",
-        "Creating a Task",
+        "create an issue for Priya to confirm the API rate limit before finishing SDK docs",
+        "Creating an Issue",
+    ),
+    window(
+        "create an issue for Marcus about which database region we picked that is blocking the deploy checklist",
+        "Creating an Issue",
+    ),
+    window(
+        "create an issue for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies",
+        "Creating an Issue",
     ),
     // Work to be tracked, or found out and written up as work, as Stage 1
     // words it. The first two are what Stage 1 made of two requests an agent
@@ -504,20 +513,31 @@ const CASES: &[Case] = &[
     // 0.926) until its `not_for` named getting a bug tracked as work.
     first(
         "mark the checklist item for Query engine rewrite release branch as work to be tracked",
-        "Creating a Task",
+        "Creating an Issue",
     ),
     first(
-        "find out why a checklist box on the release branch is unticked after being marked done and write up what was found as work in Query engine rewrite",
-        "Creating a Task",
+        "find out why a checklist box on the release branch is unticked after being marked done and write up what was found as an issue in Query engine rewrite",
+        "Creating an Issue",
     ),
     first(
-        "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
-        "Creating a Task",
+        "raise the unticked checklist box on the release branch as an issue in Query engine rewrite",
+        "Creating an Issue",
     ),
     first(
-        "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as a task under Query engine rewrite",
-        "Creating a Task",
+        "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite",
+        "Creating an Issue",
     ),
+    // Editing an Issue: an issue that is already filed, changed in place.
+    window(
+        "change the priority of the export issue to high",
+        "Editing an Issue",
+    ),
+    window("cancel the issue for the login bug", "Editing an Issue"),
+    window(
+        "retitle the CSV export issue",
+        "Editing an Issue",
+    ),
+    window("assign the export issue to Priya", "Editing an Issue"),
     window("what is waiting on me?", "Answering a Question"),
     window(
         "show me the questions I still have to answer",
@@ -586,19 +606,48 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
         "make a task to renew the domain",
         "Splitting a Spec into Issues",
     ),
-    ("make a task to renew the domain", "Implementing a Task"),
+    ("make a task to renew the domain", "Implementing an Issue"),
+    // A plain to-do is a task, and no issue skill serves it.
+    ("add a to-do to buy milk", "Creating an Issue"),
+    ("add a to-do to buy milk", "Editing an Issue"),
+    ("add a to-do to buy milk", "Implementing an Issue"),
+    ("add a to-do to buy milk", "Reviewing an Issue"),
+    ("add a to-do to buy milk", "Completing an Issue"),
+    // Closing a plain to-do is not closing out an issue.
+    ("close out the task to buy milk", "Completing an Issue"),
+    (
+        "remind me to call the dentist on Monday",
+        "Creating an Issue",
+    ),
+    (
+        "remind me to call the dentist on Monday",
+        "Editing an Issue",
+    ),
     (
         "add a task to call the roofer on Friday",
-        "Implementing a Task",
+        "Creating an Issue",
+    ),
+    (
+        "add a task to call the roofer on Friday",
+        "Editing an Issue",
+    ),
+    // A field of some other record is not an issue being edited.
+    (
+        "the Camden invoice came in, mark it paid",
+        "Editing an Issue",
+    ),
+    (
+        "add a task to call the roofer on Friday",
+        "Implementing an Issue",
     ),
     // A field or a state of some other record is not a task being closed.
     (
         "the Camden invoice came in, mark it paid",
-        "Completing a Task",
+        "Completing an Issue",
     ),
     (
         "set the due date on the roofing task to Friday",
-        "Completing a Task",
+        "Completing an Issue",
     ),
     // An automation is a play, not a written instruction.
     (
@@ -628,14 +677,12 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
 /// miss and nothing else: a request listed here that is also in
 /// [`REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD`] still fails if that skill leads it.
 const NOT_YET_WON: &[&str] = &[
-    // Reviewing a Task leads by 0.010 (0.984 against 0.974).
-    "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as a task under Query engine rewrite",
-    // Creating a Task is not among the candidates; Implementing a Task leads
-    // at 0.940.
-    "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
-    // A task for a person whose query also carries the thing it waits on:
-    // "press release ... until she replies" leads Reviewing a Task.
-    "create a task for Dana: whether legal approved the launch copy and I am blocked on the press release until she replies",
+    // A question for someone worded as "ask <person> to confirm": Researching
+    // leads at 0.847 and Answering a Question is outside the four it keeps.
+    "ask Priya to confirm the API rate limit before I finish the SDK docs",
+    // Diagnosing a Bug leads the procedure lane: the request opens with
+    // investigating why, which is that skill's own vocabulary.
+    "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite",
     // One new record, which a skill that cannot create one leads.
     "log a new invoice for Acme, $2400, due next month",
     "add another album: Blue Train by Coltrane",
@@ -671,7 +718,7 @@ const NOT_YET_WON: &[&str] = &[
 const REOWNED_BY_RECORDING_A_DECISION: &[&str] = &[
     "log the design decisions for the system and who authored each one",
     "create a record of who made which architecture decision",
-    "point rebuild task at the decision it has to respect",
+    "point the rebuild issue at the decision it has to respect",
 ];
 
 /// The labelled set of the embedding prefix study, as window cases, under

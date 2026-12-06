@@ -1,4 +1,4 @@
-This is the procedure for a defect whose cause nobody has found. It ends in evidence, not in a guess: a reproduction, a cause, and a regression test that was seen to fail before the fix. When the report is already understood and only needs writing down as work, use Creating a Task instead. When what is unclear is what the user wants rather than why something fails, use Asking the User.
+This is the procedure for a defect whose cause nobody has found. It ends in evidence, not in a guess: a reproduction, a cause, and a regression test that was seen to fail before the fix. When the report is already understood and only needs writing down as work, use Creating an Issue instead. When what is unclear is what the user wants rather than why something fails, use Asking the User.
 
 STEP 1, LOOK FOR WHAT IS ALREADY KNOWN: <!-- include: task-create-find-built --> <!-- include: decision-find-first --> A bug already recorded is worked there and not recorded again, and a decision that says the behaviour is intended is the answer: tell the user what it says and stop unless they want it reopened.
 
@@ -12,7 +12,7 @@ STEP 5, PUT THE USER IN THE LOOP WHEN THE FIX IS NOT YOURS TO CHOOSE: a cause th
 
 STEP 6, GUARD IT WITH A TEST SEEN TO FAIL: write the regression test from the minimal case, run it against the code as it is and keep the failing output, then make the fix and run it again and keep the passing output. A test that never failed shows nothing about the bug. A bug with no code to test, such as a record in the wrong state, is guarded by the check that finds it, and the evidence says why no test was written.
 
-STEP 7, WRITE WHAT YOU FOUND, WHERE THE WORK IS: when you were working a task, add a section to that task with the reproduction, the cause and the evidence. <!-- include: section-create --> When you were not, record it as work. The brief is the reproduction, the cause and the evidence, and the checklist is the fix and its regression test, each unchecked. <!-- include: task-create-whole --> The bug is not written as fixed here: the work is done by Implementing a Task, which reads this record.
+STEP 7, WRITE WHAT YOU FOUND, WHERE THE WORK IS: when you were working an issue, add a section to that issue with the reproduction, the cause and the evidence. <!-- include: section-create --> When you were not, record it as an issue in its software project, asking the user which project when you cannot tell. Its title is short, a few words that name the change; the brief is the reproduction, the cause and the evidence, and the checklist is the fix and its regression test, each unchecked. <!-- include: task-create-whole --> The bug is not written as fixed here: the work is done by Implementing an Issue, which reads this record.
 
 <!-- include: delivery-gates -->
 

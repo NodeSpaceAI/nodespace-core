@@ -10,7 +10,7 @@ STEP 4, RUN IT AND WRITE WHAT IT SHOWED: run it, and keep the command and what i
 
 STEP 5, DISCARD IT: delete the prototype. A snippet that states a decision more exactly than prose can, such as a state machine or a type shape, is kept in the decision, trimmed and marked as from a prototype. Nothing else is carried into the real work: the real work is written test-first from the decision, not grown from the prototype.
 
-STEP 6, RECORD THE DECISION: follow Recording a Decision, and cite what the prototype showed in its body: the question, the command, what it printed and what was turned down because of it. <!-- include: decision-create --> A decision that settles a spec or a task is linked from it. <!-- include: decision-link --> Its status is the user's to set.
+STEP 6, RECORD THE DECISION: follow Recording a Decision, and cite what the prototype showed in its body: the question, the command, what it printed and what was turned down because of it. <!-- include: decision-create --> A decision that settles a spec or an issue is linked from it. <!-- include: decision-link --> Its status is the user's to set.
 
 <!-- include: rejected-write -->
 
