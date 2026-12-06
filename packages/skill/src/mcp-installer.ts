@@ -1,5 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { MCP_CLIENTS } from './mcp-clients.js';
 import type { McpClientName } from './mcp-clients.js';
@@ -14,13 +25,15 @@ import type { McpClientName } from './mcp-clients.js';
  * -- `packages/skill`'s `dependencies` stays `{}`) rather than inventing a
  * parallel one.
  *
- * Deliberately NOT called by `install()`/`uninstall()` in `installer.ts`, and
- * not run automatically by anything: per ADR-038's Trust Boundary, this tool
- * must not be registered until a user has explicitly turned it on. The only
- * callers are `install.ts`'s `mcp-install`/`mcp-uninstall`/`mcp-status`
- * commands, invoked by `nodespace mcp install`/`uninstall`/`status`
- * (`packages/cli/src/commands/mcp.rs`). The client config written here is
- * the enablement: nothing else is stored, and the server reads no setting.
+ * Deliberately NOT called by `install()`/`uninstall()` in `installer.ts`: per
+ * ADR-038's Trust Boundary, this tool must not be registered until a user has
+ * explicitly turned it on. The only callers are `install.ts`'s `mcp-*`
+ * commands, which run when a user asks for them: through `nodespace mcp
+ * install`/`uninstall`/`status` and `nodespace uninstall`
+ * (`packages/cli/src/commands/mcp.rs`, `uninstall.rs`), or through the desktop
+ * app's first-launch question and its settings
+ * (`packages/desktop-app/app-lib/src/desktop_client.rs`). The client config
+ * written here is the enablement: the server reads no setting.
  */
 
 export interface McpInstallResult {
@@ -36,6 +49,20 @@ export interface McpUninstallResult {
   removed: boolean;
   configPath: string;
   skipReason?: string;
+}
+
+/** What a caller needs to ask about, or show, one client's connection. */
+export interface McpClientStatus {
+  client: McpClientName;
+  displayName: string;
+  /** The file a connect or disconnect changes. */
+  configPath: string;
+  /** The client is installed on this machine. */
+  detected: boolean;
+  /** The config holds this package's entry. */
+  connected: boolean;
+  /** Why the existing config cannot be safely read or changed, if it cannot. */
+  problem: string | null;
 }
 
 function detectMcpClients(): McpClientName[] {
@@ -97,25 +124,51 @@ function readJsonObject(path: string): Record<string, unknown> {
 }
 
 /**
- * Writes `obj` to `path` via a temp file in the same directory followed by
- * an atomic rename, so a client reading `path` mid-write (or a crash
- * partway through) never sees truncated/partial JSON -- the same
- * crash-safety shape `packages/daemon`'s `write_config_atomic` uses for
- * settings files, at the rigor this file's own risk warrants (a client
- * config, not a file carrying API keys, so no owner-only permissions step).
+ * The file a write to `path` must land in: `path` itself, or the end of the
+ * symlink chain starting there, which need not exist yet.
  */
-function writeJsonObjectAtomic(path: string, obj: Record<string, unknown>): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmpPath = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmpPath, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  renameSync(tmpPath, path);
+function writeTarget(path: string): string {
+  let current = path;
+  for (let hop = 0; hop < 40; hop++) {
+    if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) break;
+    current = resolve(dirname(current), readlinkSync(current));
+  }
+  return current;
 }
 
-function mcpServersOf(config: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Writes `obj` to `path` via a temp file in the same directory followed by
+ * an atomic rename, so a client reading `path` mid-write (or a crash
+ * partway through) never sees truncated/partial JSON. A symlinked config is
+ * written at its target, and an existing file keeps its permissions: other
+ * servers' entries can hold credentials, which a rewrite must not expose.
+ */
+function writeJsonObjectAtomic(path: string, obj: Record<string, unknown>): void {
+  const target = writeTarget(path);
+  mkdirSync(dirname(target), { recursive: true });
+  const mode = statSync(target, { throwIfNoEntry: false })?.mode;
+  const tmpPath = `${target}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmpPath, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    if (mode !== undefined) chmodSync(tmpPath, mode & 0o777);
+    renameSync(tmpPath, target);
+  } catch (e) {
+    rmSync(tmpPath, { force: true });
+    throw e;
+  }
+}
+
+/**
+ * The config's `mcpServers` object, empty when the key is absent. Throws when
+ * the key holds anything else, which a write here would otherwise discard.
+ */
+function mcpServersOf(config: Record<string, unknown>, path: string): Record<string, unknown> {
   const existing = config.mcpServers;
-  return existing && typeof existing === 'object' && !Array.isArray(existing)
-    ? (existing as Record<string, unknown>)
-    : {};
+  if (existing === undefined) return {};
+  if (existing === null || typeof existing !== 'object' || Array.isArray(existing)) {
+    throw new Error(`expected "mcpServers" in ${path} to be a JSON object. Fix it by hand, then re-run.`);
+  }
+  return existing as Record<string, unknown>;
 }
 
 /**
@@ -148,9 +201,13 @@ export function installMcp(
       continue;
     }
 
-    let existing: Record<string, unknown>;
     try {
-      existing = readJsonObject(config.configPath);
+      const existing = readJsonObject(config.configPath);
+      const mcpServers = mcpServersOf(existing, config.configPath);
+      mcpServers[config.serverKey] = { command: nodespacePath, args: ['mcp'] };
+      existing.mcpServers = mcpServers;
+      writeJsonObjectAtomic(config.configPath, existing);
+      results.push({ client: name, installed: true, configPath: config.configPath });
     } catch (e) {
       results.push({
         client: name,
@@ -158,14 +215,7 @@ export function installMcp(
         configPath: config.configPath,
         skipReason: (e as Error).message,
       });
-      continue;
     }
-
-    const mcpServers = mcpServersOf(existing);
-    mcpServers[config.serverKey] = { command: nodespacePath, args: ['mcp'] };
-    existing.mcpServers = mcpServers;
-    writeJsonObjectAtomic(config.configPath, existing);
-    results.push({ client: name, installed: true, configPath: config.configPath });
   }
 
   return results;
@@ -191,9 +241,16 @@ export function uninstallMcp(targetClients?: McpClientName[]): McpUninstallResul
       continue;
     }
 
-    let existing: Record<string, unknown>;
     try {
-      existing = readJsonObject(config.configPath);
+      const existing = readJsonObject(config.configPath);
+      const mcpServers = mcpServersOf(existing, config.configPath);
+      const present = config.serverKey in mcpServers;
+      if (present) {
+        delete mcpServers[config.serverKey];
+        existing.mcpServers = mcpServers;
+        writeJsonObjectAtomic(config.configPath, existing);
+      }
+      results.push({ client: name, removed: present, configPath: config.configPath });
     } catch (e) {
       results.push({
         client: name,
@@ -201,41 +258,41 @@ export function uninstallMcp(targetClients?: McpClientName[]): McpUninstallResul
         configPath: config.configPath,
         skipReason: (e as Error).message,
       });
-      continue;
     }
-
-    const mcpServers = mcpServersOf(existing);
-    if (!(config.serverKey in mcpServers)) {
-      results.push({ client: name, removed: false, configPath: config.configPath });
-      continue;
-    }
-
-    delete mcpServers[config.serverKey];
-    existing.mcpServers = mcpServers;
-    writeJsonObjectAtomic(config.configPath, existing);
-    results.push({ client: name, removed: true, configPath: config.configPath });
   }
 
   return results;
 }
 
 /**
- * Which of `targetClients` (or every configured client, if omitted)
- * currently have an `mcpServers` entry under this package's key -- a pure
- * read, no mutation. A config that fails to parse reads as "not present"
- * rather than throwing: status reporting must not itself crash on a
- * malformed file another tool wrote.
+ * Every configured client's detection and connection state: a pure read. A
+ * config that cannot be read reports a `problem` instead of throwing, since
+ * status reporting must not itself crash on a file another tool wrote.
  */
-export function checkMcpInstalled(targetClients?: McpClientName[]): McpClientName[] {
-  const clients = targetClients ?? MCP_CLIENTS.map(c => c.name);
-  return clients.filter(name => {
-    const config = MCP_CLIENTS.find(c => c.name === name);
-    if (!config || !existsSync(config.configPath)) return false;
+export function describeMcpClients(targetClients?: McpClientName[]): McpClientStatus[] {
+  const names = targetClients ?? MCP_CLIENTS.map(c => c.name);
+  return MCP_CLIENTS.filter(config => names.includes(config.name)).map(config => {
+    const status: McpClientStatus = {
+      client: config.name,
+      displayName: config.displayName,
+      configPath: config.configPath,
+      detected: existsSync(config.detectionDir),
+      connected: false,
+      problem: null,
+    };
     try {
-      const existing = readJsonObject(config.configPath);
-      return config.serverKey in mcpServersOf(existing);
-    } catch {
-      return false;
+      const servers = mcpServersOf(readJsonObject(config.configPath), config.configPath);
+      status.connected = config.serverKey in servers;
+    } catch (e) {
+      status.problem = (e as Error).message;
     }
+    return status;
   });
+}
+
+/** Which of `targetClients` (or every configured client) have this package's entry. */
+export function checkMcpInstalled(targetClients?: McpClientName[]): McpClientName[] {
+  return describeMcpClients(targetClients)
+    .filter(status => status.connected)
+    .map(status => status.client);
 }

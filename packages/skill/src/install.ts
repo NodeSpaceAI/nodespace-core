@@ -23,7 +23,7 @@ import {
 } from './installer.js';
 import type { AgentName, InstallResult, IntegrationStatus } from './types.js';
 import { AGENTS } from './agents.js';
-import { installMcp, uninstallMcp, checkMcpInstalled } from './mcp-installer.js';
+import { installMcp, uninstallMcp, checkMcpInstalled, describeMcpClients } from './mcp-installer.js';
 import type { McpClientName } from './mcp-clients.js';
 import { MCP_CLIENTS } from './mcp-clients.js';
 
@@ -85,16 +85,22 @@ function pluginManaged(): boolean {
  * exactly as before.
  */
 export function extractResourceRoot(argv: string[]): { rest: string[]; resourceRoot?: string } {
+  const { rest, value } = extractFlag(argv, '--resource-root');
+  return { rest, resourceRoot: value };
+}
+
+/** Pull `<flag> <value>` out of argv, wherever it appears. */
+export function extractFlag(argv: string[], flag: string): { rest: string[]; value?: string } {
   const rest: string[] = [];
-  let resourceRoot: string | undefined;
+  let value: string | undefined;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--resource-root') {
-      resourceRoot = argv[++i];
+    if (argv[i] === flag) {
+      value = argv[++i];
     } else {
       rest.push(argv[i]);
     }
   }
-  return { rest, resourceRoot };
+  return { rest, value };
 }
 
 /**
@@ -106,7 +112,8 @@ export function mcpSkipReasonText(reason: string | undefined): string {
 }
 
 function main(): void {
-  const { rest: positional, resourceRoot } = extractResourceRoot(process.argv.slice(2));
+  const { rest, resourceRoot } = extractResourceRoot(process.argv.slice(2));
+  const { rest: positional, value: nodespacePath } = extractFlag(rest, '--nodespace-path');
   const command = positional[0];
   const agentArg = positional[1] as AgentName | undefined;
 
@@ -147,6 +154,12 @@ Commands:
   mcp-status [client]    Report which (of the specified, or every configured)
                           MCP clients currently have a config entry -- a pure
                           filesystem check, no install/uninstall side effects
+  mcp-clients [client]   Print each MCP client's detection and connection state,
+                          with the config file a change would write, as JSON.
+                          Side-effect free
+
+--nodespace-path <path> The \`nodespace\` binary mcp-install writes into the
+                         client's config. Found on $PATH when absent.
 
 Agents: ${validAgents.join(', ')}
 MCP clients: ${validMcpClients.join(', ')}
@@ -305,7 +318,9 @@ Examples:
       }
     }
   } else if (command === 'mcp-install') {
-    const results = installMcp(targetMcpClients);
+    const results = nodespacePath
+      ? installMcp(targetMcpClients, nodespacePath)
+      : installMcp(targetMcpClients);
 
     if (results.length === 0) {
       console.log('No supported bash-less MCP clients detected.');
@@ -345,10 +360,16 @@ Examples:
     for (const result of results) {
       if (result.removed) {
         console.log(`✓ ${result.client}: MCP config removed`);
+      } else if (result.skipReason) {
+        console.log(`⚠ ${result.client}: ${result.skipReason}`);
       } else {
-        console.log(`  ${result.client}: ${result.skipReason ?? 'nothing to remove'}`);
+        console.log(`  ${result.client}: nothing to remove`);
       }
     }
+  } else if (command === 'mcp-clients') {
+    // JSON, unlike the marker lines above: the desktop app needs the file path
+    // and a problem text for each client, not just whether it is marked.
+    console.log(JSON.stringify(describeMcpClients(targetMcpClients)));
   } else if (command === 'mcp-status') {
     const present = new Set(checkMcpInstalled(targetMcpClients));
     const checked = targetMcpClients ?? validMcpClients;

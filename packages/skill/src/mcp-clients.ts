@@ -13,6 +13,8 @@ export type McpClientName = 'claude-desktop';
 
 export interface McpClientConfig {
   name: McpClientName;
+  /** The name a person knows the client by. */
+  displayName: string;
   /**
    * Directory whose existence signals the client is installed on this
    * machine -- the same detection shape `agents.ts`'s `detectionDir` uses.
@@ -27,12 +29,8 @@ export interface McpClientConfig {
 const home = homedir();
 
 /**
- * Claude Desktop's per-OS config directory. `nodespace mcp` (the server this
- * config would point at) only runs on Unix -- `packages/cli`'s `run()` bails
- * immediately on Windows, unconditionally, for every subcommand, since its
- * only transport is a Unix domain socket -- so only macOS/Linux are worth
- * resolving here. A Windows install of this package would still import
- * cleanly (this returns a path, just one nothing here can ever act on).
+ * Claude Desktop's config directory on macOS and Linux. Its Windows location
+ * is not resolved here, so Claude Desktop is not detected on Windows.
  */
 function claudeDesktopConfigDir(): string {
   if (process.platform === 'darwin') {
@@ -45,6 +43,7 @@ function claudeDesktopConfigDir(): string {
 export const MCP_CLIENTS: McpClientConfig[] = [
   {
     name: 'claude-desktop',
+    displayName: 'Claude Desktop',
     detectionDir: claudeDesktopConfigDir(),
     configPath: join(claudeDesktopConfigDir(), 'claude_desktop_config.json'),
     serverKey: 'nodespace',

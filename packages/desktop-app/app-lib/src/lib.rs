@@ -41,6 +41,9 @@ pub mod coexistence;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod bundled_model;
 
+// Desktop MCP clients (Claude Desktop)
+pub mod desktop_client;
+
 // First-launch skill installer
 pub mod skill_setup;
 
@@ -1029,6 +1032,11 @@ fn run_app(extensions: AppExtensions, context: tauri::Context<tauri::Wry>) {
             commands::onboarding::get_identity_prefill,
             commands::onboarding::should_prompt_identity_backfill,
             commands::onboarding::dismiss_identity_backfill_prompt,
+            // Desktop MCP clients (Claude Desktop)
+            commands::onboarding::get_desktop_clients,
+            commands::onboarding::connect_desktop_client,
+            commands::onboarding::disconnect_desktop_client,
+            commands::onboarding::decline_desktop_clients,
         ])
         .build(context)
         .expect("error while building tauri application");

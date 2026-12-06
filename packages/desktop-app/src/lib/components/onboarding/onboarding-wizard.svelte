@@ -7,6 +7,7 @@
   import { coreModal } from '$lib/actions/core-modal';
   import { splitFullName } from '$lib/utils/split-full-name';
   import { displayAgentName, formatAgentList } from '$lib/utils/agent-names';
+  import type { DesktopClientStatus } from '$lib/types/desktop-client';
 
   const log = createLogger('OnboardingWizard');
 
@@ -28,7 +29,7 @@
 
   // ── types ──────────────────────────────────────────────────────────────────
 
-  type WizardStep = 'identity' | 'path' | 'skill' | 'summary';
+  type WizardStep = 'identity' | 'path' | 'skill' | 'desktop' | 'summary';
 
   interface OnboardingStatus {
     completed: boolean;
@@ -147,6 +148,23 @@
   // What configure_path actually did, for the success banner.
   let pathResult = $state<PathConfigResult | null>(null);
 
+  // ── desktop client step state ────────────────────────────────────────────
+
+  // The desktop clients to ask about: installed, not connected, and not
+  // already declined. The step exists only while this is non-empty.
+  let desktopOffers = $state<DesktopClientStatus[]>([]);
+  let desktopDone = $state(false);
+
+  // Both probes decide which steps follow, so the user cannot move past the
+  // PATH or skill step until they have answered: a question that arrived late
+  // would otherwise never be asked.
+  let agentsProbed = $state(false);
+  let desktopProbed = $state(false);
+  const probing = $derived(!(agentsProbed && desktopProbed));
+
+  const showDesktop = $derived(desktopOffers.length > 0);
+  const desktopNames = $derived(desktopOffers.map((offer) => offer.displayName).join(' and '));
+
   // ── derived step sequence ──────────────────────────────────────────────────
 
   const stepSequence = $derived(
@@ -156,6 +174,7 @@
       if (showIdentity) steps.push('identity');
       steps.push('path');
       if (showSkill) steps.push('skill');
+      if (showDesktop) steps.push('desktop');
       steps.push('summary');
       return steps;
     })()
@@ -208,6 +227,22 @@
           // failing inside it: offer the step with generic wording.
           showSkill = true;
           log.warn('Could not detect agents', err);
+        })
+        .finally(() => {
+          agentsProbed = true;
+        });
+
+      invoke<DesktopClientStatus[]>('get_desktop_clients')
+        .then((clients) => {
+          desktopOffers = clients.filter((client) => client.offer);
+        })
+        .catch((err) => {
+          // Nothing found, so nothing is asked. Settings reports the failure
+          // and offers a retry.
+          log.warn('Could not check for desktop clients', err);
+        })
+        .finally(() => {
+          desktopProbed = true;
         });
     }
     loadIdentity();
@@ -325,6 +360,38 @@
     }
   }
 
+  async function handleConnectDesktop() {
+    isLoading = true;
+    stepError = null;
+    try {
+      for (const offer of desktopOffers) {
+        await invoke('connect_desktop_client', { client: offer.client });
+      }
+      desktopDone = true;
+      stepSuccess = true;
+      log.info('Desktop client connected', { clients: desktopNames });
+    } catch (err) {
+      stepError = toError(err).message;
+      log.error('Failed to connect a desktop client', err);
+    } finally {
+      isLoading = false;
+    }
+  }
+
+  // Saved as soon as it is given, so a wizard closed before its last step does
+  // not ask again.
+  async function declineDesktop() {
+    isLoading = true;
+    try {
+      await invoke('decline_desktop_clients');
+    } catch (err) {
+      log.warn('Could not remember the answer about desktop clients', err);
+    } finally {
+      isLoading = false;
+    }
+    nextStep();
+  }
+
   // The agent list as it appears in the skill step's question. Falls back to
   // "your coding agents" when detection came back empty (a failed or
   // not-yet-resolved probe) — vague, but never wrong, which a guess at one
@@ -368,7 +435,7 @@
   // exactly the state that changes which primary button is shown, so it never
   // steals focus mid-interaction (there are no text inputs to interrupt).
   $effect(() => {
-    const refocusKey = `${currentStep}:${stepSuccess}:${pathWasAlreadyConfigured}`;
+    const refocusKey = `${currentStep}:${stepSuccess}:${pathWasAlreadyConfigured}:${probing}`;
     if (!dialogEl) return;
     log.debug('Re-anchoring wizard focus', { refocusKey });
     (dialogEl.querySelector<HTMLElement>('.primary-button') ?? dialogEl).focus();
@@ -495,7 +562,7 @@
             Already configured — <code>nodespace</code> already runs from your terminal.
           </div>
           <div class="step-actions">
-            <button class="primary-button" onclick={nextStep}>Next</button>
+            <button class="primary-button" onclick={nextStep} disabled={probing}>Next</button>
           </div>
         {:else if stepSuccess}
           <div class="success-banner">
@@ -512,7 +579,7 @@
             {/if}
           </div>
           <div class="step-actions">
-            <button class="primary-button" onclick={nextStep}>Next</button>
+            <button class="primary-button" onclick={nextStep} disabled={probing}>Next</button>
           </div>
         {:else}
           {#if stepError}
@@ -522,7 +589,9 @@
             <button class="primary-button" onclick={handleConfigurePath} disabled={isLoading}>
               {isLoading ? 'Configuring…' : 'Add to PATH'}
             </button>
-            <button class="skip-button" onclick={skipCurrentStep} disabled={isLoading}>Skip</button>
+            <button class="skip-button" onclick={skipCurrentStep} disabled={isLoading || probing}>
+              Skip
+            </button>
           </div>
         {/if}
       {/if}
@@ -565,7 +634,7 @@
             </div>
           {/if}
           <div class="step-actions">
-            <button class="primary-button" onclick={nextStep}>Next</button>
+            <button class="primary-button" onclick={nextStep} disabled={probing}>Next</button>
           </div>
         {:else}
           {#if stepError}
@@ -575,7 +644,47 @@
             <button class="primary-button" onclick={handleConfigureSkill} disabled={isLoading}>
               {isLoading ? 'Installing…' : 'Add Skill'}
             </button>
-            <button class="skip-button" onclick={skipCurrentStep} disabled={isLoading}>Skip</button>
+            <button class="skip-button" onclick={skipCurrentStep} disabled={isLoading || probing}>
+              Skip
+            </button>
+          </div>
+        {/if}
+      {/if}
+
+      <!-- ── Desktop client step ───────────────────────────────────────── -->
+      {#if currentStep === 'desktop'}
+        <div class="onboarding-header">
+          <h2>Connect {desktopNames} to NodeSpace?</h2>
+          <p>
+            A desktop chat has no terminal, so it reaches NodeSpace through an entry in its own
+            configuration file. Connecting adds a <code>nodespace</code> entry and keeps the rest
+            of the file. The chat can then run NodeSpace commands against whichever database is
+            active.
+          </p>
+        </div>
+
+        <ul class="file-list">
+          {#each desktopOffers as offer (offer.client)}
+            <li>{offer.displayName}: <code>{offer.configPath}</code></li>
+          {/each}
+        </ul>
+
+        {#if stepSuccess}
+          <div class="success-banner">Connected. Quit and reopen {desktopNames} to use it.</div>
+          <div class="step-actions">
+            <button class="primary-button" onclick={nextStep}>Next</button>
+          </div>
+        {:else}
+          {#if stepError}
+            <div class="error-banner">{stepError}</div>
+          {/if}
+          <div class="step-actions">
+            <button class="primary-button" onclick={handleConnectDesktop} disabled={isLoading}>
+              {isLoading ? 'Working…' : 'Connect'}
+            </button>
+            <button class="skip-button" onclick={declineDesktop} disabled={isLoading}>
+              Don't connect
+            </button>
           </div>
         {/if}
       {/if}
@@ -653,6 +762,27 @@
                   NodeSpace skill
                 {/if}
                 {#if !skillDone}<span class="summary-note">(skipped)</span>{/if}
+              </span>
+            </li>
+          {/if}
+
+          {#if showDesktop}
+            <li class:configured={desktopDone} class:skipped={!desktopDone}>
+              <span class="summary-icon">
+                {#if desktopDone}
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                {:else}
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                {/if}
+              </span>
+              <span>
+                {desktopNames}
+                {#if !desktopDone}<span class="summary-note">(not connected)</span>{/if}
               </span>
             </li>
           {/if}
@@ -811,6 +941,24 @@
     padding: 0.625rem 0.875rem;
     margin-bottom: 1.25rem;
     line-height: 1.5;
+  }
+
+  /* The files the desktop client step would change */
+  .file-list {
+    list-style: none;
+    margin: 0 0 1.25rem;
+    padding: 0;
+    font-size: 0.875rem;
+    color: hsl(var(--foreground));
+    line-height: 1.5;
+  }
+
+  .file-list code {
+    font-size: 0.8125rem;
+    background: hsl(var(--muted));
+    padding: 0.1em 0.3em;
+    border-radius: 3px;
+    overflow-wrap: anywhere;
   }
 
   /* Actions */

@@ -160,9 +160,9 @@ pub struct SkippedAgent {
 /// means has SKILL.md on disk, `detect` means is present at all. Naming it
 /// `installed` made two of those three readings a lie at the call site.
 #[derive(Debug, Default, PartialEq)]
-struct InstallOutcome {
-    marked: Vec<String>,
-    skipped: Vec<SkippedAgent>,
+pub(crate) struct InstallOutcome {
+    pub(crate) marked: Vec<String>,
+    pub(crate) skipped: Vec<SkippedAgent>,
 }
 
 fn setup_path() -> Result<PathBuf> {
@@ -969,7 +969,7 @@ fn compiled_installer_command(binary: &Path, resource_root: &Path, subcommand: &
 /// Run the installer's `install` subcommand and collect installed agent
 /// names from stdout. Returns an error string on non-zero exit. Dispatches
 /// on [`Installer`]: the compiled binary needs no runtime fallthrough at
-/// all, the script needs [`run_installer_with_runtimes`]'s `bun`-then-`node`
+/// all, the script needs [`spawn_with_runtimes`]'s `bun`-then-`node`
 /// logic.
 fn run_skill_installer(installer: &Installer) -> Result<InstallOutcome, String> {
     run_skill_installer_subcommand(installer, "install")
@@ -985,21 +985,50 @@ fn run_skill_installer_subcommand(
     installer: &Installer,
     subcommand: &str,
 ) -> Result<InstallOutcome, String> {
+    parse_installer_output(installer_output(installer, &[OsStr::new(subcommand)])?)
+}
+
+/// Run the installer with `args` (the subcommand first) and hand back the
+/// finished process, whatever its exit status.
+fn installer_output(
+    installer: &Installer,
+    args: &[&OsStr],
+) -> Result<std::process::Output, String> {
     match installer {
         Installer::Compiled {
             binary,
             resource_root,
         } => {
-            let output = compiled_installer_command(binary, resource_root, subcommand)
+            let (subcommand, rest) = split_subcommand(args)?;
+            compiled_installer_command(binary, resource_root, subcommand)
+                .args(rest)
                 .env("PATH", augmented_cli_path())
                 .output()
-                .map_err(|e| format!("Failed to launch the compiled skill installer: {e}"))?;
-            parse_installer_output(output)
+                .map_err(|e| format!("Failed to launch the compiled skill installer: {e}"))
         }
-        Installer::Script { path } => {
-            run_installer_with_runtimes(path, subcommand, &INSTALLER_RUNTIMES)
-        }
+        Installer::Script { path } => spawn_with_runtimes(path, args, &INSTALLER_RUNTIMES),
     }
+}
+
+fn split_subcommand<'a>(args: &'a [&'a OsStr]) -> Result<(&'a str, &'a [&'a OsStr]), String> {
+    args.split_first()
+        .and_then(|(first, rest)| Some((first.to_str()?, rest)))
+        .ok_or_else(|| "The installer needs a subcommand".to_string())
+}
+
+/// Resolve the installer and run it with `args` on the blocking thread pool,
+/// for the modules that read its output themselves.
+pub(crate) async fn run_installer<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    args: Vec<OsString>,
+) -> Result<std::process::Output, String> {
+    let installer = resolve_installer(app)?;
+    tokio::task::spawn_blocking(move || {
+        let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+        installer_output(&installer, &args)
+    })
+    .await
+    .map_err(|e| format!("Installer task panicked: {e}"))?
 }
 
 /// The runtime-fallthrough logic, parameterized over the runtime list so
@@ -1015,16 +1044,18 @@ fn run_skill_installer_subcommand(
 /// race any other test in the process that reads it concurrently. Passing
 /// absolute paths as the "runtime" strings sidesteps `$PATH` resolution
 /// entirely, so the test stays deterministic under parallel execution.
-fn run_installer_with_runtimes(
+fn spawn_with_runtimes(
     installer_path: &Path,
-    subcommand: &str,
+    args: &[&OsStr],
     runtimes: &[&str],
-) -> Result<InstallOutcome, String> {
+) -> Result<std::process::Output, String> {
+    let (subcommand, rest) = split_subcommand(args)?;
     let mut output = None;
     for runtime in runtimes {
         // The installer detects an agent by its command on `PATH` as well as
         // by its folder, and an app launched from the dock has a minimal one.
         match installer_command(installer_path, runtime, subcommand)
+            .args(rest)
             .env("PATH", augmented_cli_path())
             .output()
         {
@@ -1037,17 +1068,13 @@ fn run_installer_with_runtimes(
         }
     }
 
-    let Some(output) = output else {
-        return Err(
-            "Neither `bun` nor `node` was found on $PATH. One of them is required to install \
-                 NodeSpace's AI-agent integrations (Claude Code, Codex, Antigravity CLI, OpenCode). \
-                 Install Node from https://nodejs.org (or Bun from https://bun.sh) and relaunch \
-                 NodeSpace — or ignore this if you don't use one of those agents."
-                .to_string(),
-        );
-    };
-
-    parse_installer_output(output)
+    output.ok_or_else(|| {
+        "Neither `bun` nor `node` was found on $PATH. One of them is required to install \
+             NodeSpace's AI-agent integrations (Claude Code, Codex, Antigravity CLI, OpenCode). \
+             Install Node from https://nodejs.org (or Bun from https://bun.sh) and relaunch \
+             NodeSpace — or ignore this if you don't use one of those agents."
+            .to_string()
+    })
 }
 
 /// Parse a finished installer invocation's exit status and stdout into
@@ -1055,7 +1082,9 @@ fn run_installer_with_runtimes(
 /// [`Installer::Compiled`] and [`Installer::Script`] — the underlying
 /// `packages/skill` `install()` call and its console output are identical
 /// either way, only how the process got launched differs.
-fn parse_installer_output(output: std::process::Output) -> Result<InstallOutcome, String> {
+pub(crate) fn parse_installer_output(
+    output: std::process::Output,
+) -> Result<InstallOutcome, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
@@ -1139,6 +1168,19 @@ pub(crate) fn cli_warning(cli_on_path: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`spawn_with_runtimes`] for one subcommand, its output parsed.
+    fn run_installer_with_runtimes(
+        installer_path: &Path,
+        subcommand: &str,
+        runtimes: &[&str],
+    ) -> Result<InstallOutcome, String> {
+        parse_installer_output(spawn_with_runtimes(
+            installer_path,
+            &[OsStr::new(subcommand)],
+            runtimes,
+        )?)
+    }
 
     /// A `PATH` for a test that runs the real installer in an isolated home:
     /// one folder holding `bun` and nothing else, so the machine's own

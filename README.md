@@ -66,7 +66,7 @@ Apple Silicon is the only supported macOS target. The cask installs a signed and
    nodespace skill status     # see which agents have it
    ```
 
-   For a harness the app did not launch, import the skill from [NodeSpaceAI/nodespace-skill](https://github.com/NodeSpaceAI/nodespace-skill). For surfaces with no shell, `nodespace mcp install` sets up MCP.
+   For a harness the app did not launch, import the skill from [NodeSpaceAI/nodespace-skill](https://github.com/NodeSpaceAI/nodespace-skill). For surfaces with no shell, such as a Claude Desktop chat, first launch offers to connect the client over MCP, and writes its config only if you agree; `nodespace mcp install` does the same from a terminal, and **Settings → Integrations** shows and removes the connection.
 3. **Start a session.** Ask your agent for a task; it fetches your project's context and conventions from NodeSpace.
 
 ### Team synchronization

@@ -1,11 +1,14 @@
 //! Onboarding wizard Tauri commands.
 //!
-//! Handles first-launch setup: PATH configuration and NodeSpace skill
-//! installation. Completion state is persisted to `~/.nodespace/config.json`.
+//! Handles first-launch setup: PATH configuration, NodeSpace skill
+//! installation and the offer to connect a desktop MCP client. Completion state
+//! and the user's answer to that offer are persisted to
+//! `~/.nodespace/config.json`.
 //! Skill installation state is tracked separately in `~/.nodespace/setup.json`.
 
 use super::nodes::status_message;
 use crate::atomic_file;
+use crate::desktop_client::{self, DesktopClient};
 use crate::services::GrpcClient;
 use crate::skill_setup::{self, SkillSetupResult};
 use nodespace_proto::nodespace::{Empty, NodeData, SetLocalPersonIdentityRequest};
@@ -81,6 +84,9 @@ struct NodespaceConfig {
 struct IntegrationsConfig {
     path_configured: bool,
     skill_configured: bool,
+    /// The user said no to connecting a desktop client, or removed the
+    /// connection, so first-launch setup does not ask. Cleared by connecting.
+    desktop_client_declined: bool,
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -698,6 +704,76 @@ pub async fn complete_onboarding(
     .await
 }
 
+// ── desktop MCP clients ──────────────────────────────────────────────────────
+
+/// A desktop client and whether first-launch setup should ask about it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopClientStatus {
+    #[serde(flatten)]
+    pub client: DesktopClient,
+    /// Installed, not connected, and the user has not already said no.
+    pub offer: bool,
+}
+
+fn desktop_client_statuses(
+    clients: Vec<DesktopClient>,
+    declined: bool,
+) -> Vec<DesktopClientStatus> {
+    clients
+        .into_iter()
+        .map(|client| DesktopClientStatus {
+            offer: client.detected && !client.connected && !declined,
+            client,
+        })
+        .collect()
+}
+
+async fn record_desktop_answer(dir: &Path, declined: bool) -> Result<(), String> {
+    update_config_at(dir, |cfg| {
+        cfg.integrations.desktop_client_declined = declined
+    })
+    .await
+}
+
+/// The desktop clients on this machine and their connection to NodeSpace.
+/// Writes nothing.
+#[tauri::command]
+pub async fn get_desktop_clients(
+    app_handle: tauri::AppHandle,
+) -> Result<Vec<DesktopClientStatus>, String> {
+    let clients = desktop_client::list(&app_handle).await?;
+    let declined = read_config().await?.integrations.desktop_client_declined;
+    Ok(desktop_client_statuses(clients, declined))
+}
+
+/// Write NodeSpace's entry into `client`'s config. The frontend calls this only
+/// from a control that names the file and that the user pressed.
+#[tauri::command]
+pub async fn connect_desktop_client(
+    client: String,
+    app_handle: tauri::AppHandle,
+) -> Result<(), String> {
+    desktop_client::connect(&app_handle, &client).await?;
+    record_desktop_answer(&nodespace_dir()?, false).await
+}
+
+/// Remove NodeSpace's entry from `client`'s config.
+#[tauri::command]
+pub async fn disconnect_desktop_client(
+    client: String,
+    app_handle: tauri::AppHandle,
+) -> Result<(), String> {
+    desktop_client::disconnect(&app_handle, &client).await?;
+    record_desktop_answer(&nodespace_dir()?, true).await
+}
+
+/// Remember a no to the first-launch question. Touches no client's config.
+#[tauri::command]
+pub async fn decline_desktop_clients() -> Result<(), String> {
+    record_desktop_answer(&nodespace_dir()?, true).await
+}
+
 // ── local identity (ADR-037) ─────────────────────────────────────────────────
 
 /// The seeded local-user PersonNode's identity, as shown to the frontend.
@@ -1266,6 +1342,57 @@ mod tests {
         assert!(!any_rc_file_has_path(home.path()).await);
         let kept = std::fs::read_to_string(home.path().join(".zshrc")).expect("read");
         assert_eq!(kept, "keep me\n");
+    }
+
+    fn claude_desktop(detected: bool, connected: bool) -> DesktopClient {
+        DesktopClient {
+            client: "claude-desktop".into(),
+            display_name: "Claude Desktop".into(),
+            config_path: "/home/u/claude_desktop_config.json".into(),
+            detected,
+            connected,
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn a_desktop_client_is_offered_only_when_present_unconnected_and_not_declined() {
+        for (detected, connected, declined, offer) in [
+            (true, false, false, true),
+            (false, false, false, false),
+            (true, true, false, false),
+            (true, false, true, false),
+        ] {
+            let statuses =
+                desktop_client_statuses(vec![claude_desktop(detected, connected)], declined);
+            assert_eq!(
+                statuses[0].offer, offer,
+                "detected={detected} connected={connected} declined={declined}"
+            );
+        }
+    }
+
+    /// A no outlives the launch that gave it, and setup completing afterwards
+    /// does not forget it.
+    #[tokio::test]
+    async fn a_declined_desktop_client_stays_declined() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        record_desktop_answer(dir.path(), true)
+            .await
+            .expect("record");
+        update_config_at(dir.path(), |cfg| cfg.onboarding_completed = true)
+            .await
+            .expect("complete");
+
+        let cfg = read_config_at(dir.path()).await.expect("read");
+        assert!(cfg.integrations.desktop_client_declined);
+
+        record_desktop_answer(dir.path(), false)
+            .await
+            .expect("connect");
+        let cfg = read_config_at(dir.path()).await.expect("read");
+        assert!(!cfg.integrations.desktop_client_declined);
+        assert!(cfg.onboarding_completed);
     }
 
     /// An unparseable config must abort the update rather than write defaults

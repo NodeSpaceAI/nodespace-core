@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -91,6 +91,51 @@ describe('mcpSkipReasonText', () => {
 
   it('falls back to a generic message when no reason is given', () => {
     expect(mcpSkipReasonText(undefined)).toBe('detected but nothing to configure');
+  });
+});
+
+// The desktop app reads `mcp-clients` as JSON and passes the binary to write.
+describe('the mcp commands the desktop app runs', () => {
+  const home = join(tmpdir(), `nodespace-skill-cli-mcp-test-${process.pid}`);
+  const claudeDir =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support', 'Claude')
+      : join(home, '.config', 'Claude');
+  const configPath = join(claudeDir, 'claude_desktop_config.json');
+
+  function run(...args: string[]): string {
+    const result = spawnSync('bun', [join(import.meta.dirname, '..', 'install.ts'), ...args], {
+      env: { ...envWithoutHarnessHomes(), HOME: home, USERPROFILE: home },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('describes, connects and disconnects a detected client', () => {
+    mkdirSync(claudeDir, { recursive: true });
+    expect(JSON.parse(run('mcp-clients'))).toEqual([
+      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: false, problem: null },
+    ]);
+    expect(existsSync(configPath)).toBe(false);
+
+    run('mcp-install', 'claude-desktop', '--nodespace-path', '/a home/bin/nodespace');
+    expect(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.nodespace).toEqual({
+      command: '/a home/bin/nodespace',
+      args: ['mcp'],
+    });
+
+    expect(run('mcp-uninstall', 'claude-desktop')).toContain('✓ claude-desktop: MCP config removed');
+  });
+
+  it('marks a config it cannot change as skipped on uninstall', () => {
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(configPath, '{ not json', 'utf8');
+    expect(run('mcp-uninstall', 'claude-desktop')).toContain('⚠ claude-desktop: could not parse');
   });
 });
 

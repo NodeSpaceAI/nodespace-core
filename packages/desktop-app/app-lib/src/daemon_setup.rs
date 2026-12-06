@@ -119,6 +119,15 @@ fn daemon_install_for(home: &Path, is_debug: bool) -> DaemonInstall {
     }
 }
 
+/// The CLI this build installed under the user's home, once it is there. What
+/// another program is configured to launch: a GUI process has no shell PATH,
+/// and this copy is kept at the app's own version.
+pub(crate) fn installed_cli_path() -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    let path = sidecar_install_path(&daemon_install(&home).bin_dir, CLI_BINARY_NAME);
+    path.exists().then_some(path)
+}
+
 /// The install location of this build flavour under `home`.
 fn daemon_install(home: &Path) -> DaemonInstall {
     daemon_install_for(home, cfg!(debug_assertions))

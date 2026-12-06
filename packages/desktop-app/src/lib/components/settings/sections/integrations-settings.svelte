@@ -8,6 +8,7 @@
   import { Card, CardHeader, CardContent } from '$lib/components/ui/card';
   import { cn } from '$lib/utils';
   import { formatAgentList } from '$lib/utils/agent-names';
+  import type { DesktopClientStatus } from '$lib/types/desktop-client';
 
   const log = createLogger('IntegrationsSettings');
 
@@ -79,7 +80,49 @@
     }
   }
 
-  onMount(loadStatus);
+  onMount(() => {
+    void loadStatus();
+    void loadDesktopClients();
+  });
+
+  // ── DESKTOP CLIENTS ───────────────────────────────────────────────────────
+
+  let desktopClients = $state<DesktopClientStatus[] | null>(null);
+  let desktopLoadFailed = $state(false);
+  // The client whose connection is being changed.
+  let desktopWorking = $state<string | null>(null);
+  let desktopFeedback = $state<{ client: string; ok: boolean; message: string } | null>(null);
+
+  async function loadDesktopClients() {
+    desktopLoadFailed = false;
+    try {
+      desktopClients = await invoke<DesktopClientStatus[]>('get_desktop_clients');
+    } catch (err) {
+      desktopLoadFailed = true;
+      log.warn('Could not check for desktop clients', err);
+    }
+  }
+
+  async function changeDesktopConnection(client: DesktopClientStatus, connect: boolean) {
+    desktopWorking = client.client;
+    desktopFeedback = null;
+    try {
+      await invoke(connect ? 'connect_desktop_client' : 'disconnect_desktop_client', {
+        client: client.client
+      });
+      const done = connect ? 'Connected' : 'Disconnected';
+      desktopFeedback = {
+        client: client.client,
+        ok: true,
+        message: `${done}. Quit and reopen ${client.displayName} to apply it.`
+      };
+    } catch (err) {
+      desktopFeedback = { client: client.client, ok: false, message: toError(err).message };
+    } finally {
+      await loadDesktopClients();
+      desktopWorking = null;
+    }
+  }
 
   // ── PATH ──────────────────────────────────────────────────────────────────
 
@@ -312,4 +355,77 @@
       </div>
     </CardContent>
   </Card>
+
+  <!-- Desktop chat clients -->
+  {#if desktopClients === null}
+    <Card class="mb-4 gap-0 rounded-lg py-0">
+      <CardHeader class="p-5">
+        <div class="flex items-center gap-2.5">
+          <span class="text-foreground text-[0.9375rem] font-semibold">Desktop Chat</span>
+          <Badge variant="secondary">
+            {desktopLoadFailed ? 'Could not check desktop apps' : 'Checking…'}
+          </Badge>
+        </div>
+        {#if desktopLoadFailed}
+          <div class="mt-3">
+            <Button variant="outline" size="sm" onclick={loadDesktopClients}>Check again</Button>
+          </div>
+        {/if}
+      </CardHeader>
+    </Card>
+  {:else}
+    {#each desktopClients as client (client.client)}
+      <Card class={cn('mb-4 gap-0 rounded-lg py-0', !client.detected && !client.connected && 'opacity-60')}>
+        <CardHeader class="p-5 pb-4">
+          <div class="mb-1.5 flex items-center gap-2.5">
+            <span class="text-foreground text-[0.9375rem] font-semibold">{client.displayName}</span>
+            {#if client.problem}
+              <Badge class="border-amber-500/25 bg-amber-500/10 text-amber-700">Config unreadable</Badge>
+            {:else if client.connected}
+              <Badge class="border-green-500/25 bg-green-500/10 text-green-700">Connected</Badge>
+            {:else if !client.detected}
+              <Badge variant="secondary">Not installed</Badge>
+            {:else}
+              <Badge class="border-amber-500/25 bg-amber-500/10 text-amber-700">Not connected</Badge>
+            {/if}
+          </div>
+          <p class="text-muted-foreground m-0 text-sm leading-relaxed">
+            Lets a {client.displayName} chat run NodeSpace commands against the active database,
+            through a <code class="bg-muted text-foreground rounded px-1 py-0.5 text-[0.8125rem]">nodespace</code>
+            entry in
+            <code class="bg-muted text-foreground rounded px-1 py-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{client.configPath}</code>.
+          </p>
+        </CardHeader>
+        <CardContent class="px-5 pb-5">
+          {#if client.problem}
+            <div class="mb-4 rounded-md border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-amber-700">
+              {client.problem}
+            </div>
+          {/if}
+          {#if desktopFeedback?.client === client.client}
+            <div class={desktopFeedback.ok
+              ? 'mb-4 rounded-md border border-green-500/25 bg-green-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-green-700'
+              : 'border-destructive/30 bg-destructive/10 text-destructive mb-4 rounded-md border px-3.5 py-2.5 text-sm leading-relaxed'
+            }>
+              {desktopFeedback.message}
+            </div>
+          {/if}
+          <div class="flex gap-3">
+            {#if client.connected}
+              <Button variant="outline" size="sm" onclick={() => changeDesktopConnection(client, false)} disabled={desktopWorking !== null}>
+                {desktopWorking === client.client ? 'Working…' : 'Disconnect'}
+              </Button>
+            {:else}
+              <Button size="sm" onclick={() => changeDesktopConnection(client, true)} disabled={desktopWorking !== null || !client.detected || client.problem !== null}>
+                {desktopWorking === client.client ? 'Working…' : 'Connect'}
+              </Button>
+            {/if}
+            {#if client.problem}
+              <Button variant="outline" size="sm" onclick={loadDesktopClients}>Check again</Button>
+            {/if}
+          </div>
+        </CardContent>
+      </Card>
+    {/each}
+  {/if}
 </div>
