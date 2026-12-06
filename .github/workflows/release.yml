@@ -46,6 +46,14 @@ permissions:
   contents: write
   issues: write
 
+env:
+  # llama.cpp's vendored cpp-httplib does not compile against OpenSSL 4, which
+  # cmake finds on the macOS runner image, and nothing links it, so cmake is
+  # told not to look for OpenSSL (scripts/gate-sccache.ts). Set for the whole
+  # workflow: a job that runs no `bun install` gets no generated cargo config,
+  # and the Rust cache key has to see it.
+  CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: "TRUE"
+
 jobs:
   # macOS ARM is a standalone job so downstream sync jobs (sync-homebrew-cask,
   # sync-skill-repo) can depend on it alone, without being blocked by the
@@ -86,10 +94,6 @@ jobs:
           export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
           brew untap aws/tap azure/bicep 2>/dev/null || true
           brew install protobuf
-          # llama.cpp's vendored cpp-httplib does not compile against OpenSSL 4,
-          # which cmake finds on this image, and nothing links it, so cmake is
-          # told not to look for OpenSSL (scripts/gate-sccache.ts).
-          echo "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE" >> "$GITHUB_ENV"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -456,13 +460,6 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # This job runs no `bun install`, so it sets what the generated cargo
-      # config sets elsewhere: llama.cpp's vendored cpp-httplib does not compile
-      # against the runner image's OpenSSL 4, and nothing links it
-      # (scripts/gate-sccache.ts).
-      - name: Build llama.cpp without OpenSSL
-        run: echo "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE" >> "$GITHUB_ENV"
-
       - name: Import Apple Developer certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -815,10 +812,6 @@ jobs:
           export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
           brew untap aws/tap azure/bicep 2>/dev/null || true
           brew install protobuf
-          # llama.cpp's vendored cpp-httplib does not compile against OpenSSL 4,
-          # which cmake finds on this image, and nothing links it, so cmake is
-          # told not to look for OpenSSL (scripts/gate-sccache.ts).
-          echo "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE" >> "$GITHUB_ENV"
 
       - name: Install Protobuf (Linux)
         if: steps.filter.outputs.skip != 'true' && matrix.os == 'ubuntu-22.04'

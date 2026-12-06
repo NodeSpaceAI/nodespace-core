@@ -108,13 +108,51 @@ describe("setUpCargoConfig", () => {
   });
 });
 
-describe("release workflow", () => {
-  const workflow = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8");
+describe("llama.cpp builds cmake has already configured", () => {
+  let checkout: string;
+  beforeEach(() => {
+    checkout = mkdtempSync(join(tmpdir(), "stale-llama-cache-test-"));
+  });
+  afterEach(() => {
+    rmSync(checkout, { recursive: true, force: true });
+  });
 
-  test("sets the same OpenSSL switch in every job that builds on macOS", () => {
-    const jobs = workflow.split(/\n(?= {2}[a-z][a-z-]*:\n)/);
-    for (const job of ["build-tauri-macos-arm", "build-pkg-macos", "build-headless"]) {
-      expect(jobs.find((text) => text.startsWith(`  ${job}:`))).toContain(`${CMAKE_NO_OPENSSL_VAR}=TRUE`);
-    }
+  function cache(path: string, content: string): string {
+    const dir = join(checkout, "target", path, "out", "build");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "CMakeCache.txt"), content);
+    return join(dir, "CMakeCache.txt");
+  }
+
+  test("setup removes the caches configured without the switch, in every profile and target", () => {
+    const withOpenssl = "OPENSSL_INCLUDE_DIR:PATH=/opt/homebrew/include\n";
+    const stale = [
+      cache("debug/build/llama-cpp-sys-2-aaa", withOpenssl),
+      cache("aarch64-apple-darwin/release/build/llama-cpp-sys-2-bbb", `${CMAKE_NO_OPENSSL_VAR}:UNINITIALIZED=FALSE\n`),
+    ];
+    const kept = [
+      cache("release/build/llama-cpp-sys-2-ccc", `x:STRING=y\n${CMAKE_NO_OPENSSL_VAR}:UNINITIALIZED=TRUE\n`),
+      cache("debug/build/another-sys-ddd", withOpenssl),
+    ];
+    setUpCargoConfig(checkout, "/repo/.tools");
+    expect(stale.filter((path) => existsSync(path))).toEqual([]);
+    expect(kept.filter((path) => existsSync(path))).toEqual(kept);
+  });
+
+  test("a hand-written config leaves the caches alone", () => {
+    mkdirSync(join(checkout, ".cargo"));
+    writeFileSync(join(checkout, ".cargo", "config.toml"), "[build]\n");
+    const path = cache("debug/build/llama-cpp-sys-2-aaa", "");
+    setUpCargoConfig(checkout, "/repo/.tools");
+    expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe("release workflow", () => {
+  test("sets the OpenSSL switch for every job", () => {
+    const workflow = Bun.YAML.parse(
+      readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8"),
+    ) as { env?: Record<string, string> };
+    expect(workflow.env?.[CMAKE_NO_OPENSSL_VAR]).toBe("TRUE");
   });
 });

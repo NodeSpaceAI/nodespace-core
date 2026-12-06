@@ -98,7 +98,9 @@ exec "${sccache}" "$@"
  * vendored cpp-httplib, which nothing links into NodeSpace, yet the library is
  * still compiled and does not compile against OpenSSL 4, which cmake finds
  * when it is Homebrew's default. llama-cpp-sys-2 hands every `CMAKE_*`
- * environment variable to cmake as a definition, which is how this reaches it.
+ * environment variable to cmake as a definition, which is how this reaches it,
+ * but only when cmake configures: a build directory that already has a cache
+ * keeps what it was configured with (setup-rust-tooling.ts removes those).
  * The release workflow, where a job may build without `bun install`, sets the
  * same variable itself.
  */
