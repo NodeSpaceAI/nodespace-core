@@ -164,13 +164,13 @@ For each recommendation you decide to address:
 
    **Rationale**: [Clear explanation of why re-review is or isn't needed]
 
-   **If re-review needed**: Run `/pragmatic-code-review` again. The reviewer will:
+   **If re-review needed**: Do not stop and do not wait to be asked: run `/pragmatic-code-review` again yourself, in this same turn, on the new commit. The reviewer will:
    - Detect existing review comments
    - Review ONLY the new commits since last review
    - Verify previous feedback was properly addressed
    - Check for any new issues introduced
 
-   **If no re-review needed**: The PR is ready for merge (pending any other approvals).
+   **If no re-review needed**: The PR is ready for merge (pending any other approvals). The standing rule in AGENTS.md under "Merging" says what happens next.
    ```
 
 ## Output Format
