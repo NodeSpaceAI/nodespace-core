@@ -50,35 +50,43 @@ impl NodeService {
         );
         let service = self.clone();
         let target_id = target_id.to_string();
-        self.with_transaction(move |tx| {
-            Box::pin(async move {
-                let target = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &target_id)
+        let comment_id = self
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    // A date page exists before anything is written to it; a
+                    // comment on one creates it, as any link to it does.
+                    service.ensure_date_exists_in_tx(tx, &target_id).await?;
+                    let target = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &target_id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .ok_or_else(|| NodeServiceError::node_not_found(&target_id))?;
+                    let accepts = crate::db::SqliteStore::accepts_comments_in_tx(
+                        tx.store_tx(),
+                        &target.node_type,
+                    )
                     .await
-                    .map_err(NodeServiceError::from_store)?
-                    .ok_or_else(|| NodeServiceError::node_not_found(&target_id))?;
-                let accepts = crate::db::SqliteStore::accepts_comments_in_tx(
-                    tx.store_tx(),
-                    &target.node_type,
-                )
-                .await
-                .map_err(NodeServiceError::from_store)?;
-                if !accepts {
-                    return Err(NodeServiceError::invalid_update(format!(
+                    .map_err(NodeServiceError::from_store)?;
+                    if !accepts {
+                        return Err(NodeServiceError::invalid_update(format!(
                         "Node '{target_id}' is a '{}' node, which takes no comments: a chat, a \
                          chat message, a comment and a reply cannot be commented on",
                         target.node_type
                     )));
-                }
-                let comment_id = service
-                    .create_node_in_tx_as(tx, comment, true, CreateAs::Comment)
-                    .await?;
-                service
-                    .create_comment_on_in_tx(tx, &comment_id, &target_id, edge_data)
-                    .await?;
-                Ok(comment_id)
+                    }
+                    let comment_id = service
+                        .create_node_in_tx_as(tx, comment, true, CreateAs::Comment)
+                        .await?;
+                    service
+                        .create_comment_on_in_tx(tx, &comment_id, &target_id, edge_data)
+                        .await?;
+                    Ok(comment_id)
+                })
             })
-        })
-        .await
+            .await?;
+        // A link in the comment is one of the places the linked node is
+        // mentioned, as for any other node created with content.
+        self.sync_created_mentions(&comment_id, content).await;
+        Ok(comment_id)
     }
 
     /// Add a reply with `content` to the comment `comment_id`, after its
@@ -226,6 +234,44 @@ fn comment_range(
             "The range of comment '{comment_id}' is not a start, an end and a quote: {e}"
         ))
     })
+}
+
+/// Refuse a merge of duplicates that would break a comment's rules, inside
+/// the merge's transaction: neither node may be a comment or a reply, since
+/// the merge re-points every edge and would hand a comment's `comment_on` or
+/// replies to another node; and the loser's comments move only to a survivor
+/// that takes comments.
+pub(crate) async fn refuse_comment_merge_in_tx(
+    tx: &crate::db::Tx<'_>,
+    survivor_id: &str,
+    loser_id: &str,
+) -> Result<(), NodeServiceError> {
+    for id in [survivor_id, loser_id] {
+        let Some(node) = crate::db::SqliteStore::get_node_in_tx(tx, id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+        else {
+            continue;
+        };
+        let core = crate::db::SqliteStore::core_type_of_in_tx(tx, &node.node_type)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        if core.is_some_and(|c| c.is_a(CoreNodeType::Comment) || c.is_a(CoreNodeType::CommentReply))
+        {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Node '{id}' is a '{}' node: a comment or a reply is never merged, because the \
+                 merge would move what belongs to it onto another node",
+                node.node_type
+            )));
+        }
+    }
+    if let Some(refusal) = crate::db::comment_move_refusal(tx.conn(), loser_id, survivor_id)
+        .await
+        .map_err(NodeServiceError::from_store)?
+    {
+        return Err(NodeServiceError::invalid_update(refusal));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -942,5 +988,161 @@ mod tests {
         assert_eq!(comment_ids(&threads), vec![comment]);
         assert_eq!(threads[0].range, Some(range(11, 22, "second half")));
         assert!(svc.get_comments(&split).await.unwrap().is_empty());
+    }
+
+    async fn chat(svc: &NodeService) -> String {
+        svc.create_node(Node::new(
+            "ai-chat-native".to_string(),
+            "A chat".to_string(),
+            json!({ "agent": "nodespace" }),
+        ))
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_merge_never_moves_a_comment_or_its_replies_to_another_node() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let other = text(&svc, "other", None).await;
+        let comment = svc
+            .create_comment(&target, "on target", None)
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
+        let second = svc.create_comment(&target, "second", None).await.unwrap();
+
+        // A comment or a reply on either side: the merge would hand its
+        // comment_on, or its replies, to the other node.
+        for (survivor, loser) in [
+            (&other, &comment),
+            (&comment, &other),
+            (&other, &reply),
+            (&second, &comment),
+        ] {
+            assert!(
+                svc.merge_nodes(survivor, loser, None).await.is_err(),
+                "merging {loser} into {survivor} must be refused"
+            );
+            assert!(
+                svc.preview_merge(survivor, loser).await.is_err(),
+                "previewing a merge of {loser} into {survivor} must be refused"
+            );
+        }
+
+        // Comments that would land on a node that takes none.
+        let chat = chat(&svc).await;
+        assert!(svc.merge_nodes(&chat, &target, None).await.is_err());
+        assert!(svc.preview_merge(&chat, &target).await.is_err());
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment.clone(), second]);
+        assert_eq!(threads[0].replies.len(), 1);
+        assert!(svc.get_comments(&other).await.unwrap().is_empty());
+        assert!(svc.get_comments(&chat).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_comment_on_edge_from_a_node_that_is_not_a_comment_is_never_followed() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let stray = text(&svc, "not a comment", None).await;
+        let under_stray = text(&svc, "under it", Some(&stray)).await;
+        let now = chrono::Utc::now().to_rfc3339();
+        svc.store()
+            .write()
+            .await
+            .execute(
+                "INSERT INTO relationship \
+                 (in_node, out_node, relationship_type, created_at, modified_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                libsql::params![
+                    stray.clone(),
+                    target.clone(),
+                    crate::models::COMMENT_ON,
+                    now
+                ],
+            )
+            .await
+            .unwrap();
+
+        assert!(svc.get_comments(&target).await.unwrap().is_empty());
+        let deleted = svc.store().collect_subtree_ids(&target).await.unwrap();
+        assert_eq!(deleted, vec![target.clone()]);
+
+        svc.delete_node(&target, version(&svc, &target).await)
+            .await
+            .unwrap();
+        assert!(exists(&svc, &stray).await);
+        assert!(exists(&svc, &under_stray).await);
+    }
+
+    /// The version of the `comment_on` edge from `comment`.
+    async fn comment_on_version(svc: &NodeService, comment: &str) -> i64 {
+        let conn = svc.store().read().await.unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT version FROM relationship WHERE in_node = ?1 AND relationship_type = ?2",
+                libsql::params![comment.to_string(), crate::models::COMMENT_ON],
+            )
+            .await
+            .unwrap();
+        rows.next().await.unwrap().unwrap().get(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_merge_moves_a_comment_on_edge_as_a_new_version_of_it() {
+        let (svc, _tmp) = service().await;
+        let survivor = text(&svc, "survivor", None).await;
+        let merged = text(&svc, "merged", None).await;
+        let comment = svc.create_comment(&merged, "moves", None).await.unwrap();
+        let before = comment_on_version(&svc, &comment).await;
+
+        svc.delete_merged_node(&merged, version(&svc, &merged).await, &survivor)
+            .await
+            .unwrap();
+
+        assert_eq!(comment_on_version(&svc, &comment).await, before + 1);
+    }
+
+    /// Backlinks are exempt from the rule that keeps comments out of
+    /// relationship panels: a comment or a reply that links to a node is one
+    /// of the places that node is mentioned.
+    #[tokio::test]
+    async fn a_comment_and_a_reply_that_link_to_a_node_are_in_its_backlinks() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let linked = text(&svc, "linked", None).await;
+        let link = format!("see [linked](nodespace://{linked})");
+        let comment = svc.create_comment(&target, &link, None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, &link).await.unwrap();
+
+        let mut backlinks = svc.get_mentioned_by(&linked).await.unwrap();
+        backlinks.sort();
+        let mut expected = vec![comment.clone(), reply];
+        expected.sort();
+        assert_eq!(backlinks, expected);
+
+        // An edit that drops the link takes the comment out of them.
+        svc.edit_comment(&comment, version(&svc, &comment).await, "no link")
+            .await
+            .unwrap();
+        assert!(!svc
+            .get_mentioned_by(&linked)
+            .await
+            .unwrap()
+            .contains(&comment));
+    }
+
+    #[tokio::test]
+    async fn a_comment_on_a_date_page_creates_the_page() {
+        let (svc, _tmp) = service().await;
+        let date = "2026-12-06";
+        let comment = svc.create_comment(date, "on the day", None).await.unwrap();
+        assert!(exists(&svc, date).await);
+        assert_eq!(
+            comment_ids(&svc.get_comments(date).await.unwrap()),
+            vec![comment]
+        );
     }
 }

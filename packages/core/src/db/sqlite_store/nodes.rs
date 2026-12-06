@@ -367,6 +367,10 @@ SELECT node_id FROM subtree WHERE node_id != ?1"#;
 /// row once, so the walk ends even over a `has_child` cycle. The walk keeps
 /// each row's own lookup on the edge indexes: `CROSS JOIN` puts the walked
 /// row outside, so the relationship row is found by its node and type.
+///
+/// Only a source that is a comment is taken: the walk deletes everything
+/// under what it reaches, so an edge named `comment_on` from any other node
+/// never pulls that node, or its subtree, into a delete.
 fn comment_threads_sql() -> String {
     format!(
         r#"WITH RECURSIVE doomed(node_id, in_thread) AS (
@@ -374,6 +378,8 @@ fn comment_threads_sql() -> String {
     UNION
     SELECT r.in_node, 1 FROM doomed d CROSS JOIN relationship r
         ON r.out_node = d.node_id AND r.relationship_type = '{comment_on}'
+        JOIN node c ON c.id = r.in_node
+        WHERE {is_comment}
     UNION
     SELECT r.out_node, 1 FROM doomed d CROSS JOIN relationship r
         ON r.in_node = d.node_id AND r.relationship_type = 'has_child'
@@ -382,8 +388,54 @@ fn comment_threads_sql() -> String {
 SELECT DISTINCT node_id FROM doomed
 WHERE in_thread = 1 AND node_id NOT IN (SELECT value FROM json_each(?1))
 ORDER BY node_id"#,
-        comment_on = crate::models::COMMENT_ON
+        comment_on = crate::models::COMMENT_ON,
+        is_comment =
+            crate::db::schema::is_a_sql("c.node_type", &[crate::models::CoreNodeType::Comment]),
     )
+}
+
+/// Why the comments on `from_id` cannot move to `to_id`, when they cannot:
+/// `to_id` is a node whose type takes no comments. `None` when `from_id` has
+/// no comments, or `to_id` takes them or does not exist (a write naming a
+/// missing node fails on its own).
+pub(crate) async fn comment_move_refusal(
+    conn: &libsql::Connection,
+    from_id: &str,
+    to_id: &str,
+) -> Result<Option<String>> {
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT 1 FROM relationship r JOIN node c ON c.id = r.in_node \
+                 WHERE r.out_node = ?1 AND r.relationship_type = ?2 AND {} LIMIT 1",
+                crate::db::schema::is_a_sql("c.node_type", &[crate::models::CoreNodeType::Comment])
+            ),
+            libsql::params![from_id.to_string(), crate::models::COMMENT_ON],
+        )
+        .await
+        .context("Failed to read whether a node has comments")?;
+    if rows.next().await?.is_none() {
+        return Ok(None);
+    }
+    drop(rows);
+    let mut rows = conn
+        .query(
+            "SELECT node_type FROM node WHERE id = ?1",
+            libsql::params![to_id.to_string()],
+        )
+        .await
+        .context("Failed to read the type of the node comments move to")?;
+    let Some(row) = rows.next().await? else {
+        return Ok(None);
+    };
+    let to_type: String = row.get(0)?;
+    drop(rows);
+    if SqliteStore::accepts_comments_on(conn, &to_type).await? {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "Node '{from_id}' has comments, and '{to_id}' is a '{to_type}' node, which takes none"
+    )))
 }
 
 /// Every comment on a node of `ids`, and every node under those comments,
@@ -1809,10 +1861,16 @@ impl SqliteStore {
         let conn = self.read().await?;
         let mut rows = conn
             .query(
-                "SELECT n.*, r.properties AS comment_on_properties \
-                 FROM relationship r JOIN node n ON n.id = r.in_node \
-                 WHERE r.out_node = ?1 AND r.relationship_type = ?2 \
-                 ORDER BY n.created_at, n.id",
+                &format!(
+                    "SELECT n.*, r.properties AS comment_on_properties \
+                     FROM relationship r JOIN node n ON n.id = r.in_node \
+                     WHERE r.out_node = ?1 AND r.relationship_type = ?2 AND {} \
+                     ORDER BY n.created_at, n.id",
+                    crate::db::schema::is_a_sql(
+                        "n.node_type",
+                        &[crate::models::CoreNodeType::Comment]
+                    )
+                ),
                 libsql::params![node_id.to_string(), crate::models::COMMENT_ON],
             )
             .await
@@ -1932,13 +1990,26 @@ impl SqliteStore {
         // remains, with their edge fields, and leave the set deleted.
         let mut all_ids: Vec<String> = subtree_ids.to_vec();
         if let Some(survivor_id) = comments_to {
+            // Checked again here: a comment added since the caller's check
+            // must not land on a node that takes none.
+            if let Some(refusal) = comment_move_refusal(&tx, node_id, survivor_id).await? {
+                anyhow::bail!(refusal);
+            }
             let kept: HashSet<String> = comment_threads_of(&tx, &[node_id.to_string()])
                 .await?
                 .into_iter()
                 .collect();
             tx.execute(
-                "UPDATE relationship SET out_node = ?2, modified_at = ?3 \
-                 WHERE out_node = ?1 AND relationship_type = ?4",
+                &format!(
+                    "UPDATE relationship SET out_node = ?2, modified_at = ?3, \
+                     version = version + 1 \
+                     WHERE out_node = ?1 AND relationship_type = ?4 \
+                     AND in_node IN (SELECT id FROM node WHERE {})",
+                    crate::db::schema::is_a_sql(
+                        "node_type",
+                        &[crate::models::CoreNodeType::Comment]
+                    )
+                ),
                 libsql::params![
                     node_id.to_string(),
                     survivor_id.to_string(),
@@ -1985,8 +2056,8 @@ impl SqliteStore {
     /// Delete exactly one node, and only if it has no `has_child` children.
     ///
     /// The non-cascading counterpart of [`Self::delete_subtree_atomic`]. The node's own
-    /// relationship and embedding rows go with it (FK CASCADE); no other node is touched.
-    /// The children check runs inside the write transaction, after the writer lock is taken,
+    /// relationship and embedding rows go with it (FK CASCADE), and so do the comments on it
+    /// with their replies; no other node is touched. The children check runs inside the write transaction, after the writer lock is taken,
     /// so a child attached after the caller collected its subtree is reported as
     /// [`LeafDeleteOutcome::HasChildren`] instead of being orphaned.
     ///
@@ -1994,7 +2065,8 @@ impl SqliteStore {
     /// a mismatch is `Ok(Err(VersionConflict))` and nothing is written. The version check
     /// precedes the children check.
     ///
-    /// **Events:** one `NodeDeleted` notification after commit, only when a row was deleted.
+    /// **Events:** one `NodeDeleted` notification per deleted node (the node, its comments and
+    /// their replies) after commit, only when the node was deleted.
     pub async fn delete_leaf_atomic(
         &self,
         node_id: &str,
@@ -2289,8 +2361,8 @@ impl SqliteStore {
     }
 
     /// Delete `id` only if its persisted version is `expected_version`, and
-    /// return the rows deleted: 1, or 0 when the node is missing or at another
-    /// version. The node's relationship and embedding rows go with it (FK
+    /// return 1 when it deleted the node, or 0 when the node is missing or at
+    /// another version; the comments deleted with it are not counted. The node's relationship and embedding rows go with it (FK
     /// CASCADE), and so do the comments on it with their replies.
     ///
     /// The reads before the write guard only fail fast. The version that
@@ -4183,38 +4255,16 @@ impl SqliteStore {
         // The comments on the nodes and their replies go with them.
         let mut ids = ids.to_vec();
         ids.extend(comment_threads_of(tx.conn(), &ids).await?);
-        const ID_CHUNK: usize = 900;
-        let mut deleted = Vec::new();
-        for chunk in ids.chunks(ID_CHUNK) {
-            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
-            let params: Vec<libsql::Value> = chunk
-                .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
-                .collect();
-            let mut rows = tx
-                .conn()
-                .query(
-                    &format!(
-                        "SELECT id, node_type FROM node WHERE id IN ({})",
-                        placeholders.join(", ")
-                    ),
-                    params.clone(),
-                )
-                .await
-                .context("Failed to read nodes to delete")?;
-            while let Some(row) = rows.next().await? {
-                deleted.push((row.get::<String>(0)?, row.get::<String>(1)?));
-            }
-            drop(rows);
-            tx.conn()
-                .execute(
-                    &format!("DELETE FROM node WHERE id IN ({})", placeholders.join(", ")),
-                    params,
-                )
-                .await
-                .context("Failed to delete nodes in transaction")?;
-        }
-        Ok(deleted)
+        let deleted = nodes_by_ids_on(tx.conn(), &ids)
+            .await
+            .context("Failed to read nodes to delete")?;
+        delete_ids_on(tx.conn(), &ids)
+            .await
+            .context("Failed to delete nodes in transaction")?;
+        Ok(deleted
+            .into_iter()
+            .map(|node| (node.id, node.node_type))
+            .collect())
     }
 
     /// `_in_tx` twin of [`Self::bulk_update`] (ADR-069 §1a): the same
@@ -5191,6 +5241,46 @@ mod entity_token_selection_tests {
     #[test]
     fn stop_words_alone_select_nothing() {
         assert!(select_entity_tokens("what is the to of in on").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod comment_thread_plan_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// Every delete runs the comment-thread walk, so each recursive step must
+    /// find its edges through the endpoint indexes (`idx_rel_out` for the
+    /// comments on a node), never by scanning every edge of a type through
+    /// `idx_rel_type`.
+    #[tokio::test]
+    async fn the_comment_thread_walk_does_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {}", comment_threads_sql()),
+                libsql::params!["[\"x\"]".to_string()],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?; // (id, parent, notused, detail)
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("idx_rel_out"),
+            "the comments on a node must be found through idx_rel_out; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "the comment-thread walk must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
     }
 }
 

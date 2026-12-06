@@ -16,7 +16,9 @@ pub use fractional_ordering::FractionalOrderCalculator;
 pub(crate) use sqlite_store::path_reaches_condition;
 pub(crate) use sqlite_store::tx::Tx;
 pub(crate) use sqlite_store::Placed;
-pub(crate) use sqlite_store::{composite_similarity_score, cosine_similarity, NodeMove};
+pub(crate) use sqlite_store::{
+    comment_move_refusal, composite_similarity_score, cosine_similarity, NodeMove,
+};
 pub use sqlite_store::{
     ensure_sqlite_vec_registered, BulkHasChildOutcome, BulkNodeRow, ChildPlacement,
     KnowledgeListing, LeafDeleteOutcome, PathReach, RelationshipRecord, ResolvedEntity,

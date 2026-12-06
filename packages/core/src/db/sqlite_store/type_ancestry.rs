@@ -62,11 +62,19 @@ impl SqliteStore {
     /// `_in_tx` twin of [`Self::type_chain`]: reads on the transaction's own
     /// connection, so it sees a schema or `extends` edge the transaction wrote.
     pub(crate) async fn type_chain_in_tx(tx: &Tx<'_>, node_type: &str) -> Result<Vec<String>> {
+        Self::type_chain_on(tx.conn(), node_type).await
+    }
+
+    /// [`Self::type_chain`] read on `conn`, a transaction's connection
+    /// included.
+    pub(crate) async fn type_chain_on(
+        conn: &libsql::Connection,
+        node_type: &str,
+    ) -> Result<Vec<String>> {
         if let Some(chain) = core_chain(node_type) {
             return Ok(chain);
         }
-        let mut rows = tx
-            .conn()
+        let mut rows = conn
             .query(&chain_sql(), libsql::params![node_type])
             .await
             .context("Failed to read a type's ancestry in transaction")?;
@@ -131,9 +139,20 @@ impl SqliteStore {
 
     /// `_in_tx` twin of [`Self::accepts_comments`].
     pub(crate) async fn accepts_comments_in_tx(tx: &Tx<'_>, node_type: &str) -> Result<bool> {
-        Ok(Self::core_type_of_in_tx(tx, node_type)
-            .await?
-            .is_none_or(CoreNodeType::accepts_comments))
+        Self::accepts_comments_on(tx.conn(), node_type).await
+    }
+
+    /// [`Self::accepts_comments`] read on `conn`, a transaction's connection
+    /// included.
+    pub(crate) async fn accepts_comments_on(
+        conn: &libsql::Connection,
+        node_type: &str,
+    ) -> Result<bool> {
+        let core = match CoreNodeType::from_id(node_type) {
+            Some(core) => Some(core),
+            None => CoreNodeType::nearest(&Self::type_chain_on(conn, node_type).await?),
+        };
+        Ok(core.is_none_or(CoreNodeType::accepts_comments))
     }
 
     /// Whether `node_type` is `base` or extends it, however far down the

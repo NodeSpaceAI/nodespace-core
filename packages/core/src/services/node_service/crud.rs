@@ -320,6 +320,17 @@ impl NodeService {
         if !instantiable_types.contains(&node.node_type) {
             self.ensure_not_a_comment(&node.node_type).await?;
         }
+        self.ensure_creatable_except_as_comment(node, instantiable_types)
+            .await
+    }
+
+    /// Every create check except the refusal of a comment: what the comment
+    /// operations check, as the one writer a comment may come from.
+    async fn ensure_creatable_except_as_comment(
+        &self,
+        node: &Node,
+        instantiable_types: &mut std::collections::HashSet<String>,
+    ) -> Result<(), NodeServiceError> {
         self.ensure_creatable_schema_definition(node, instantiable_types)
             .await?;
         Self::ensure_schema_created_without_fields(node)
@@ -844,12 +855,11 @@ impl NodeService {
                 .await?
             }
             CreateAs::Comment => {
-                self.ensure_creatable_schema_definition(
+                self.ensure_creatable_except_as_comment(
                     &node,
                     &mut std::collections::HashSet::new(),
                 )
-                .await?;
-                Self::ensure_schema_created_without_fields(&node)?;
+                .await?
             }
         }
         // A type that needs a parent is refused here, before the row is
