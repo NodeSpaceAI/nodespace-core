@@ -13,6 +13,7 @@ import type {
   NodespaceContextPart,
   NodespaceItem,
   NodespaceLaunch,
+  NodespaceTaken,
   NodespaceSession,
   NodespaceSkill,
   NodespaceWatch,
@@ -340,7 +341,7 @@ async function launchedItem(
       `</${GRAPH_MARKER}>`,
       `Read it again with \`nodespace ${args.join(' ')}\` when you need it current.`,
     ].join('\n'),
-    item: await readItem($, database, target),
+    item: await readItem($, database, target, 'launch'),
   }
 }
 
@@ -720,13 +721,18 @@ function contextRead(words: readonly string[]): { id: string; paths: string[] } 
 /**
  * Whether a `node get` makes the node it read the item being worked on. Taking
  * one item from a queue always does. A `node get` also reads pages, decisions
- * and skills, so it does when no item is held, when it read the held item
- * again (with the paths it named this time), or when the node is work: it
- * carries a `status`, as a task does. Reading a design page leaves the watch
- * on the task, and reading the next task moves it there.
+ * and skills, so it does when no item is held, or when it read the held item
+ * again (with the paths it named this time). A node that is work, one that
+ * carries a `status` as a task does, also takes the place of an item a read
+ * chose, so reading the next task moves the watch there; it never takes the
+ * place of the item the session was launched for or took from a queue, which
+ * a task read for reference must not displace.
  */
-function adopts(held: { id: string } | null, read: { id: string; fields: Record<string, string> }): boolean {
-  return held === null || held.id === read.id || 'status' in read.fields
+function adopts(
+  held: { id: string; taken: NodespaceTaken } | null,
+  read: { id: string; fields: Record<string, string> },
+): boolean {
+  return held === null || held.id === read.id || (held.taken === 'read' && 'status' in read.fields)
 }
 
 /** The one item a `query run --with-context` printed, when it printed one. */
@@ -815,6 +821,7 @@ async function readItem(
   $: Engine,
   database: string | null,
   target: { id: string; paths: readonly string[] },
+  taken: NodespaceTaken,
 ): Promise<NodespaceItem | null> {
   const ran = await nodespace($, database, contextArgs(target))
   const parsed = ran.ok ? parse(ran.stdout) : undefined
@@ -862,6 +869,7 @@ async function readItem(
   return {
     // The node's own id, not the prefix the read may have named it by.
     id: text(node.id) || target.id,
+    taken,
     paths: [...target.paths],
     title: labelOf(node),
     contextVersion: text(parsed.version),
@@ -1047,7 +1055,7 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
     return null
   }
 
-  const now = await readItem($, database, item)
+  const now = await readItem($, database, item, item.taken)
 
   if (!now) {
     return null
@@ -1372,11 +1380,23 @@ async function learn(
     return
   }
 
-  const item = await readItem($, held.database, target)
+  const item = await readItem($, held.database, target, isPickUp ? 'queue' : 'read')
 
-  if (item && (isPickUp || adopts((await read($, watch)).item, item))) {
-    const now = await $.clock.now()
-
-    await update($, watch, kept => ({ ...kept, item, lastCheckedAt: now }))
+  if (!item) {
+    return
   }
+
+  const now = await $.clock.now()
+
+  // Judged against the item held when the watch is written, so a refusal in
+  // between is not overwritten. A read of the held item keeps how it was taken.
+  await update($, watch, kept => {
+    if (!isPickUp && !adopts(kept.item, item)) {
+      return kept
+    }
+
+    const taken = !isPickUp && kept.item?.id === item.id ? kept.item.taken : item.taken
+
+    return { ...kept, item: { ...item, taken }, lastCheckedAt: now }
+  })
 }

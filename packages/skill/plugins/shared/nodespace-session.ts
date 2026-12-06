@@ -50,8 +50,12 @@ type Skill = { id: string; title: string; useFor: string; modifiedAt: string }
 type ContextPart = { key: string; label: string; stamp: string }
 
 /** The item the session is working on, as its context last read. */
+/** How the item being worked on was taken: see `adopts`. */
+type Taken = 'launch' | 'queue' | 'read'
+
 type Item = {
   id: string
+  taken: Taken
   /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
@@ -531,13 +535,15 @@ function contextRead(words: readonly string[]): Target | null {
 /**
  * Whether a `node get` makes the node it read the item being worked on. Taking
  * one item from a queue always does. A `node get` also reads pages, decisions
- * and skills, so it does when no item is held, when it read the held item
- * again (with the paths it named this time), or when the node is work: it
- * carries a `status`, as a task does. Reading a design page leaves the watch
- * on the task, and reading the next task moves it there.
+ * and skills, so it does when no item is held, or when it read the held item
+ * again (with the paths it named this time). A node that is work, one that
+ * carries a `status` as a task does, also takes the place of an item a read
+ * chose, so reading the next task moves the watch there; it never takes the
+ * place of the item the session was launched for or took from a queue, which
+ * a task read for reference must not displace.
  */
-function adopts(held: { id: string } | null, read: { id: string; fields: Record<string, string> }): boolean {
-  return held === null || held.id === read.id || 'status' in read.fields
+function adopts(held: { id: string; taken: Taken } | null, read: { id: string; fields: Record<string, string> }): boolean {
+  return held === null || held.id === read.id || (held.taken === 'read' && 'status' in read.fields)
 }
 
 /** The one item a `query run --with-context` printed, when it printed one. */
@@ -801,7 +807,7 @@ export function createSession(
   }
 
   /** One context read as the watch keeps it; `null` when it cannot be read. */
-  async function readItem(target: Target): Promise<Item | null> {
+  async function readItem(target: Target, taken: Taken): Promise<Item | null> {
     const ran = await nodespace(contextArgs(target))
     const parsed = ran.ok ? parse(ran.stdout) : undefined
 
@@ -848,6 +854,7 @@ export function createSession(
     return {
       // The node's own id, not the prefix the read may have named it by.
       id: text(node.id) || target.id,
+      taken,
       paths: [...target.paths],
       title: labelOf(node),
       contextVersion: text(parsed.version),
@@ -916,7 +923,7 @@ export function createSession(
         `</${GRAPH_MARKER}>`,
         `Read it again with \`nodespace ${args.join(' ')}\` when you need it current.`,
       ].join('\n'),
-      item: await readItem(target),
+      item: await readItem(target, 'launch'),
     }
   }
 
@@ -1002,7 +1009,7 @@ export function createSession(
       return null
     }
 
-    const now = await readItem(held)
+    const now = await readItem(held, held.taken)
 
     if (!now) {
       return null
@@ -1251,10 +1258,11 @@ export function createSession(
           }
         }
 
-        const read = target ? await readItem(target) : null
+        const read = target ? await readItem(target, isPickUp ? 'queue' : 'read') : null
 
         if (read && (isPickUp || adopts(item, read))) {
-          item = read
+          // A read of the held item keeps how it was taken.
+          item = !isPickUp && item !== null && read.id === item.id ? { ...read, taken: item.taken } : read
           lastCheckedAt = host.now()
         }
       }),

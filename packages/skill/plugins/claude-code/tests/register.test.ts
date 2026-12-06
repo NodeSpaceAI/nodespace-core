@@ -555,6 +555,39 @@ describe('a session NodeSpace launched', () => {
     expect(refused.deny).toContain('changed under it')
   })
 
+  test('reading another task leaves the watch on the launched task', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w, { ...LAUNCHED, NODESPACE_LAUNCHED_FOR: 't1' })
+
+    await $.session.start(START)
+    await $.prompt.submit(prompt('go'))
+    await $.tool.call(bash('nodespace node get t2'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c2'
+    await clock.advance(61_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('a read of the held item again takes the paths it names', async ($, on) => {
+    const w = world()
+
+    // No status: only being the held item makes the second read count.
+    w.item = { id: 't1', version: 3, title: 'A note', properties: {} }
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(bash('nodespace node get t1 --follow project'))
+    await clock.advance(60_000)
+    await $.tool.call(bash('ls'))
+
+    const polls = nodespaceCalls(w).map(argv => argv.join(' ')).filter(line => line.includes('--version-only'))
+
+    expect(polls.slice(-1)[0]).toContain('node get t1 --follow project --version-only')
+  })
+
   test('a session launched for no task opens with nothing: its own chat node is not work', async ($, on) => {
     const w = world()
     const { seen } = host(on, w, { ...LAUNCHED, NODESPACE_LAUNCHED_FOR: 'c1' })

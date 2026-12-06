@@ -142,12 +142,15 @@ environment selects the database for every command it runs. The one option,
 `watch_interval_seconds` (default 60), is how often at most a tool call checks
 the item being worked on.
 
-The item being worked on is the one item a `query run --with-context`
-returned, or the node a `nodespace node get <id>` read when no item is held,
-when it is the held item read again (its `--follow` paths then replace the
-held ones), or when the node carries a `status`, as a task does. Reading a
-design page, a decision or a skill leaves the watch on the task; reading the
-next task moves it there. The plugin reads the agent's shell lines to learn this, and
+The item being worked on is the item the session was launched for, the one
+item a `query run --with-context` returned, or the node a
+`nodespace node get <id>` read when no item is held or that is the held item
+read again (its `--follow` paths then replace the held ones). A node that
+carries a `status`, as a task does, also takes the place of an item a read
+chose, so reading the next task moves the watch there; it never displaces a
+launched or queued item. Reading a design page, a decision or a skill leaves
+the watch where it is. A spec carries `spec_status`, not `status`, so a spec
+read after a page is not taken as the item. The plugin reads the agent's shell lines to learn this, and
 nothing else about them.
 
 The plugin tells the session's own writes from someone else's by a journal the

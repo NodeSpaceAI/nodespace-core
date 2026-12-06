@@ -748,6 +748,20 @@ describe('a session, whichever harness it runs in', () => {
       ]);
     });
 
+    it('keeps watching the launched task after the session reads another task', async () => {
+      const w = world({ env: launched });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(`nodespace node get ${NEXT_TASK}`, '');
+
+      moveItem(w, 4, 'cancelled');
+      w.now += 61_000;
+      const verdict = await session.beforeTool();
+
+      expect(commands(w)).toContain('node get t1 --version-only');
+      expect(verdict).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
+    });
+
     it('reports nothing in a session started from a terminal', async () => {
       const w = world();
       const session = createSession(hostOf(w));
