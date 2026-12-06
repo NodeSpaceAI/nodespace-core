@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "5712953914f0793e818a66bd1d9518d963ef5410fd1cfb93f9dc78f46537f7e1",
+  "hash": "6251ea36df840d9c2e7f2a957ee34be22183edd7f9fbf72f99029aeb8b73db79",
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -233,6 +233,58 @@
           "update": true
         }
       }
+    },
+    "comment": {
+      "abstract": false,
+      "alwaysTitled": false,
+      "ancestry": [
+        "comment"
+      ],
+      "category": "primitive",
+      "contentRole": "body",
+      "derived": [],
+      "parent": null,
+      "participation": {
+        "embedded": false,
+        "excludedFromDefaultQueries": true,
+        "mentionable": false
+      },
+      "structure": {
+        "children": {
+          "anyExcept": [
+            "comment"
+          ]
+        },
+        "parent": "must_be_root"
+      },
+      "titleTemplate": null,
+      "wire": "envelope"
+    },
+    "comment-reply": {
+      "abstract": false,
+      "alwaysTitled": false,
+      "ancestry": [
+        "comment-reply"
+      ],
+      "category": "primitive",
+      "contentRole": "body",
+      "derived": [],
+      "parent": null,
+      "participation": {
+        "embedded": false,
+        "excludedFromDefaultQueries": true,
+        "mentionable": false
+      },
+      "structure": {
+        "children": "none",
+        "parent": {
+          "mustHaveParentOf": [
+            "comment"
+          ]
+        }
+      },
+      "titleTemplate": null,
+      "wire": "envelope"
     },
     "database-settings": {
       "abstract": false,
@@ -1463,6 +1515,74 @@
       "name": "Collection",
       "parent": {
         "rule": "must_be_root"
+      },
+      "relationships": {},
+      "schemaVersion": 1
+    },
+    "comment": {
+      "abstract": false,
+      "children": {
+        "rule": "any_except",
+        "types": [
+          "comment"
+        ]
+      },
+      "contextPaths": [],
+      "customFields": {},
+      "fields": {},
+      "isCore": true,
+      "name": "Comment",
+      "parent": {
+        "rule": "must_be_root"
+      },
+      "relationships": {
+        "comment_on->/out": {
+          "cardinality": "one",
+          "description": "The node the comment is on",
+          "direction": "out",
+          "edgeFields": [
+            {
+              "description": "Where the commented range starts in the node's displayed text, in UTF-16 code units; absent for a comment on the whole node",
+              "name": "start",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "description": "Where the commented range ends in the node's displayed text, in UTF-16 code units; absent for a comment on the whole node",
+              "name": "end",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "description": "The displayed text the range covered when the comment was made; absent for a comment on the whole node",
+              "name": "quote",
+              "required": false,
+              "type": "text"
+            }
+          ],
+          "name": "comment_on",
+          "required": true,
+          "reverseCardinality": "many",
+          "reverseName": "commented_by"
+        }
+      },
+      "schemaVersion": 1
+    },
+    "comment-reply": {
+      "abstract": false,
+      "children": {
+        "rule": "none"
+      },
+      "contextPaths": [],
+      "customFields": {},
+      "fields": {},
+      "isCore": true,
+      "name": "Comment Reply",
+      "parent": {
+        "rule": "must_have_parent_of",
+        "types": [
+          "comment"
+        ]
       },
       "relationships": {},
       "schemaVersion": 1

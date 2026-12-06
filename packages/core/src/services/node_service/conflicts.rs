@@ -323,6 +323,12 @@ impl NodeService {
                     // can land between this and the merge. A schema's merge
                     // re-points what extends the loser, which can reach any
                     // tool: then every approval of the database ends.
+                    super::comments::refuse_comment_merge_in_tx(
+                        ns_tx.store_tx(),
+                        &survivor_id,
+                        &loser_id,
+                    )
+                    .await?;
                     let scope = service.approval_scope();
                     for id in [&survivor_id, &loser_id] {
                         let node_type =
@@ -434,6 +440,12 @@ impl NodeService {
         let plan = self
             .with_transaction(move |ns_tx| {
                 Box::pin(async move {
+                    super::comments::refuse_comment_merge_in_tx(
+                        ns_tx.store_tx(),
+                        &survivor_id,
+                        &loser_id,
+                    )
+                    .await?;
                     crate::db::SqliteStore::preview_merge_in_tx(
                         ns_tx.store_tx(),
                         &survivor_id,

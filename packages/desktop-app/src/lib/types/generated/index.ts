@@ -23,6 +23,7 @@ export type { AiChatWroteEdge } from './ai-chat-wrote-edge';
 export type { CaptureContent } from './capture-content';
 export type { CollectionNode } from './collection-node';
 export type { CollectionNodeUpdate } from './collection-node-update';
+export type { CommentRange } from './comment-range';
 export type { ContentRole } from './content-role';
 export type { CoreNodeType } from './core-node-type';
 export type { CoreTypeEntry } from './core-type-entry';

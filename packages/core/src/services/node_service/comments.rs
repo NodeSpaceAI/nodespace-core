@@ -1,0 +1,1157 @@
+//! Comments on a node and their replies.
+//!
+//! A comment is a root node of type `comment` with one `comment_on` edge to
+//! the node it is on; its replies are its `comment-reply` children. These
+//! operations are the only writers of a comment and of its edge, so a
+//! comment is always on exactly one node, and none of them changes the node
+//! commented on. A comment is read only through its node
+//! ([`NodeService::get_comments`]): comments and replies take part in no
+//! default query, count, search or picker.
+
+use super::crud::CreateAs;
+use super::*;
+use crate::models::{CommentRange, CoreNodeType};
+
+/// A comment on a node, as [`NodeService::get_comments`] returns it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommentThread {
+    pub comment: Node,
+    /// The part of the node's text the comment covers; `None` for a comment
+    /// on the whole node.
+    pub range: Option<CommentRange>,
+    /// Its replies, in order.
+    pub replies: Vec<Node>,
+}
+
+impl NodeService {
+    /// Add a comment with `content` to `target_id`: on the whole node, or on
+    /// `range` of its text. The comment and its `comment_on` edge are written
+    /// in one transaction; the target is not changed. Returns the comment's
+    /// id.
+    ///
+    /// Refused when the target does not exist, or is a chat, a chat message,
+    /// a comment or a reply.
+    pub async fn create_comment(
+        &self,
+        target_id: &str,
+        content: &str,
+        range: Option<CommentRange>,
+    ) -> Result<String, NodeServiceError> {
+        let edge_data = match &range {
+            Some(range) => serde_json::to_value(range).map_err(|e| {
+                NodeServiceError::invalid_update(format!("Invalid comment range: {e}"))
+            })?,
+            None => serde_json::json!({}),
+        };
+        let comment = Node::new(
+            CoreNodeType::Comment.as_str().to_string(),
+            content.to_string(),
+            serde_json::json!({}),
+        );
+        let service = self.clone();
+        let target_id = target_id.to_string();
+        let comment_id = self
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    // A date page exists before anything is written to it; a
+                    // comment on one creates it, as any link to it does.
+                    service.ensure_date_exists_in_tx(tx, &target_id).await?;
+                    let target = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &target_id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .ok_or_else(|| NodeServiceError::node_not_found(&target_id))?;
+                    let accepts = crate::db::SqliteStore::accepts_comments_in_tx(
+                        tx.store_tx(),
+                        &target.node_type,
+                    )
+                    .await
+                    .map_err(NodeServiceError::from_store)?;
+                    if !accepts {
+                        return Err(NodeServiceError::invalid_update(format!(
+                        "Node '{target_id}' is a '{}' node, which takes no comments: a chat, a \
+                         chat message, a comment and a reply cannot be commented on",
+                        target.node_type
+                    )));
+                    }
+                    let comment_id = service
+                        .create_node_in_tx_as(tx, comment, true, CreateAs::Comment)
+                        .await?;
+                    service
+                        .create_comment_on_in_tx(tx, &comment_id, &target_id, edge_data)
+                        .await?;
+                    Ok(comment_id)
+                })
+            })
+            .await?;
+        // A link in the comment is one of the places the linked node is
+        // mentioned, as for any other node created with content.
+        self.sync_created_mentions(&comment_id, content).await;
+        Ok(comment_id)
+    }
+
+    /// Add a reply with `content` to the comment `comment_id`, after its
+    /// other replies. Returns the reply's id. Refused when `comment_id` is
+    /// not a comment.
+    pub async fn reply_to_comment(
+        &self,
+        comment_id: &str,
+        content: &str,
+    ) -> Result<String, NodeServiceError> {
+        self.create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: CoreNodeType::CommentReply.as_str().to_string(),
+            content: content.to_string(),
+            parent_id: Some(comment_id.to_string()),
+            position: crate::services::InsertPositionOwned::End,
+            properties: serde_json::json!({}),
+            lifecycle_status: None,
+        })
+        .await
+    }
+
+    /// Replace the text of the comment or reply `id`, at `expected_version`
+    /// as any node edit is. Refused when `id` is neither.
+    pub async fn edit_comment(
+        &self,
+        id: &str,
+        expected_version: i64,
+        content: &str,
+    ) -> Result<Node, NodeServiceError> {
+        self.ensure_comment_or_reply(id).await?;
+        self.update_node(
+            id,
+            expected_version,
+            NodeUpdate {
+                content: Some(content.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Delete the comment or reply `id` at `expected_version`. A comment goes
+    /// with its replies; a reply goes alone. Refused when `id` is neither.
+    pub async fn delete_comment(
+        &self,
+        id: &str,
+        expected_version: i64,
+    ) -> Result<crate::models::DeleteResult, NodeServiceError> {
+        self.ensure_comment_or_reply(id).await?;
+        self.delete_node(id, expected_version).await
+    }
+
+    /// The comments on `node_id`, oldest first and then by id, each with its
+    /// range and its replies in order.
+    pub async fn get_comments(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<CommentThread>, NodeServiceError> {
+        let comments = self
+            .store
+            .get_comments_on(node_id)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        let mut threads = Vec::with_capacity(comments.len());
+        for (comment, edge) in comments {
+            let range = comment_range(&comment.id, edge)?;
+            let replies = self.get_children(&comment.id).await?;
+            threads.push(CommentThread {
+                comment,
+                range,
+                replies,
+            });
+        }
+        Ok(threads)
+    }
+
+    /// Refuse a merge whose comments cannot move: `survivor_id` must exist,
+    /// and take comments when the merged node has any.
+    pub(crate) async fn ensure_comments_can_move(
+        &self,
+        node_id: &str,
+        survivor_id: &str,
+    ) -> Result<(), NodeServiceError> {
+        if node_id == survivor_id {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Node '{node_id}' cannot be merged into itself"
+            )));
+        }
+        self.get_node(survivor_id)
+            .await?
+            .ok_or_else(|| NodeServiceError::node_not_found(survivor_id))?;
+        let conn = self
+            .store
+            .read()
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        // The same check the delete repeats in its transaction.
+        match crate::db::comment_move_refusal(conn.connection(), node_id, survivor_id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+        {
+            Some(refusal) => Err(NodeServiceError::invalid_update(refusal)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse `id` unless it is a comment or a reply.
+    async fn ensure_comment_or_reply(&self, id: &str) -> Result<(), NodeServiceError> {
+        let node = self
+            .get_node(id)
+            .await?
+            .ok_or_else(|| NodeServiceError::node_not_found(id))?;
+        for thread_type in [CoreNodeType::Comment, CoreNodeType::CommentReply] {
+            if self.type_is_a(&node.node_type, thread_type).await? {
+                return Ok(());
+            }
+        }
+        Err(NodeServiceError::invalid_update(format!(
+            "Node '{id}' is a '{}' node, not a comment or a reply",
+            node.node_type
+        )))
+    }
+}
+
+/// A comment's range from its `comment_on` edge fields: `None` when it has
+/// none, as a comment on the whole node.
+fn comment_range(
+    comment_id: &str,
+    edge: serde_json::Value,
+) -> Result<Option<CommentRange>, NodeServiceError> {
+    if edge.as_object().is_none_or(|fields| fields.is_empty()) {
+        return Ok(None);
+    }
+    serde_json::from_value(edge).map(Some).map_err(|e| {
+        NodeServiceError::query_failed(format!(
+            "The range of comment '{comment_id}' is not a start, an end and a quote: {e}"
+        ))
+    })
+}
+
+/// Refuse a merge of duplicates that would break a comment's rules, inside
+/// the merge's transaction: neither node may be a comment or a reply, since
+/// the merge re-points every edge and would hand a comment's `comment_on` or
+/// replies to another node; and the loser's comments move only to a survivor
+/// that takes comments.
+pub(crate) async fn refuse_comment_merge_in_tx(
+    tx: &crate::db::Tx<'_>,
+    survivor_id: &str,
+    loser_id: &str,
+) -> Result<(), NodeServiceError> {
+    for id in [survivor_id, loser_id] {
+        let Some(node) = crate::db::SqliteStore::get_node_in_tx(tx, id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+        else {
+            continue;
+        };
+        let core = crate::db::SqliteStore::core_type_of_in_tx(tx, &node.node_type)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        if core.is_some_and(|c| c.is_a(CoreNodeType::Comment) || c.is_a(CoreNodeType::CommentReply))
+        {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Node '{id}' is a '{}' node: a comment or a reply is never merged, because the \
+                 merge would move what belongs to it onto another node",
+                node.node_type
+            )));
+        }
+    }
+    if let Some(refusal) = crate::db::comment_move_refusal(tx.conn(), loser_id, survivor_id)
+        .await
+        .map_err(NodeServiceError::from_store)?
+    {
+        return Err(NodeServiceError::invalid_update(refusal));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::SqliteStore;
+    use crate::models::NodeQuery;
+    use crate::services::InsertPosition;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    async fn service() -> (Arc<NodeService>, TempDir) {
+        let tmp = TempDir::new().unwrap();
+        let mut store = Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+        let svc = Arc::new(NodeService::new(&mut store).await.unwrap());
+        (svc, tmp)
+    }
+
+    async fn text(svc: &NodeService, content: &str, parent: Option<&str>) -> String {
+        svc.create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: "text".to_string(),
+            content: content.to_string(),
+            parent_id: parent.map(str::to_string),
+            position: crate::services::InsertPositionOwned::End,
+            properties: json!({}),
+            lifecycle_status: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn version(svc: &NodeService, id: &str) -> i64 {
+        svc.get_node(id).await.unwrap().unwrap().version
+    }
+
+    async fn exists(svc: &NodeService, id: &str) -> bool {
+        svc.get_node(id).await.unwrap().is_some()
+    }
+
+    fn range(start: u64, end: u64, quote: &str) -> CommentRange {
+        CommentRange {
+            start,
+            end,
+            quote: quote.to_string(),
+        }
+    }
+
+    fn comment_ids(threads: &[CommentThread]) -> Vec<String> {
+        threads.iter().map(|t| t.comment.id.clone()).collect()
+    }
+
+    /// The ids of every comment stored, whatever node it is on, read from the
+    /// table: every query surface leaves comments out.
+    async fn all_comments(svc: &NodeService) -> Vec<String> {
+        let conn = svc.store().read().await.unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT id FROM node WHERE node_type = 'comment' ORDER BY id",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            ids.push(row.get::<String>(0).unwrap());
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn a_comment_and_its_range_are_read_back_through_its_node_with_replies_in_order() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "the quick brown fox", None).await;
+        let whole = svc
+            .create_comment(&target, "whole node", None)
+            .await
+            .unwrap();
+        let ranged = svc
+            .create_comment(&target, "on a word", Some(range(4, 9, "quick")))
+            .await
+            .unwrap();
+        let first = svc.reply_to_comment(&whole, "first reply").await.unwrap();
+        let second = svc.reply_to_comment(&whole, "second reply").await.unwrap();
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        // Oldest first, then by id.
+        let mut expected: Vec<(String, String)> = threads
+            .iter()
+            .map(|t| (t.comment.created_at.to_rfc3339(), t.comment.id.clone()))
+            .collect();
+        expected.sort();
+        assert_eq!(
+            comment_ids(&threads),
+            expected.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+        );
+        let whole_thread = threads.iter().find(|t| t.comment.id == whole).unwrap();
+        assert_eq!(whole_thread.range, None);
+        assert_eq!(whole_thread.comment.content, "whole node");
+        assert_eq!(
+            whole_thread
+                .replies
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![first.as_str(), second.as_str()]
+        );
+        let ranged_thread = threads.iter().find(|t| t.comment.id == ranged).unwrap();
+        assert_eq!(ranged_thread.range, Some(range(4, 9, "quick")));
+        assert!(ranged_thread.replies.is_empty());
+        // A comment is a root.
+        assert!(svc.get_parent(&whole).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_comment_operations_never_change_the_node_commented_on() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "unchanged", None).await;
+        let before = svc.get_node(&target).await.unwrap().unwrap();
+
+        let comment = svc
+            .create_comment(&target, "a note", Some(range(0, 9, "unchanged")))
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&comment, "a reply").await.unwrap();
+        let edited = svc
+            .edit_comment(&comment, version(&svc, &comment).await, "an edited note")
+            .await
+            .unwrap();
+        assert_eq!(edited.content, "an edited note");
+        svc.edit_comment(&reply, version(&svc, &reply).await, "an edited reply")
+            .await
+            .unwrap();
+        svc.delete_comment(&reply, version(&svc, &reply).await)
+            .await
+            .unwrap();
+        svc.delete_comment(&comment, version(&svc, &comment).await)
+            .await
+            .unwrap();
+
+        let after = svc.get_node(&target).await.unwrap().unwrap();
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.version, before.version);
+        assert_eq!(after.modified_at, before.modified_at);
+    }
+
+    #[tokio::test]
+    async fn the_structure_of_comments_and_replies_is_refused_when_broken() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let other = text(&svc, "other", None).await;
+        let comment = svc.create_comment(&target, "comment", None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
+
+        // A comment without comment_on: created alone, at the root or under a
+        // node, through the single and the batch create.
+        for parent in [None, Some(other.clone())] {
+            let alone = svc
+                .create_node_with_parent(CreateNodeParams {
+                    id: None,
+                    node_type: "comment".to_string(),
+                    content: "orphan".to_string(),
+                    parent_id: parent,
+                    position: crate::services::InsertPositionOwned::End,
+                    properties: json!({}),
+                    lifecycle_status: None,
+                })
+                .await;
+            assert!(alone.is_err(), "a comment created alone was accepted");
+        }
+        let batch = svc
+            .bulk_create(vec![Node::new(
+                "comment".to_string(),
+                "orphan".to_string(),
+                json!({}),
+            )])
+            .await;
+        assert!(batch.is_err(), "a comment created in a batch was accepted");
+
+        // A comment under another node.
+        let moved = svc
+            .move_node(
+                &comment,
+                version(&svc, &comment).await,
+                Some(&other),
+                InsertPosition::End,
+            )
+            .await;
+        assert!(moved.is_err(), "a comment moved under a node was accepted");
+
+        // A reply with comment_on.
+        let linked = svc
+            .create_relationship(&reply, crate::models::COMMENT_ON, &target, json!({}))
+            .await;
+        assert!(linked.is_err(), "a reply's comment_on was accepted");
+
+        // A reply not under a comment: at the root, or under another node.
+        for parent in [None, Some(other.clone())] {
+            let stray = svc
+                .create_node_with_parent(CreateNodeParams {
+                    id: None,
+                    node_type: "comment-reply".to_string(),
+                    content: "stray".to_string(),
+                    parent_id: parent,
+                    position: crate::services::InsertPositionOwned::End,
+                    properties: json!({}),
+                    lifecycle_status: None,
+                })
+                .await;
+            assert!(stray.is_err(), "a reply outside a comment was accepted");
+        }
+        assert!(svc.reply_to_comment(&other, "stray").await.is_err());
+        let moved_reply = svc
+            .move_node(
+                &reply,
+                version(&svc, &reply).await,
+                Some(&other),
+                InsertPosition::End,
+            )
+            .await;
+        assert!(
+            moved_reply.is_err(),
+            "a reply moved off its comment was accepted"
+        );
+
+        // A child of a reply.
+        assert!(svc
+            .create_node_with_parent(CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: "nested".to_string(),
+                parent_id: Some(reply.clone()),
+                position: crate::services::InsertPositionOwned::End,
+                properties: json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .is_err());
+        assert!(svc.reply_to_comment(&reply, "nested").await.is_err());
+
+        // Neither is made from another node or turned into one.
+        for (id, into) in [(&other, "comment"), (&comment, "text"), (&reply, "text")] {
+            let retyped = svc
+                .update_node(
+                    id,
+                    version(&svc, id).await,
+                    NodeUpdate {
+                        node_type: Some(into.to_string()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            assert!(retyped.is_err(), "{id} retyped to {into} was accepted");
+        }
+
+        assert_eq!(
+            comment_ids(&svc.get_comments(&target).await.unwrap()),
+            vec![comment]
+        );
+        assert!(svc.get_comments(&other).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_comment_and_its_comment_on_are_written_together_or_not_at_all() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let comment = svc.create_comment(&target, "comment", None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
+        let before = all_comments(&svc).await.len();
+
+        // A missing target, a comment and a reply: refused, and no comment
+        // is left behind without its edge.
+        for refused in ["no-such-node", comment.as_str(), reply.as_str()] {
+            assert!(
+                svc.create_comment(refused, "refused", None).await.is_err(),
+                "a comment on {refused} was accepted"
+            );
+        }
+        assert_eq!(all_comments(&svc).await.len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_chat_and_a_chat_message_take_no_comments() {
+        let (svc, _tmp) = service().await;
+        let chat = svc
+            .create_node(Node::new(
+                "ai-chat-native".to_string(),
+                "A chat".to_string(),
+                json!({ "agent": "nodespace" }),
+            ))
+            .await
+            .unwrap();
+        let before = all_comments(&svc).await.len();
+        assert!(svc.create_comment(&chat, "refused", None).await.is_err());
+        assert_eq!(all_comments(&svc).await.len(), before);
+    }
+
+    #[tokio::test]
+    async fn comment_on_declares_optional_start_end_and_quote() {
+        let (svc, _tmp) = service().await;
+        let schema = svc.get_schema_node("comment").await.unwrap().unwrap();
+        let comment_on = schema
+            .relationships
+            .iter()
+            .find(|r| r.name == crate::models::COMMENT_ON)
+            .expect("comment declares comment_on");
+        assert_eq!(comment_on.target_type, None);
+        assert_eq!(
+            comment_on.cardinality,
+            crate::models::schema::RelationshipCardinality::One
+        );
+        assert_eq!(comment_on.required, Some(true));
+        let fields: Vec<(&str, Option<bool>)> = comment_on
+            .edge_fields
+            .as_deref()
+            .unwrap()
+            .iter()
+            .map(|f| (f.name.as_str(), f.required))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("start", Some(false)),
+                ("end", Some(false)),
+                ("quote", Some(false))
+            ]
+        );
+        let reply = svc.get_schema_node("comment-reply").await.unwrap().unwrap();
+        assert!(reply.relationships.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_generic_relationship_path_refuses_comment_on() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let other = text(&svc, "other", None).await;
+        let comment = svc.create_comment(&target, "comment", None).await.unwrap();
+
+        // Created from a type that declares its own comment_on, so the edge
+        // would read as a comment on the target.
+        crate::schema::handle_create_schema(
+            &svc,
+            json!({
+                "name": "note",
+                "fields": [],
+                "relationships": [{
+                    "name": crate::models::COMMENT_ON,
+                    "direction": "out",
+                    "cardinality": "many",
+                    "reverseName": "notes",
+                    "reverseCardinality": "many"
+                }]
+            }),
+        )
+        .await
+        .expect("note schema");
+        let note = svc
+            .create_node(Node::new(
+                "note".to_string(),
+                "a note".to_string(),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert!(svc
+            .create_relationship(&note, crate::models::COMMENT_ON, &target, json!({}))
+            .await
+            .is_err());
+
+        // Moved (a second edge would replace the first) or removed.
+        assert!(svc
+            .create_relationship(&comment, crate::models::COMMENT_ON, &other, json!({}))
+            .await
+            .is_err());
+        assert!(svc
+            .delete_relationship(&comment, crate::models::COMMENT_ON, &target)
+            .await
+            .is_err());
+        assert!(svc
+            .update_relationship_properties(
+                &comment,
+                crate::models::COMMENT_ON,
+                &target,
+                json!({"start": 0, "end": 1, "quote": "t"}),
+            )
+            .await
+            .is_err());
+        // Through the ops layer the CLI and the agent call too.
+        assert!(crate::ops::rel_ops::create_relationship(
+            &svc,
+            crate::ops::rel_ops::CreateRelInput {
+                source_id: comment.clone(),
+                relationship_name: crate::models::COMMENT_ON.to_string(),
+                target_id: other.clone(),
+                edge_data: None,
+            },
+        )
+        .await
+        .is_err());
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment]);
+        assert_eq!(threads[0].range, None);
+        assert!(svc.get_comments(&other).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn comments_and_replies_stay_out_of_queries_counts_the_picker_and_relationship_panels() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "zebra target", None).await;
+        let comment = svc
+            .create_comment(&target, "zebra comment", None)
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&comment, "zebra reply").await.unwrap();
+        let thread = [comment.as_str(), reply.as_str()];
+
+        let listed = svc.query_nodes_simple(NodeQuery::default()).await.unwrap();
+        assert!(listed.iter().any(|n| n.id == target));
+        assert!(!listed.iter().any(|n| thread.contains(&n.id.as_str())));
+
+        let found = svc
+            .query_nodes_simple(NodeQuery::content_contains("zebra".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(
+            found.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec![target.as_str()]
+        );
+        assert_eq!(
+            svc.count_nodes(NodeQuery::content_contains("zebra".to_string()))
+                .await
+                .unwrap(),
+            1
+        );
+        let roots = svc.get_roots(None, None, false).await.unwrap();
+        assert!(!roots.iter().any(|n| thread.contains(&n.id.as_str())));
+
+        let picked = svc.mention_autocomplete("zebra", None).await.unwrap();
+        assert!(!picked.iter().any(|n| thread.contains(&n.id.as_str())));
+
+        let panel = crate::ops::rel_ops::get_node_relationships(&svc, &target)
+            .await
+            .unwrap();
+        assert!(
+            !panel
+                .groups
+                .iter()
+                .flat_map(|g| g.related.iter())
+                .any(|r| thread.contains(&r.id.as_str())),
+            "a comment shows in the target's relationship panel"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_a_comment_takes_its_replies_and_deleting_a_reply_takes_only_it() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let kept = svc.create_comment(&target, "kept", None).await.unwrap();
+        let kept_reply = svc.reply_to_comment(&kept, "kept reply").await.unwrap();
+        let gone_reply = svc.reply_to_comment(&kept, "gone reply").await.unwrap();
+        let gone = svc.create_comment(&target, "gone", None).await.unwrap();
+        let its_reply = svc.reply_to_comment(&gone, "its reply").await.unwrap();
+
+        svc.delete_comment(&gone_reply, version(&svc, &gone_reply).await)
+            .await
+            .unwrap();
+        assert!(!exists(&svc, &gone_reply).await);
+        assert!(exists(&svc, &kept).await && exists(&svc, &kept_reply).await);
+
+        svc.delete_comment(&gone, version(&svc, &gone).await)
+            .await
+            .unwrap();
+        assert!(!exists(&svc, &gone).await && !exists(&svc, &its_reply).await);
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![kept.clone()]);
+        assert_eq!(threads[0].replies.len(), 1);
+
+        // Only a comment or a reply is deleted through them.
+        assert!(svc
+            .delete_comment(&target, version(&svc, &target).await)
+            .await
+            .is_err());
+        assert!(exists(&svc, &target).await);
+    }
+
+    /// A node with a comment and a reply under it, and a child with one of
+    /// its own: `(node, child, [every comment and reply])`.
+    async fn commented_subtree(svc: &NodeService) -> (String, String, Vec<String>) {
+        let node = text(svc, "parent", None).await;
+        let child = text(svc, "child", Some(&node)).await;
+        let on_node = svc
+            .create_comment(&node, "on the node", None)
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&on_node, "reply").await.unwrap();
+        let on_child = svc
+            .create_comment(&child, "on the child", None)
+            .await
+            .unwrap();
+        (node, child, vec![on_node, reply, on_child])
+    }
+
+    #[tokio::test]
+    async fn deleting_a_subtree_deletes_the_comments_on_every_node_in_it() {
+        let (svc, _tmp) = service().await;
+        let bystander = text(&svc, "bystander", None).await;
+        let survives = svc
+            .create_comment(&bystander, "survives", None)
+            .await
+            .unwrap();
+        let (node, child, thread) = commented_subtree(&svc).await;
+
+        // The check that walks the subtree before deleting it sees them too.
+        let collected = svc.store().collect_subtree_ids(&node).await.unwrap();
+        for id in thread.iter().chain([&node, &child]) {
+            assert!(collected.contains(id), "{id} not collected");
+        }
+        assert!(!collected.contains(&survives));
+
+        let result = svc
+            .delete_node(&node, version(&svc, &node).await)
+            .await
+            .unwrap();
+        assert_eq!(result.deleted_count, 5);
+        for id in thread.iter().chain([&node, &child]) {
+            assert!(!exists(&svc, id).await, "{id} outlived its node");
+        }
+        assert!(exists(&svc, &survives).await);
+        assert_eq!(all_comments(&svc).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn every_single_node_delete_takes_its_comments_and_leaves_its_children() {
+        let (svc, _tmp) = service().await;
+        // delete_leaf_node
+        let leaf = text(&svc, "leaf", None).await;
+        let on_leaf = svc.create_comment(&leaf, "c", None).await.unwrap();
+        let on_leaf_reply = svc.reply_to_comment(&on_leaf, "r").await.unwrap();
+        svc.delete_leaf_node(&leaf, version(&svc, &leaf).await)
+            .await
+            .unwrap();
+        assert!(!exists(&svc, &on_leaf).await && !exists(&svc, &on_leaf_reply).await);
+
+        // delete_with_version_check
+        let checked = text(&svc, "checked", None).await;
+        let child = text(&svc, "child", Some(&checked)).await;
+        let on_checked = svc.create_comment(&checked, "c", None).await.unwrap();
+        assert_eq!(
+            svc.delete_with_version_check(&checked, version(&svc, &checked).await)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!exists(&svc, &on_checked).await);
+        assert!(exists(&svc, &child).await, "a single delete took a child");
+
+        // delete_node_unchecked
+        let unchecked = text(&svc, "unchecked", None).await;
+        let on_unchecked = svc.create_comment(&unchecked, "c", None).await.unwrap();
+        svc.delete_node_unchecked(&unchecked).await.unwrap();
+        assert!(!exists(&svc, &on_unchecked).await);
+
+        // bulk_delete
+        let first = text(&svc, "first", None).await;
+        let second = text(&svc, "second", None).await;
+        let on_first = svc.create_comment(&first, "c", None).await.unwrap();
+        let on_second = svc.create_comment(&second, "c", None).await.unwrap();
+        let on_second_reply = svc.reply_to_comment(&on_second, "r").await.unwrap();
+        svc.bulk_delete(vec![first.clone(), second.clone()])
+            .await
+            .unwrap();
+        for id in [&on_first, &on_second, &on_second_reply] {
+            assert!(!exists(&svc, id).await, "{id} outlived its node");
+        }
+
+        assert!(all_comments(&svc).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn merging_a_node_moves_its_comments_with_their_ranges_and_replies() {
+        let (svc, _tmp) = service().await;
+        let survivor = text(&svc, "survivor", None).await;
+        let merged = text(&svc, "merged text", None).await;
+        let on_survivor = svc
+            .create_comment(&survivor, "already here", None)
+            .await
+            .unwrap();
+        let ranged = svc
+            .create_comment(&merged, "ranged", Some(range(0, 6, "merged")))
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&ranged, "reply").await.unwrap();
+        let whole = svc.create_comment(&merged, "whole", None).await.unwrap();
+
+        svc.delete_merged_node(&merged, version(&svc, &merged).await, &survivor)
+            .await
+            .unwrap();
+
+        assert!(!exists(&svc, &merged).await);
+        let threads = svc.get_comments(&survivor).await.unwrap();
+        let mut ids = comment_ids(&threads);
+        ids.sort();
+        let mut expected = vec![on_survivor, ranged.clone(), whole.clone()];
+        expected.sort();
+        assert_eq!(ids, expected);
+        let moved = threads.iter().find(|t| t.comment.id == ranged).unwrap();
+        assert_eq!(moved.range, Some(range(0, 6, "merged")));
+        assert_eq!(
+            moved
+                .replies
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![reply.as_str()]
+        );
+        let whole_thread = threads.iter().find(|t| t.comment.id == whole).unwrap();
+        assert_eq!(whole_thread.range, None);
+    }
+
+    #[tokio::test]
+    async fn a_merge_deletes_the_comments_on_the_merged_nodes_descendants() {
+        let (svc, _tmp) = service().await;
+        let survivor = text(&svc, "survivor", None).await;
+        let (node, child, thread) = commented_subtree(&svc).await;
+
+        svc.delete_merged_node(&node, version(&svc, &node).await, &survivor)
+            .await
+            .unwrap();
+
+        let moved = comment_ids(&svc.get_comments(&survivor).await.unwrap());
+        assert_eq!(moved, vec![thread[0].clone()]);
+        assert!(
+            exists(&svc, &thread[1]).await,
+            "the moved comment lost its reply"
+        );
+        assert!(!exists(&svc, &child).await);
+        assert!(
+            !exists(&svc, &thread[2]).await,
+            "a descendant's comment survived"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_merge_into_a_node_that_takes_no_comments_or_into_its_own_subtree_is_refused() {
+        let (svc, _tmp) = service().await;
+        let (node, child, thread) = commented_subtree(&svc).await;
+        let comment = &thread[0];
+
+        for survivor in [
+            child.as_str(),
+            comment.as_str(),
+            node.as_str(),
+            "no-such-node",
+        ] {
+            assert!(
+                svc.delete_merged_node(&node, version(&svc, &node).await, survivor)
+                    .await
+                    .is_err(),
+                "a merge into {survivor} was accepted"
+            );
+        }
+        assert!(exists(&svc, &node).await);
+        assert_eq!(svc.get_comments(&node).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn merging_duplicates_moves_the_losers_comments_with_their_ranges() {
+        let (svc, _tmp) = service().await;
+        let survivor = text(&svc, "same", None).await;
+        let loser = text(&svc, "same", None).await;
+        let comment = svc
+            .create_comment(&loser, "on the loser", Some(range(0, 4, "same")))
+            .await
+            .unwrap();
+
+        svc.merge_nodes(&survivor, &loser, None).await.unwrap();
+
+        let threads = svc.get_comments(&survivor).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment]);
+        assert_eq!(threads[0].range, Some(range(0, 4, "same")));
+        assert!(svc.get_comments(&loser).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn splitting_a_node_leaves_its_comments_on_the_original() {
+        let (svc, _tmp) = service().await;
+        let original = text(&svc, "first half second half", None).await;
+        let comment = svc
+            .create_comment(
+                &original,
+                "on the second half",
+                Some(range(11, 22, "second half")),
+            )
+            .await
+            .unwrap();
+
+        // The editor's split: the original keeps the first half and a new
+        // node after it takes the rest.
+        svc.update_node(
+            &original,
+            version(&svc, &original).await,
+            NodeUpdate {
+                content: Some("first half".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let split = text(&svc, " second half", None).await;
+
+        let threads = svc.get_comments(&original).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment]);
+        assert_eq!(threads[0].range, Some(range(11, 22, "second half")));
+        assert!(svc.get_comments(&split).await.unwrap().is_empty());
+    }
+
+    async fn chat(svc: &NodeService) -> String {
+        svc.create_node(Node::new(
+            "ai-chat-native".to_string(),
+            "A chat".to_string(),
+            json!({ "agent": "nodespace" }),
+        ))
+        .await
+        .unwrap()
+    }
+
+    /// `result` is a refusal of the write, naming the rule by `fragment`.
+    fn assert_refused(result: Result<(), NodeServiceError>, fragment: &str) {
+        match result {
+            Err(NodeServiceError::InvalidUpdate(message)) => assert!(
+                message.contains(fragment),
+                "refused for another reason: {message}"
+            ),
+            other => panic!("expected a refusal naming '{fragment}', got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_merge_never_moves_a_comment_or_its_replies_to_another_node() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let other = text(&svc, "other", None).await;
+        let comment = svc
+            .create_comment(&target, "on target", None)
+            .await
+            .unwrap();
+        let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
+        let second = svc.create_comment(&target, "second", None).await.unwrap();
+
+        // A comment or a reply on either side: the merge would hand its
+        // comment_on, or its replies, to the other node.
+        for (survivor, loser) in [
+            (&other, &comment),
+            (&comment, &other),
+            (&other, &reply),
+            (&second, &comment),
+        ] {
+            assert_refused(
+                svc.merge_nodes(survivor, loser, None).await.map(|_| ()),
+                "is never merged",
+            );
+            assert_refused(
+                svc.preview_merge(survivor, loser).await.map(|_| ()),
+                "is never merged",
+            );
+        }
+
+        // Comments that would land on a node that takes none.
+        let chat = chat(&svc).await;
+        assert_refused(
+            svc.merge_nodes(&chat, &target, None).await.map(|_| ()),
+            "which takes none",
+        );
+        assert_refused(
+            svc.preview_merge(&chat, &target).await.map(|_| ()),
+            "which takes none",
+        );
+
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment.clone(), second]);
+        assert_eq!(threads[0].replies.len(), 1);
+        assert!(svc.get_comments(&other).await.unwrap().is_empty());
+        assert!(svc.get_comments(&chat).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_comment_on_edge_from_a_node_that_is_not_a_comment_is_never_followed() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let stray = text(&svc, "not a comment", None).await;
+        let under_stray = text(&svc, "under it", Some(&stray)).await;
+        let now = chrono::Utc::now().to_rfc3339();
+        svc.store()
+            .write()
+            .await
+            .execute(
+                "INSERT INTO relationship \
+                 (in_node, out_node, relationship_type, created_at, modified_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                libsql::params![
+                    stray.clone(),
+                    target.clone(),
+                    crate::models::COMMENT_ON,
+                    now
+                ],
+            )
+            .await
+            .unwrap();
+
+        assert!(svc.get_comments(&target).await.unwrap().is_empty());
+        let deleted = svc.store().collect_subtree_ids(&target).await.unwrap();
+        assert_eq!(deleted, vec![target.clone()]);
+
+        svc.delete_node(&target, version(&svc, &target).await)
+            .await
+            .unwrap();
+        assert!(exists(&svc, &stray).await);
+        assert!(exists(&svc, &under_stray).await);
+    }
+
+    /// The version of the `comment_on` edge from `comment`.
+    async fn comment_on_version(svc: &NodeService, comment: &str) -> i64 {
+        let conn = svc.store().read().await.unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT version FROM relationship WHERE in_node = ?1 AND relationship_type = ?2",
+                libsql::params![comment.to_string(), crate::models::COMMENT_ON],
+            )
+            .await
+            .unwrap();
+        rows.next().await.unwrap().unwrap().get(0).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_merge_moves_a_comment_on_edge_as_a_new_version_of_it() {
+        let (svc, _tmp) = service().await;
+        let survivor = text(&svc, "survivor", None).await;
+        let merged = text(&svc, "merged", None).await;
+        let comment = svc.create_comment(&merged, "moves", None).await.unwrap();
+        let before = comment_on_version(&svc, &comment).await;
+
+        svc.delete_merged_node(&merged, version(&svc, &merged).await, &survivor)
+            .await
+            .unwrap();
+
+        assert_eq!(comment_on_version(&svc, &comment).await, before + 1);
+    }
+
+    /// Backlinks are exempt from the rule that keeps comments out of
+    /// relationship panels: a comment or a reply that links to a node is one
+    /// of the places that node is mentioned.
+    #[tokio::test]
+    async fn a_comment_and_a_reply_that_link_to_a_node_are_in_its_backlinks() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let linked = text(&svc, "linked", None).await;
+        let link = format!("see [linked](nodespace://{linked})");
+        let comment = svc.create_comment(&target, &link, None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, &link).await.unwrap();
+
+        let mut backlinks = svc.get_mentioned_by(&linked).await.unwrap();
+        backlinks.sort();
+        let mut expected = vec![comment.clone(), reply];
+        expected.sort();
+        assert_eq!(backlinks, expected);
+
+        // An edit that drops the link takes the comment out of them.
+        svc.edit_comment(&comment, version(&svc, &comment).await, "no link")
+            .await
+            .unwrap();
+        assert!(!svc
+            .get_mentioned_by(&linked)
+            .await
+            .unwrap()
+            .contains(&comment));
+    }
+
+    #[tokio::test]
+    async fn a_comment_on_a_date_page_creates_the_page() {
+        let (svc, _tmp) = service().await;
+        let date = "2026-12-06";
+        let comment = svc.create_comment(date, "on the day", None).await.unwrap();
+        assert!(exists(&svc, date).await);
+        assert_eq!(
+            comment_ids(&svc.get_comments(date).await.unwrap()),
+            vec![comment]
+        );
+    }
+}

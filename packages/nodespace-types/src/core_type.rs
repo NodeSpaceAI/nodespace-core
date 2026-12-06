@@ -45,6 +45,8 @@ pub enum CoreNodeType {
     AiChatPty,
     AiChatAcp,
     AiChatMessage,
+    Comment,
+    CommentReply,
     Tool,
     ToolNative,
     ToolMcp,
@@ -276,7 +278,7 @@ pub struct CoreTypeInfo {
 
 impl CoreNodeType {
     /// Every core type, in registry order.
-    pub const ALL: [CoreNodeType; 33] = [
+    pub const ALL: [CoreNodeType; 35] = [
         CoreNodeType::Text,
         CoreNodeType::Header,
         CoreNodeType::CodeBlock,
@@ -305,6 +307,8 @@ impl CoreNodeType {
         CoreNodeType::AiChatPty,
         CoreNodeType::AiChatAcp,
         CoreNodeType::AiChatMessage,
+        CoreNodeType::Comment,
+        CoreNodeType::CommentReply,
         CoreNodeType::Tool,
         CoreNodeType::ToolNative,
         CoreNodeType::ToolMcp,
@@ -533,6 +537,41 @@ impl CoreNodeType {
                     WireShape::Typed { update: false },
                 )
             },
+            // A comment on a node: always a root, tied to the node it is on by
+            // its one `comment_on` edge, and seen only through that node.
+            // Its replies are its children; no comment sits under another.
+            Self::Comment => CoreTypeInfo {
+                structure: StructuralRules {
+                    children: ChildrenRule::AnyExcept(&[Self::Comment]),
+                    parent: ParentRule::MustBeRoot,
+                },
+                ..entry(
+                    "comment",
+                    Primitive,
+                    Body,
+                    NOT_EMBEDDED
+                        .not_mentionable()
+                        .excluded_from_default_queries(),
+                    WireShape::Envelope,
+                )
+            },
+            // A reply to a comment: a child of its comment with no children,
+            // so replies are one flat list.
+            Self::CommentReply => CoreTypeInfo {
+                structure: StructuralRules {
+                    children: ChildrenRule::None,
+                    parent: ParentRule::MustHaveParentOf(&[Self::Comment]),
+                },
+                ..entry(
+                    "comment-reply",
+                    Primitive,
+                    Body,
+                    NOT_EMBEDDED
+                        .not_mentionable()
+                        .excluded_from_default_queries(),
+                    WireShape::Envelope,
+                )
+            },
             // The tool family (§12). The base is never instantiated: the
             // subtype says where a tool comes from.
             Self::Tool => CoreTypeInfo {
@@ -697,6 +736,15 @@ impl CoreNodeType {
         !self.is_a(Self::AiChat) && self != Self::AiChatMessage
     }
 
+    /// Whether a comment may be on a node of this type: any node another
+    /// node may reference, except a comment or a reply, so a thread is
+    /// never a comment's target.
+    pub fn accepts_comments(self) -> bool {
+        self.accepts_inbound_references()
+            && !self.is_a(Self::Comment)
+            && !self.is_a(Self::CommentReply)
+    }
+
     /// The core types no node may reference.
     pub fn unreferenceable() -> Vec<Self> {
         Self::ALL
@@ -824,6 +872,8 @@ mod tests {
                 | CoreNodeType::AiChatPty
                 | CoreNodeType::AiChatAcp
                 | CoreNodeType::AiChatMessage
+                | CoreNodeType::Comment
+                | CoreNodeType::CommentReply
                 | CoreNodeType::Tool
                 | CoreNodeType::ToolNative
                 | CoreNodeType::ToolMcp
@@ -970,7 +1020,8 @@ mod tests {
             vec![
                 CoreNodeType::Date,
                 CoreNodeType::Collection,
-                CoreNodeType::Schema
+                CoreNodeType::Schema,
+                CoreNodeType::Comment
             ]
         );
         assert_eq!(
@@ -983,6 +1034,7 @@ mod tests {
                 CoreNodeType::DatabaseSettings,
                 CoreNodeType::Query,
                 CoreNodeType::AiChatMessage,
+                CoreNodeType::CommentReply,
                 CoreNodeType::Tool,
                 CoreNodeType::ToolNative,
                 CoreNodeType::ToolMcp,
@@ -1005,12 +1057,18 @@ mod tests {
                 CoreNodeType::AiChatNative,
                 CoreNodeType::AiChatPty,
                 CoreNodeType::AiChatAcp,
-                CoreNodeType::AiChatMessage
+                CoreNodeType::AiChatMessage,
+                CoreNodeType::Comment,
+                CoreNodeType::CommentReply
             ]
         );
         assert_eq!(
             CoreNodeType::excluded_from_default_queries(),
-            vec![CoreNodeType::AiChatMessage]
+            vec![
+                CoreNodeType::AiChatMessage,
+                CoreNodeType::Comment,
+                CoreNodeType::CommentReply
+            ]
         );
         assert_eq!(
             CoreNodeType::unreferenceable(),
@@ -1147,5 +1205,49 @@ mod tests {
         assert!(CoreNodeType::Task.accepts_inbound_references());
         // The messages left `ai-chat-native`: every field it keeps is a scalar.
         assert_eq!(CoreNodeType::AiChatNative.category(), TypeCategory::Flat);
+    }
+
+    #[test]
+    fn a_comment_is_a_root_and_its_replies_are_a_flat_list_under_it() {
+        for t in [CoreNodeType::Comment, CoreNodeType::CommentReply] {
+            assert_eq!(t.kind(), CoreTypeKind::Concrete);
+            assert_eq!(t.category(), TypeCategory::Primitive);
+            assert_eq!(t.content_role(), ContentRole::Body);
+            assert_eq!(t.wire(), WireShape::Envelope);
+            let participation = t.participation();
+            assert!(!participation.embedded);
+            assert!(!participation.mentionable);
+            assert!(participation.excluded_from_default_queries);
+            assert!(!t.accepts_comments());
+        }
+        assert_eq!(CoreNodeType::Comment.as_str(), "comment");
+        assert_eq!(CoreNodeType::CommentReply.as_str(), "comment-reply");
+        assert_eq!(
+            CoreNodeType::Comment.structure(),
+            StructuralRules {
+                children: ChildrenRule::AnyExcept(&[CoreNodeType::Comment]),
+                parent: ParentRule::MustBeRoot,
+            }
+        );
+        assert_eq!(
+            CoreNodeType::CommentReply.structure(),
+            StructuralRules {
+                children: ChildrenRule::None,
+                parent: ParentRule::MustHaveParentOf(&[CoreNodeType::Comment]),
+            }
+        );
+        // Any node another node may reference takes comments; a chat, a
+        // message, a comment and a reply do not.
+        assert!(CoreNodeType::Text.accepts_comments());
+        assert!(CoreNodeType::Issue.accepts_comments());
+        assert!(CoreNodeType::Schema.accepts_comments());
+        for refused in [
+            CoreNodeType::AiChatNative,
+            CoreNodeType::AiChatMessage,
+            CoreNodeType::Comment,
+            CoreNodeType::CommentReply,
+        ] {
+            assert!(!refused.accepts_comments(), "{refused}");
+        }
     }
 }

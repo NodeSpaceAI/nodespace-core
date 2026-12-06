@@ -190,6 +190,8 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         AiChatWroteEdge,
         AiChatResolvedEdge,
         AiChatPendingDeleteEdge,
+        // comments
+        CommentRange,
         AiChatTurnOutcome,
         AiChatMessageRole,
         AiChatPartKind,
