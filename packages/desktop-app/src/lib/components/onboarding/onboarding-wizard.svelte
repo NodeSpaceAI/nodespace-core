@@ -446,7 +446,11 @@
   // exactly the state that changes which primary button is shown or enabled, and
   // never moves focus out of a text field.
   $effect(() => {
-    const refocusKey = `${currentStep}:${stepSuccess}:${pathWasAlreadyConfigured}:${probing}`;
+    // The detection answers change nothing on the identity step, so they must
+    // not move focus there.
+    const detected =
+      currentStep === 'identity' ? '' : `${pathWasAlreadyConfigured}:${probing}`;
+    const refocusKey = `${currentStep}:${stepSuccess}:${detected}`;
     if (!dialogEl) return;
     log.debug('Re-anchoring wizard focus', { refocusKey });
     if (dialogEl.querySelector('input:focus')) return;

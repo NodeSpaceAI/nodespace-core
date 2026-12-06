@@ -85,7 +85,10 @@ describe('OnboardingWizard desktop client step', () => {
     );
   });
 
-  it('leaves focus in a text field when detection answers', async () => {
+  it.each([
+    ['a text field', (root: HTMLElement) => root.querySelector<HTMLElement>('#identity-email')!],
+    ['the Skip button', (root: HTMLElement) => button(root, 'Skip')]
+  ])('leaves focus on %s of the identity step when detection answers', async (_name, pick) => {
     let answer: (clients: DesktopClientStatus[]) => void = () => {};
     mockCommands([]);
     const base = mockInvoke.getMockImplementation()!;
@@ -107,14 +110,14 @@ describe('OnboardingWizard desktop client step', () => {
     });
     const { container } = render(OnboardingWizard, { props: { open: true, onClose: vi.fn() } });
     await waitFor(() => expect(container.querySelector('#identity-email')).toBeTruthy());
-    const email = container.querySelector<HTMLElement>('#identity-email')!;
-    email.focus();
+    const chosen = pick(container);
+    chosen.focus();
 
     answer([CLAUDE]);
 
     // The desktop step's dot shows the answer has been taken in.
     await waitFor(() => expect(container.querySelectorAll('.step-dot')).toHaveLength(4));
-    expect(document.activeElement).toBe(email);
+    expect(document.activeElement).toBe(chosen);
   });
 
   it('moves on without asking when detection never answers', async () => {
