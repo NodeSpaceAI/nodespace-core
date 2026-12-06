@@ -54,7 +54,7 @@ export interface AgentConfig {
      *
      * `additionalContextLimit` is written onto an event's handler for a
      * harness that cuts a hook's context at a limit the handler may set
-     * (Codex).
+     * (Codex). A `keyed` hooks file does not carry it.
      *
      * `needsTrust` is set for a harness that runs the handlers only after the
      * user has trusted them.

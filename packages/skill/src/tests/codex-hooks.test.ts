@@ -155,6 +155,7 @@ describe('the registered hook command', () => {
         `  *--version-only*) printf '{"version":"%s"}' "$(cat ${world}/context)" ;;`,
         '  *"--version"*) echo "nodespace 0.2.0" ;;',
         `  *diagnostics*) echo '{"errors":[]}' ;;`,
+        `  *"report-harness-session"*) echo '{"node_id":"chat1"}' ;;`,
         `  *"query --type"*) echo '{"nodes":[{"id":"p1","title":"Widgets"}],"count":1}' ;;`,
         `  *"skill guidance"*) cat ${world}/skills ;;`,
         `  *"node context"*) cat ${world}/item ;;`,
@@ -171,7 +172,7 @@ describe('the registered hook command', () => {
   }
 
   /** Runs the registered command for `event` through a shell, as Codex does, and parses what it prints. */
-  function fire(payload: Record<string, unknown>, path = `${bin}:${runtime}:/usr/bin:/bin`) {
+  function fire(payload: Record<string, unknown>, path = `${bin}:${runtime}:/usr/bin:/bin`, env: Record<string, string> = {}) {
     const command = registered()[String(payload.hook_event_name)]![0]!.hooks[0]!.command;
     const stdout = execFileSync('sh', ['-c', command], {
       input: JSON.stringify({ session_id: 'abc-123', cwd: TMP, ...payload }),
@@ -181,6 +182,7 @@ describe('the registered hook command', () => {
         NODESPACE_HOME: TMP,
         // Any elapsed time is past the interval.
         NODESPACE_WATCH_INTERVAL_SECONDS: '0.001',
+        ...env,
       },
       encoding: 'utf8',
     });
@@ -198,6 +200,12 @@ describe('the registered hook command', () => {
     stubs();
   });
 
+  /** A session as Codex opens one: its start, then the user's first prompt. */
+  function begin(): void {
+    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
+  }
+
   it('gives the session the project and the skill list at start, and keeps its state in a file', () => {
     const started = fire({ hook_event_name: 'SessionStart', source: 'startup' })!;
 
@@ -212,7 +220,7 @@ describe('the registered hook command', () => {
   });
 
   it('refuses the next call once the task changed under the session, until the user speaks', () => {
-    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
 
     set('item', item(4, 'c2'));
@@ -233,6 +241,36 @@ describe('the registered hook command', () => {
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
   });
 
+  it('refuses nothing in a conversation whose prompt hook never ran, which could not lift it', () => {
+    // Codex runs the hooks the user has trusted and skips the rest.
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
+    set('item', item(4, 'c2'));
+    set('context', 'c2');
+
+    expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
+
+    // Once the prompt hook runs, the watch applies from there.
+    fire({ hook_event_name: 'UserPromptSubmit', prompt: 'go on' });
+    set('item', item(5, 'c3'));
+    set('context', 'c3');
+
+    expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
+      'deny'
+    );
+  });
+
+  it('does not tell a launched conversation the section twice', () => {
+    // A session NodeSpace launched for an item: its context is handed over once, with the first prompt.
+    const launched = { NODESPACE_SESSION: 'launch-1', NODESPACE_LAUNCHED_FOR: 't1' };
+    const started = fire({ hook_event_name: 'SessionStart', source: 'startup' }, undefined, launched)!;
+    const first = fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }, undefined, launched)!;
+    const context: string = first.hookSpecificOutput.additionalContext;
+
+    expect(started.hookSpecificOutput.additionalContext).toContain('## Skills in the graph');
+    expect(context).toContain('This session was launched to work on the item below');
+    expect(context).not.toContain('## Skills in the graph');
+  });
+
   it('names a changed skill list on the next prompt, with the list itself', () => {
     fire({ hook_event_name: 'SessionStart', source: 'startup' });
     expect(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({});
@@ -248,7 +286,7 @@ describe('the registered hook command', () => {
   });
 
   it('carries a note found before a tool call onto that call\'s result', () => {
-    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
 
     // What governs the task moved; the task itself did not.
@@ -266,7 +304,7 @@ describe('the registered hook command', () => {
   });
 
   it('continues a resumed thread from its saved state, and starts one with none', () => {
-    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -288,7 +326,7 @@ describe('the registered hook command', () => {
   });
 
   it('does not prune the thread it is continuing, however long it was idle', () => {
-    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node context t1') });
     set('item', item(4, 'c2'));
     set('context', 'c2');

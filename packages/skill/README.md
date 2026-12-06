@@ -209,13 +209,20 @@ file that is not valid JSON is left alone with a warning.
 does not do that: the installer prints the step (start Codex and run `/hooks`),
 and the instructions block is what a session without trusted hooks has.
 Trust is tied to the hook's hash, so a reinstall that changes a handler asks
-again.
+again. Codex trusts each handler on its own and skips only the untrusted ones:
+an install over one that predates `additionalContextLimit` changes the
+`SessionStart` and `UserPromptSubmit` handlers, and until they are trusted in
+`/hooks` the session gets no skill list. The hook therefore checks and refuses
+tool calls only once it has seen a user prompt in the conversation, since a
+prompt is what lifts a refusal.
 
 Codex cuts what a hook adds at about 2,500 tokens, keeping the start and end
 and saving the whole text to a file it names. The skill list lists every skill
-and is longer than that in a graph of a few dozen, so the `SessionStart` and
-`UserPromptSubmit` handlers set `additionalContextLimit` to `0`, which passes
-their context whole.
+and is longer than that in a graph of a few dozen skills, so the `SessionStart`
+and `UserPromptSubmit` handlers set `additionalContextLimit` to `0`, which
+passes their context whole. Nothing then bounds the total: each entry is cut,
+their number is not. That is deliberate, since a skill left off the list is one
+the agent never learns of.
 
 Codex has no status line, so the reach text is only a `systemMessage`.
 

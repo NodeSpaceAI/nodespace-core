@@ -16,8 +16,12 @@ import { join } from 'node:path'
 import { DEFAULT_WATCH_INTERVAL_SECONDS } from './nodespace-session.ts'
 import type { Host, SessionState } from './nodespace-session.ts'
 
-/** What a harness's hooks keep for a conversation: the shared module's state, and a note not yet delivered. */
-export type Saved = { session: SessionState; pendingNote: string | null }
+/**
+ * What a harness's hooks keep for a conversation: the shared module's state, a
+ * note not yet delivered, and, for a harness whose hooks can be trusted one by
+ * one, whether a user prompt has been seen.
+ */
+export type Saved = { session: SessionState; pendingNote: string | null; isPrompted?: boolean }
 
 /** A conversation id this module names a file after. */
 export const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -126,6 +130,7 @@ export async function load(path: string): Promise<{ saved: Saved; raw: string } 
         saved: {
           session: parsed.session,
           pendingNote: typeof parsed.pendingNote === 'string' ? parsed.pendingNote : null,
+          isPrompted: parsed.isPrompted === true,
         },
         raw,
       }
