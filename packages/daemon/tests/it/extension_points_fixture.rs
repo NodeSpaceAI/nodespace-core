@@ -1471,6 +1471,35 @@ async fn the_fill_leaves_built_in_items_blank() {
     }
 }
 
+/// Everything a database holds when it opens is built in: filling a fresh
+/// database links nothing but the person who was then added. A seed that
+/// carries none of the markers the fill leaves out fails here.
+#[tokio::test]
+async fn the_fill_of_a_fresh_database_links_only_what_the_user_wrote() {
+    let home = IsolatedDaemonHome::new();
+    let database = author_database(&home, DaemonExtensions::none()).await;
+    let owner = person_over_grpc(&database, "Owner").await;
+
+    let filled = database
+        .node_service_grpc
+        .node_service()
+        .fill_blank_authors(&owner.id)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        filled,
+        nodespace_core::db::FilledAuthors {
+            created_by: 1,
+            modified_by: 1
+        }
+    );
+    assert_eq!(
+        related_over_grpc(&database, &owner.id, "created_by").await,
+        std::slice::from_ref(&owner.id)
+    );
+}
+
 /// Run again, the fill finds nothing blank: it writes no link and rewrites
 /// none it wrote before.
 #[tokio::test]

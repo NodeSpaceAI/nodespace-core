@@ -2098,18 +2098,6 @@ impl NodeService {
         &self,
         person_id: &str,
     ) -> Result<crate::db::FilledAuthors, NodeServiceError> {
-        let is_person = match self.get_node(person_id).await? {
-            Some(node) => {
-                self.type_is_a(&node.node_type, crate::models::CoreNodeType::Person)
-                    .await?
-            }
-            None => false,
-        };
-        if !is_person {
-            return Err(NodeServiceError::invalid_update(format!(
-                "'{person_id}' is not a person node, so it cannot be the author of blank nodes"
-            )));
-        }
         self.store
             .fill_blank_authors(person_id)
             .await

@@ -213,6 +213,12 @@ impl NodeServiceError {
         {
             return Self::invalid_update(refused.to_string());
         }
+        if let Some(not_a_person) = err
+            .chain()
+            .find_map(|e| e.downcast_ref::<crate::db::NotAPerson>())
+        {
+            return Self::invalid_update(not_a_person.to_string());
+        }
         match err
             .chain()
             .find_map(|e| e.downcast_ref::<TreeInvariantViolation>())

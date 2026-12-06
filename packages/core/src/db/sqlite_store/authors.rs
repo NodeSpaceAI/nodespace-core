@@ -34,6 +34,27 @@ impl std::fmt::Display for AuthorLinkRefused {
 
 impl std::error::Error for AuthorLinkRefused {}
 
+/// A fill of blank authors given an id that names no person node. The store
+/// returns it inside its `anyhow::Error`; the service recovers it by type
+/// (`NodeServiceError::from_store`) as an invalid update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAPerson {
+    /// The id the fill was given.
+    pub id: String,
+}
+
+impl std::fmt::Display for NotAPerson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "'{}' is not a person node, so it cannot be the author of blank nodes",
+            self.id
+        )
+    }
+}
+
+impl std::error::Error for NotAPerson {}
+
 /// Refuses `rel_type` when it names an author relationship. Every generic
 /// relationship write runs it before it stores anything.
 pub(crate) fn refuse_author_link(rel_type: &str) -> Result<()> {
@@ -193,7 +214,10 @@ pub struct FilledAuthors {
 /// `_seed` provenance (a shipped play, saved query or skill, or a core
 /// schema, whose context paths are reconciled as a seed) and every
 /// `has_child` descendant of it; the database settings singleton `?5`; and
-/// the local person, who holds the `has_role` edge to it.
+/// the local person, who holds the `has_role` edge to it. A core schema is
+/// left out through the `_seed` that `NodeService::reconcile_core_context_paths`
+/// writes on every open; a schema whose reconcile failed would be filled.
+/// Each link's id is the column default, 32 hex characters.
 const FILL_BLANK_AUTHOR: &str = "WITH RECURSIVE seeded(id) AS ( \
              SELECT id FROM node WHERE json_type(properties, '$._seed') IS NOT NULL \
              UNION \
@@ -217,10 +241,12 @@ impl SqliteStore {
     /// leaves it: a seeded tree (core schemas included), the database
     /// settings singleton and the local person. Like every author link, the
     /// fill touches no node row and emits no event, so no version or
-    /// modified time changes and no Play reacts. Run again, it finds nothing
-    /// blank and writes nothing.
+    /// modified time changes and no Play reacts. An archived node is filled
+    /// like any other, since authorship is not participation. Run again, it
+    /// finds nothing blank and writes nothing.
     ///
-    /// Fails, writing nothing, when `person` is not a person node.
+    /// Fails with [`NotAPerson`], writing nothing, when `person` is not a
+    /// person node.
     pub async fn fill_blank_authors(&self, person: &str) -> Result<FilledAuthors> {
         let person = person.to_string();
         self.with_transaction(move |tx| {
@@ -237,7 +263,7 @@ impl SqliteStore {
                     .await
                     .context("Failed to look up the person")?;
                 if rows.next().await?.is_none() {
-                    anyhow::bail!("'{person}' is not a person node");
+                    return Err(anyhow::Error::new(NotAPerson { id: person }));
                 }
 
                 let now = Utc::now().to_rfc3339();
