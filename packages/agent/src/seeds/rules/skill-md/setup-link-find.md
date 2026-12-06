@@ -1,0 +1,1 @@
+In the checkout, run `git remote get-url origin` for the repository and `git rev-parse --show-toplevel` for the checkout's path. Then run `nodespace node query --type software-project`, and compare each project's `repository` url with that remote: `git@github.com:org/repo.git` and `https://github.com/org/repo` name the same repository.

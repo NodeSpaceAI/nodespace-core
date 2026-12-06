@@ -1,0 +1,1 @@
+This runs on the user's machine, outside the app: give the user the command `nodespace skill status` to run in a terminal, and read what they paste back. It lists each coding agent on the machine and whether it has the skill.

@@ -36,6 +36,7 @@ const REVIEWING: &str = "Reviewing an Issue";
 const ADDRESSING: &str = "Addressing Review Findings";
 const CREATING: &str = "Creating an Issue";
 const ANSWERING: &str = "Answering a Question";
+const SETTING_UP: &str = "Setting Up Agents and Repositories";
 
 struct Harness {
     executor: GraphToolExecutor,
@@ -369,6 +370,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         "Deprecating and Migrating",
         "Shipping a Change",
         "Instrumenting a Change",
+        SETTING_UP,
     ];
     for title in titles {
         let seed = SKILL_SEEDS
@@ -440,6 +442,8 @@ async fn the_procedures_are_seeded_with_their_links() {
     );
     assert_eq!(attached("Shipping a Change"), [READY_TO_MERGE_QUERY_ID]);
     assert!(attached("Instrumenting a Change").is_empty());
+    // Setting NodeSpace up is asked for in words, not reached from a queue.
+    assert!(attached(SETTING_UP).is_empty());
     // No other built-in is attached to anything.
     let attached_titles = [
         REVIEWING,
@@ -2398,5 +2402,54 @@ fn a_skill_names_only_tools_in_its_list() {
             seed.template().markdown_content.contains("search_nodes"),
             "{title}"
         );
+    }
+}
+
+/// Setting Up Agents and Repositories installs software and writes other programs'
+/// configuration, so in what each audience reads the rule to ask first comes
+/// before the first step, and every step an agent outside the app runs that
+/// installs, configures or writes waits for the user's yes.
+#[test]
+fn setting_up_asks_before_every_install_or_configuration() {
+    let seed = SKILL_SEEDS
+        .iter()
+        .find(|seed| seed.title == SETTING_UP)
+        .unwrap();
+    for (form, text, rule_form) in [
+        ("agent", seed.template().markdown_content, RuleForm::Agent),
+        ("external", seed.external_body(), RuleForm::SkillMd),
+    ] {
+        let ask = rule_text("setup-ask-first", rule_form).unwrap();
+        let rule = text
+            .find(ask)
+            .unwrap_or_else(|| panic!("{form}: no ask-first rule"));
+        let first_step = text.find("STEP 1,").expect("a first step");
+        assert!(
+            rule < first_step,
+            "{form}: the ask-first rule follows a step"
+        );
+    }
+
+    // The writing commands an agent outside the app runs itself.
+    let writes = [
+        "skill install",
+        "mcp install",
+        "database use",
+        "node update",
+        "node create",
+    ];
+    let external = seed.external_body();
+    let steps: Vec<&str> = external
+        .split("\n\n")
+        .filter(|paragraph| paragraph.starts_with("STEP "))
+        .collect();
+    assert_eq!(steps.len(), 5, "{external}");
+    for step in steps {
+        if writes.iter().any(|command| step.contains(command)) {
+            assert!(
+                step.contains("says yes") || step.contains("say yes"),
+                "a step that installs or writes does not wait for a yes: {step}"
+            );
+        }
     }
 }

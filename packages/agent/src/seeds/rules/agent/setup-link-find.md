@@ -1,0 +1,1 @@
+Ask the user for the address of the repository the checkout was cloned from and the checkout's folder, unless they gave them. Then call search_nodes with node_type "software-project", and compare each project's repository url with that address: `git@github.com:org/repo.git` and `https://github.com/org/repo` name the same repository.

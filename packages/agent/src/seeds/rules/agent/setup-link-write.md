@@ -1,0 +1,1 @@
+For a project that exists, call update_node with its id and field_values {"repository": {"title": "<repository name>", "url": "<repository address>"}, "checkout_path": "<checkout folder>"}. For a new one, call create_node with node_type "software-project", the project's name as content, and the same field_values.
