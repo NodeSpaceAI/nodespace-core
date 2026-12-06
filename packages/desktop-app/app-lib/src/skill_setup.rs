@@ -3,7 +3,7 @@
 //! Runs the bundled `packages/skill` installer to copy SKILL.md and agent
 //! harness plugins into detected agents' directories. Persists completion state to
 //! `~/.nodespace/setup.json`, with a digest of the package it installed (see
-//! [`skill_package_digest`]), so a later launch installs nothing while the
+//! `skill_package_digest`), so a later launch installs nothing while the
 //! bundled package is unchanged and installs again once an app upgrade
 //! changes it. A removal from Settings is kept across upgrades.
 //!
@@ -82,7 +82,7 @@ pub struct SetupState {
     /// success. Used solely to decide whether a failure is "new" (surface
     /// it) or a repeat of an already-known failure (log quietly, no event).
     /// It can be set alongside `skill_installed`: a failed reinstall keeps
-    /// the earlier install on record (see [`failed_state`]).
+    /// the earlier install on record (see `failed_state`).
     pub skill_install_failed: bool,
     /// Agents the last successful install actually wrote files into. Read
     /// back by [`install_skill`]'s idempotency guard so the answer survives
@@ -96,7 +96,7 @@ pub struct SetupState {
     /// next install. The launch-time install checks it so an explicit
     /// removal is not silently undone by the next app start.
     pub skill_removed_by_user: bool,
-    /// [`skill_package_digest`] of the package the last successful install
+    /// `skill_package_digest()` of the package the last successful install
     /// copied. A recorded install counts as current only while the bundled
     /// package still has this digest, so an upgrade that changes the skill
     /// or its plugins reaches an existing install.
