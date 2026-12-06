@@ -438,7 +438,11 @@ async fn mcp_refuses_database_selection_other_sockets_and_the_database_subcomman
             "--json import file /etc/hosts",
             "`import` subcommand cannot be run through this tool",
         ),
-        (8, "skill install", "only `skill guidance` and `skill get`"),
+        (
+            8,
+            "skill install",
+            "only `skill list`, `skill find`, `skill get`",
+        ),
         (
             9,
             "uninstall --yes",

@@ -2224,7 +2224,7 @@ fn is_stdout_broken_pipe(message: &str) -> bool {
 
 /// Exit quietly with [`BROKEN_PIPE_EXIT_CODE`] when `error` is a stdout
 /// broken pipe that a command returned as `Err` (writers over an `impl Write`
-/// such as `skill guidance`), rather than raised as a `println!` panic.
+/// such as `skill find`), rather than raised as a `println!` panic.
 pub fn exit_if_broken_pipe(error: &anyhow::Error) {
     let broken = error.chain().any(|cause| {
         cause

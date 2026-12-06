@@ -542,7 +542,7 @@ async fn search_without_embedding_service_reports_unavailable() {
     let _ = shutdown.send(());
 }
 
-/// `nodespace skill guidance` is dispatched specially in `lib.rs::run` (the
+/// `nodespace skill find` is dispatched specially in `lib.rs::run` (the
 /// one `skill` subcommand that opens a `NodeClient`, unlike
 /// install/uninstall/status). This proves that wiring reaches the real
 /// `NodeService.GetSkillGuidance` RPC end to end: a task is matched by
@@ -556,10 +556,10 @@ async fn skill_guidance_without_embedding_service_reports_unavailable() {
         .await
         .expect("connect");
 
-    let err = commands::skill::run_guidance(
+    let err = commands::skill::run_find(
         &mut client,
-        commands::skill::GuidanceArgs {
-            query: "write an ADR".into(),
+        commands::skill::FindArgs {
+            intent: "write an ADR".into(),
             limit: 3,
         },
         true,
@@ -576,7 +576,7 @@ async fn skill_guidance_without_embedding_service_reports_unavailable() {
     let _ = shutdown.send(());
 }
 
-/// `nodespace skill guidance` with no task lists every skill by name and
+/// `nodespace skill list` lists every skill by name and
 /// description, with no instructions and no schemas. It ranks nothing, so it
 /// answers with no embedding model: the fallback an agent has when a fetch
 /// by task is unavailable.
@@ -623,16 +623,9 @@ async fn skill_guidance_with_no_task_lists_every_skill_without_a_model() {
     }
 
     // The same through the command handler, which must not fail either.
-    commands::skill::run_guidance(
-        &mut client,
-        commands::skill::GuidanceArgs {
-            query: String::new(),
-            limit: 3,
-        },
-        true,
-    )
-    .await
-    .expect("listing through the command handler");
+    commands::skill::run_list(&mut client, true)
+        .await
+        .expect("listing through the command handler");
 
     let _ = shutdown.send(());
 }
@@ -965,7 +958,7 @@ async fn spawn_embedded_daemon() -> Option<(
     );
 }
 
-/// The regression test for the fetch itself: `nodespace skill guidance
+/// The regression test for the fetch itself: `nodespace skill find
 /// "<task>"`, over the real transport, against embedded skill nodes.
 ///
 /// Before the fix this returned nothing for any task. The command rode the
@@ -1098,10 +1091,10 @@ async fn skill_guidance_fetches_skills_and_schemas_end_to_end() {
 
     // And the command handler prints all of it, in both modes.
     for json in [false, true] {
-        commands::skill::run_guidance(
+        commands::skill::run_find(
             &mut client,
-            commands::skill::GuidanceArgs {
-                query: "add a ticket to the current sprint".into(),
+            commands::skill::FindArgs {
+                intent: "add a ticket to the current sprint".into(),
                 limit: 3,
             },
             json,

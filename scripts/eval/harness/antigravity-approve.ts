@@ -38,7 +38,7 @@ const PLAIN = new Set(["cat", "ls", "head", "tail", "grep", "wc", "echo", "print
 const NODESPACE_SUBCOMMANDS = new Set(["node", "query", "skill", "diagnostics"]);
 
 /** `nodespace skill <word>`: reading a skill, not installing one. */
-const NODESPACE_SKILL_WORDS = new Set(["guidance", "get"]);
+const NODESPACE_SKILL_WORDS = new Set(["list", "find", "get"]);
 
 /** What `git` may be asked, by its first word: no `-c`, no `--exec-path`, nothing that runs a program named on the line. */
 const GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "add", "commit"]);

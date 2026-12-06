@@ -4,7 +4,7 @@
 //! and without an embedding model -- headless, no daemon, no gRPC -- so it
 //! runs in every normal `cargo test`.
 //!
-//! `nodespace skill guidance` (packages/cli) reads the same `skill` nodes
+//! `nodespace skill find` (packages/cli) reads the same `skill` nodes
 //! this test reads directly on `NodeService`. Matching a task to a skill
 //! needs a live embedding model, which a normal test run doesn't have (that
 //! path is covered by `live_skill_guidance_fetch`), so the two mechanisms the
@@ -138,7 +138,7 @@ async fn a_users_graph_edit_to_seeded_guidance_is_immediately_visible_to_a_fetch
         .await
         .expect("user edit must succeed");
 
-    // Fetch again -- the same structural read `nodespace skill guidance`
+    // Fetch again -- the same structural read `nodespace skill find`
     // performs under the hood (a full subtree walk), no reseed, no restart.
     let (_root_after, node_map_after, _adjacency_after) = node_service
         .get_subtree_data(&root.id)

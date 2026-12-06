@@ -100,7 +100,7 @@ trusted still has the block. The installer writes one block
 into the harness's own user-level instructions file, between two HTML comment markers,
 creating the file when it is absent. The block holds the same orientation and
 confirmation rules the plugins add, and tells the agent to list the graph's
-skills (`nodespace skill guidance`) before starting work.
+skills (`nodespace skill list`) before starting work.
 
 The installer owns the bytes from the begin marker to the end marker and
 nothing else in the file. A reinstall replaces the block where it is. An
@@ -112,7 +112,7 @@ Nothing makes an agent follow the block, so its wording is what is tested. To
 check a change to it, give a model the block (`renderBlock()` in
 `src/instructions-block.ts`) as standing instructions, a `nodespace` command
 that only logs its arguments, and a request to record something; its first
-`nodespace` command must be `skill guidance`, before any write.
+`nodespace` command must be `skill list`, before any write.
 
 ## Shipped text
 

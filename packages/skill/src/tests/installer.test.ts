@@ -56,7 +56,7 @@ const PLUGIN_FILE_CONTENT = '// plugin file content';
 const SEEDED_REFERENCES = [
   'references/cli.md',
   'references/extra-playbook.md',
-  'references/graph-authored-guidance.md',
+  'references/graph-authored-skills.md',
 ];
 
 /** A harness plugin's files, as `[path under the package root, path inside the folder it installs into]`. */
@@ -1137,7 +1137,7 @@ describe('references and the install record', () => {
       install(['claude-code'], FAKE_PKG_ROOT);
 
       expect(existsSync(join(claude.installDir, 'references', 'cli.md'))).toBe(true);
-      expect(existsSync(join(claude.installDir, 'references', 'graph-authored-guidance.md'))).toBe(false);
+      expect(existsSync(join(claude.installDir, 'references', 'graph-authored-skills.md'))).toBe(false);
       expect(readRecord(claude).files).toEqual(['SKILL.md', 'references/cli.md']);
     });
 
@@ -1262,7 +1262,7 @@ describe('references and the install record', () => {
       ];
       for (const [label, content] of badRecords) {
         plant(claude.installDir, 'SKILL.md');
-        plant(claude.installDir, 'references/graph-authored-guidance.md');
+        plant(claude.installDir, 'references/graph-authored-skills.md');
         writeFileSync(join(claude.installDir, INSTALL_RECORD), content, 'utf8');
 
         uninstall(['claude-code'], FAKE_PKG_ROOT);

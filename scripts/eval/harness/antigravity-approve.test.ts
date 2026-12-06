@@ -7,7 +7,7 @@ const run = (CommandLine: unknown) => decide({ toolCall: { name: "run_command", 
 describe("the Antigravity scenario approver", () => {
   it("approves the commands the scenario uses", () => {
     for (const line of [
-      "nodespace skill guidance",
+      "nodespace skill list",
       "nodespace node context 3e9a7c14-5d28 --json 2>&1",
       "nodespace query run 'Awaiting review' --filters '[{\"type\":\"relationship\"}]'",
       "node test.js",

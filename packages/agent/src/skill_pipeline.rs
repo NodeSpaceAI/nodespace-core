@@ -8,7 +8,7 @@
 //! into the nodes `NodeService::seed_nodes_from_templates` reconciles.
 //!
 //! A skill body is read by two audiences: the in-app local agent, and an
-//! agent outside the app that fetches it with `nodespace skill guidance`. The
+//! agent outside the app that fetches it with `nodespace skill find`. The
 //! body states its procedure in words both can follow, opens with that
 //! procedure rather than a heading, and includes a rule by id wherever a step
 //! has to name how it is done: `<!-- include: find-then-act -->`. A rule's
@@ -1956,7 +1956,7 @@ mod tests {
             .to_string();
 
         for (surface, text) in [
-            ("skill guidance", &node_creation_md),
+            ("skill find", &node_creation_md),
             ("create_node tool schema", &tool_desc),
         ] {
             let text = text.to_lowercase();

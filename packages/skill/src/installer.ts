@@ -62,7 +62,7 @@ export const INSTALL_RECORD = '.nodespace-install.json';
  */
 export const PRE_RECORD_REFERENCES = [
   'references/cli.md',
-  'references/graph-authored-guidance.md',
+  'references/graph-authored-skills.md',
 ] as const;
 
 /** The skill file every agent gets, at the root of its install directory. */

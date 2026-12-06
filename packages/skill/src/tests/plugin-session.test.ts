@@ -105,7 +105,7 @@ function answer(w: World, argv: readonly string[]): Ran {
   if (!w.isDaemonUp) return failed('Could not connect to nodespaced');
   if (args[0] === 'diagnostics') return ok({ errors: [] });
   if (args[0] === 'query') return ok({ nodes: w.project ? [w.project] : [], count: w.project ? 1 : 0 });
-  if (args[0] === 'skill') return ok({ provenance: 'graph-fetched', version: w.listVersion, guidance: w.skills });
+  if (args[0] === 'skill') return ok({ provenance: 'graph-fetched', version: w.listVersion, skills: w.skills });
   if (args[0] === 'session' && args[1] === 'report-harness-session') return ok({ node_id: w.chatNode });
   if (args[0] === 'journal' && args[1] === 'end') return ok('');
   if (args[0] === 'node' && args[1] === 'context') {
@@ -117,7 +117,7 @@ function answer(w: World, argv: readonly string[]): Ran {
     return ok({
       node: { ...w.item, checkboxes: [] },
       paths: [{ path: w.pathName, count: w.governing.length, nodes: w.governing }],
-      attached_skills: { guidance: [] },
+      attached_skills: { skills: [] },
       version: w.contextVersion,
     });
   }
@@ -389,7 +389,7 @@ describe('a session, whichever harness it runs in', () => {
     const w = world();
     const session = createSession(hostOf(w));
     await session.start('/work/widgets', { sessionId: 'ses_1' });
-    await session.afterTool('nodespace skill guidance', JSON.stringify({ guidance: w.skills }));
+    await session.afterTool('nodespace skill list', JSON.stringify({ skills: w.skills }));
 
     w.skills = [{ ...w.skills[0], modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]];
     w.listVersion = 'v2';

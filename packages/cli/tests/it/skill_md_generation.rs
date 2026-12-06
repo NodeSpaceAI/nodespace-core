@@ -27,7 +27,7 @@
 //!
 //! `SKILL.md` says what NodeSpace is and how to fetch its instructions. The
 //! procedures themselves are the skill nodes, which an agent fetches with
-//! `nodespace skill guidance` and which come back written in CLI commands. So
+//! `nodespace skill find` and which come back written in CLI commands. So
 //! the guards here are that the body teaches the fetch, and that what a fetch
 //! serves names commands the CLI has.
 
@@ -329,8 +329,8 @@ fn skill_md_teaches_the_fetch_and_restates_no_procedure() {
 
     // How to fetch: by task, and listing everything.
     assert!(
-        body.contains("nodespace skill guidance \"<the task, in your own words>\""),
-        "SKILL.md must show how to fetch the skills for a task"
+        body.contains("nodespace skill find \"<what you are about to do>\""),
+        "SKILL.md must show how to find the skills for an intent"
     );
     assert!(
         body.contains("every skill, by name and what it is for"),
@@ -353,7 +353,7 @@ fn skill_md_teaches_the_fetch_and_restates_no_procedure() {
         assert!(body.contains(needle), "SKILL.md must say: {needle:?}");
     }
     // The trust boundary stays in front of the first fetch.
-    assert!(body.contains("references/graph-authored-guidance.md"));
+    assert!(body.contains("references/graph-authored-skills.md"));
 
     // An installed setup is described as types and workflows. The one place
     // the word survives is a reference file's name.

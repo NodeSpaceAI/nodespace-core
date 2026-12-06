@@ -3,7 +3,7 @@
 //! Shared logic for skill search: [`find_skills`] ranks the skills the local
 //! agent's routing renders into its prompt, and backs the `search_skills`
 //! tool, which the local agent's model is not offered.
-//! `nodespace skill guidance` is the surface for external agents.
+//! `nodespace skill find` is the surface for external agents.
 
 use crate::behaviors::ToolOrigin;
 use crate::models::{CoreNodeType, Node, SchemaNode, SkillFields, SkillRole, SKILL_APPLIES_TO};
@@ -1020,7 +1020,7 @@ pub struct SkillListing {
 fn skill_fields(node: &Node) -> Option<SkillFields> {
     SkillFields::from_node(node)
         .map_err(|e| {
-            tracing::warn!(skill_id = %node.id, error = %e, "skill guidance: skipping malformed skill node");
+            tracing::warn!(skill_id = %node.id, error = %e, "skill find: skipping malformed skill node");
         })
         .ok()
 }
@@ -1101,7 +1101,7 @@ async fn registry_tool_commands(node_service: &NodeService) -> Vec<GuidanceToolC
     {
         Ok(nodes) => nodes,
         Err(e) => {
-            tracing::warn!(error = %e, "skill guidance: failed to read the tool registry");
+            tracing::warn!(error = %e, "skill find: failed to read the tool registry");
             return Vec::new();
         }
     };
@@ -1347,7 +1347,7 @@ pub async fn find_skill_guidance(
             Ok(Some(node)) => node,
             Ok(None) => continue,
             Err(e) => {
-                tracing::warn!(skill_id = %id, error = %e, "skill guidance: failed to read a matched skill");
+                tracing::warn!(skill_id = %id, error = %e, "skill find: failed to read a matched skill");
                 continue;
             }
         };

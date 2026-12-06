@@ -15,7 +15,7 @@ export const ORIENTATION = [
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
-  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill guidance "<the task>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
+  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node context <id>`.',
 ].join('\n');
 
 /** Shipped text: the rules that need the user's confirmation (ADR-093 §7). */
@@ -35,5 +35,5 @@ export const CONSENT_RULES = [
 export const LIST_SKILLS_FIRST = [
   '## Skills in the graph: list them first',
   '',
-  'No skill list is given to you in this session, so read it yourself. Your first `nodespace` command in a session is `nodespace skill guidance`, with nothing after it: it prints every skill in the graph with what it is for. Create, change or delete nothing in NodeSpace until you have run it and fetched each skill that covers the work. Do not guess at a command from its name: the types, fields and procedures here are this workspace\'s own, and a guessed command fails or records the wrong thing.',
+  'No skill list is given to you in this session, so read it yourself. Your first `nodespace` command in a session is `nodespace skill list`: it prints every skill in the graph with what it is for. Create, change or delete nothing in NodeSpace until you have run it and fetched each skill that covers the work. Do not guess at a command from its name: the types, fields and procedures here are this workspace\'s own, and a guessed command fails or records the wrong thing.',
 ].join('\n');
