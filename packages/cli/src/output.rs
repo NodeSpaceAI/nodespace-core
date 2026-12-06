@@ -84,7 +84,7 @@ fn skill_comparison_lines(comparison: &SkillComparison) -> Vec<String> {
         return vec![format!("closest skills:  not compared: {}", clean(reason))];
     }
     if comparison.closest.is_empty() {
-        return vec!["closest skills:  none of the same role".to_string()];
+        return vec!["closest skills:  no other skill to compare".to_string()];
     }
     let mut lines = vec!["closest skills (same role, most similar first):".to_string()];
     for skill in &comparison.closest {
@@ -1460,7 +1460,7 @@ mod tests {
         );
         assert_eq!(
             skill_comparison_lines(&SkillComparison::default()),
-            ["closest skills:  none of the same role"]
+            ["closest skills:  no other skill to compare"]
         );
     }
 

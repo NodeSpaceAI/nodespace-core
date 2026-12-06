@@ -1312,28 +1312,49 @@ async fn compare_skill(
     let others = participating_skills(node_service)
         .await
         .map_err(|e| e.to_string())?;
-    let mut closest = Vec::new();
-    for node in others.iter().filter(|node| node.id != skill.id) {
-        let Some(fields) = skill_fields(node) else {
-            continue;
-        };
-        if fields.role != role {
-            continue;
+    let mut embedded = Vec::new();
+    for (node, fields) in comparable_skills(skill, role, &others) {
+        if let Some(vector) = embed(node)? {
+            embedded.push((node, fields, vector));
         }
-        let Some(vector) = embed(node)? else {
-            continue;
-        };
-        closest.push(CloseSkill {
+    }
+    Ok(rank_close_skills(&saved, embedded))
+}
+
+/// The skills `skill` is compared with: every other skill of `role` among
+/// `skills`, with its fields. A skill that does not decode is left out.
+fn comparable_skills<'a>(
+    skill: &Node,
+    role: SkillRole,
+    skills: &'a [Node],
+) -> Vec<(&'a Node, SkillFields)> {
+    skills
+        .iter()
+        .filter(|node| node.id != skill.id)
+        .filter_map(|node| skill_fields(node).map(|fields| (node, fields)))
+        .filter(|(_, fields)| fields.role == role)
+        .collect()
+}
+
+/// The [`CLOSEST_SKILL_COUNT`] of `skills` whose vectors are closest to
+/// `saved` by plain cosine similarity, most similar first.
+fn rank_close_skills(
+    saved: &[f32],
+    skills: Vec<(&Node, SkillFields, Vec<f32>)>,
+) -> Vec<CloseSkill> {
+    let mut closest: Vec<CloseSkill> = skills
+        .into_iter()
+        .map(|(node, fields, vector)| CloseSkill {
             id: node.id.clone(),
             name: node.content.clone(),
-            similarity: crate::db::cosine_similarity(&saved, &vector),
+            similarity: crate::db::cosine_similarity(saved, &vector),
             use_for: fields.use_for,
             not_for: fields.not_for,
-        });
-    }
+        })
+        .collect();
     closest.sort_by(|a, b| b.similarity.total_cmp(&a.similarity));
     closest.truncate(CLOSEST_SKILL_COUNT);
-    Ok(closest)
+    closest
 }
 
 /// One skill, by its exact name or its id, with what a match returns for it:
@@ -1620,6 +1641,64 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(tools(true), tools(false));
+    }
+
+    fn named_skill(id: &str, role: SkillRole) -> Node {
+        let mut node = SkillFields::new(format!("use {id}"), &[], 1)
+            .with_role(role)
+            .into_node(id);
+        node.id = id.to_string();
+        node
+    }
+
+    #[test]
+    fn a_skill_is_compared_with_every_other_skill_of_its_role() {
+        let saved = named_skill("saved", SkillRole::Tool);
+        let mut malformed = named_skill("malformed", SkillRole::Tool);
+        malformed.properties = json!({ "skill": { "max_iterations": "many" } });
+        let skills = vec![
+            saved.clone(),
+            named_skill("tool-1", SkillRole::Tool),
+            named_skill("procedure-1", SkillRole::Procedure),
+            malformed,
+            named_skill("tool-2", SkillRole::Tool),
+        ];
+        let ids = |role| -> Vec<String> {
+            comparable_skills(&saved, role, &skills)
+                .into_iter()
+                .map(|(node, _)| node.id.clone())
+                .collect()
+        };
+        assert_eq!(ids(SkillRole::Tool), ["tool-1", "tool-2"]);
+        assert_eq!(ids(SkillRole::Procedure), ["procedure-1"]);
+    }
+
+    #[test]
+    fn the_five_most_similar_are_listed_most_similar_first() {
+        let nodes: Vec<Node> = (0..7)
+            .map(|i| named_skill(&format!("skill-{i}"), SkillRole::Tool))
+            .collect();
+        // Each vector is at a different angle from `saved`: skill-i's
+        // similarity falls as i grows, and the input order is shuffled.
+        let vector = |i: usize| vec![1.0, i as f32];
+        let order = [3, 0, 6, 1, 5, 2, 4];
+        let skills = order
+            .iter()
+            .map(|&i| {
+                let fields = SkillFields::from_node(&nodes[i])
+                    .unwrap()
+                    .with_not_for("not");
+                (&nodes[i], fields, vector(i))
+            })
+            .collect();
+
+        let closest = rank_close_skills(&[1.0, 0.0], skills);
+        let ids: Vec<&str> = closest.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["skill-0", "skill-1", "skill-2", "skill-3", "skill-4"]);
+        assert!((closest[0].similarity - 1.0).abs() < 1e-9);
+        assert_eq!(closest[1].name, "skill-1");
+        assert_eq!(closest[1].use_for, "use skill-1");
+        assert_eq!(closest[1].not_for.as_deref(), Some("not"));
     }
 
     #[test]

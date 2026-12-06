@@ -268,11 +268,21 @@ impl NodeServiceImpl {
     /// it up without individually touching the client-id header. The id is
     /// only a label: it never sets the service's write context, and a
     /// reserved id is refused (see [`Self::client_id_header`]).
-    /// The skills closest to `after`, when a write created it as a skill
-    /// (`before` is `None`) or changed its name, `use_for` or `not_for`;
-    /// `None` for every other write. The write has gone through whatever
-    /// this returns, so a failure is reported in the comparison and never as
-    /// an error.
+    async fn route<T>(&self, request: &Request<T>) -> Result<NodeServiceImpl, Status> {
+        let client_id = self.client_id_header(request).map_err(|e| *e)?;
+        let mut this =
+            crate::db_routing::route_or_self(self, request, |s| &s.node_service_grpc).await?;
+        if let Some(client_id) = client_id {
+            this.node_service = Arc::new(this.node_service.with_client(client_id));
+        }
+        Ok(this)
+    }
+
+    /// The skills closest to `after`, for a write whose request asked for
+    /// them (`compare_skills`) and that created `after` as a skill (`before`
+    /// is `None`) or changed its name, `use_for` or `not_for`; `None` for
+    /// every other write. The write has gone through whatever this returns,
+    /// so a failure is reported in the comparison and never as an error.
     async fn skill_comparison(
         &self,
         before: Option<&Node>,
@@ -309,16 +319,6 @@ impl NodeServiceImpl {
             skill_ops::closest_skills(embedding_service.as_deref(), &self.node_service, after)
                 .await;
         Some(skill_comparison_to_proto(comparison))
-    }
-
-    async fn route<T>(&self, request: &Request<T>) -> Result<NodeServiceImpl, Status> {
-        let client_id = self.client_id_header(request).map_err(|e| *e)?;
-        let mut this =
-            crate::db_routing::route_or_self(self, request, |s| &s.node_service_grpc).await?;
-        if let Some(client_id) = client_id {
-            this.node_service = Arc::new(this.node_service.with_client(client_id));
-        }
-        Ok(this)
     }
 
     /// Read the `x-ns-client-id` header off a request, if present. Absent →
@@ -394,6 +394,7 @@ impl NodeServiceImpl {
             None => InsertPositionOwned::End,
         };
 
+        let compare_skills = req.compare_skills;
         let input = node_ops::CreateNodeInput {
             id: req.id,
             node_type: req.node_type,
@@ -429,7 +430,11 @@ impl NodeServiceImpl {
             .as_deref()
             .zip(output.placement.as_ref())
             .map(|(parent_id, placement)| child_placement_to_proto(parent_id, placement));
-        let skill_comparison = this.skill_comparison(None, &node).await;
+        let skill_comparison = if compare_skills {
+            this.skill_comparison(None, &node).await
+        } else {
+            None
+        };
 
         Ok(Response::new(NodeResponse {
             skill_comparison,
@@ -722,6 +727,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 .map_err(service_error_to_status)?;
         }
 
+        let compare_skills = req.compare_skills;
         let input = node_ops::UpdateNodeInput {
             node_id: req.node_id,
             version: req.version,
@@ -736,12 +742,18 @@ impl GrpcNodeService for NodeServiceImpl {
         };
 
         // Read before the write, so the comparison below runs only when the
-        // write changed what a skill is found by.
-        let before = this
-            .node_service
-            .get_node(&input.node_id)
-            .await
-            .map_err(service_error_to_status)?;
+        // write changed what a skill is found by. The comparison is advisory,
+        // so a failed read skips it rather than refusing the write. A write
+        // between this read and the update can only add or skip a comparison.
+        let before = if compare_skills {
+            this.node_service
+                .get_node(&input.node_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
 
         let output = node_ops::update_node(&this.node_service, input)
             .await
@@ -4304,6 +4316,7 @@ mod tests {
 
         let node_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "text".to_string(),
                 content: "hello".to_string(),
@@ -4368,6 +4381,7 @@ mod tests {
 
         let node_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "text".to_string(),
                 content: "hello".to_string(),
@@ -4700,6 +4714,7 @@ mod tests {
 
         let alice_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "person".to_string(),
                 content: String::new(),
@@ -4773,6 +4788,7 @@ mod tests {
         // excluding the first must still surface the second.
         let bob_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "person".to_string(),
                 content: String::new(),
@@ -4815,6 +4831,7 @@ mod tests {
 
         let alice_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "person".to_string(),
                 content: String::new(),
@@ -4835,6 +4852,7 @@ mod tests {
         // A colliding email journals a UniqueFieldCollision naming both.
         let bob_id = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "person".to_string(),
                 content: String::new(),
@@ -5381,6 +5399,7 @@ mod tests {
         .expect("creating the Ticket schema must succeed");
 
         let create_req = Request::new(CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "ticket".to_string(),
             content: String::new(),
@@ -5429,6 +5448,7 @@ mod tests {
 
         let created = svc
             .create_node(Request::new(CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "task".to_string(),
                 content: "Buy milk".to_string(),
@@ -5540,6 +5560,7 @@ mod tests {
 
         // Create a node while targeting DB2 by header.
         let mut create = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".into(),
             content: "in-db2".into(),
@@ -5630,6 +5651,7 @@ mod tests {
 
         // --- via RPC handler ---
         let rpc_req = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".to_string(),
             content: "parity-test".to_string(),
@@ -5702,6 +5724,7 @@ mod tests {
 
         // Create a node first
         let create_req = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".to_string(),
             content: "original".to_string(),
@@ -5744,6 +5767,7 @@ mod tests {
 
         let created = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "task".to_string(),
                 content: "Ship it".to_string(),
@@ -5816,6 +5840,7 @@ mod tests {
 
         // Create a node
         let create_req = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".to_string(),
             content: "membership-test".to_string(),
@@ -5887,6 +5912,7 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let created = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "text".to_string(),
                 content: "Quarterly plan".to_string(),
@@ -5968,6 +5994,7 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let create = |content: &str, parent_id: Option<String>| {
             Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "text".to_string(),
                 content: content.to_string(),
@@ -6026,6 +6053,7 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let created = svc
             .create_node(Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "text".to_string(),
                 content: "keep me".to_string(),
@@ -6272,6 +6300,7 @@ mod tests {
 
         // Step 1: Create a task node via the RPC handler.
         let create_req = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(task_id.to_string()),
             node_type: "task".to_string(),
             content: "Initial task".to_string(),
@@ -6369,6 +6398,7 @@ mod tests {
         let task_id = "d1b2c3d4-e5f6-7890-abcd-ef1234567890";
         declare_custom_field(&svc, "task", "estimate", "number").await;
         svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(task_id.to_string()),
             node_type: "task".to_string(),
             content: "Retired task".to_string(),
@@ -6432,6 +6462,7 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let task_id = "e1b2c3d4-e5f6-7890-abcd-ef1234567890";
         svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(task_id.to_string()),
             node_type: "task".to_string(),
             content: "Task".to_string(),
@@ -6466,6 +6497,7 @@ mod tests {
 
     fn create_person_request(id: &str) -> Request<crate::nodespace::CreateNodeRequest> {
         Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(id.to_string()),
             node_type: "person".to_string(),
             content: String::new(),
@@ -6594,6 +6626,7 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let id = "d1b2c3d4-e5f6-7890-abcd-ef1234567890";
         svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(id.to_string()),
             node_type: "play".to_string(),
             content: "Greet new tasks".to_string(),
@@ -6691,6 +6724,7 @@ mod tests {
         properties: &str,
     ) -> Request<crate::nodespace::CreateNodeRequest> {
         Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(id.to_string()),
             node_type: node_type.to_string(),
             content: content.to_string(),
@@ -7179,6 +7213,7 @@ mod tests {
         let node_id = "c1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
         svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(node_id.to_string()),
             node_type: "text".to_string(),
             content: "naïve café ☕ 🎉".to_string(),
@@ -7268,6 +7303,7 @@ mod tests {
         let chat_id = "b1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
         let create_req = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: Some(chat_id.to_string()),
             node_type: "ai-chat-native".to_string(),
             // A chat must carry a title; this test is about the
@@ -7669,6 +7705,7 @@ mod tests {
         let mut bob_stream = watch_as(&svc, Some("bob")).await;
 
         let mut create = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".into(),
             content: "alice's node".into(),
@@ -7750,6 +7787,7 @@ mod tests {
         let mut bob_stream = watch_as(&svc, Some("bob")).await;
 
         let mut create = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "task".into(),
             content: "Plan the offsite".into(),
@@ -7803,6 +7841,7 @@ mod tests {
         let mut anon_stream = watch_as(&svc, None).await;
 
         let mut create = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".into(),
             content: "untagged write".into(),
@@ -7838,6 +7877,7 @@ mod tests {
 
         // No x-ns-client-id header on this write.
         let create = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".into(),
             content: "anonymous write".into(),
@@ -7866,6 +7906,7 @@ mod tests {
         client_id: Option<&str>,
     ) -> Request<crate::nodespace::CreateNodeRequest> {
         let mut request = Request::new(crate::nodespace::CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: "text".into(),
             content: content.into(),
@@ -8811,6 +8852,7 @@ mod tests {
         declare_custom_field(&svc, "decision", "author", "text").await;
         let request = |content: &str| {
             Request::new(crate::nodespace::CreateNodeRequest {
+                compare_skills: false,
                 id: None,
                 node_type: "decision".to_string(),
                 content: content.to_string(),

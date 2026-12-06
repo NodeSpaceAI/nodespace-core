@@ -499,6 +499,7 @@ pub async fn create_node(
         .and_then(InsertPositionInput::into_create_proto_position);
     let resp = c
         .create_node(Request::new(CreateNodeRequest {
+            compare_skills: false,
             id: if node.id.is_empty() {
                 None
             } else {
@@ -536,6 +537,7 @@ pub async fn create_root_node(
     let properties_str = input.properties.to_string();
     let resp = c
         .create_node(Request::new(CreateNodeRequest {
+            compare_skills: false,
             id: None,
             node_type: input.node_type,
             content: input.content,

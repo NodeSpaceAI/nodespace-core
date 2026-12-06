@@ -290,6 +290,10 @@ message CreateNodeRequest {
   // node: when one is refused (an unknown name, a missing target, a rule),
   // nothing is created and the error names the pair.
   repeated NewNodeRelationship relationships = 12;
+  // Ask for the skills closest to the node when it is a skill, in the
+  // response's `skill_comparison`. Comparing embeds every skill of its role,
+  // so only a caller that shows the list sets it.
+  bool compare_skills = 13;
 }
 
 // One link a node is created with: the relationship name (a reverse name or a
@@ -311,8 +315,9 @@ message NodeResponse {
   // made the write learns the store's order keys.
   ChildPlacement placement = 6;
   // Set by CreateNode when it creates a skill, and by UpdateNode when it
-  // changes a skill's name, use_for or not_for; unset on every other write
-  // and RPC. The save has gone through whatever it holds.
+  // changes a skill's name, use_for or not_for, when the request set
+  // `compare_skills`; unset on every other write and RPC. The save has gone
+  // through whatever it holds.
   SkillComparison skill_comparison = 7;
 }
 
@@ -601,6 +606,11 @@ message UpdateNodeRequest {
   // changes nothing, so a client that sends it reads the response back to
   // confirm the keys are gone.
   repeated string unset_properties = 11;
+  // Ask for the skills closest to the node when the update changes a skill's
+  // name, use_for or not_for, in the response's `skill_comparison`.
+  // Comparing embeds every skill of its role, so only a caller that shows the
+  // list sets it.
+  bool compare_skills = 12;
 }
 
 // UpdateNode returns NodeResponse.

@@ -95,6 +95,7 @@ async fn create(
 ) -> NodeResponse {
     service
         .create_node(Request::new(CreateNodeRequest {
+            compare_skills: true,
             node_type: node_type.into(),
             content: name.into(),
             properties: properties.to_string(),
@@ -117,6 +118,7 @@ async fn update(service: &NodeServiceImpl, id: &str, request: UpdateNodeRequest)
     service
         .update_node(Request::new(UpdateNodeRequest {
             node_id: id.into(),
+            compare_skills: true,
             ..request
         }))
         .await
@@ -173,6 +175,33 @@ async fn without_a_model_a_skill_is_saved_and_the_comparison_says_it_could_not_r
         .await;
         assert_not_compared(&updated);
     }
+}
+
+#[tokio::test]
+async fn a_save_that_does_not_ask_is_not_compared() {
+    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let created = service
+        .create_node(Request::new(CreateNodeRequest {
+            node_type: "skill".into(),
+            content: "Invoice Chasing".into(),
+            properties: json!({ "use_for": "Chase an unpaid invoice" }).to_string(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(created.skill_comparison, None);
+
+    let updated = service
+        .update_node(Request::new(UpdateNodeRequest {
+            node_id: created.node_id,
+            properties: Some(json!({ "use_for": "Chase an overdue invoice" }).to_string()),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(updated.skill_comparison, None);
 }
 
 #[tokio::test]
@@ -239,7 +268,7 @@ async fn creating_a_skill_lists_the_closest_skills_of_its_role() {
     .await;
     create_skill(
         &service,
-        "Archived Invoice Chaser",
+        "Overdue Invoice Chaser",
         json!({ "use_for": "Chase a client about an unpaid overdue invoice" }),
     )
     .await;
@@ -294,7 +323,7 @@ async fn creating_a_skill_lists_the_closest_skills_of_its_role() {
     let listed = names(&comparison);
     assert_eq!(listed.len(), 5, "five closest: {listed:?}");
     assert_eq!(
-        listed[0], "Archived Invoice Chaser",
+        listed[0], "Overdue Invoice Chaser",
         "the same use_for is the closest: {listed:?}"
     );
     assert!(!listed.contains(&"Retired Dunning"), "archived: {listed:?}");

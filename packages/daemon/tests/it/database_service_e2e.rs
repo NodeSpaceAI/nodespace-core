@@ -163,6 +163,7 @@ async fn create_second_database_then_route_a_write_to_it() {
     let created = node
         .create_node(with_db_header(
             CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: "only in the second database".into(),
                 parent_id: None,
@@ -219,6 +220,7 @@ async fn create_second_database_then_route_a_write_to_it() {
     let rejected = node
         .create_node(with_db_header(
             CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: "nowhere".into(),
                 parent_id: None,
@@ -293,6 +295,7 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
     let in_second = writer
         .create_node(with_db_header(
             CreateNodeRequest {
+                compare_skills: false,
                 node_type: "text".into(),
                 content: "second-db node".into(),
                 parent_id: None,
@@ -318,6 +321,7 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
     // A header-less write → the default stream stamps the default database's id.
     let in_default = writer
         .create_node(Request::new(CreateNodeRequest {
+            compare_skills: false,
             node_type: "text".into(),
             content: "default-db node".into(),
             parent_id: None,
