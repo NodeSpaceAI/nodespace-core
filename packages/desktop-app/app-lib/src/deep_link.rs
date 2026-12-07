@@ -34,6 +34,25 @@
 //!   for the current user, replacing an earlier registration, so the build
 //!   launched most recently opens links ([`registration_policy`]). A
 //!   development build never registers.
+//!
+//! # The rule
+//!
+//! * The `nodespace` scheme belongs to the app identity `com.nodespace.desktop`
+//!   (`tauri.conf.json`), not to a product. Sync is the same identity built
+//!   from this configuration (one app, ADR-084), so it declares the same scheme.
+//! * Core and Sync are never installed together, so the installed
+//!   `NodeSpace.app` is the one that opens links.
+//! * A running instance always receives them: the operating system on macOS,
+//!   the single-instance plugin on Windows and Linux.
+//! * Stray duplicate copies of the app on macOS (a download, a mounted disk
+//!   image, a build output folder) are left to Launch Services and are not
+//!   supported.
+//! * A development or test bundle must be unregistered after use:
+//!   `lsregister -u <path to the .app>` (under
+//!   `/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/`).
+//!
+//! `tauri_config_pins_the_app_identity_and_scheme` pins the identity and the
+//! scheme.
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -283,6 +302,19 @@ mod tests {
     use super::*;
 
     const ID: &str = "123e4567-e89b-42d3-a456-426614174000";
+
+    #[test]
+    fn tauri_config_pins_the_app_identity_and_scheme() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src-tauri/tauri.conf.json");
+        let text = std::fs::read_to_string(&path).expect("read tauri.conf.json");
+        let conf: serde_json::Value = serde_json::from_str(&text).expect("parse tauri.conf.json");
+        assert_eq!(conf["identifier"], "com.nodespace.desktop");
+        assert_eq!(
+            conf["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!(["nodespace"])
+        );
+    }
 
     #[test]
     fn accepts_the_canonical_and_legacy_forms() {
