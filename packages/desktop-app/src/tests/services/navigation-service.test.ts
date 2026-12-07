@@ -143,6 +143,20 @@ describe('NavigationService - resolveNodeTarget', () => {
     vi.doUnmock('$lib/services/backend-adapter');
   });
 
+  it('lookupNodeTarget tells an absent node from a failed read', async () => {
+    vi.doMock('$lib/services/backend-adapter', () => ({
+      backendAdapter: { getNode: vi.fn().mockResolvedValue(null) }
+    }));
+    expect(await navService.lookupNodeTarget('non-existent')).toEqual({ status: 'absent' });
+    vi.doUnmock('$lib/services/backend-adapter');
+
+    vi.doMock('$lib/services/backend-adapter', () => ({
+      backendAdapter: { getNode: vi.fn().mockRejectedValue(new Error('daemon not ready')) }
+    }));
+    expect(await navService.lookupNodeTarget('error-node')).toEqual({ status: 'failed' });
+    vi.doUnmock('$lib/services/backend-adapter');
+  });
+
   it('handles date nodes correctly', async () => {
     const dateNode: Node = {
       lifecycleStatus: 'active',

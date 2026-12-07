@@ -93,10 +93,10 @@ fn is_node_id_shape(id: &str) -> bool {
 /// tolerated, the scheme in any case, `<id>` per [`is_node_id_shape`]. Anything
 /// after the first `?` is dropped unread: a query string is never acted on and
 /// never passed on. Everything else is rejected: userinfo, a port, more path,
-/// a fragment, percent-encoding, whitespace, control characters, non-ASCII, a
+/// a fragment anywhere (even after a `?`), percent-encoding, whitespace, control characters, non-ASCII, a
 /// link over [`MAX_LINK_LEN`]. A UUID comes back lower-cased.
 pub fn parse_node_link(raw: &str) -> Result<String, InvalidLink> {
-    if raw.is_empty() || raw.len() > MAX_LINK_LEN {
+    if raw.is_empty() || raw.len() > MAX_LINK_LEN || raw.contains('#') {
         return Err(InvalidLink);
     }
     let prefix = raw.get(..SCHEME_PREFIX.len()).ok_or(InvalidLink)?;
@@ -119,11 +119,24 @@ pub fn parse_node_link(raw: &str) -> Result<String, InvalidLink> {
 /// The first argument after the program name that looks like a `nodespace://`
 /// link (the scheme is checked here only to find it; [`parse_node_link`]
 /// validates it).
+///
+/// The value of `--database` is skipped: it is a database id the tray passes,
+/// never a link, and `handle_relaunch` takes it as a database id.
 pub fn find_link_in_argv(argv: &[String]) -> Option<&str> {
-    argv.iter().skip(1).map(String::as_str).find(|arg| {
-        arg.get(..SCHEME_PREFIX.len())
+    let mut args = argv.iter().skip(1).map(String::as_str);
+    while let Some(arg) = args.next() {
+        if arg == "--database" {
+            args.next();
+            continue;
+        }
+        if arg
+            .get(..SCHEME_PREFIX.len())
             .is_some_and(|p| p.eq_ignore_ascii_case(SCHEME_PREFIX))
-    })
+        {
+            return Some(arg);
+        }
+    }
+    None
 }
 
 /// The request for a raw link: its node, or [`DeepLinkRequest::Invalid`].
@@ -140,23 +153,53 @@ pub fn request_for(raw: &str) -> DeepLinkRequest {
 /// A plain module-level `Mutex`, not managed state: the single-instance
 /// callback can fire before `.setup()` has managed anything (see the same
 /// choice for `PENDING_TRAY_DATABASE_SELECTION` in `lib.rs`).
-static PENDING: Mutex<Option<DeepLinkRequest>> = Mutex::new(None);
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
-/// Hand the frontend the waiting request, once.
+/// A waiting request and the window it is for. `window` is `None` when no
+/// window existed to raise, so the first window to ask may take it.
+struct Pending {
+    window: Option<String>,
+    request: DeepLinkRequest,
+}
+
+/// Hand the waiting request to the window labelled `label`, once. A request
+/// meant for another window stays where it is, so a window opened later never
+/// takes a link raised in a different one.
+fn take_for(label: &str) -> Option<DeepLinkRequest> {
+    let mut pending = PENDING.lock().unwrap();
+    let mine = pending
+        .as_ref()
+        .is_some_and(|p| p.window.as_deref().is_none_or(|w| w == label));
+    if mine {
+        pending.take().map(|p| p.request)
+    } else {
+        None
+    }
+}
+
+/// Hand the calling window the request meant for it, once.
 #[tauri::command]
-pub fn take_pending_deep_link() -> Option<DeepLinkRequest> {
-    PENDING.lock().unwrap().take()
+pub fn take_pending_deep_link(window: tauri::WebviewWindow) -> Option<DeepLinkRequest> {
+    take_for(window.label())
 }
 
 /// Validate `raw`, raise the window and tell the frontend a request waits.
 /// The request is stashed first so a window that has not registered its
 /// listener yet still finds it.
 pub fn deliver<R: Runtime>(app: &AppHandle<R>, raw: &str) {
-    *PENDING.lock().unwrap() = Some(request_for(raw));
+    let request = request_for(raw);
     let Some(window) = crate::raise_window(app) else {
+        *PENDING.lock().unwrap() = Some(Pending {
+            window: None,
+            request,
+        });
         tracing::warn!("opened link: no window to show it in");
         return;
     };
+    *PENDING.lock().unwrap() = Some(Pending {
+        window: Some(window.label().to_string()),
+        request,
+    });
     // `emit_to` the one window, not `emit`: a bare emit reaches every window.
     if let Err(e) = window.emit_to(window.label(), DEEP_LINK_EVENT, ()) {
         tracing::warn!(error = %e, "failed to emit {DEEP_LINK_EVENT}");
@@ -216,8 +259,20 @@ pub fn install<R: Runtime>(app: &tauri::App<R>) {
         }
     }
 
-    if registration_policy(std::env::consts::OS, cfg!(debug_assertions)) == Registration::Register {
-        if let Err(e) = deep_link.register_all() {
+    apply_registration_policy(std::env::consts::OS, cfg!(debug_assertions), || {
+        deep_link.register_all()
+    });
+}
+
+/// Run `register` if [`registration_policy`] says to; a failure is logged and
+/// never stops the app.
+fn apply_registration_policy<E: std::fmt::Display>(
+    os: &str,
+    dev_build: bool,
+    register: impl FnOnce() -> Result<(), E>,
+) {
+    if registration_policy(os, dev_build) == Registration::Register {
+        if let Err(e) = register() {
             tracing::warn!(error = %e, "could not register the nodespace:// scheme");
         }
     }
@@ -283,6 +338,8 @@ mod tests {
             "nodespace://node/123e4567-e89b-42d3-a456-426614174000/x",
             "nodespace://123e4567-e89b-42d3-a456-426614174000//",
             "nodespace://123e4567-e89b-42d3-a456-426614174000#x",
+            "nodespace://123e4567-e89b-42d3-a456-426614174000?x#y",
+            "nodespace://123e4567-e89b-42d3-a456-426614174000?x=1#",
             "nodespace://%31%32%33e4567-e89b-42d3-a456-426614174000",
             "nodespace:// 123e4567-e89b-42d3-a456-426614174000",
             "nodespace://123e4567-e89b-42d3-a456-426614174000\n",
@@ -307,6 +364,24 @@ mod tests {
         // The program name is never a link.
         assert_eq!(find_link_in_argv(&argv(&["nodespace://x"])), None);
         assert_eq!(find_link_in_argv(&argv(&["app", "é"])), None);
+        // A database id is never a link, in either spelling.
+        assert_eq!(
+            find_link_in_argv(&argv(&["app", "--database", "nodespace://x"])),
+            None
+        );
+        assert_eq!(
+            find_link_in_argv(&argv(&["app", "--database=nodespace://x"])),
+            None
+        );
+        assert_eq!(
+            find_link_in_argv(&argv(&[
+                "app",
+                "--database",
+                "nodespace://x",
+                "nodespace://y"
+            ])),
+            Some("nodespace://y")
+        );
     }
 
     #[test]
@@ -329,6 +404,28 @@ mod tests {
     }
 
     #[test]
+    fn registration_runs_only_when_the_policy_says_so_and_a_failure_is_not_fatal() {
+        let calls = std::cell::Cell::new(0);
+        let register = || -> Result<(), String> {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        apply_registration_policy("linux", false, register);
+        assert_eq!(calls.get(), 1);
+        apply_registration_policy("windows", false, register);
+        assert_eq!(calls.get(), 2);
+        apply_registration_policy("macos", false, register);
+        apply_registration_policy("linux", true, register);
+        assert_eq!(
+            calls.get(),
+            2,
+            "macOS and development builds never register"
+        );
+
+        apply_registration_policy("linux", false, || Err::<(), _>("no xdg-mime"));
+    }
+
+    #[test]
     fn the_latest_launched_build_registers_on_windows_and_linux_only() {
         use Registration::{Register, Skip};
         assert_eq!(registration_policy("windows", false), Register);
@@ -345,21 +442,22 @@ mod tests {
     /// parallel tests cannot race on it.
     #[test]
     fn deliver_stashes_once_and_replaces_an_untaken_request() {
-        let _ = take_pending_deep_link();
+        let _ = take_for("main");
 
         // No window: still stashed, so a window created later finds it.
         let windowless = tauri::test::mock_app();
         deliver(&windowless.handle().clone(), &format!("nodespace://{ID}"));
         assert_eq!(
-            take_pending_deep_link(),
+            take_for("main"),
             Some(DeepLinkRequest::Node {
                 node_id: ID.to_string()
             })
         );
-        assert_eq!(
-            take_pending_deep_link(),
-            None,
-            "taking consumes the request"
+        assert_eq!(take_for("main"), None, "taking consumes the request");
+        deliver(&windowless.handle().clone(), &format!("nodespace://{ID}"));
+        assert!(
+            take_for("whichever").is_some(),
+            "with no window, any window may take it"
         );
 
         // With a window: the ping reaches that window's listener.
@@ -376,11 +474,22 @@ mod tests {
         deliver(&app.handle().clone(), &format!("nodespace://{ID}"));
         assert_eq!(pings.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(
-            take_pending_deep_link(),
+            take_for("main"),
             Some(DeepLinkRequest::Node {
                 node_id: ID.to_string()
             }),
             "the later link replaced the earlier one"
+        );
+
+        // A request is for the window it was raised in: another window asking
+        // gets nothing and leaves it there.
+        deliver(&app.handle().clone(), &format!("nodespace://{ID}"));
+        assert_eq!(take_for("other"), None);
+        assert_eq!(
+            take_for("main"),
+            Some(DeepLinkRequest::Node {
+                node_id: ID.to_string()
+            })
         );
 
         // A link the single-instance plugin forwards in a relaunch's argv is
@@ -391,19 +500,19 @@ mod tests {
             crate::handle_relaunch(&app.handle().clone(), &argv);
         };
         relaunch(&[]);
-        assert_eq!(take_pending_deep_link(), None);
+        assert_eq!(take_for("main"), None);
         relaunch(&[&format!("nodespace://{ID}")]);
         assert_eq!(
-            take_pending_deep_link(),
+            take_for("main"),
             Some(DeepLinkRequest::Node {
                 node_id: ID.to_string()
             })
         );
         relaunch(&["nodespace://node/../../etc"]);
-        assert_eq!(take_pending_deep_link(), Some(DeepLinkRequest::Invalid));
+        assert_eq!(take_for("main"), Some(DeepLinkRequest::Invalid));
 
         // A malformed link is stashed as the invalid marker, not dropped.
         deliver(&app.handle().clone(), "nodespace://create");
-        assert_eq!(take_pending_deep_link(), Some(DeepLinkRequest::Invalid));
+        assert_eq!(take_for("main"), Some(DeepLinkRequest::Invalid));
     }
 }

@@ -337,9 +337,9 @@
       // a link that arrived before the listener existed.
       const runDeepLink = (request: DeepLinkRequest | null) =>
         handleDeepLinkRequest(request, {
-          resolveNodeTarget: async (id) => {
+          lookupNode: async (id) => {
             const { getNavigationService } = await import('$lib/services/navigation-service');
-            return getNavigationService().resolveNodeTarget(id);
+            return getNavigationService().lookupNodeTarget(id);
           },
           openInNewTab: (id) => {
             import('$lib/services/navigation-service').then(({ getNavigationService }) => {

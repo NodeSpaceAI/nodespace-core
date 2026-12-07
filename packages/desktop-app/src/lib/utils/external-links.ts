@@ -122,7 +122,7 @@ export function isValidNodeIdShape(id: string): boolean {
  * @returns the node id (UUIDs lower-cased), or `null` when the link is rejected.
  */
 export function parseExternalNodespaceUrl(raw: string): string | null {
-  if (raw.length === 0 || raw.length > MAX_EXTERNAL_LINK_LENGTH) return null;
+  if (raw.length === 0 || raw.length > MAX_EXTERNAL_LINK_LENGTH || raw.includes('#')) return null;
 
   const scheme = 'nodespace://';
   if (raw.slice(0, scheme.length).toLowerCase() !== scheme) return null;

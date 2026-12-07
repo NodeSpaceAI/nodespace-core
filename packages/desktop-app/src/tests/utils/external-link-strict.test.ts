@@ -31,6 +31,8 @@ describe('External Links Utility - strict parsing of links from outside the app'
     ['legacy form with extra path', `nodespace://node/${id}/x`],
     ['double slash', `nodespace://${id}//`],
     ['fragment', `nodespace://${id}#x`],
+    ['fragment after a query', `nodespace://${id}?x#y`],
+    ['empty fragment after a query', `nodespace://${id}?x=1#`],
     ['percent encoding', `nodespace://%31${id.slice(1)}`],
     ['whitespace', `nodespace:// ${id}`],
     ['control character', `nodespace://${id}\n`],
