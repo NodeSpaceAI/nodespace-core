@@ -2787,6 +2787,12 @@ pub async fn create_schema(
     })
 }
 
+/// The sentence that ends `update_schema`'s refusal of a change that saved
+/// queries or active plays depend on, and that names how the change is agreed
+/// to. A caller that lets `force` through only after this refusal finds the
+/// refusal by it.
+pub const AGREE_WITH_FORCE: &str = "repeat the call with force=true";
+
 /// `update_schema` as a tool call: JSON parameters in, JSON result out.
 ///
 /// Decodes with [`parse_update_schema_params`] and runs [`update_schema`].
@@ -3611,9 +3617,9 @@ async fn update_schema_as(
         if !searched.is_empty() {
             message.push_str(&format!(" Searched: {}.", searched.join("; ")));
         }
-        message.push_str(
-            " Tell the user what is affected and, once they agree, repeat the call with force=true.",
-        );
+        message.push_str(" Tell the user what is affected and, once they agree, ");
+        message.push_str(AGREE_WITH_FORCE);
+        message.push('.');
         return Err(MarkdownError::invalid_params(message));
     }
 

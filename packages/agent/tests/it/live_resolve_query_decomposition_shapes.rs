@@ -302,20 +302,35 @@ fn classify_filter(f: &Value, schema_fields: &[(String, String)], tally: &mut Ta
     }
 }
 
+/// The opening sentence of `exec_resolve_query`'s decomposition prompt, which
+/// tells its records apart from every other call in the dump.
+const DECOMP_MARKER: &str =
+    "You resolve an ambiguous user request into a precise structured search query";
+
+/// What the dump file held when it was read.
+#[derive(Default)]
+struct DumpCapture {
+    /// Prompt records of any kind: zero means the dump was never written.
+    prompts: usize,
+    /// Prompt records whose text carries [`DECOMP_MARKER`].
+    decomposition_prompts: usize,
+    /// The raw response of each decomposition prompt, in dump order.
+    responses: Vec<String>,
+}
+
 /// Read the dump file and return every `resolve_query` decomposition response
-/// in it.
+/// in it, with the counts that say why there are none when there are none.
 ///
 /// Identified by its prompt rather than by call order: the same dump file
 /// carries every native-path call, and the decomposition prompt is uniquely
-/// identifiable by its own opening sentence. Correlating on `seq` (which the
+/// identifiable by its own opening sentence. A prompt record holds the text
+/// the native engine rendered under `sent`. Correlating on `seq` (which the
 /// dump module emits for exactly this purpose) keeps the response tied to the
 /// prompt that produced it.
-fn decomposition_responses(dump: &PathBuf) -> Vec<String> {
-    const DECOMP_MARKER: &str =
-        "You resolve an ambiguous user request into a precise structured search query";
-
+fn decomposition_responses(dump: &PathBuf) -> DumpCapture {
+    let mut capture = DumpCapture::default();
     let Ok(text) = std::fs::read_to_string(dump) else {
-        return Vec::new();
+        return capture;
     };
 
     let mut decomp_seqs: Vec<u64> = Vec::new();
@@ -327,12 +342,15 @@ fn decomposition_responses(dump: &PathBuf) -> Vec<String> {
         };
         let seq = v.get("seq").and_then(Value::as_u64).unwrap_or(u64::MAX);
         match v.get("kind").and_then(Value::as_str) {
-            Some("prompt")
-                if v.get("prompt")
+            Some("prompt") => {
+                capture.prompts += 1;
+                if v.get("sent")
                     .and_then(Value::as_str)
-                    .is_some_and(|p| p.contains(DECOMP_MARKER)) =>
-            {
-                decomp_seqs.push(seq);
+                    .is_some_and(|p| p.contains(DECOMP_MARKER))
+                {
+                    capture.decomposition_prompts += 1;
+                    decomp_seqs.push(seq);
+                }
             }
             Some("response") => {
                 if let Some(raw) = v.get("raw_response").and_then(Value::as_str) {
@@ -343,11 +361,12 @@ fn decomposition_responses(dump: &PathBuf) -> Vec<String> {
         }
     }
 
-    responses
+    capture.responses = responses
         .into_iter()
         .filter(|(seq, _)| decomp_seqs.contains(seq))
         .map(|(_, raw)| raw)
-        .collect()
+        .collect();
+    capture
 }
 
 /// Drive the real `exec_resolve_query` across the corpus, capture every
@@ -380,7 +399,7 @@ async fn measure_decomposition_filter_shapes() {
     let mut tally = Tally::default();
     let mut resolved_count = 0usize;
     let mut outcomes: Vec<String> = Vec::new();
-    let mut seen_responses = 0usize;
+    let mut capture = DumpCapture::default();
 
     for case in corpus() {
         let (ns, _tmp) = make_service().await;
@@ -426,7 +445,7 @@ async fn measure_decomposition_filter_shapes() {
 
         for request in &case.requests {
             for rep in 0..REPS {
-                let before = decomposition_responses(&dump_path).len();
+                let before = decomposition_responses(&dump_path).responses.len();
 
                 let result = executor
                     .execute(
@@ -436,8 +455,8 @@ async fn measure_decomposition_filter_shapes() {
                     .await
                     .expect("resolve_query must not error the turn");
 
-                let after = decomposition_responses(&dump_path);
-                seen_responses = after.len();
+                capture = decomposition_responses(&dump_path);
+                let after = &capture.responses;
                 // Every decomposition emitted since the previous request.
                 for raw in after.iter().skip(before) {
                     tally.total_decompositions += 1;
@@ -491,13 +510,27 @@ async fn measure_decomposition_filter_shapes() {
     // answered the harness's question — and would otherwise print an all-zero tally
     // that reads exactly like "no malformations found".
     assert!(
-        seen_responses > 0,
-        "captured zero decomposition responses from the prompt dump — the harness did not \
-         reach its question. Check that NODESPACE_PROMPT_DUMP is honored and that the \
-         decomposition prompt marker still matches exec_resolve_query's prompt text."
+        capture.prompts > 0,
+        "the prompt dump at {} holds no prompt records: NODESPACE_PROMPT_DUMP was not honored, \
+         so the harness did not reach its question",
+        dump_path.display()
+    );
+    assert!(
+        capture.decomposition_prompts > 0,
+        "none of the {} prompts in the dump carries the decomposition marker {DECOMP_MARKER:?}: \
+         exec_resolve_query's prompt no longer opens with it, or the dump no longer keeps the \
+         rendered prompt under `sent`, so the harness did not reach its question",
+        capture.prompts
+    );
+    assert!(
+        !capture.responses.is_empty(),
+        "{} decomposition prompts were dumped with no response record beside them, so the \
+         harness did not reach its question",
+        capture.decomposition_prompts
     );
     assert!(
         tally.total_decompositions > 0,
-        "no decompositions classified despite {seen_responses} captured responses"
+        "no decompositions classified despite {} captured responses",
+        capture.responses.len()
     );
 }

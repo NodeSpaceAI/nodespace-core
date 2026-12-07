@@ -851,16 +851,30 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// The words of each query that carry the request: every word but the
-/// articles and "that", which a query can gain or lose and still say the same
-/// thing to retrieval.
+/// articles, "that" and "my", which a query can gain or lose and still say
+/// the same thing to retrieval, with "named" read as "called" and "add" as
+/// "create".
+///
+/// Each pair asks for the same write and names the record the same way. With
+/// the skill names seeded on 2026-12-07, every rep of two cases changed only
+/// by them once the type was named: "create a task called '…'" became "create
+/// a task named '…'", and "add a task to rotate the staging API keys" / "pull
+/// up my notes on the auth redesign" became "create a task to …" / "pull up
+/// notes on auth redesign". The decision, the type and the record were the
+/// same in both arms.
 fn content_words(queries: &[String]) -> Vec<Vec<String>> {
-    const DROPPED: [&str; 4] = ["a", "an", "the", "that"];
+    const DROPPED: [&str; 5] = ["a", "an", "the", "that", "my"];
     queries
         .iter()
         .map(|query| {
             words(query)
                 .into_iter()
                 .filter(|w| !DROPPED.contains(&w.as_str()))
+                .map(|w| match w.as_str() {
+                    "named" => "called".to_string(),
+                    "add" => "create".to_string(),
+                    _ => w,
+                })
                 .collect()
         })
         .collect()

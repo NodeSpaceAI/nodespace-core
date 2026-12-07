@@ -503,6 +503,14 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// [`asks_what_the_workspace_holds`] is a lookup, of the message itself. Every
 /// other decision stands, a clarification and a split included. (A message
 /// settled this way is not put to Stage 1 at all: [`lookup_without_stage1`].)
+///
+/// A message that is only a greeting or thanks ([`is_only_a_greeting`]) asks
+/// for nothing, so a lookup or a clarification Stage 1 makes of it is dropped
+/// and the turn goes on unrouted, as it does when Stage 1 calls no routing
+/// tool. What Stage 1 does with "hi" moves with the skill names in its prompt:
+/// measured on the locked model, it called no routing tool with one seeded
+/// list and, with the next, asked whether the user meant to review old
+/// documentation or start a technical process.
 pub fn decision_on_the_message_alone(
     message: &str,
     decision: Option<RouteDecision>,
@@ -512,8 +520,50 @@ pub fn decision_on_the_message_alone(
             let topic = message.trim().trim_end_matches(['?', '？']).trim_end();
             Some(RouteDecision::Lookup(topic.to_string()))
         }
+        Some(RouteDecision::Lookup(_) | RouteDecision::Clarify { .. })
+            if is_only_a_greeting(message) =>
+        {
+            None
+        }
         other => other,
     }
+}
+
+/// Whether every word of `message` is a greeting, a thanks or a word that goes
+/// with one ("hi", "thanks, that helps", "good morning"), and at least one is
+/// a greeting or a thanks.
+///
+/// English only, and a closed list. Words that agree to something ("ok",
+/// "yes", "sure", "great") are left out: after the assistant offers to do
+/// something they are the go-ahead, and are routed as Stage 1 routes them.
+pub fn is_only_a_greeting(message: &str) -> bool {
+    const GREETING: [&str; 13] = [
+        "hi",
+        "hello",
+        "hey",
+        "thanks",
+        "thank",
+        "thx",
+        "ty",
+        "cheers",
+        "bye",
+        "goodbye",
+        "morning",
+        "afternoon",
+        "evening",
+    ];
+    const WITH_A_GREETING: [&str; 10] = [
+        "there", "you", "good", "that", "this", "helps", "helped", "so", "very", "much",
+    ];
+    let lowered = message.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| GREETING.contains(w))
+        && words
+            .iter()
+            .all(|w| GREETING.contains(w) || WITH_A_GREETING.contains(w))
 }
 
 /// The lookup a message is decided to be without asking Stage 1, when the
@@ -3843,6 +3893,53 @@ mod tests {
         ] {
             assert!(!asks_what_the_workspace_holds(message), "{message:?}");
         }
+    }
+
+    #[test]
+    fn a_greeting_on_its_own_is_not_routed() {
+        for message in [
+            "hi",
+            "Hello there!",
+            "thanks, that helps",
+            "Thank you so much",
+            "good morning",
+        ] {
+            assert!(is_only_a_greeting(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(
+                    message,
+                    Some(RouteDecision::Clarify {
+                        question: "What do you mean?".to_string(),
+                        options: Vec::new(),
+                    }),
+                ),
+                None,
+                "{message:?}"
+            );
+            assert_eq!(
+                decision_on_the_message_alone(
+                    message,
+                    Some(RouteDecision::Lookup("x".to_string()))
+                ),
+                None,
+                "{message:?}"
+            );
+        }
+        // Agreement, a request beside the greeting, or nothing at all.
+        for message in [
+            "ok",
+            "yes",
+            "great",
+            "hi, add a task to call the bank",
+            "thanks, now delete it",
+            "",
+            "?",
+        ] {
+            assert!(!is_only_a_greeting(message), "{message:?}");
+        }
+        // A query for a greeting stands: the loop runs it as it would any.
+        let query = Some(RouteDecision::Query("greet".to_string()));
+        assert_eq!(decision_on_the_message_alone("hi", query.clone()), query);
     }
 
     #[test]
