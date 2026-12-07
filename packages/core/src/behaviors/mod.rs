@@ -6992,6 +6992,52 @@ mod tests {
         );
     }
 
+    /// An enabled remote tool is embedded as its name and description alone:
+    /// no credential reference, endpoint or other binding field reaches the
+    /// embedded text, for any of the three remote subtypes.
+    #[test]
+    fn a_remote_tool_embeds_only_its_name_and_description() {
+        let registry = NodeBehaviorRegistry::new();
+        let cases = [
+            (
+                "tool-cli",
+                json!({"program": "gh-secret-program", "env": [{"name": "GH_TOKEN", "secret": "keychain:cli-secret-ref"}]}),
+            ),
+            (
+                "tool-rest",
+                json!({"url": "https://rest-secret-host.example/v1", "auth": {"scheme": "bearer", "secret": "env:REST_SECRET_REF"}}),
+            ),
+            (
+                "tool-mcp",
+                json!({"transport": "http", "url": "https://mcp-secret-host.example", "auth": {"scheme": "bearer", "secret": "keychain:mcp-secret-ref"}}),
+            ),
+        ];
+        for (kind, bucket) in cases {
+            let node = Node::new(
+                kind.to_string(),
+                "look_things_up".to_string(),
+                json!({
+                    "tool": {"enabled": true, "description": "Finds things by keyword"},
+                    kind: bucket,
+                }),
+            );
+            let embedded = registry
+                .resolve(&[kind, "tool"])
+                .get_embeddable_content(&node)
+                .unwrap_or_else(|| panic!("{kind}: an enabled remote tool is embedded"));
+            assert_eq!(
+                embedded, "look_things_up\n\nFinds things by keyword",
+                "{kind}: the embedded text is the name plus the description"
+            );
+            for leaked in ["secret", "keychain", "env:", "bearer", "http", "token"] {
+                assert!(
+                    !embedded.to_lowercase().contains(leaked),
+                    "{kind}: {leaked:?} must not reach the embedded text: {embedded}"
+                );
+            }
+        }
+    }
+
     /// The approval covers the credential references: editing only a reference
     /// (an `env` entry or the `auth` secret) invalidates the tag, so a secret
     /// swapped between the question and the run is caught by the re-check.

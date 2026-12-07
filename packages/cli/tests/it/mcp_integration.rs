@@ -504,6 +504,46 @@ async fn mcp_replays_a_printed_delete_confirm_command() {
     wait_for_clean_exit(child).await;
 }
 
+/// `node create --relationship name=id` through the `nodespace` tool links the
+/// new node as it does from a shell: the link is readable afterwards.
+#[tokio::test]
+async fn mcp_create_with_a_relationship_links_the_new_node() {
+    let (sock, _shutdown, _daemon_dir) = spawn_routing_daemon().await;
+    let home = isolated_home();
+    let mut child = spawn_server(nodespace_mcp(&sock, home.path()));
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let target = result_json(
+        &call_tool(
+            &mut stdin,
+            &mut stdout,
+            1,
+            "node create --type task --content target",
+        )
+        .await,
+    )["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let args = format!("node create --type task --content linked --relationship blocks={target}");
+    let linked = result_json(&call_tool(&mut stdin, &mut stdout, 2, &args).await)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+
+    let args = format!("relationship get {linked} --type blocks");
+    let related = call_tool(&mut stdin, &mut stdout, 3, &args).await;
+    let related = result_json(&related);
+    assert!(
+        related.to_string().contains(&target),
+        "the created node is linked to the target by `blocks`: {related}"
+    );
+
+    drop(stdin);
+    wait_for_clean_exit(child).await;
+}
+
 /// A client with only the `nodespace` tool changes a few words of a node
 /// without resending the rest, and is told why when nothing was written.
 #[tokio::test]
