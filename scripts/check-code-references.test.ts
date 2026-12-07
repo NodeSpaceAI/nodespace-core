@@ -1,4 +1,4 @@
-// Covers the issue-number/doc-path drift-prevention check (CLAUDE.md's rule
+// Covers the issue-number/doc-path drift-prevention check (the rule of "Writing Documentation and Code Comments"
 // against citing GitHub issue numbers or docs-repository paths in code —
 // "describe the behavior/constraint directly, and reference decisions by
 // ADR"). Most tests build an isolated fixture directory so they exercise the

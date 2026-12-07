@@ -3,7 +3,7 @@
 // unread terminal can't fill the pipe and stall a gate that holds the lock.
 //
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
-// bypasses the Happy-DOM vitest config (see CLAUDE.md).
+// bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { describe, expect, test } from "bun:test";
 import { classifyFailure } from "./classify-test-failure";
 import { exitStatusLine, freeGiBFromDf, stageLogName, tail } from "./gate-output";

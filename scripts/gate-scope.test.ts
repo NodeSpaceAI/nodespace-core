@@ -4,7 +4,7 @@
 // these tests pin that fallback.
 //
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
-// bypasses the Happy-DOM vitest config (see CLAUDE.md).
+// bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { describe, expect, test } from "bun:test";
 import { classify, describeScope } from "./gate-scope";
 
