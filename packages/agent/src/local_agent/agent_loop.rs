@@ -5707,16 +5707,21 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                         }
 
                         // A display name that is exactly one offered type's
-                        // name is that type; see `resolve_display_name`.
-                        if let Some((parameter, id)) =
-                            offered_types.as_deref().and_then(|offered| {
-                                super::tools::resolve_display_name(
-                                    &tc.function_name,
-                                    &args,
-                                    offered,
-                                )
-                            })
-                        {
+                        // name is that type; see `resolve_display_name`. A
+                        // turn with no offered set resolves against the types
+                        // its retrieval carried: an id is matched exactly, so
+                        // `node_type: "Incident"` searched a type that holds
+                        // nothing, measured three times in three on "delete
+                        // the resolved incidents", and the model told the
+                        // user there was nothing to delete.
+                        let known_types = offered_types
+                            .clone()
+                            .unwrap_or_else(|| decisions::schema_candidates(&routed.candidates));
+                        if let Some((parameter, id)) = super::tools::resolve_display_name(
+                            &tc.function_name,
+                            &args,
+                            &known_types,
+                        ) {
                             let sent = args[parameter].as_str().unwrap_or_default().to_string();
                             let id = id.to_string();
                             args[parameter] = serde_json::json!(id);
@@ -6799,8 +6804,11 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                 Ok(mut alone) => {
                     outcome.usage.prompt_tokens += alone.usage.prompt_tokens;
                     outcome.usage.completion_tokens += alone.usage.completion_tokens;
-                    alone.decision =
-                        routing::decision_on_the_message_alone(message_alone, alone.decision);
+                    alone.decision = routing::decision_on_the_message_alone(
+                        message_alone,
+                        !type_names.is_empty(),
+                        alone.decision,
+                    );
                     if matches!(alone.decision, Some(RouteDecision::Lookup(_))) {
                         stage1 = Some(alone);
                     }
@@ -6832,8 +6840,11 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                     outcome.usage.prompt_tokens += blended.usage.prompt_tokens;
                     outcome.usage.completion_tokens += blended.usage.completion_tokens;
                     if first_message {
-                        blended.decision =
-                            routing::decision_on_the_message_alone(message_alone, blended.decision);
+                        blended.decision = routing::decision_on_the_message_alone(
+                            message_alone,
+                            !type_names.is_empty(),
+                            blended.decision,
+                        );
                     }
                     blended
                 }
@@ -7063,7 +7074,7 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                     .max(NAMED_PROCEDURE_MIN_SCORE);
                 vec![procedure]
             }
-            None => routing::select_candidates(merged),
+            None => routing::select_candidates_naming(merged, &type_names),
         };
         let merged =
             routing::with_pinned_skills(selected, &session.pinned_skills, &retrieved_scores);
@@ -21243,6 +21254,34 @@ mod tests {
             );
             assert_eq!(executed, ["create_node"], "{case}: the call should run");
             assert!(!result.tool_calls_made[0].is_error, "{case}");
+        }
+    }
+
+    /// A turn with no offered set still reads a type's display name as the
+    /// type, when it is one its retrieval carried: ids are matched exactly,
+    /// so "Retainer Invoice" would otherwise search a type that holds
+    /// nothing. A name no retrieved type has is sent as it was.
+    #[tokio::test]
+    async fn a_display_name_of_a_retrieved_type_runs_as_that_type_on_an_open_turn() {
+        for (named, sent) in [
+            ("Retainer Invoice", "retainer_invoice"),
+            ("retainer invoice", "retainer_invoice"),
+            ("Album", "Album"),
+        ] {
+            let (_, executed, result) = run_typed_turn(
+                vec![billing_candidate(false)],
+                false,
+                "search_nodes",
+                json!({"query": "", "node_type": named}),
+            )
+            .await;
+
+            assert_eq!(executed, ["search_nodes"], "'{named}' should have run");
+            assert_eq!(
+                result.tool_calls_made[0].args["node_type"],
+                json!(sent),
+                "'{named}'"
+            );
         }
     }
 

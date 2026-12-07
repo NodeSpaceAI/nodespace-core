@@ -27,7 +27,7 @@ use nodespace_agent::agent_types::AgentToolExecutor;
 use nodespace_agent::local_agent::agent_loop::LocalAgentService;
 use nodespace_agent::local_agent::tools::GraphToolExecutor;
 use nodespace_agent::prompt_assembler::PromptAssembler;
-use nodespace_agent::skill_pipeline::seed_skill_nodes;
+use nodespace_agent::skill_pipeline::{link_seeded_skills, seed_skill_nodes};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
 use nodespace_core::ops::context_ops::build_workspace_context;
@@ -134,6 +134,11 @@ async fn fixture(
             .await
             .expect("skill root must embed");
     }
+    // As every open of a workspace does: a skill's `applies_to` links are
+    // what hold a procedure to its types.
+    link_seeded_skills(&node_service)
+        .await
+        .expect("seeded skills must link");
 
     let executor = Arc::new(GraphToolExecutor {
         node_service: Some(node_service.clone()),

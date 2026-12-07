@@ -75,7 +75,8 @@ fn load_engine() -> LlamaChatInferenceEngine {
 /// reformulated query verbatim, not just the decision.
 async fn run_stage1(engine: &LlamaChatInferenceEngine, message: &str) -> Option<RouteDecision> {
     let generated = run_stage1_with_history(engine, &[], message).await;
-    let decision = decision_on_the_message_alone(message, generated.clone());
+    let names_a_type = !stage1_type_names([], message).is_empty();
+    let decision = decision_on_the_message_alone(message, names_a_type, generated.clone());
     if decision != generated {
         println!("STAGE1 {message:?}: generated {generated:?}, read as {decision:?}");
     }
