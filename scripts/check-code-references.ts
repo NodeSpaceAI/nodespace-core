@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Prevents new drift against CLAUDE.md's rule against citing GitHub issue
+// Prevents new drift against the rule of "Writing Documentation and Code Comments" against citing GitHub issue
 // numbers or docs-repository paths in code comments ("describe the
 // behavior/constraint directly, and reference decisions by ADR").
 //
@@ -163,7 +163,7 @@ export function baselineFailures(counts: ReferenceCounts): string[] {
     failures.push(
       `${counts.issueNumberReferences} issue-number references in code (#NNNN, core#NNNN, Issue #NNNN), ` +
         `up from the ${BASELINES.issueNumberReferences}-reference baseline in scripts/check-code-references.ts. ` +
-        "Describe the behavior/constraint directly and cite an ADR instead, per CLAUDE.md. Matching lines:\n" +
+        "Describe the behavior/constraint directly and cite an ADR instead, per the skill \"Writing Documentation and Code Comments\". Matching lines:\n" +
         counts.issueNumberHits.join("\n"),
     );
   }

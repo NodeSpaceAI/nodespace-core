@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn parse_agent_type_rejects_snake_case() {
         // Snake-case is the proto-comment form from the original spec
-        // but was dropped in review per CLAUDE.md's no-backwards-
+        // but was dropped in review per the no-backward-
         // compat directive. Pin the rejection so a future refactor can't
         // silently restore the dual-accept path.
         for snake in ["claude_code", "antigravity_cli", "open_code"] {

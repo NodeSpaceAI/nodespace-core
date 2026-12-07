@@ -11,7 +11,7 @@
 // real hits. Marker names and a few non-matching examples ("M2 Pro") remain.
 //
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
-// bypasses the Happy-DOM vitest config (see CLAUDE.md).
+// bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";

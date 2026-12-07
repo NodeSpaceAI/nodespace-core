@@ -24,7 +24,7 @@
 //
 // A test that proves Pro code is absent builds its needle from fragments
 // (`["pro", "tier"].join("_")`), so it does not contain the marker it looks
-// for. CLAUDE.md, under "Sync Boundary", states these rules; this file
+// for. The decision "Core is complete and ships no Sync code" states these rules; this file
 // enforces them.
 
 import { spawnSync } from "node:child_process";
