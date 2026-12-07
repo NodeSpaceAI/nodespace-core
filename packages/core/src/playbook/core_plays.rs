@@ -54,6 +54,9 @@ pub const ISSUE_PROJECT_PLAY_ID: &str = "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35";
 /// Node id of the issue pull request Play.
 pub const ISSUE_PULL_REQUEST_PLAY_ID: &str = "68127907-e726-4e81-81bb-446c6565e03c";
 
+/// Node id of the issue assignment Play.
+pub const ISSUE_ASSIGNMENT_PLAY_ID: &str = "89fb15bf-3d72-4df6-a718-8f733221c5a5";
+
 /// The id of every Play that ships with the product: the core play table, in
 /// the order the plays are seeded.
 pub const CORE_PLAY_IDS: &[&str] = &[
@@ -68,6 +71,7 @@ pub const CORE_PLAY_IDS: &[&str] = &[
     DECISION_IN_EFFECT_PLAY_ID,
     ISSUE_PROJECT_PLAY_ID,
     ISSUE_PULL_REQUEST_PLAY_ID,
+    ISSUE_ASSIGNMENT_PLAY_ID,
 ];
 
 /// When a task's parent is finished by its sub-tasks (ADR-079 §8). Two
@@ -162,8 +166,22 @@ pub fn parent_task_completion_rules() -> serde_json::Value {
     }])
 }
 
-/// A play as shipped, carrying its own default for reset (ADR-060 §8).
+/// A play as shipped, switched on, carrying its own default for reset
+/// (ADR-060 §8).
 fn seeded_play(id: &str, title: &str, description: &str, rules: serde_json::Value) -> NodeTemplate {
+    seeded_play_switched(id, title, description, rules, true)
+}
+
+/// A play as shipped with the given switch. A play seeded off stays off until
+/// a user or another build switches it on, and that choice is an edit the
+/// reconciliation keeps across restarts.
+fn seeded_play_switched(
+    id: &str,
+    title: &str,
+    description: &str,
+    rules: serde_json::Value,
+    enabled: bool,
+) -> NodeTemplate {
     NodeTemplate {
         id: id.to_string(),
         title: title.to_string(),
@@ -174,7 +192,7 @@ fn seeded_play(id: &str, title: &str, description: &str, rules: serde_json::Valu
             // Stated, not left to the schema default: a reset or a taken
             // update replaces what the template names, so every field a
             // user can change is named here.
-            "enabled": true,
+            "enabled": enabled,
             "description": description,
             "_seed": { "default_rules": rules },
         }),
@@ -463,6 +481,54 @@ pub fn issue_pull_request_rules() -> serde_json::Value {
          pull request's title and URL), then move the issue again. Nothing was changed, so \
          do not retry the same change.",
     )])
+}
+
+/// Assign an issue nobody holds to the person who starts it.
+///
+/// Starting an issue is the claim, and this records who holds it. The rule is
+/// reactive: it runs after the status change is saved, so a change an
+/// invariant rule refuses assigns nobody, and it runs only on the device where
+/// the change was made, so a change applied from another device assigns
+/// nobody here. It acts only while the issue has no assignee: `assignee` holds
+/// one person and a second link would replace the first. It is registered
+/// against `issue`, so a plain task is never assigned, and it fires on a
+/// status change, not on creation.
+///
+/// The assignee is `{current_person.id}`, the person using this database
+/// ([`crate::services::NodeService::current_person`]). With no person node at
+/// all the action fails and the play is suspended on this device, leaving the
+/// issue started.
+pub fn issue_assignment_rules() -> serde_json::Value {
+    json!([{
+        "name": "assign-a-started-issue-to-the-current-person",
+        "description": "Assign an issue to the person who starts it when nobody holds it",
+        "class": "reactive",
+        "trigger": {
+            "type": "graph_event",
+            "on": "property_changed",
+            "select": { "target_type": "issue" },
+            "property_key": "issue.status"
+        },
+        "conditions": [
+            {
+                "expr": "node.status == 'in_progress'",
+                "description": "The issue has been started",
+            },
+            {
+                "expr": "!has(node.assignee)",
+                "description": "The issue has no assignee",
+            },
+        ],
+        "actions": [{
+            "action_type": "add_relationship",
+            "description": "Make the current person the issue's assignee",
+            "params": {
+                "source_id": "{current_person.id}",
+                "relationship_type": "tasks",
+                "target_id": "{trigger.node.id}"
+            }
+        }]
+    }])
 }
 
 /// Refuse to start an issue whose spec is not approved.
@@ -836,6 +902,15 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
              field is empty. A plain task is never checked.",
             issue_pull_request_rules(),
         ),
+        seeded_play_switched(
+            ISSUE_ASSIGNMENT_PLAY_ID,
+            "Issue assignee on start",
+            "When an issue with no assignee is moved to in_progress, makes the current person \
+             its assignee. An issue that already has an assignee keeps it, and a plain task is \
+             never assigned. Runs only for changes made on this device. Shipped switched off.",
+            issue_assignment_rules(),
+            false,
+        ),
     ]
 }
 
@@ -880,6 +955,7 @@ mod tests {
             (superseded_lock_rules(), 4),
             (task_spec_rules(), 1),
             (issue_findings_rules(), 2),
+            (issue_assignment_rules(), 1),
         ] {
             let props = json!({ "play": { "rules": rules } });
             let rules = parse_rules_from_properties(&props).expect("shipped rules must parse");
@@ -895,6 +971,39 @@ mod tests {
         assert_eq!(
             rules[0]["class"], "reactive",
             "the rollup chains, so it cannot be an invariant"
+        );
+    }
+
+    /// The assignment play ships switched off, and every other core play on.
+    #[test]
+    fn only_the_assignment_play_is_seeded_off() {
+        for play in core_play_templates() {
+            assert_eq!(
+                play.root_properties["enabled"],
+                play.id != ISSUE_ASSIGNMENT_PLAY_ID,
+                "{}",
+                play.id
+            );
+        }
+    }
+
+    /// The assignment rule runs after the save, acts only on an issue nobody
+    /// holds, and names the current person as the assignee.
+    #[test]
+    fn the_assignment_rule_is_reactive_and_never_replaces_an_assignee() {
+        let rule = &issue_assignment_rules()[0];
+        assert_eq!(rule["class"], "reactive");
+        assert_eq!(rule["trigger"]["select"]["target_type"], "issue");
+        let exprs: Vec<&str> = rule["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["expr"].as_str().unwrap())
+            .collect();
+        assert!(exprs.contains(&"!has(node.assignee)"), "{exprs:?}");
+        assert_eq!(
+            rule["actions"][0]["params"]["source_id"],
+            "{current_person.id}"
         );
     }
 
@@ -921,7 +1030,7 @@ mod tests {
     #[test]
     fn every_model_rule_is_an_invariant_reject() {
         for play in core_play_templates() {
-            if play.id == PARENT_TASK_COMPLETION_PLAY_ID {
+            if play.id == PARENT_TASK_COMPLETION_PLAY_ID || play.id == ISSUE_ASSIGNMENT_PLAY_ID {
                 continue;
             }
             for rule in play.root_properties["rules"].as_array().expect("rules") {
@@ -1063,6 +1172,7 @@ mod tests {
                 "1da5e58f-64e4-414e-ab36-029da3931b09",
                 "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35",
                 "68127907-e726-4e81-81bb-446c6565e03c",
+                "89fb15bf-3d72-4df6-a718-8f733221c5a5",
             ]
         );
         let unique: std::collections::HashSet<_> = CORE_PLAY_IDS.iter().collect();

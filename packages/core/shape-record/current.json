@@ -3205,6 +3205,13 @@
       "nodeType": "query",
       "tier": "system"
     },
+    "89fb15bf-3d72-4df6-a718-8f733221c5a5": {
+      "configVersion": "7e079e27a351422f1cc82ffda69c7ac98500b1a33456bc5c7161ec3b0b9f9729",
+      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "key": "Issue assignee on start",
+      "nodeType": "play",
+      "tier": "system"
+    },
     "95796b4d-f078-44f8-807b-8a2e92167a2d": {
       "configVersion": "ec6869982c418ff0ee4d8420c8176ac23b182cdaa98c9a93726c2f04c6347921",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

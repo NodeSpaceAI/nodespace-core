@@ -22,8 +22,8 @@
 
 use crate::models::SchemaNode;
 use crate::playbook::actions::{
-    action_list_signature, collect_binding_templates_in_value, collect_where_chains,
-    parse_function_call, parse_where_chain,
+    action_list_signature, binding_reads_current_person, collect_binding_templates_in_value,
+    collect_where_chains, parse_function_call, parse_where_chain,
 };
 use crate::playbook::graph_resolver::declared_collection_type;
 use crate::playbook::path_extractor;
@@ -228,6 +228,24 @@ pub enum PlayValidationError {
     /// node takes part is governance, decided by the participation check
     /// before any rule runs.
     LifecycleReference { location: String },
+    /// An action of a scheduled or an invariant rule reads `current_person`.
+    ///
+    /// The current person is whoever made the change a rule reacts to. A
+    /// scheduled rule reacts to no change, so it has nobody to name. An
+    /// invariant rule is re-run by a device that pulls a node violating it
+    /// (the repair), where the current person is someone else.
+    CurrentPersonUnavailable {
+        rule_kind: CurrentPersonRuleKind,
+        location: String,
+    },
+}
+
+/// The kinds of rule that cannot name the current person, each for its own
+/// reason (see [`PlayValidationError::CurrentPersonUnavailable`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurrentPersonRuleKind {
+    Scheduled,
+    Invariant,
 }
 
 impl std::fmt::Display for PlayValidationError {
@@ -395,6 +413,28 @@ impl std::fmt::Display for PlayValidationError {
                  are skipped before any rule runs, and archiving is not a play action",
                 location
             ),
+            Self::CurrentPersonUnavailable {
+                rule_kind,
+                location,
+            } => {
+                let (kind, why) = match rule_kind {
+                    CurrentPersonRuleKind::Scheduled => (
+                        "scheduled",
+                        "it runs on a schedule, so no person made the change it acts on",
+                    ),
+                    CurrentPersonRuleKind::Invariant => (
+                        "invariant",
+                        "another device re-runs it on a node pulled from sync, where the \
+                         current person is someone else",
+                    ),
+                };
+                write!(
+                    f,
+                    "a {} rule can't refer to the current person (at {}): {}. Use a \
+                     reactive graph_event rule, or name the person through the node",
+                    kind, location, why
+                )
+            }
         }
     }
 }
@@ -428,7 +468,8 @@ impl PlayValidationError {
             | Self::SchemaResolutionFailed { location, .. }
             | Self::InvalidWhereFilter { location, .. }
             | Self::InvalidSelector { location, .. }
-            | Self::LifecycleReference { location } => location,
+            | Self::LifecycleReference { location }
+            | Self::CurrentPersonUnavailable { location, .. } => location,
         }
     }
 
@@ -459,6 +500,7 @@ impl PlayValidationError {
             Self::InvalidWhereFilter { .. } => "invalid_where_filter",
             Self::InvalidSelector { .. } => "invalid_selector",
             Self::LifecycleReference { .. } => "lifecycle_reference",
+            Self::CurrentPersonUnavailable { .. } => "current_person_unavailable",
         }
     }
 
@@ -667,11 +709,24 @@ pub async fn validate_play(
             // A binding reads a node's wire JSON, where the field is spelled
             // differently; both spellings are refused, in the `for_each` path
             // and in every `{binding}` of the params.
+            let current_person_unavailable = match (&rule.trigger, rule.class) {
+                (ParsedTrigger::Scheduled { .. }, _) => Some(CurrentPersonRuleKind::Scheduled),
+                (_, RuleClass::Invariant) => Some(CurrentPersonRuleKind::Invariant),
+                _ => None,
+            };
             for (binding, site) in where_chain_sources(action) {
                 if crate::governance::names_lifecycle_field(&binding) {
                     errors.push(PlayValidationError::LifecycleReference {
                         location: format!("{}.{}", location, site),
                     });
+                }
+                if let Some(rule_kind) = current_person_unavailable {
+                    if binding_reads_current_person(&binding) {
+                        errors.push(PlayValidationError::CurrentPersonUnavailable {
+                            rule_kind,
+                            location: format!("{}.{}", location, site),
+                        });
+                    }
                 }
             }
             validate_action(
@@ -1698,9 +1753,19 @@ async fn validate_relationship_action(
         return;
     }
 
-    // We need the trigger's schema to check if the relationship exists.
-    // If the trigger node_type is unknown (already flagged), skip this check.
-    let Some(nt) = trigger_node_type else {
+    // The relationship is declared on the source's type. The source is the
+    // trigger node unless it is the current person's id, which names a
+    // person. If the trigger node_type is unknown (already flagged), skip
+    // this check.
+    let source_is_current_person = params
+        .get("source_id")
+        .and_then(|v| v.as_str())
+        .is_some_and(|source| source.trim() == "{current_person.id}");
+    let Some(nt) = (if source_is_current_person {
+        Some(crate::models::CoreNodeType::Person.as_str())
+    } else {
+        trigger_node_type
+    }) else {
         return;
     };
 
@@ -6493,6 +6558,206 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("selects by type only"), "{err}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The current person
+    // -----------------------------------------------------------------------
+
+    mod current_person {
+        use super::*;
+        use crate::db::SqliteStore;
+        use crate::models::Node;
+        use crate::playbook::types::{parse_rule, RuleDefinition};
+        use serde_json::json;
+        use tempfile::TempDir;
+
+        async fn service() -> (Arc<NodeService>, TempDir) {
+            let dir = TempDir::new().unwrap();
+            let mut store = Arc::new(SqliteStore::new(dir.path().join("test.db")).await.unwrap());
+            (Arc::new(NodeService::new(&mut store).await.unwrap()), dir)
+        }
+
+        /// The action that assigns the triggering issue to the current person.
+        fn assign_action() -> serde_json::Value {
+            json!({
+                "action_type": "add_relationship",
+                "description": "Assign the issue to the current person",
+                "params": {
+                    "source_id": "{current_person.id}",
+                    "relationship_type": "tasks",
+                    "target_id": "{trigger.node.id}"
+                }
+            })
+        }
+
+        fn rule(
+            class: &str,
+            trigger: serde_json::Value,
+            action: serde_json::Value,
+        ) -> serde_json::Value {
+            json!({
+                "name": "assign",
+                "description": "Test rule",
+                "class": class,
+                "trigger": trigger,
+                "actions": [action]
+            })
+        }
+
+        fn parsed(rule: serde_json::Value) -> Arc<ParsedRule> {
+            let definition: RuleDefinition =
+                serde_json::from_value(rule).expect("the rule must decode");
+            Arc::new(parse_rule(&definition).expect("the rule must compile"))
+        }
+
+        fn status_changed() -> serde_json::Value {
+            json!({
+                "type": "graph_event", "on": "property_changed",
+                "select": { "target_type": "issue" }, "property_key": "issue.status"
+            })
+        }
+
+        fn current_person_errors(errors: &[PlayValidationError]) -> Vec<CurrentPersonRuleKind> {
+            errors
+                .iter()
+                .filter_map(|e| match e {
+                    PlayValidationError::CurrentPersonUnavailable { rule_kind, .. } => {
+                        Some(*rule_kind)
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// A reactive rule may link the current person through `tasks`, a
+        /// relationship the person declares and the issue does not: the
+        /// relationship is checked on the source's type.
+        #[tokio::test]
+        async fn a_reactive_rule_may_assign_to_the_current_person() {
+            let (svc, _dir) = service().await;
+            let rule = parsed(rule("reactive", status_changed(), assign_action()));
+            let result = validate_play(&[rule], &svc).await;
+            assert!(result.is_ok(), "{result:?}");
+        }
+
+        /// The source decides where the relationship is looked up: from the
+        /// issue itself, `tasks` is not a relationship of `issue`.
+        #[tokio::test]
+        async fn the_relationship_is_checked_on_the_source_type() {
+            let (svc, _dir) = service().await;
+            let mut action = assign_action();
+            action["params"]["source_id"] = json!("{trigger.node.id}");
+            action["params"]["target_id"] = json!("{trigger.node.id}");
+            let rule = parsed(rule("reactive", status_changed(), action));
+            let errors = validate_play(&[rule], &svc).await.unwrap_err();
+            assert!(
+                errors.iter().any(|e| matches!(
+                    e,
+                    PlayValidationError::UnknownRelationshipType { relationship_type, node_type, .. }
+                        if relationship_type == "tasks" && node_type == "issue"
+                )),
+                "{errors:?}"
+            );
+        }
+
+        /// A scheduled rule runs with nobody making a change, so it cannot
+        /// name the current person anywhere in an action.
+        #[tokio::test]
+        async fn a_scheduled_rule_cannot_refer_to_the_current_person() {
+            let (svc, _dir) = service().await;
+            let scheduled = json!({
+                "type": "scheduled", "cron": "0 0 9 * * * *",
+                "select": { "target_type": "issue" }
+            });
+            let in_params = parsed(rule("reactive", scheduled.clone(), assign_action()));
+            let errors = validate_play(&[in_params], &svc).await.unwrap_err();
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Scheduled],
+                "{errors:?}"
+            );
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.to_string().contains("can't refer to the current person")),
+                "{errors:?}"
+            );
+
+            let in_a_property = parsed(rule(
+                "reactive",
+                scheduled,
+                json!({
+                    "action_type": "update_node",
+                    "description": "Note who looked",
+                    "params": {
+                        "node_id": "{trigger.node.id}",
+                        "content": "seen by {current_person.content}"
+                    }
+                }),
+            ));
+            let errors = validate_play(&[in_a_property], &svc).await.unwrap_err();
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Scheduled],
+                "{errors:?}"
+            );
+        }
+
+        /// An invariant rule is re-run on another device by the repair, where
+        /// the current person is someone else.
+        #[tokio::test]
+        async fn an_invariant_rule_cannot_refer_to_the_current_person() {
+            let (svc, _dir) = service().await;
+            let rule = parsed(rule(
+                "invariant",
+                status_changed(),
+                json!({
+                    "action_type": "update_node",
+                    "description": "Note who started it",
+                    "params": {
+                        "node_id": "{trigger.node.id}",
+                        "content": "started by {current_person.content}"
+                    }
+                }),
+            ));
+            let errors = validate_play(&[rule], &svc).await.unwrap_err();
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Invariant],
+                "{errors:?}"
+            );
+        }
+
+        /// Saving a play whose scheduled rule names the current person is
+        /// refused, and nothing is written.
+        #[tokio::test]
+        async fn saving_a_scheduled_rule_that_names_the_current_person_is_refused() {
+            let (svc, _dir) = service().await;
+            let id = "d3000000-0000-4000-8000-000000000001";
+            let err = svc
+                .create_node(Node::new_with_id(
+                    id.to_string(),
+                    "play".to_string(),
+                    "Nightly assignment".to_string(),
+                    json!({ "rules": [rule(
+                        "reactive",
+                        json!({
+                            "type": "scheduled", "cron": "0 0 9 * * * *",
+                            "select": { "target_type": "issue" }
+                        }),
+                        assign_action(),
+                    )] }),
+                ))
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("can't refer to the current person"),
+                "{err}"
+            );
+            assert!(svc.get_node(id).await.unwrap().is_none());
         }
     }
 }

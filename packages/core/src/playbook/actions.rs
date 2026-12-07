@@ -11,6 +11,8 @@
 //! - `trigger.property.key/old_value/new_value` — for property_changed events
 //! - `actions[N].result.*` — result of the Nth completed action
 //! - `item.*` — current element during `for_each` iteration
+//! - `current_person.*` — the person using this database, read once per rule
+//!   through [`NodeService::current_person`]
 //!
 //! `{dot.path}` bindings in action params are resolved at execution time
 //! against the live graph state. A binding may also be a supported
@@ -277,6 +279,32 @@ pub enum ActionResult {
 // BindingContext
 // ---------------------------------------------------------------------------
 
+/// The binding root that names the person using this database. A rule that
+/// names it is refused in a scheduled rule, which runs with nobody using the
+/// database, and in an invariant rule, which another device re-runs when it
+/// repairs a pulled node (`playbook::validation`).
+pub(crate) const CURRENT_PERSON_ROOT: &str = "current_person";
+
+/// Whether a binding template (the text between `{` and `}`, or a `for_each`
+/// path) reads the current person anywhere: as its root, or inside a
+/// function call's arguments such as `add_days(current_person.joined, 1)`.
+///
+/// It matches the word in the text, not in a parse, so it errs toward
+/// refusing: a quoted `'current_person'` inside a `.where(...)` predicate
+/// counts too. A rule that names the current person where it cannot is
+/// refused at save time, so a false match costs a rewording, while a miss
+/// would let a rule save that names someone it cannot know.
+pub(crate) fn binding_reads_current_person(binding: &str) -> bool {
+    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    binding
+        .match_indices(CURRENT_PERSON_ROOT)
+        .any(|(at, word)| {
+            let before = binding[..at].chars().next_back();
+            let after = binding[at + word.len()..].chars().next();
+            !before.is_some_and(|c| is_ident(c) || c == '.') && !after.is_some_and(is_ident)
+        })
+}
+
 /// Property-change bindings populated for `property_changed` events.
 struct PropertyBindings {
     key: String,
@@ -301,6 +329,10 @@ pub struct BindingContext {
     action_results: Vec<Value>,
     /// `item` -- current `for_each` iteration element
     current_item: Option<Value>,
+    /// `current_person` -- the person using this database, read on first use
+    /// and kept for the rest of the rule, so every action of one run names
+    /// the same person.
+    current_person: Option<Value>,
     /// Optional graph resolver for multi-hop dot-path resolution
     graph_resolver: Option<GraphResolver>,
     /// Ordered path of real node ids identifying which execution of the
@@ -346,6 +378,7 @@ impl BindingContext {
             trigger_property,
             action_results: Vec::new(),
             current_item: None,
+            current_person: None,
             graph_resolver,
             iteration_path: vec![trigger_node.id.clone()],
         }
@@ -355,7 +388,8 @@ impl BindingContext {
     /// (e.g. `add_days(item.start_date, 14)`, `sum(item.tasks, points)`),
     /// against the context.
     ///
-    /// Supported roots: `trigger`, `actions`, `item`. Supported functions:
+    /// Supported roots: `trigger`, `actions`, `item`, `current_person`.
+    /// Supported functions:
     /// `add_days`, `sum`, `count` (see [`Self::resolve_function_call`]).
     ///
     /// The function-call form is detected ONLY when the entire path is
@@ -395,6 +429,7 @@ impl BindingContext {
             "trigger" => self.resolve_trigger_path(&segments[1..]).await,
             "actions" => self.resolve_action_path(&segments[1..]),
             "item" => self.resolve_item_path(&segments[1..]),
+            CURRENT_PERSON_ROOT => self.resolve_current_person_path(&segments[1..]).await,
             other => Err(format!("unknown binding root: '{}'", other)),
         }
     }
@@ -849,6 +884,30 @@ impl BindingContext {
             )),
             None => Ok(result.clone()),
         }
+    }
+
+    /// `current_person.<field>`: the person [`NodeService::current_person`]
+    /// names, in the wire format `trigger.node` uses. A database with no
+    /// person node has no current person, which fails the action.
+    async fn resolve_current_person_path(&mut self, segments: &[&str]) -> Result<Value, String> {
+        if self.current_person.is_none() {
+            let resolver = self
+                .graph_resolver
+                .as_ref()
+                .ok_or("current_person needs the node service, and this context has none")?;
+            let person = resolver
+                .node_service()
+                .current_person()
+                .await
+                .map_err(|e| format!("could not read the current person: {e}"))?
+                .ok_or("there is no current person: this database has no person node")?;
+            self.current_person = Some(binding_value(&person).map_err(|e| e.to_string())?);
+        }
+        let person = self
+            .current_person
+            .as_ref()
+            .expect("the current person was read above");
+        navigate_json(person, segments)
     }
 
     fn resolve_item_path(&self, segments: &[&str]) -> Result<Value, String> {
@@ -3187,6 +3246,79 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("has no result yet"));
+    }
+
+    // -----------------------------------------------------------------------
+    // BindingContext::resolve_binding — the current person
+    // -----------------------------------------------------------------------
+
+    /// `current_person` reads the person `NodeService::current_person`
+    /// names, which with no other build is the local person.
+    #[tokio::test]
+    async fn current_person_resolves_to_the_local_person() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let mut store: Arc<crate::db::SqliteStore> = Arc::new(
+            crate::db::SqliteStore::new(temp_dir.path().join("test.db"))
+                .await
+                .unwrap(),
+        );
+        let node_service = Arc::new(NodeService::new(&mut store).await.unwrap());
+        let local = node_service
+            .current_person()
+            .await
+            .unwrap()
+            .expect("a database seeds its local person");
+        let node = make_test_node("node-123", "task");
+        let event = make_node_created_event("node-123", "task");
+        let mut ctx = BindingContext::new(
+            &node,
+            &event,
+            Some(GraphResolver::new(Arc::clone(&node_service))),
+        );
+
+        assert_eq!(
+            ctx.resolve_binding("current_person.id").await.unwrap(),
+            json!(local.id)
+        );
+        assert_eq!(
+            ctx.resolve_binding("current_person.nodeType")
+                .await
+                .unwrap(),
+            json!("person")
+        );
+    }
+
+    /// Without the node service there is nobody to name: the binding fails,
+    /// which fails the action.
+    #[tokio::test]
+    async fn current_person_without_a_node_service_is_an_error() {
+        let node = make_test_node("node-123", "task");
+        let event = make_node_created_event("node-123", "task");
+        let mut ctx = BindingContext::new(&node, &event, None);
+
+        let err = ctx.resolve_binding("current_person.id").await.unwrap_err();
+        assert!(err.contains("current_person"), "{err}");
+    }
+
+    #[test]
+    fn a_binding_reads_the_current_person_only_as_a_root() {
+        for reads in [
+            "current_person",
+            "current_person.id",
+            "add_days(current_person.joined, 1)",
+            "count(current_person.tasks)",
+        ] {
+            assert!(binding_reads_current_person(reads), "{reads}");
+        }
+        for does_not in [
+            "trigger.node.current_person",
+            "trigger.node.current_person_id",
+            "item.not_current_person",
+            "my_current_person.id",
+            "trigger.node.id",
+        ] {
+            assert!(!binding_reads_current_person(does_not), "{does_not}");
+        }
     }
 
     // -----------------------------------------------------------------------

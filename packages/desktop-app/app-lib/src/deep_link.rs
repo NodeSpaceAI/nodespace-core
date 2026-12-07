@@ -305,8 +305,8 @@ mod tests {
 
     #[test]
     fn tauri_config_pins_the_app_identity_and_scheme() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../src-tauri/tauri.conf.json");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/tauri.conf.json");
         let text = std::fs::read_to_string(&path).expect("read tauri.conf.json");
         let conf: serde_json::Value = serde_json::from_str(&text).expect("parse tauri.conf.json");
         assert_eq!(conf["identifier"], "com.nodespace.desktop");

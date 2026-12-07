@@ -40,6 +40,7 @@ mod extends_subtype_identity_test;
 mod find_skills_schema_discovery_test;
 mod find_skills_schema_metadata_test;
 mod issue_and_software_project_test;
+mod issue_assignment_play_test;
 mod kebab_schema_id_test;
 mod link_field_type_test;
 mod markdown_document_create_test;

@@ -549,6 +549,22 @@
       "class": "additive",
       "summary": "The skill's applies_to relationship gains an optional boolean edge field, offered (default false), that offers the skill when a request brings the linked type into play. An existing link has no such field and reads as unmarked, keeping its meaning, so an existing database takes the change as it is; a build without the field keeps the mark in the edge's properties and ignores it.",
       "userProducible": false
+    },
+    {
+      "id": "issue-assignment-play-seeded",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.89fb15bf-3d72-4df6-a718-8f733221c5a5"
+      ],
+      "area": "seeded_content",
+      "class": "additive",
+      "summary": "One core Play ships switched off: where a user or another build switches it on, starting an issue that has no assignee makes the current person its assignee. It never replaces an assignee, never touches a plain task, and acts only on changes made on this device. A database that holds no such Play gets it created on open, switched off; switching it on is an edit the reconciliation keeps. Its action names {current_person.id}, which a 0.3.15 build does not know, so a 0.3.15 build that receives the Play node (through Sync) holds an ordinary play node it has no seed for, and if the Play is switched on there, it is suspended on that device instead of assigning anyone.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": false,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }
