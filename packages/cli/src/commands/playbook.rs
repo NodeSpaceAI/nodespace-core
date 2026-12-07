@@ -146,6 +146,7 @@ async fn list(client: &mut NodeClient, args: PlaybookListArgs, json: bool) -> Re
     let response = client
         .query_nodes_simple(QueryNodesSimpleRequest {
             own_scope: false,
+            with_root: false,
             include_archived: args.include_archived,
             id: None,
             mentioned_by: None,

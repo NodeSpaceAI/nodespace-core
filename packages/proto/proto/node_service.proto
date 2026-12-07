@@ -929,6 +929,20 @@ message NodeListResponse {
   // Distinct from the per-node NodeData.collection_id fields that were removed:
   // this is a single filter-echo on the response envelope, not per-node membership data.
   string collection_id = 3;
+  // One entry per node of `nodes`, in the same order, when the request asked
+  // for it (QueryNodesSimpleRequest.with_root); empty otherwise.
+  repeated MatchContext match_contexts = 4;
+}
+
+// Where a query match sits: its root node, and the text around the match.
+message MatchContext {
+  // The root of the node's tree. A root names itself.
+  string root_id = 1;
+  // The root's title. Unset when its type never gets a title.
+  optional string root_title = 2;
+  // A short excerpt of the node's content around the matched text. Unset
+  // unless the query had a content filter.
+  optional string snippet = 3;
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,6 +1131,11 @@ message QueryNodesSimpleRequest {
   // that keeps one copy of a node whichever view loaded it, and so must
   // never hold a projection of it. Ignored by CountNodes.
   bool own_scope = 10;
+  // Return, with each node, the id and title of its root node and, when
+  // `content_contains` is set, a short snippet around the match
+  // (NodeListResponse.match_contexts). Ignored by CountNodes. Unset leaves the
+  // response as it is without it.
+  bool with_root = 11;
 }
 
 message CountNodesResponse {

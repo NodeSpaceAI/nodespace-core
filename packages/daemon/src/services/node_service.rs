@@ -68,11 +68,11 @@ use crate::nodespace::{
     GetNodeRequest, GetNodesBatchRequest, GetNodesBatchResponse, GetRelatedNodesRequest,
     GetRelatedNodesResponse, GetRootsRequest, GetSchemaDefinitionRequest, GetSkillRequest,
     GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
-    ListPendingSeedUpdatesRequest, MatchedQuery, MentionAutocompleteRequest, MentionIdsResponse,
-    MentionResponse, MentionTargetRequest, MergeNodesRequest, MergeNodesResponse,
-    MoveChildrenToParentRequest, MoveChildrenToParentResponse, MoveNodeRequest, NodeBody,
-    NodeCollectionsRequest, NodeData, NodeDeleted, NodeEvent, NodeListResponse, NodeReference,
-    NodeReferenceListResponse, NodeResponse, NodeSortOrder, NodeTreeResponse,
+    ListPendingSeedUpdatesRequest, MatchContext, MatchedQuery, MentionAutocompleteRequest,
+    MentionIdsResponse, MentionResponse, MentionTargetRequest, MergeNodesRequest,
+    MergeNodesResponse, MoveChildrenToParentRequest, MoveChildrenToParentResponse, MoveNodeRequest,
+    NodeBody, NodeCollectionsRequest, NodeData, NodeDeleted, NodeEvent, NodeListResponse,
+    NodeReference, NodeReferenceListResponse, NodeResponse, NodeSortOrder, NodeTreeResponse,
     OptionalConflictResponse, OptionalNodeResponse, OptionalStringClear, OptionalTimestampClear,
     PathNodes, PendingSeedUpdate, PendingSeedUpdateDetail, PendingSeedUpdateListResponse,
     PendingSeedUpdateRef, PreviewMergeRequest, PreviewMergeResponse, QueryNodesSimpleRequest,
@@ -1409,6 +1409,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes,
             count,
             collection_id: String::new(),
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -1466,6 +1467,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes,
             count,
             collection_id: String::new(),
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -1616,6 +1618,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes,
             count,
             collection_id: output.collection_id.unwrap_or_default(),
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -1653,6 +1656,7 @@ impl GrpcNodeService for NodeServiceImpl {
         };
 
         let queried_type = query.node_type.clone();
+        let content_filter = query.content_contains.clone();
         let nodes = this
             .node_service
             .query_nodes_simple(query)
@@ -1677,10 +1681,20 @@ impl GrpcNodeService for NodeServiceImpl {
         let proto_nodes: Vec<NodeData> = nodes_to_proto(&this.node_service, nodes).await?;
         let count = proto_nodes.len() as i32;
 
+        let match_contexts = if req.with_root {
+            match_contexts_with(&proto_nodes, content_filter.as_deref(), |node| {
+                root_of(&this.node_service, node)
+            })
+            .await
+        } else {
+            Vec::new()
+        };
+
         Ok(Response::new(NodeListResponse {
             nodes: proto_nodes,
             count,
             collection_id: String::new(),
+            match_contexts,
         }))
     }
 
@@ -1784,6 +1798,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes: proto_nodes,
             count,
             collection_id: String::new(),
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -1971,6 +1986,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes: proto_nodes,
             count,
             collection_id: String::new(),
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -3013,6 +3029,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes,
             count,
             collection_id: output.collection_id,
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -3038,6 +3055,7 @@ impl GrpcNodeService for NodeServiceImpl {
             nodes,
             count,
             collection_id: output.collection_id,
+            match_contexts: Vec::new(),
         }))
     }
 
@@ -3496,6 +3514,87 @@ fn optional_person_response(person: Option<Node>) -> OptionalNodeResponse {
             node_data: Some(node_to_proto(n)),
         }),
     }
+}
+
+/// Characters of content kept on each side of the matched text in a snippet.
+const SNIPPET_CONTEXT_CHARS: usize = 40;
+
+/// A short excerpt of `content` around the first case-insensitive occurrence
+/// of `needle`, on one line, with an ellipsis where text was cut. When
+/// `needle` does not occur (the match was on something the content only
+/// implies), the excerpt is the start of the content.
+fn snippet_around(content: &str, needle: &str) -> String {
+    let chars: Vec<char> = content.chars().collect();
+    let pat: Vec<char> = needle.chars().collect();
+    let at = if pat.is_empty() {
+        None
+    } else {
+        (0..chars.len().saturating_sub(pat.len() - 1)).find(|&i| {
+            chars[i..i + pat.len()]
+                .iter()
+                .zip(&pat)
+                .all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
+        })
+    };
+    let at = at.unwrap_or(0);
+    let start = at.saturating_sub(SNIPPET_CONTEXT_CHARS);
+    let end = (at + pat.len() + SNIPPET_CONTEXT_CHARS).min(chars.len());
+    let body: String = chars[start..end].iter().collect();
+    let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        body,
+        if end < chars.len() { "…" } else { "" }
+    )
+}
+
+/// The id and title of `node`'s tree root; a root names itself.
+async fn root_of(
+    service: &Arc<CoreNodeService>,
+    node: NodeData,
+) -> Result<(String, Option<String>), NodeServiceError> {
+    let root_id = service.get_root_id(&node.id).await?;
+    if root_id == node.id {
+        return Ok((root_id, node.title.clone()));
+    }
+    let title = service
+        .get_node(&root_id)
+        .await?
+        .and_then(|root| root.title);
+    Ok((root_id, title))
+}
+
+/// The [`MatchContext`] of each of `nodes`, in order: the id and title of its
+/// tree root and, given a content filter, a snippet around the match. A root
+/// names itself. `lookup` finds a node's root; one that fails does not fail
+/// the query: that node is shown as its own root with no title, and the error
+/// is logged.
+async fn match_contexts_with<F, Fut>(
+    nodes: &[NodeData],
+    content_filter: Option<&str>,
+    mut lookup: F,
+) -> Vec<MatchContext>
+where
+    F: FnMut(NodeData) -> Fut,
+    Fut: std::future::Future<Output = Result<(String, Option<String>), NodeServiceError>>,
+{
+    let mut contexts = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let (root_id, root_title) = match lookup(node.clone()).await {
+            Ok(root) => root,
+            Err(error) => {
+                tracing::warn!(node_id = %node.id, %error, "root lookup failed for a query match; showing the node as its own root");
+                (node.id.clone(), None)
+            }
+        };
+        contexts.push(MatchContext {
+            root_id,
+            root_title,
+            snippet: content_filter.map(|needle| snippet_around(&node.content, needle)),
+        });
+    }
+    contexts
 }
 
 fn node_to_proto(node: Node) -> NodeData {
@@ -4458,6 +4557,82 @@ fn normalize_date_for_storage(s: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A match whose root cannot be read is still returned, as its own root
+    /// with no title, and the matches after it keep their real roots.
+    #[tokio::test]
+    async fn a_failed_root_lookup_leaves_the_match_as_its_own_root() {
+        let node = |id: &str| NodeData {
+            id: id.to_string(),
+            node_type: "text".to_string(),
+            content: format!("match {id}"),
+            properties: "{}".to_string(),
+            version: 1,
+            lifecycle_status: "active".to_string(),
+            created_at: String::new(),
+            modified_at: String::new(),
+            markdown: String::new(),
+            title: None,
+        };
+        let nodes = [node("a"), node("b"), node("c")];
+        let contexts = match_contexts_with(&nodes, Some("match"), |n| {
+            let id = n.id;
+            async move {
+                if id == "b" {
+                    Err(NodeServiceError::from_store(anyhow::anyhow!(
+                        "store unavailable"
+                    )))
+                } else {
+                    Ok(("root".to_string(), Some("Root title".to_string())))
+                }
+            }
+        })
+        .await;
+        assert_eq!(contexts.len(), 3);
+        assert_eq!(contexts[0].root_id, "root");
+        assert_eq!(contexts[0].root_title.as_deref(), Some("Root title"));
+        assert_eq!(contexts[1].root_id, "b");
+        assert_eq!(contexts[1].root_title, None);
+        assert_eq!(contexts[1].snippet.as_deref(), Some("match b"));
+        assert_eq!(contexts[2].root_id, "root");
+    }
+
+    /// A snippet shows the match with a little text either side, on one line,
+    /// and an ellipsis marks each cut end.
+    #[test]
+    fn a_snippet_is_the_text_around_the_first_match_with_cut_ends_marked() {
+        let content = format!("{}needle{}", "a ".repeat(60), " b".repeat(60));
+        let snippet = snippet_around(&content, "needle");
+        assert!(snippet.starts_with('\u{2026}'), "{snippet}");
+        assert!(snippet.ends_with('\u{2026}'), "{snippet}");
+        assert!(snippet.contains("a a needle b b"), "{snippet}");
+        assert!(snippet.chars().count() < 100, "{snippet}");
+    }
+
+    /// Short content is returned whole, without ellipses; the match is found
+    /// whatever its case, line breaks become spaces, and text outside ASCII
+    /// does not split a character.
+    #[test]
+    fn a_snippet_of_short_content_is_whole_and_case_insensitive_on_one_line() {
+        assert_eq!(
+            snippet_around("Fix the Login\nbug", "login"),
+            "Fix the Login bug"
+        );
+        assert_eq!(
+            snippet_around("caf\u{e9} na\u{ef}ve", "NA\u{ef}VE"),
+            "caf\u{e9} na\u{ef}ve"
+        );
+        // The match sits past the window, so a missed (case-different) match
+        // would show the start of the content instead.
+        let late = format!("{}Needle", "filler ".repeat(30));
+        let snippet = snippet_around(&late, "nEEDLE");
+        assert!(
+            snippet.starts_with('\u{2026}') && snippet.ends_with("Needle"),
+            "{snippet}"
+        );
+        let long = format!("{}x", "\u{e9}".repeat(100));
+        assert!(snippet_around(&long, "x").starts_with('\u{2026}'));
+    }
+
     use super::*;
     use crate::db_routing::DATABASE_ID_HEADER;
     use crate::services::database_manager::DatabaseManager;
@@ -4893,6 +5068,7 @@ mod tests {
             let listed = svc
                 .query_nodes_simple(Request::new(QueryNodesSimpleRequest {
                     own_scope,
+                    with_root: false,
                     node_type: Some("task".to_string()),
                     ..Default::default()
                 }))

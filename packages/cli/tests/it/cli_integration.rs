@@ -1612,11 +1612,160 @@ async fn node_query_by_type() {
             node_type: Some("task".into()),
             limit: 0,
             offset: 0,
+            with_root: false,
         }),
         true,
     )
     .await
     .expect("query by type");
+
+    let _ = shutdown.send(());
+}
+
+/// `node query --with-root` names each match's root and, for a content
+/// search, shows the text around the match; without the flag the output keeps
+/// its shape. Run through the compiled binary, as an agent runs it.
+#[tokio::test]
+async fn node_query_with_root_names_each_matchs_root_and_snippet() {
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
+    let raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
+
+    let create = |node_type: &str, content: &str, parent: Option<&str>| {
+        let request = CreateNodeRequest {
+            compare_skills: false,
+            node_type: node_type.into(),
+            content: content.into(),
+            parent_id: parent.map(str::to_string),
+            properties: String::new(),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            lifecycle_status: None,
+            id: None,
+            position: None,
+            relationships: Vec::new(),
+        };
+        let mut raw = raw.clone();
+        async move {
+            raw.create_node(request)
+                .await
+                .expect("seed a node")
+                .into_inner()
+                .node_id
+        }
+    };
+    let task = create("task", "Rework the billing export", None).await;
+    let header = create("header", "## Notes", Some(&task)).await;
+    let deep = create(
+        "text",
+        "Remember that the zebracheck must run before the nightly export finishes.",
+        Some(&header),
+    )
+    .await;
+
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let sock = sock.clone();
+        async move {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = run_nodespace_binary(&sock, &refs).await;
+            assert!(
+                output.status.success(),
+                "the command failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).expect("utf-8")
+        }
+    };
+    let json_of = |text: &str| -> serde_json::Value { serde_json::from_str(text).expect("json") };
+
+    // A block deep in a document carries its root's id and title, and a
+    // snippet around the matched text rather than the whole content.
+    let found = json_of(
+        &run(&[
+            "--json",
+            "node",
+            "query",
+            "--content-contains",
+            "ZEBRACHECK",
+            "--with-root",
+        ])
+        .await,
+    );
+    assert_eq!(found["count"], 1, "{found}");
+    let hit = &found["nodes"][0];
+    assert_eq!(hit["id"], deep, "{hit}");
+    assert_eq!(hit["root"]["id"], task, "{hit}");
+    assert_eq!(hit["root"]["title"], "Rework the billing export", "{hit}");
+    let snippet = hit["snippet"].as_str().expect("snippet");
+    assert!(snippet.contains("the zebracheck must run"), "{snippet}");
+
+    // A match that is itself a root names itself.
+    let found = json_of(
+        &run(&[
+            "--json",
+            "node",
+            "query",
+            "--content-contains",
+            "billing export",
+            "--with-root",
+        ])
+        .await,
+    );
+    let hit = &found["nodes"][0];
+    assert_eq!(hit["id"], task, "{hit}");
+    assert_eq!(hit["root"]["id"], task, "{hit}");
+    assert_eq!(hit["root"]["title"], "Rework the billing export", "{hit}");
+
+    // Without a content filter there is a root but no snippet to show.
+    let found =
+        json_of(&run(&["--json", "node", "query", "--type", "header", "--with-root"]).await);
+    let hit = &found["nodes"][0];
+    assert_eq!(hit["root"]["id"], task, "{hit}");
+    assert!(hit.get("snippet").is_none(), "{hit}");
+
+    // Human output carries the same.
+    let human = run(&[
+        "node",
+        "query",
+        "--content-contains",
+        "zebracheck",
+        "--with-root",
+    ])
+    .await;
+    assert!(
+        human.contains(&format!("root_id:         {task}")),
+        "{human}"
+    );
+    assert!(
+        human.contains("root_title:      Rework the billing export"),
+        "{human}"
+    );
+    assert!(human.contains("snippet:         "), "{human}");
+    assert!(human.contains("the zebracheck must run"), "{human}");
+
+    // Without the flag the output is as it was: no root, no snippet.
+    let plain = json_of(
+        &run(&[
+            "--json",
+            "node",
+            "query",
+            "--content-contains",
+            "zebracheck",
+        ])
+        .await,
+    );
+    let hit = &plain["nodes"][0];
+    assert!(
+        hit.get("root").is_none() && hit.get("snippet").is_none(),
+        "{hit}"
+    );
+    let plain_human = run(&["node", "query", "--content-contains", "zebracheck"]).await;
+    assert!(
+        !plain_human.contains("root_id:") && !plain_human.contains("snippet:"),
+        "{plain_human}"
+    );
 
     let _ = shutdown.send(());
 }
@@ -4885,6 +5034,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
     assert_refused(err, 1, 4);
     let collection_request = || nodespace_daemon::nodespace::QueryNodesSimpleRequest {
         own_scope: false,
+        with_root: false,
         include_archived: false,
         id: None,
         mentioned_by: None,
@@ -5422,6 +5572,7 @@ async fn database_routing_isolates_writes() {
 
     let query = QueryNodesSimpleRequest {
         own_scope: false,
+        with_root: false,
         include_archived: false,
         id: None,
         mentioned_by: None,
@@ -5484,6 +5635,7 @@ async fn query_nodes_simple_handles_response_over_the_default_grpc_limit() {
     // framing and the rest of each record.
     let query = QueryNodesSimpleRequest {
         own_scope: false,
+        with_root: false,
         include_archived: false,
         id: None,
         mentioned_by: None,
@@ -7009,6 +7161,7 @@ async fn playbook_list_round_trip() {
 
     let list_plays = |include_archived: bool| QueryNodesSimpleRequest {
         own_scope: false,
+        with_root: false,
         include_archived,
         id: None,
         mentioned_by: None,
@@ -7266,6 +7419,7 @@ async fn play_rules_are_written_and_read_with_their_descriptions() {
     let listed = client
         .query_nodes_simple(QueryNodesSimpleRequest {
             own_scope: false,
+            with_root: false,
             include_archived: false,
             id: Some(play_id.clone()),
             mentioned_by: None,

@@ -235,6 +235,7 @@ pub async fn collect(
     let total_node_count = match node_client
         .count_nodes(QueryNodesSimpleRequest {
             own_scope: false,
+            with_root: false,
             include_archived: false,
             id: None,
             mentioned_by: None,
@@ -271,6 +272,7 @@ pub async fn collect(
     let recent_node_ids = match node_client
         .query_nodes_simple(QueryNodesSimpleRequest {
             own_scope: false,
+            with_root: false,
             include_archived: false,
             id: None,
             mentioned_by: None,

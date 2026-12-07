@@ -586,6 +586,11 @@ pub struct QueryArgs {
     /// Result offset for pagination.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..))]
     pub offset: u32,
+    /// Show where each match sits: the id and title of its root node (a root
+    /// names itself) and, with `--content-contains`, a short snippet around the
+    /// matched text. Use it instead of walking up from each match.
+    #[arg(long)]
+    pub with_root: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1125,6 +1130,7 @@ async fn query(client: &mut NodeClient, args: QueryArgs, json: bool) -> Result<(
         .query_nodes_simple(QueryNodesSimpleRequest {
             own_scope: false,
             include_archived: false,
+            with_root: args.with_root,
             id: args.id,
             mentioned_by: args.mentioned_by,
             content_contains: args.content_contains,
