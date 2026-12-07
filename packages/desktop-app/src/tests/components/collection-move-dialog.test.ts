@@ -28,6 +28,16 @@ describe('CollectionMoveDialog', () => {
     expect(onMove).toHaveBeenCalledWith('b');
   });
 
+  it('moves into the first choice when the person picks nothing', async () => {
+    const onMove = vi.fn();
+    render(CollectionMoveDialog, { props: { open: true, name: 'X', targets: [A, B], onMove } });
+    await waitFor(() => expect(select()?.value).toBe('a'));
+    const move = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Move')!;
+    expect(move.hasAttribute('disabled')).toBe(false);
+    await fireEvent.click(move);
+    expect(onMove).toHaveBeenCalledWith('a');
+  });
+
   it('keeps the pick when the list of choices changes while open', async () => {
     const { rerender } = render(CollectionMoveDialog, {
       props: { open: true, name: 'X', targets: [A, B], onMove: () => {} }

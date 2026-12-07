@@ -287,3 +287,33 @@ describe('RelationshipViewerModal: a reload closes rows whose edge is gone', () 
     expect(await screen.findByRole('button', { name: 'Expand Sam Lee' })).toBeTruthy();
   });
 });
+
+describe('RelationshipViewerModal: a reload closes a target picker whose relationship is gone', () => {
+  it('does not reopen the picker when the relationship comes back', async () => {
+    const dependsOn = group({
+      relationshipName: 'depends_on',
+      reverseName: 'dependency_of',
+      related: [related('task-c', 'Write docs')],
+      count: 1
+    });
+    const blocks = group({});
+    getNodeRelationships.mockResolvedValueOnce(payload([dependsOn, blocks]));
+    render(RelationshipViewerModal, { props: { open: true, nodeId: 'task-a' } });
+
+    await fireEvent.click(await screen.findByText('Add'));
+    await fireEvent.click(await screen.findByRole('button', { name: /Blocks/ }));
+    expect(await screen.findByPlaceholderText('Search task…')).toBeTruthy();
+
+    // The next view no longer declares the relationship, then a later one does again.
+    getNodeRelationships.mockResolvedValueOnce(payload([dependsOn]));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Write docs' }));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Search task…')).toBeNull());
+
+    getNodeRelationships.mockResolvedValueOnce(
+      payload([{ ...dependsOn, related: [], count: 0 }, blocks])
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Write docs' }));
+    await waitFor(() => expect(getNodeRelationships).toHaveBeenCalledTimes(3));
+    expect(screen.queryByPlaceholderText('Search task…')).toBeNull();
+  });
+});
