@@ -291,8 +291,8 @@ describe('session start', () => {
         ],
       },
     ])
-    // No status text: the call that clears the line, so a healthy session shows none.
-    expect(w.statuses).toEqual([''])
+    // No status text: the call that removes the line, so a healthy session shows none.
+    expect(w.statuses).toEqual([undefined])
   })
 
   test('a healthy session shows no status text and still names the project in the section', async ($, on) => {
@@ -303,7 +303,7 @@ describe('session start', () => {
 
     const { sections } = await $.prompt.compose(COMPOSE)
 
-    expect(w.statuses.filter(text => text !== '')).toEqual([])
+    expect(w.statuses.filter(text => text !== undefined)).toEqual([])
     expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('Project for this checkout: Widgets')
   })
 
@@ -318,7 +318,7 @@ describe('session start', () => {
     await $.session.end({ reason: 'clear', sessionId: 'harness-1', resume: { id: 's' } as never })
     await $.prompt.submit(prompt('again'))
 
-    expect(w.statuses).toEqual(['NodeSpace: unreachable (Could not connect to nodespaced)', ''])
+    expect(w.statuses).toEqual(['NodeSpace: unreachable (Could not connect to nodespaced)', undefined])
   })
 
   test('the section holds the orientation, the consent rules and the marked list', async ($, on) => {
