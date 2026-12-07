@@ -1149,14 +1149,50 @@ describe('the Pi extension', () => {
     expect(w.calls).toEqual([]);
   });
 
-  it('at session start checks NodeSpace and sets a status entry with the project', async () => {
+  it('at session start checks NodeSpace and shows no status when a project matches', async () => {
     const w = world();
     const pi = fakePi(w);
 
     await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
 
     expect(commands(w)).toContain('diagnostics');
-    expect(pi.statuses).toEqual([['nodespace', 'NodeSpace: Widgets']]);
+    // The entry is cleared, never set to text; the project is named in the prompt section.
+    expect(pi.statuses).toEqual([['nodespace', undefined]]);
+
+    const event = agentStart();
+    await pi.fire('before_agent_start', event);
+    expect(event.systemPromptOptions.sections.nodespace).toContain('Widgets');
+  });
+
+  it('shows a status when the nodespace command is not found', async () => {
+    const pi = fakePi(world({ hasCli: false }));
+
+    await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
+
+    expect(pi.statuses).toEqual([['nodespace', 'NodeSpace: the nodespace command was not found']]);
+  });
+
+  it('shows a status when no project matches the checkout', async () => {
+    const pi = fakePi(world({ project: null }));
+
+    await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
+
+    expect(pi.statuses).toHaveLength(1);
+    expect(pi.statuses[0]![1]).toMatch(/^NodeSpace: reachable, no project for this checkout/);
+  });
+
+  it('clears a status set for a problem once a later start finds NodeSpace reachable with a project', async () => {
+    const w = world({ isDaemonUp: false });
+    const pi = fakePi(w);
+
+    await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
+    w.isDaemonUp = true;
+    await pi.fire('session_start', { type: 'session_start', reason: 'reload' });
+
+    expect(pi.statuses).toEqual([
+      ['nodespace', 'NodeSpace: unreachable (Could not connect to nodespaced)'],
+      ['nodespace', undefined],
+    ]);
   });
 
   it('sets no status entry when the session has no UI', async () => {

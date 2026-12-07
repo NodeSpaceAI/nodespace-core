@@ -80,7 +80,10 @@ export default function nodespace(pi: ExtensionAPI): void {
     })
 
     if (ctx.hasUI) {
-      ctx.ui.setStatus(STATUS_KEY, reach.text)
+      // A status is for a state the user may need to act on; a session that
+      // reached NodeSpace and matched a project shows none, and clears a line
+      // an earlier start set. The project is named in the prompt section.
+      ctx.ui.setStatus(STATUS_KEY, reach.kind === 'project' ? undefined : reach.text)
     }
   })
 

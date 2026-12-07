@@ -410,7 +410,10 @@ async function load(
     return reached
   }
 
-  $.ui.status(`NodeSpace: ${clean(project.title, 60)}`)
+  // A status line is for a state the user may need to act on, so a session
+  // that is fine shows none, and a line an earlier read set for a problem is
+  // removed (`undefined` removes it). The project is named in the section below.
+  $.ui.status(undefined)
 
   const listing = await nodespace($, database, ['skill', 'list'])
   const listed = listing.ok ? parse(listing.stdout) : undefined
