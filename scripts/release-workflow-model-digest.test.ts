@@ -33,8 +33,8 @@ const downloads = (step: Step) => (step.run ?? "").includes(MODEL_FILE);
 const modelJobs = Object.entries(workflow.jobs).filter(([, job]) => (job.steps ?? []).some(downloads));
 
 describe("release workflow model digest", () => {
-  test("release.yml has the two model-bundling jobs", () => {
-    expect(modelJobs.map(([name]) => name)).toEqual(["build-tauri-macos-arm", "build-tauri"]);
+  test("release.yml has the three model-bundling jobs", () => {
+    expect(modelJobs.map(([name]) => name)).toEqual(["build-tauri-macos-arm", "build-tauri", "build-linux-desktop"]);
   });
 
   test("the digest is not duplicated in the workflow", async () => {

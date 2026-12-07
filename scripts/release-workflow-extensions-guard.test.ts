@@ -157,8 +157,8 @@ describe("release workflow extensions guard", () => {
     }
   });
 
-  test("release.yml has the two jobs that stage the skill this guard covers", () => {
-    expect(skillBuildJobs().map(([name]) => name)).toEqual(["build-tauri-macos-arm", "build-tauri"]);
+  test("release.yml has the three jobs that stage the skill this guard covers", () => {
+    expect(skillBuildJobs().map(([name]) => name)).toEqual(["build-tauri-macos-arm", "build-tauri", "build-linux-desktop"]);
   });
 
   for (const [jobName, job] of skillBuildJobs()) {
