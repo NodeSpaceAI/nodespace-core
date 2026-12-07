@@ -8,6 +8,8 @@ CHECK EVERY NAME AGAINST THE SCHEMAS: a condition or a binding walks from the tr
 
 <!-- include: play-rule-descriptions -->
 
+<!-- include: play-current-person -->
+
 SAY WHAT WILL CHANGE, THEN ASK: before changing a Play's rules, tell the user in one or two plain sentences what the Play will do differently, and write only after they agree. <!-- include: play-authoring-ask-first --> Turning a Play on or off needs no question: the request already says exactly what to do.
 
 WRITE THE WHOLE RULE LIST: <!-- include: play-authoring-write -->

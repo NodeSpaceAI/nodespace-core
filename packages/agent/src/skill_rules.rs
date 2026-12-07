@@ -549,8 +549,31 @@ pub const PLAY_STALE_DESCRIPTION: SchemaRule = SchemaRule {
     ],
 };
 
+/// How a play names the person using the database, where it may, and the
+/// assignment pattern the shipped assignment Play follows.
+pub const PLAY_CURRENT_PERSON: SchemaRule = SchemaRule {
+    id: "play-current-person",
+    imperative: agent_form!("play-current-person"),
+    prose: skill_md_form!("play-current-person"),
+    anchors: &[
+        "`{current_person.id}`",
+        "only a reactive `graph_event` rule",
+        "a scheduled rule or an invariant rule that names it is refused",
+        "`source_id` `{current_person.id}`",
+        "`relationship_type` `tasks`",
+        "`!has(node.assignee)`",
+        "a second link replaces the first",
+        "Issue assignee on start",
+        "switched off",
+    ],
+};
+
 /// The play-authoring rules, in the order they should be rendered.
-pub const PLAY_RULES: &[SchemaRule] = &[PLAY_RULE_DESCRIPTIONS, PLAY_STALE_DESCRIPTION];
+pub const PLAY_RULES: &[SchemaRule] = &[
+    PLAY_RULE_DESCRIPTIONS,
+    PLAY_STALE_DESCRIPTION,
+    PLAY_CURRENT_PERSON,
+];
 
 /// Every rule whose two forms are tied by anchors and shared JSON examples.
 fn anchored_rules() -> impl Iterator<Item = &'static SchemaRule> {
