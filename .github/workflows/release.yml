@@ -1157,6 +1157,9 @@ jobs:
     name: Build Linux desktop bundle (manual)
     runs-on: ubuntu-22.04
     if: github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-desktop'
+    # Only reads the model release and uploads an artifact.
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -1229,8 +1232,13 @@ jobs:
             exit 1
           fi
 
-      - name: Build and stage skill resources
-        run: bun run build:skill
+      # On Linux a plain `bun run build:skill` skips the compiled skill-installer
+      # sidecar (no host triple), but tauri.conf.json's externalBin needs it, so
+      # the target is given explicitly.
+      - name: Build and stage skill resources and the skill-installer sidecar
+        run: |
+          bun run skill:check
+          bun run scripts/build-skill.ts --target x86_64-unknown-linux-gnu
 
       - name: Build the bundles
         working-directory: packages/desktop-app
