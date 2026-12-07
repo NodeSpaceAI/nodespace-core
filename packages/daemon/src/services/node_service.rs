@@ -1682,7 +1682,10 @@ impl GrpcNodeService for NodeServiceImpl {
         let count = proto_nodes.len() as i32;
 
         let match_contexts = if req.with_root {
-            match_contexts_for(&this.node_service, &proto_nodes, content_filter.as_deref()).await?
+            match_contexts_with(&proto_nodes, content_filter.as_deref(), |node| {
+                root_of(&this.node_service, node)
+            })
+            .await
         } else {
             Vec::new()
         };
@@ -3546,34 +3549,44 @@ fn snippet_around(content: &str, needle: &str) -> String {
     )
 }
 
+/// The id and title of `node`'s tree root; a root names itself.
+async fn root_of(
+    service: &Arc<CoreNodeService>,
+    node: NodeData,
+) -> Result<(String, Option<String>), NodeServiceError> {
+    let root_id = service.get_root_id(&node.id).await?;
+    if root_id == node.id {
+        return Ok((root_id, node.title.clone()));
+    }
+    let title = service
+        .get_node(&root_id)
+        .await?
+        .and_then(|root| root.title);
+    Ok((root_id, title))
+}
+
 /// The [`MatchContext`] of each of `nodes`, in order: the id and title of its
 /// tree root and, given a content filter, a snippet around the match. A root
-/// names itself; roots shared by several matches are read once.
-async fn match_contexts_for(
-    service: &Arc<CoreNodeService>,
+/// names itself. `lookup` finds a node's root; one that fails does not fail
+/// the query: that node is shown as its own root with no title, and the error
+/// is logged.
+async fn match_contexts_with<F, Fut>(
     nodes: &[NodeData],
     content_filter: Option<&str>,
-) -> Result<Vec<MatchContext>, Status> {
-    let mut titles: std::collections::HashMap<String, Option<String>> =
-        std::collections::HashMap::new();
+    mut lookup: F,
+) -> Vec<MatchContext>
+where
+    F: FnMut(NodeData) -> Fut,
+    Fut: std::future::Future<Output = Result<(String, Option<String>), NodeServiceError>>,
+{
     let mut contexts = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let root_id = service
-            .get_root_id(&node.id)
-            .await
-            .map_err(service_error_to_status)?;
-        let root_title = if root_id == node.id {
-            node.title.clone()
-        } else if let Some(known) = titles.get(&root_id) {
-            known.clone()
-        } else {
-            let title = service
-                .get_node(&root_id)
-                .await
-                .map_err(service_error_to_status)?
-                .and_then(|root| root.title);
-            titles.insert(root_id.clone(), title.clone());
-            title
+        let (root_id, root_title) = match lookup(node.clone()).await {
+            Ok(root) => root,
+            Err(error) => {
+                tracing::warn!(node_id = %node.id, %error, "root lookup failed for a query match; showing the node as its own root");
+                (node.id.clone(), None)
+            }
         };
         contexts.push(MatchContext {
             root_id,
@@ -3581,7 +3594,7 @@ async fn match_contexts_for(
             snippet: content_filter.map(|needle| snippet_around(&node.content, needle)),
         });
     }
-    Ok(contexts)
+    contexts
 }
 
 fn node_to_proto(node: Node) -> NodeData {
@@ -4544,6 +4557,45 @@ fn normalize_date_for_storage(s: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A match whose root cannot be read is still returned, as its own root
+    /// with no title, and the matches after it keep their real roots.
+    #[tokio::test]
+    async fn a_failed_root_lookup_leaves_the_match_as_its_own_root() {
+        let node = |id: &str| NodeData {
+            id: id.to_string(),
+            node_type: "text".to_string(),
+            content: format!("match {id}"),
+            properties: "{}".to_string(),
+            version: 1,
+            lifecycle_status: "active".to_string(),
+            created_at: String::new(),
+            modified_at: String::new(),
+            markdown: String::new(),
+            title: None,
+        };
+        let nodes = [node("a"), node("b"), node("c")];
+        let contexts = match_contexts_with(&nodes, Some("match"), |n| {
+            let id = n.id;
+            async move {
+                if id == "b" {
+                    Err(NodeServiceError::from_store(anyhow::anyhow!(
+                        "store unavailable"
+                    )))
+                } else {
+                    Ok(("root".to_string(), Some("Root title".to_string())))
+                }
+            }
+        })
+        .await;
+        assert_eq!(contexts.len(), 3);
+        assert_eq!(contexts[0].root_id, "root");
+        assert_eq!(contexts[0].root_title.as_deref(), Some("Root title"));
+        assert_eq!(contexts[1].root_id, "b");
+        assert_eq!(contexts[1].root_title, None);
+        assert_eq!(contexts[1].snippet.as_deref(), Some("match b"));
+        assert_eq!(contexts[2].root_id, "root");
+    }
+
     /// A snippet shows the match with a little text either side, on one line,
     /// and an ellipsis marks each cut end.
     #[test]
