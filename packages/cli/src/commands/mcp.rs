@@ -1024,6 +1024,35 @@ mod tests {
         );
     }
 
+    /// A repeated `--relationship name=id` is not a flag the tool rewrites: each
+    /// pair reaches the child argv unchanged and in order.
+    #[test]
+    fn build_child_args_passes_a_repeated_relationship_through_unchanged() {
+        let argv = build_child_args(
+            "node create --type task --content x --relationship blocks=a-1 --relationship project=p-2",
+            Path::new("/tmp/daemon.sock"),
+        )
+        .expect("valid shell syntax");
+        assert_eq!(
+            argv,
+            vec![
+                "--socket",
+                "/tmp/daemon.sock",
+                "node",
+                "create",
+                "--type",
+                "task",
+                "--content",
+                "x",
+                "--relationship",
+                "blocks=a-1",
+                "--relationship",
+                "project=p-2",
+                "--json",
+            ]
+        );
+    }
+
     /// A call names no database: the argv carries the socket and the call
     /// only, so the CLI routes to the active database as it does for any
     /// other command.
