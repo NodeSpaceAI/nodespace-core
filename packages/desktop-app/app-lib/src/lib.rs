@@ -65,6 +65,8 @@ pub use extensions::{assemble, AppExtensions, DaemonProfile, LatestVersionSource
 // Core's window capability, added at startup so every app crate gets it.
 pub mod window_capability;
 
+pub mod deep_link;
+
 // Development-only bridge for agents to inspect and drive the running app. It
 // executes arbitrary JavaScript in the webview over an unauthenticated local
 // socket, so a build that ships must never contain it: the feature is not in
@@ -336,6 +338,25 @@ fn take_pending_tray_database_selection() -> Option<String> {
     PENDING_TRAY_DATABASE_SELECTION.lock().unwrap().take()
 }
 
+/// Unminimize, show and focus the window an outside request (a relaunch, an
+/// opened link) is for, and return it. `None` when no window exists right now,
+/// for example every window was closed while the app kept running in the tray.
+pub(crate) fn raise_window<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<tauri::WebviewWindow<R>> {
+    let window = window_routing::resolve_focus_window(app)?;
+    if let Err(e) = window.unminimize() {
+        tracing::warn!(error = %e, "failed to unminimize the main window");
+    }
+    if let Err(e) = window.show() {
+        tracing::warn!(error = %e, "failed to show the main window");
+    }
+    if let Err(e) = window.set_focus() {
+        tracing::warn!(error = %e, "failed to focus the main window");
+    }
+    Some(window)
+}
+
 /// Handle a relaunch forwarded by `tauri-plugin-single-instance`: the daemon's
 /// tray always spawns a fresh UI process (it cannot reliably tell whether one
 /// is already alive), so every click after the first arrives here instead of
@@ -352,6 +373,12 @@ fn take_pending_tray_database_selection() -> Option<String> {
 /// switch in place via `databaseStore.switchTo` — the same path an in-app
 /// switcher click already uses.
 fn handle_relaunch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, argv: &[String]) {
+    // A `nodespace://` link opened while the app runs is handed over as the
+    // new process's argument; it is validated before anything reads it.
+    if let Some(link) = deep_link::find_link_in_argv(argv) {
+        deep_link::deliver(app, link);
+    }
+
     use tauri::Emitter;
 
     // Stash the requested database *before* resolving a window to focus —
@@ -368,19 +395,10 @@ fn handle_relaunch<R: tauri::Runtime>(app: &tauri::AppHandle<R>, argv: &[String]
         *PENDING_TRAY_DATABASE_SELECTION.lock().unwrap() = Some(id.clone());
     }
 
-    let Some(window) = window_routing::resolve_focus_window(app) else {
+    let Some(window) = raise_window(app) else {
         tracing::warn!("single-instance relaunch: no window to focus");
         return;
     };
-    if let Err(e) = window.unminimize() {
-        tracing::warn!(error = %e, "failed to unminimize the main window on relaunch");
-    }
-    if let Err(e) = window.show() {
-        tracing::warn!(error = %e, "failed to show the main window on relaunch");
-    }
-    if let Err(e) = window.set_focus() {
-        tracing::warn!(error = %e, "failed to focus the main window on relaunch");
-    }
 
     if let Some(id) = pending_id {
         // Scoped to exactly the window just focused above via `emit_to`, NOT
@@ -542,6 +560,10 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
 
             // The config's windows, built here on their data store.
             webview_store::create_windows(app, &config_windows, webview_store::store_identifier())?;
+
+            // Opened `nodespace://` links, once the windows exist to show them.
+            #[cfg(desktop)]
+            deep_link::install(app);
 
             // Create menu items
             let toggle_sidebar = MenuItemBuilder::new("Toggle Sidebar")
@@ -910,6 +932,7 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             coexistence::retry_daemon_start,
             coexistence::foreign_machine_wide_registration,
             take_pending_tray_database_selection,
+            deep_link::take_pending_deep_link,
             window_routing::pin_window_database,
             update_check::check_for_update_command,
             commands::remote_image::fetch_remote_image,

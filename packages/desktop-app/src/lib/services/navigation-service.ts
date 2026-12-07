@@ -51,6 +51,17 @@ export interface NavigationTarget {
 }
 
 /**
+ * The answer of {@link NavigationService.lookupNodeTarget}. `absent` means the
+ * open database answered that the node does not exist; `failed` means no answer
+ * was obtained (the daemon or database not ready, the read failed, or the active
+ * database switched mid-read), so nothing is known about the node.
+ */
+export type NodeLookup =
+  | { status: 'found'; target: NavigationTarget }
+  | { status: 'absent' }
+  | { status: 'failed' };
+
+/**
  * Options for {@link NavigationService.focusOrOpenNode}.
  *
  * The three fields exist because the call sites genuinely differ, not to be
@@ -112,6 +123,16 @@ export class NavigationService {
    * Nodes are fetched from store (sync) or backend (async) if not in store.
    */
   async resolveNodeTarget(nodeId: string): Promise<NavigationTarget | null> {
+    const lookup = await this.lookupNodeTarget(nodeId);
+    return lookup.status === 'found' ? lookup.target : null;
+  }
+
+  /**
+   * {@link resolveNodeTarget} that tells "the database says there is no such
+   * node" from "no answer". A caller that reports a missing node to the user
+   * (an opened link) needs the difference: a failed read is not a missing node.
+   */
+  async lookupNodeTarget(nodeId: string): Promise<NodeLookup> {
     // Check store first (synchronous)
     let node = sharedNodeStore.getNode(nodeId);
 
@@ -127,7 +148,7 @@ export class NavigationService {
         const fetchedNode = await backendAdapter.getNode(nodeId);
         if (!fetchedNode) {
           log.error(`Node ${nodeId} not found in backend`);
-          return null;
+          return { status: 'absent' };
         }
         node = fetchedNode;
 
@@ -136,7 +157,7 @@ export class NavigationService {
         // navigation rather than opening a tab for a node absent from the
         // now-active store.
         if (sharedNodeStore.currentEpoch() !== epoch) {
-          return null;
+          return { status: 'failed' };
         }
 
         // Add to store for future use. The 'database' source is what records the
@@ -149,14 +170,17 @@ export class NavigationService {
         );
       } catch (error) {
         log.error(`Failed to fetch node ${nodeId}:`, error);
-        return null;
+        return { status: 'failed' };
       }
     }
 
     return {
-      nodeId: node.id,
-      nodeType: node.nodeType,
-      title: this.generateTabTitle(node)
+      status: 'found',
+      target: {
+        nodeId: node.id,
+        nodeType: node.nodeType,
+        title: this.generateTabTitle(node)
+      }
     };
   }
 

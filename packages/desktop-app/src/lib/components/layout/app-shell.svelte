@@ -10,6 +10,11 @@
   import DatabaseRequiresExtension from '$lib/components/database-requires-extension.svelte';
   import StatusBar from '$lib/components/status-bar.svelte';
   import { statusBar } from '$lib/stores/status-bar.svelte';
+  import {
+    handleDeepLinkRequest,
+    DEEP_LINK_EVENT,
+    type DeepLinkRequest
+  } from '$lib/services/deep-link-handler';
   import ThemeProvider from '$lib/design/components/theme-provider.svelte';
   import NodeServiceContext from '$lib/contexts/node-service-context.svelte';
   import { initializeTheme } from '$lib/design/theme';
@@ -273,6 +278,7 @@
     let stopExtensions: (() => void) | null = null;
     let unlistenDataPlaneReady: Promise<() => void> | null = null;
     let unlistenSelectDatabase: Promise<() => void> | null = null;
+    let unlistenDeepLink: Promise<() => void> | null = null;
 
     if (
       typeof window !== 'undefined' &&
@@ -324,6 +330,35 @@
           log.error('Failed to apply pending tray database selection:', err);
         });
       });
+
+      // A `nodespace://` link opened outside the app (terminal, chat, email).
+      // Rust validates it, stashes a request and pings this listener; the request
+      // is pulled (and so consumed) on each ping and once after registering, for
+      // a link that arrived before the listener existed.
+      const runDeepLink = (request: DeepLinkRequest | null) =>
+        handleDeepLinkRequest(request, {
+          lookupNode: async (id) => {
+            const { getNavigationService } = await import('$lib/services/navigation-service');
+            return getNavigationService().lookupNodeTarget(id);
+          },
+          openInNewTab: (id) => {
+            import('$lib/services/navigation-service').then(({ getNavigationService }) => {
+              getNavigationService().navigateToNode(id, true);
+            });
+          },
+          showError: (message) => statusBar.error(message)
+        });
+      const pullDeepLink = async () => {
+        try {
+          runDeepLink(await invoke<DeepLinkRequest | null>('take_pending_deep_link'));
+        } catch (err) {
+          log.error('Failed to read pending deep link:', err);
+        }
+      };
+      unlistenDeepLink = listen(DEEP_LINK_EVENT, () => {
+        pullDeepLink();
+      });
+      unlistenDeepLink.then(pullDeepLink);
 
       // Show a warning if the nodespace CLI is not on $PATH after skill install.
       unlistenSkillCliMissing = listen<{ warning: string }>('skill:cli-missing', (event) => {
@@ -590,6 +625,9 @@
       }
       if (unlistenDataPlaneReady) {
         (await unlistenDataPlaneReady)();
+      }
+      if (unlistenDeepLink) {
+        (await unlistenDeepLink)();
       }
       if (unlistenSelectDatabase) {
         (await unlistenSelectDatabase)();
