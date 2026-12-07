@@ -84,6 +84,11 @@ pub(crate) fn core_plugins<R: Runtime>() -> Vec<Box<dyn Plugin<R>>> {
         },
     )));
 
+    // Registers the `nodespace://` scheme with the bundle and reads the link a
+    // launch or an open-URL event carries (`crate::deep_link`).
+    #[cfg(desktop)]
+    plugins.push(Box::new(tauri_plugin_deep_link::init::<R>()));
+
     plugins.push(Box::new(tauri_plugin_opener::init::<R>()));
     plugins.push(Box::new(tauri_plugin_dialog::init::<R>()));
 

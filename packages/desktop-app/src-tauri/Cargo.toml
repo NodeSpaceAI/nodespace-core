@@ -39,6 +39,9 @@ tauri = { version = "2", features = [] }
 # are initialised in nodespace-app-lib's `run()`.
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# `generate_context!` expands to `serde_json` calls once tauri.conf.json has a
+# `plugins` section (the deep-link scheme), so the app crate needs it itself.
+serde_json = { workspace = true }
 # Only for the debug bridge's permission file; the plugin is initialised in
 # nodespace-app-lib. Pinned exactly, same version as there.
 tauri-plugin-mcp-bridge = { version = "=0.13.0", optional = true }
@@ -48,5 +51,4 @@ tauri-plugin-mcp-bridge = { version = "=0.13.0", optional = true }
 # `window_capability_tests`. Cargo enables a dev-dependency's features only for
 # test builds, so the app binary is unaffected.
 tauri = { version = "2", features = ["test"] }
-serde_json = { workspace = true }
 toml = "0.8"

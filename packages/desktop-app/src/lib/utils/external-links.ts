@@ -89,3 +89,50 @@ export function extractNodeIdFromHref(href: string): string | null {
   nodeId = nodeId.trim();
   return nodeId === '' ? null : nodeId;
 }
+
+/** Longest external link accepted; a real node link is under 60 characters. */
+const MAX_EXTERNAL_LINK_LENGTH = 256;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_ID_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whether `id` has the shape of a node id: a UUID, or a virtual date id
+ * (`YYYY-MM-DD`, a real calendar date). Shape only; it says nothing about
+ * whether such a node exists.
+ */
+export function isValidNodeIdShape(id: string): boolean {
+  if (UUID_PATTERN.test(id)) return true;
+  if (!DATE_ID_PATTERN.test(id)) return false;
+  const date = new Date(`${id}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === id;
+}
+
+/**
+ * Strictly parse a `nodespace://` link that arrived from outside the app.
+ *
+ * Anyone can send such a link, so unlike {@link extractNodeIdFromHref} this
+ * accepts only `nodespace://<id>` and `nodespace://node/<id>` (one trailing
+ * slash tolerated), where `<id>` passes {@link isValidNodeIdShape}. The scheme
+ * is case-insensitive. Everything after a `?` is dropped unread: a query string
+ * is never acted on. Anything else (userinfo, port, extra path, fragment,
+ * percent-encoding, whitespace or control characters, over-long input) is
+ * rejected. The Rust side applies the same rule before the webview is told.
+ *
+ * @returns the node id (UUIDs lower-cased), or `null` when the link is rejected.
+ */
+export function parseExternalNodespaceUrl(raw: string): string | null {
+  if (raw.length === 0 || raw.length > MAX_EXTERNAL_LINK_LENGTH) return null;
+
+  const scheme = 'nodespace://';
+  if (raw.slice(0, scheme.length).toLowerCase() !== scheme) return null;
+
+  let rest = raw.slice(scheme.length);
+  const queryIndex = rest.indexOf('?');
+  if (queryIndex !== -1) rest = rest.slice(0, queryIndex);
+
+  if (rest.endsWith('/')) rest = rest.slice(0, -1);
+  if (rest.startsWith('node/')) rest = rest.slice('node/'.length);
+
+  return isValidNodeIdShape(rest) ? rest.toLowerCase() : null;
+}
