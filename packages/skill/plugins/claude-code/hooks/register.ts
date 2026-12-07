@@ -410,7 +410,10 @@ async function load(
     return reached
   }
 
-  $.ui.status(`NodeSpace: ${clean(project.title, 60)}`)
+  // Claude Code draws every plugin status as a warning, so a session that is
+  // fine shows none, and a line an earlier read set for a problem is cleared.
+  // The project is named in the section below.
+  $.ui.status('')
 
   const listing = await nodespace($, database, ['skill', 'list'])
   const listed = listing.ok ? parse(listing.stdout) : undefined
