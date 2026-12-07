@@ -1149,13 +1149,21 @@ jobs:
           # notify-failure below opens an issue.
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
-  # Manual-only Linux desktop bundle (deb + AppImage), selected with
+  # Manual-only Linux desktop bundle (deb only, x86_64 and arm64), selected with
   # platform=linux-desktop. It publishes nothing: it calls `tauri build`
-  # directly (no release id), uploads one short-lived artifact, and is left out
+  # directly (no release id), uploads one short-lived artifact per architecture, and is left out
   # of notify-failure's `needs` so a failed manual run files no issue.
   build-linux-desktop:
-    name: Build Linux desktop bundle (manual)
-    runs-on: ubuntu-22.04
+    name: Build Linux desktop deb (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     if: github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-desktop'
     # Only reads the model release and uploads an artifact.
     permissions:
@@ -1176,7 +1184,7 @@ jobs:
         shell: bash
         run: |
           rustup toolchain install --no-self-update
-          rustup target add x86_64-unknown-linux-gnu
+          rustup target add ${{ matrix.target }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -1209,7 +1217,7 @@ jobs:
       - name: Build nodespaced and nodespace sidecars
         shell: bash
         run: |
-          TRIPLE="x86_64-unknown-linux-gnu"
+          TRIPLE="${{ matrix.target }}"
           BIN_DIR="packages/desktop-app/src-tauri/binaries"
           mkdir -p "${BIN_DIR}"
           for BIN in nodespaced nodespace; do
@@ -1238,21 +1246,17 @@ jobs:
       - name: Build and stage skill resources and the skill-installer sidecar
         run: |
           bun run skill:check
-          bun run scripts/build-skill.ts --target x86_64-unknown-linux-gnu
+          bun run scripts/build-skill.ts --target ${{ matrix.target }}
 
-      - name: Build the bundles
+      - name: Build the deb
         working-directory: packages/desktop-app
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: bunx tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
+        run: bunx tauri build --target ${{ matrix.target }} --bundles deb
 
-      - name: Upload bundles
+      - name: Upload the deb
         uses: actions/upload-artifact@v7
         with:
-          name: binaries-linux-desktop-x86_64
-          path: |
-            target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
-            target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+          name: binaries-linux-desktop-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/bundle/deb/*.deb
           if-no-files-found: error
           # Inspection-only: a short window for manual download.
           retention-days: 7
