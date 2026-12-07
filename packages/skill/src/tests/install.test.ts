@@ -139,6 +139,75 @@ describe('the mcp commands the desktop app runs', () => {
   });
 });
 
+// A release build runs the compiled installer as `<binary> <subcommand>
+// --resource-root <root> <rest>` (`compiled_installer_command` in the desktop
+// app's skill_setup.rs), so `--resource-root` sits between the subcommand and the
+// client name, and `--nodespace-path` follows the client. The tests above run the
+// script order; this one pins the shipped order. HOME is a scratch directory, so
+// no real Claude Desktop config is read or written.
+describe('the mcp commands in the order the compiled installer is run', () => {
+  const home = join(tmpdir(), `nodespace-skill-cli-compiled-test-${process.pid}`);
+  const resourceRoot = join(home, 'resources', 'skill');
+  const claudeDir =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support', 'Claude')
+      : join(home, '.config', 'Claude');
+  const configPath = join(claudeDir, 'claude_desktop_config.json');
+  const nodespacePath = '/a home/bin/nodespace';
+
+  function runCompiled(subcommand: string, ...rest: string[]): string {
+    const result = spawnSync(
+      'bun',
+      [join(import.meta.dirname, '..', 'install.ts'), subcommand, '--resource-root', resourceRoot, ...rest],
+      { env: { ...envWithoutHarnessHomes(), HOME: home, USERPROFILE: home }, encoding: 'utf8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('describes, connects and disconnects Claude Desktop', () => {
+    mkdirSync(claudeDir, { recursive: true });
+
+    expect(JSON.parse(runCompiled('mcp-clients'))).toEqual([
+      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: false, problem: null },
+    ]);
+    expect(existsSync(configPath)).toBe(false);
+
+    const installed = runCompiled('mcp-install', 'claude-desktop', '--nodespace-path', nodespacePath);
+    expect(installed).toContain('✓ claude-desktop: MCP config written');
+    expect(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.nodespace).toEqual({
+      command: nodespacePath,
+      args: ['mcp'],
+    });
+
+    expect(JSON.parse(runCompiled('mcp-clients', 'claude-desktop'))).toEqual([
+      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: true, problem: null },
+    ]);
+
+    expect(runCompiled('mcp-uninstall', 'claude-desktop')).toContain('✓ claude-desktop: MCP config removed');
+    expect(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers?.nodespace).toBeUndefined();
+    expect(JSON.parse(runCompiled('mcp-clients'))[0].connected).toBe(false);
+  });
+
+  // With one client there is only one to find, so a name read from the wrong
+  // place would still work. An unknown name shows the word after
+  // `--resource-root <root>` is what is read as the client.
+  it('reads the client name that follows the resource root', () => {
+    const result = spawnSync(
+      'bun',
+      [join(import.meta.dirname, '..', 'install.ts'), 'mcp-uninstall', '--resource-root', resourceRoot, 'no-such-client'],
+      { env: { ...envWithoutHarnessHomes(), HOME: home, USERPROFILE: home }, encoding: 'utf8' }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Unknown MCP client: no-such-client');
+  });
+});
+
 // `uninstall` needs the resource root for an install that predates the install
 // record: the files it must remove are named by the skill that was installed, and
 // the compiled installer has no package directory of its own to read them from.
