@@ -18,6 +18,7 @@ import {
   QUERY_PAGE,
   captureSnapshot,
   listedSchemaIds,
+  readCommentNodes,
   snapshotBlindness,
   snapshotQueryTypes,
 } from "./graph.ts";
@@ -66,6 +67,36 @@ describe("listedSchemaIds", () => {
 
   test("a nodes array, which schema list does not emit, reads as no schemas", () => {
     expect(listedSchemaIds({ nodes: [{ id: "task" }] })).toEqual([]);
+  });
+});
+
+describe("readCommentNodes", () => {
+  test("reads each comment with the node it is on, and each reply with its comment", () => {
+    const payload = {
+      id: "n1",
+      node_type: "task",
+      content: "Review the index design",
+      comments: [
+        {
+          id: "c1",
+          node_type: "comment",
+          content: "Staging or production?",
+          properties: {},
+          author: null,
+          range: null,
+          replies: [{ id: "r1", node_type: "comment-reply", content: "Staging.", properties: {} }],
+        },
+      ],
+    };
+    expect(readCommentNodes("n1", payload)).toEqual([
+      { id: "c1", node_type: "comment", content: "Staging or production?", properties: { comment_on: "n1" } },
+      { id: "r1", node_type: "comment-reply", content: "Staging.", properties: { reply_to: "c1" } },
+    ]);
+  });
+
+  test("a read with no comments array reads as none", () => {
+    expect(readCommentNodes("n1", { id: "n1", node_type: "task" })).toEqual([]);
+    expect(readCommentNodes("n1", null)).toEqual([]);
   });
 });
 

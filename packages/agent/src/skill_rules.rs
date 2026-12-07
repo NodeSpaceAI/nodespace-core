@@ -798,6 +798,10 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     // Node Deletion
     procedure_rule!("node-deletion-wrong-skill"),
     procedure_rule!("node-deletion-delete-call"),
+    procedure_rule!("comment-delete"),
+    // Commenting on a Node
+    procedure_rule!("comment-read"),
+    procedure_rule!("comment-write"),
     // Conflict Journal
     procedure_rule!("conflict-journal-find"),
     procedure_rule!("conflict-journal-dismiss-vs-adopt"),

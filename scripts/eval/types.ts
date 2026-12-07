@@ -8,7 +8,7 @@
  */
 
 import type { EvalEnv } from "./env.ts";
-import type { GraphDiff } from "./graph.ts";
+import type { GraphDiff, SnapshotNode } from "./graph.ts";
 
 /**
  * One tool call's outcome, beyond its name.
@@ -456,6 +456,12 @@ export interface EvalFixture {
      * universal four, which is what every other fixture pays for.
      */
     relations?: string[];
+    /**
+     * The nodes whose comments and replies each snapshot reads, for a fixture
+     * whose scenarios write comments: comments take part in no node query,
+     * so the snapshot holds them only through this. Absent reads none.
+     */
+    commentsOn?: (n: SnapshotNode) => boolean;
     /**
      * Score one scenario from what the graph actually did. Must be pure over
      * the diff, so it is unit-testable without a daemon.

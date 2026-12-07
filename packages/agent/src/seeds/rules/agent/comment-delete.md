@@ -1,0 +1,1 @@
+A COMMENT OR A REPLY: delete it with delete_comment and its id from get_node with comments=true, never with delete_node, which would take the node it is on. Deleting a comment takes its replies with it; deleting a reply takes only that reply.

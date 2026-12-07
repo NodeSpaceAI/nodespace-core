@@ -3051,6 +3051,9 @@ fn write_summary_arg(tool: &str) -> Option<&'static [&'static str]> {
         "create_question_task" => Some(&["question", "content", "title"]),
         // The title is what a repeat would create a second copy of.
         "create_task" => Some(&["title", "content", "name"]),
+        // The text is what a repeat would add a second time.
+        "add_comment" | "reply_to_comment" | "edit_comment" => Some(&["content"]),
+        "delete_comment" => Some(&["id", "comment_id"]),
         // The loser is the node a repeat would re-attack (already archived by
         // the first call), so it is the more informative evidence — but
         // `survivor_id` is also accepted since either argument identifies the
@@ -3852,6 +3855,26 @@ fn terse_write_fact(w: &CompletedWrite) -> Option<String> {
         "delete_node" => {
             let id = w.node_id.as_deref()?;
             Some(format!("Fact: node {id} was deleted."))
+        }
+        // A comment's id is what a later reply, edit or delete names, and the
+        // node it is on is what the user calls it by.
+        "add_comment" => {
+            let id = w.node_id.as_deref()?;
+            Some(match args.get("node_id").and_then(|v| v.as_str()) {
+                Some(on) => format!("Fact: comment {id} was added on node {on}."),
+                None => format!("Fact: comment {id} was added."),
+            })
+        }
+        "reply_to_comment" => {
+            let id = w.node_id.as_deref()?;
+            Some(match args.get("comment_id").and_then(|v| v.as_str()) {
+                Some(comment) => format!("Fact: reply {id} was added to comment {comment}."),
+                None => format!("Fact: reply {id} was added."),
+            })
+        }
+        "edit_comment" => {
+            let id = w.node_id.as_deref()?;
+            Some(format!("Fact: comment {id} was edited."))
         }
         // `create_relationship` is rendered by the fallback in
         // `terse_assistant_facts`, which is also where its `replaced` edges
@@ -8725,6 +8748,47 @@ mod tests {
              read the old 'properties' key: {:?}",
             assistant.content
         );
+    }
+
+    /// A comment and a reply a turn added are replayed with their ids and
+    /// what they are on, so a later turn that edits, replies to or deletes
+    /// one names it, and does not add it a second time.
+    #[test]
+    fn comment_writes_are_replayed_with_their_ids() {
+        let write = |tool: &str, id: &str, args: &str| CompletedWrite {
+            target: None,
+            tool: tool.to_string(),
+            node_id: Some(id.to_string()),
+            summary: None,
+            replaced: Vec::new(),
+            canonical_args: args.to_string(),
+        };
+        let fact = |w: CompletedWrite| terse_write_fact(&w).expect("a fact for a comment write");
+        assert_eq!(
+            fact(write(
+                "add_comment",
+                "nodespace://c1",
+                r#"{"node_id":"nodespace://n1","content":"Who signs off?"}"#
+            )),
+            "Fact: comment nodespace://c1 was added on node nodespace://n1."
+        );
+        assert_eq!(
+            fact(write(
+                "reply_to_comment",
+                "nodespace://r1",
+                r#"{"comment_id":"nodespace://c1","content":"Dana."}"#
+            )),
+            "Fact: reply nodespace://r1 was added to comment nodespace://c1."
+        );
+        assert_eq!(
+            fact(write(
+                "edit_comment",
+                "nodespace://c1",
+                r#"{"id":"nodespace://c1","content":"x"}"#
+            )),
+            "Fact: comment nodespace://c1 was edited."
+        );
+        assert_eq!(write_summary_arg("add_comment"), Some(&["content"][..]));
     }
 
     /// A clarifying question survives reload even when its turn also wrote

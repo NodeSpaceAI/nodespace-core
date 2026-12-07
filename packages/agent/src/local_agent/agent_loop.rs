@@ -17597,7 +17597,7 @@ mod tests {
         MockToolExecutor::new().with_tool(
             "delete_node",
             json!({"type": "object", "properties": {"id": {"type": "string"}}}),
-            crate::local_agent::deletion_confirmation::held_result(pending, &[]),
+            crate::local_agent::deletion_confirmation::held_result("delete_node", pending, &[]),
         )
     }
 

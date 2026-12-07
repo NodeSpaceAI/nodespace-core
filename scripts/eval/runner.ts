@@ -1319,7 +1319,11 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
       const capture = (edgesFor: (n: SnapshotNode) => boolean) => {
         const graph = fixture.graph;
         if (!graph) return undefined;
-        const options = { edgesFor, relations: graph.relations };
+        const options = {
+          edgesFor,
+          relations: graph.relations,
+          commentsOn: graph.commentsOn,
+        };
         const first = captureSnapshot(env, graph.types, options);
         return first.captureError
           ? captureSnapshot(env, graph.types, options)

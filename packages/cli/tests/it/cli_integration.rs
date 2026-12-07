@@ -766,6 +766,7 @@ async fn skill_get_fetches_one_skill_by_name_or_id_with_its_tool_commands() {
         assert_eq!(
             commands,
             [
+                ("delete_comment", "nodespace comment delete"),
                 ("delete_node", "nodespace node delete"),
                 ("get_node", "nodespace node get"),
                 ("search_nodes", "nodespace query"),

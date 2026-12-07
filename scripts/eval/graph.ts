@@ -246,6 +246,35 @@ export function toSnapshotNode(raw: unknown): SnapshotNode | null {
   };
 }
 
+/**
+ * The comments on `nodeId` and their replies, as snapshot nodes, from the
+ * output of `node get <id> --comments --json`. A comment carries `comment_on`
+ * (the node it is on) and a reply `reply_to` (its comment) among its
+ * properties, so a scorer can tell a reply from a new comment and see where
+ * each landed.
+ *
+ * Comments take part in no node query, so the type enumeration never sees
+ * them: this is the only way a snapshot holds one.
+ */
+export function readCommentNodes(nodeId: string, payload: unknown): SnapshotNode[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const comments = (payload as Record<string, unknown>).comments;
+  if (!Array.isArray(comments)) return [];
+  const found: SnapshotNode[] = [];
+  for (const raw of comments) {
+    const comment = toSnapshotNode(raw);
+    if (!comment) continue;
+    found.push({ ...comment, properties: { ...comment.properties, comment_on: nodeId } });
+    const replies = (raw as Record<string, unknown>).replies;
+    for (const rawReply of Array.isArray(replies) ? replies : []) {
+      const reply = toSnapshotNode(rawReply);
+      if (!reply) continue;
+      found.push({ ...reply, properties: { ...reply.properties, reply_to: comment.id } });
+    }
+  }
+  return found;
+}
+
 /** Pull the `nodes` array out of a CLI node-list payload. */
 export function readNodeList(payload: unknown): SnapshotNode[] {
   if (typeof payload !== "object" || payload === null) return [];
@@ -317,6 +346,11 @@ export function captureSnapshot(
      * `project` of a task). Each adds one CLI round-trip per walked node.
      */
     relations?: string[];
+    /**
+     * The nodes whose comments and replies the snapshot reads
+     * ([`readCommentNodes`]), one CLI round-trip each. Absent reads none.
+     */
+    commentsOn?: (n: SnapshotNode) => boolean;
   } = {},
 ): GraphSnapshot {
   try {
@@ -415,6 +449,18 @@ export function captureSnapshot(
         for (const target of readRelatedIds(payload)) {
           edges.push({ from: n.id, relation: rel, to: target });
         }
+      }
+    }
+
+    // After the edge walk, so the comments read here are not walked: their
+    // place is in their `comment_on` and `reply_to` properties. Not caught,
+    // for the reason the edge walk is not: the id is one the daemon just
+    // listed, so a failure is a daemon that died, not a node without comments.
+    if (options.commentsOn) {
+      for (const n of nodes.filter(options.commentsOn)) {
+        nodes.push(
+          ...readCommentNodes(n.id, runCli(env, ["node", "get", n.id, "--comments"])),
+        );
       }
     }
 
