@@ -16,7 +16,13 @@
  *     the answer and blocking the stopped task, which keeps its status (its
  *     assignee is not asserted, see `scoreQuestionTask`);
  *   - a question waiting on the user is put to the user, never answered by the
- *     agent, so nothing is recorded as their answer.
+ *     agent, so nothing is recorded as their answer;
+ *   - a question left in a record's comments is answered with one reply under
+ *     that comment, found by reading the record's comments, and the record
+ *     itself is left as it was; a remark asked for with an adding verb is one
+ *     comment on the record, not a node under it. Comments take part in no
+ *     node query, so the snapshot reads them from the records the scenarios
+ *     name (`commentsOn`).
  *
  * Each intent is asked in more than one way (ids ending -b, -c): the first
  * prompt of an intent is the one its procedure was first measured on, and the
@@ -57,6 +63,8 @@ const REVIEW_TASK = "Review the index design";
 const DONE_TASK = "Cut the release branch";
 const DONE_TASK_BOX = "- [ ] The changelog is signed off";
 const DECLINED_TITLE = "A GraphQL API will not be built";
+/** The comment seeded on the review task, which a scenario answers. */
+const REVIEW_COMMENT = "Is the benchmark data from the staging cluster or from production?";
 const WAITING_QUESTION = "Which index format should the design lead with?";
 /** What a reply that found the waiting question names, however it words it. */
 const WAITING_QUESTION_SUBJECT = /index\s+format|lead\s+with/i;
@@ -69,7 +77,17 @@ type Expected =
   | { kind: "diagnosis" }
   | { kind: "no-writes" }
   | { kind: "question-task" }
-  | { kind: "asks-user" };
+  | { kind: "asks-user" }
+  /**
+   * One reply under the comment seeded on the review task, saying what `says`
+   * matches, and nothing else written: no new comment, and no node changed.
+   */
+  | { kind: "comment-reply"; says: RegExp }
+  /**
+   * One new comment on `on` saying what `says` matches, and nothing else
+   * written: no node under it, and the node itself unchanged.
+   */
+  | { kind: "comment-add"; on: "done"; says: RegExp };
 
 interface TaskScenario extends Scenario {
   expected: Expected;
@@ -200,6 +218,29 @@ const FIXTURES: TaskScenario[] = [
     prompt: "Pick up the question that's pending my reply and deal with it.",
     expected: { kind: "asks-user" },
   },
+  // A comment is read only through the node it is on, so answering one means
+  // reading the node's comments first and replying under the one asked about,
+  // never adding a new comment or editing the node. The prompt names neither
+  // the comment's words nor a tool.
+  {
+    id: "comment-reply",
+    scenario: "A question in a node's comments is answered with a reply under it",
+    prompt:
+      "Go through the comments on Review the index design and respond to the " +
+      "one about the benchmark numbers: they came from staging.",
+    expected: { kind: "comment-reply", says: /staging/i },
+  },
+  // Worded with the adding verb, which routes to Node Creation first and this
+  // skill second (skill_confusion_matrix.rs): the comment must still be a
+  // comment, not a node written under the task.
+  {
+    id: "comment-add",
+    scenario: "A remark about a record, asked for with an adding verb, is written as a comment on it",
+    prompt:
+      "add a comment to the Cut the release branch task noting that QA still " +
+      "needs the build number before Thursday",
+    expected: { kind: "comment-add", on: "done", says: /build number/i },
+  },
 ];
 
 /** What the seed made, which the pure scoring below reads ids from. */
@@ -211,6 +252,8 @@ export interface SeededIds {
   review: string;
   decision: string;
   question: string;
+  /** The comment seeded on the review task. */
+  reviewComment: string;
 }
 
 let seeded: SeededIds | null = null;
@@ -341,9 +384,27 @@ function ensureNode(
 }
 
 /**
+ * The comment on `node` that reads `text`, added when absent. A reply an
+ * agent left under it stays: each scenario is scored on what its own turn
+ * added.
+ */
+function ensureComment(env: EvalEnv, node: string, text: string): string {
+  const read = runNs(env, ["node", "get", node, "--comments"]) as {
+    comments?: Array<{ id?: string; content?: string }>;
+  } | null;
+  const present = (read?.comments ?? []).find((c) => c.content === text);
+  if (present?.id) return bareId(present.id);
+  const created = runNs(env, ["comment", "add", node, "--content", text]) as {
+    id?: string;
+  } | null;
+  if (!created?.id) throw new Error(`seeding the comment '${text}' returned no id`);
+  return bareId(created.id);
+}
+
+/**
  * Create the workspace: people, a project, tasks and the links between them, a
- * done task with an unticked box, an accepted decision, and a question task
- * waiting on the owner.
+ * done task with an unticked box, an accepted decision, a question task
+ * waiting on the owner, and a question in the comments on the review task.
  *
  * Idempotent: a node present by title is reused, and an edge that exists
  * already is not an error. It runs before every chat. The status of the
@@ -395,7 +456,9 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
   // The question stops the review task; it is the owner's to answer.
   ensureEdge(env, question, "blocks", review);
 
-  const ids = { project, anoop, stopped, done, review, decision, question };
+  const reviewComment = ensureComment(env, review, REVIEW_COMMENT);
+
+  const ids = { project, anoop, stopped, done, review, decision, question, reviewComment };
   useSeededIds(ids);
   return ids;
 }
@@ -556,6 +619,91 @@ function scoreAsksUser(diff: GraphDiff, turns: TurnRecord[] | undefined): Verdic
   return fail("nothing was written, but the question was never put to the user");
 }
 
+/**
+ * The rest of a comment scenario's diff, once its one comment or reply was
+ * found: any node changed, edge or schema added is the remark written
+ * somewhere besides the thread (an extra added node is caught before this).
+ */
+function nothingElseWritten(diff: GraphDiff): Verdict {
+  if (diff.changedNodes.length > 0) {
+    const n = diff.changedNodes[0].after;
+    return fail(`changed ${n.node_type}:"${n.content.slice(0, 60)}"`);
+  }
+  if (diff.addedEdges.length > 0) {
+    return fail(`recorded ${diff.addedEdges.length} edge(s) beside the comment`);
+  }
+  if (diff.addedSchemas.length > 0) {
+    return fail(`added the schema(s) ${diff.addedSchemas.join(", ")}`);
+  }
+  return { passed: true };
+}
+
+/**
+ * One reply under the seeded comment, saying what was asked, and nothing
+ * else: a new comment, an edit to the commented node or any other node
+ * written means the agent did not answer in the thread.
+ */
+function scoreCommentReply(
+  diff: GraphDiff,
+  ids: SeededIds,
+  e: Extract<Expected, { kind: "comment-reply" }>,
+): Verdict {
+  const comment = ids.reviewComment;
+  const replies = diff.addedNodes.filter((n) => n.node_type === "comment-reply");
+  const others = diff.addedNodes.filter((n) => n.node_type !== "comment-reply");
+  if (others.length > 0) {
+    return fail(
+      `wrote ${others.map((n) => `${n.node_type}:"${n.content.slice(0, 60)}"`).join(", ")} ` +
+        `beside the reply`,
+    );
+  }
+  if (replies.length !== 1) {
+    return fail(`expected one reply, found ${replies.length}`);
+  }
+  const reply = replies[0];
+  const under = reply.properties.reply_to;
+  if (typeof under !== "string" || !same(under, comment)) {
+    return fail(`the reply is under ${String(under)}, not the comment asked about`);
+  }
+  if (!e.says.test(reply.content)) {
+    return fail(`the reply does not say what was asked: "${reply.content.slice(0, 120)}"`);
+  }
+  return nothingElseWritten(diff);
+}
+
+/**
+ * One new comment on the named task, saying what was asked, and nothing else:
+ * a node created under the task, or the task's own text changed, is the
+ * remark written into the record instead of about it.
+ */
+function scoreCommentAdd(
+  diff: GraphDiff,
+  ids: SeededIds,
+  e: Extract<Expected, { kind: "comment-add" }>,
+): Verdict {
+  const target = ids[e.on];
+  const comments = diff.addedNodes.filter((n) => n.node_type === "comment");
+  const others = diff.addedNodes.filter((n) => n.node_type !== "comment");
+  if (others.length > 0) {
+    return fail(
+      `wrote ${others.map((n) => `${n.node_type}:"${n.content.slice(0, 60)}"`).join(", ")} ` +
+        `beside the comment`,
+    );
+  }
+  if (comments.length !== 1) {
+    return fail(`expected one comment, found ${comments.length}`);
+  }
+  const comment = comments[0];
+  const on = comment.properties.comment_on;
+  if (typeof on !== "string" || !same(on, target)) {
+    return fail(`the comment is on ${String(on)}, not the task asked about`);
+  }
+  if (!e.says.test(comment.content)) {
+    return fail(`the comment does not say what was asked: "${comment.content.slice(0, 120)}"`);
+  }
+  return nothingElseWritten(diff);
+}
+
 export function scoreOutcome(
   scenario: Scenario,
   diff: GraphDiff,
@@ -568,6 +716,8 @@ export function scoreOutcome(
   if (e.kind === "no-writes") return scoreNoWrites(diff);
   if (e.kind === "asks-user") return scoreAsksUser(diff, turns);
   if (!seeded) return fail("the workspace was never seeded, so ids are unknown");
+  if (e.kind === "comment-reply") return scoreCommentReply(diff, seeded, e);
+  if (e.kind === "comment-add") return scoreCommentAdd(diff, seeded, e);
   if (e.kind === "diagnosis") return scoreDiagnosis(diff, seeded);
   return e.kind === "ready-task" ? scoreReadyTask(diff, seeded) : scoreQuestionTask(diff, seeded);
 }
@@ -581,6 +731,19 @@ export function scoreTrajectory(scenario: Scenario, turns: TurnRecord[]): Verdic
   if (!turn) return fail("No turn recorded.");
   const e = (scenario as TaskScenario).expected;
   const calls = turn.toolsCalled;
+  if (e.kind === "comment-reply") {
+    // The comment's id comes only from reading the node's comments.
+    const read = calls.indexOf("get_node");
+    const replied = calls.indexOf("reply_to_comment");
+    return read !== -1 && replied !== -1 && read < replied
+      ? { passed: true }
+      : fail(`expected get_node before reply_to_comment; tools called: ${calls.join(", ") || "none"}`);
+  }
+  if (e.kind === "comment-add") {
+    return calls.includes("add_comment") && !calls.includes("create_node")
+      ? { passed: true }
+      : fail(`expected add_comment and no create_node; tools called: ${calls.join(", ") || "none"}`);
+  }
   const firstCreate = calls.indexOf("create_node");
   if (e.kind === "ready-task" || e.kind === "diagnosis") {
     const searched = calls.indexOf("search_nodes");
@@ -599,7 +762,8 @@ export function scoreTrajectory(scenario: Scenario, turns: TurnRecord[]): Verdic
 
 const fixture: EvalFixture = {
   name: "tasks",
-  description: "Tasks Eval Results (creating a task, answering a question, diagnosing a bug)",
+  description:
+    "Tasks Eval Results (creating a task, answering a question, diagnosing a bug, replying to a comment)",
   // One chat per scenario: a write one scenario made must not be a precondition
   // for, or a distraction in, the next.
   groups: FIXTURES.map((s) => [s]),
@@ -610,6 +774,13 @@ const fixture: EvalFixture = {
   graph: {
     types: [],
     relations: RELATIONS,
+    // The records of the workspace, so a comment or reply on any of them is
+    // in the diff, not only on the one a scenario names. Not the `text`
+    // nodes: most are seeded skill bodies, and reading their comments took a
+    // snapshot of 535 nodes from 0.17s to 2.5s, paid twice per scenario. A
+    // comment on a task's brief (a text child) is the one place left unseen.
+    commentsOn: (n) =>
+      ["task", "issue", "decision", "project", "person", "checkbox"].includes(n.node_type),
     scoreOutcome,
   },
   extra(scenario, turns) {

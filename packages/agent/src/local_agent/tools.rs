@@ -166,6 +166,9 @@ struct AgentGetNodeParams {
     pub id: String,
     #[serde(default)]
     pub format: Option<String>,
+    /// Add the node's comments, each with its replies, to the read.
+    #[serde(default)]
+    pub comments: bool,
 }
 
 /// Parameters for the create_relationship tool
@@ -279,6 +282,51 @@ struct CreateTaskParams {
 #[serde(deny_unknown_fields)]
 struct DeleteNodeParams {
     #[serde(alias = "node_id")]
+    pub id: String,
+}
+
+/// Parameters for the add_comment tool
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddCommentParams {
+    /// The node the comment is on.
+    #[serde(alias = "id")]
+    pub node_id: String,
+    pub content: String,
+    /// The part of the node's text the comment is on; absent for the whole
+    /// node.
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+/// Parameters for the reply_to_comment tool
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplyToCommentParams {
+    #[serde(alias = "id")]
+    pub comment_id: String,
+    pub content: String,
+}
+
+/// Parameters for the edit_comment tool
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditCommentParams {
+    /// A comment or a reply.
+    #[serde(alias = "comment_id")]
+    pub id: String,
+    pub content: String,
+    /// The version the edit applies to; the current one when absent.
+    #[serde(default)]
+    pub version: Option<i64>,
+}
+
+/// Parameters for the delete_comment tool
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteCommentParams {
+    /// A comment or a reply.
+    #[serde(alias = "comment_id")]
     pub id: String,
 }
 
@@ -778,10 +826,17 @@ fn ops_error_to_tool(e: OpsError, tool_name: &str) -> ToolError {
         ..
     } = &e
     {
+        // A comment's version is read from the node it is on, the way the
+        // comment skill teaches, so the advice names that read.
+        let reread = if Tool::from_name(tool_name) == Some(Tool::EditComment) {
+            "Read the comments again with get_node and comments=true on the node it is on"
+        } else {
+            "Call get_node_context on it again"
+        };
         return ToolError::ExecutionFailed(format!(
             "{tool_name} was refused: node {node_id} has changed since it was read (version \
-             {expected} was given, it is now at version {actual}). Nothing was written. Call \
-             get_node_context on it again before deciding what to do."
+             {expected} was given, it is now at version {actual}). Nothing was written. \
+             {reread} before deciding what to do."
         ));
     }
     ToolError::ExecutionFailed(format!("{} failed: {}", tool_name, e))
@@ -1100,6 +1155,68 @@ async fn context_node_summary(
             .collect();
     }
     Ok(summary)
+}
+
+/// How many comments and replies are on a node, and how many of its range
+/// comments no longer find their text: what every read of the node carries,
+/// so the model can tell whether reading the comments is worth a call. The
+/// keys are the CLI's `comment_count`.
+fn comment_count_json(count: &nodespace_core::services::CommentCount) -> Value {
+    json!({
+        "comments": count.comments,
+        "replies": count.replies,
+        "lost_highlights": count.lost_highlights,
+    })
+}
+
+/// A comment or a reply as a comment tool reports it: what the model needs
+/// to reply to it, edit it or delete it.
+fn comment_summary(node: &nodespace_core::models::Node) -> Value {
+    json!({
+        "id": node_uri(&node.id),
+        "content": node.content,
+        "version": node.version,
+        "created_at": node.created_at,
+    })
+}
+
+/// The comment or reply a comment write just made, read back.
+async fn written_comment(ns: &NodeService, id: &str, tool: &str) -> Result<Value, ToolError> {
+    let node = ns
+        .get_node(id)
+        .await
+        .map_err(|e| ops_error_to_tool(OpsError::from(e), tool))?
+        .ok_or_else(|| ops_error_to_tool(OpsError::NotFound { id: id.to_string() }, tool))?;
+    Ok(comment_summary(&node))
+}
+
+/// Every comment on a node, oldest first, each with who wrote it, the text it
+/// is on and its replies: what `get_node` with `comments` adds, as
+/// `nodespace node get --comments --json` gives it.
+fn comment_threads_json(threads: &[nodespace_core::services::CommentThread]) -> Value {
+    let with_author = |node: &nodespace_core::models::Node,
+                       thread: &nodespace_core::services::CommentThread| {
+        let mut value = comment_summary(node);
+        value["author"] = thread.authors.get(&node.id).map_or(
+            Value::Null,
+            |author| json!({ "id": node_uri(&author.id), "title": author.title }),
+        );
+        value
+    };
+    threads
+        .iter()
+        .map(|thread| {
+            let mut value = with_author(&thread.comment, thread);
+            value["quote"] = json!(thread.range.as_ref().map(|range| &range.quote));
+            value["highlight_lost"] = json!(thread.highlight_lost());
+            value["replies"] = thread
+                .replies
+                .iter()
+                .map(|reply| with_author(reply, thread))
+                .collect();
+            value
+        })
+        .collect()
 }
 
 /// What a skill was reached through, on a row that already names the skill:
@@ -1579,7 +1696,7 @@ fn def_search_semantic() -> ToolDefinition {
 fn def_get_node() -> ToolDefinition {
     ToolDefinition {
         name: "get_node".into(),
-        description: "Get a node by ID. In the default json format, returns the node's current values in 'properties', plus 'available_properties' — every field this node's type defines, each with its type, any allowed values, and 'set' indicating whether this node currently has a value for it. A field with \"set\": false exists and can be written; it simply has no value yet. Use format=markdown instead to get the node and all its descendants as a readable document; that format returns the text in 'markdown' and, when this node is a record, the fields it has a value for in 'properties'. A descendant's fields are not included: read it with its own get_node. It does not return 'available_properties'.".into(),
+        description: "Get a node by ID. In the default json format, returns the node's current values in 'properties', plus 'available_properties' — every field this node's type defines, each with its type, any allowed values, and 'set' indicating whether this node currently has a value for it. A field with \"set\": false exists and can be written; it simply has no value yet. Use format=markdown instead to get the node and all its descendants as a readable document; that format returns the text in 'markdown' and, when this node is a record, the fields it has a value for in 'properties'. A descendant's fields are not included: read it with its own get_node. It does not return 'available_properties'. Every read carries 'comment_count': how many comments and replies are on the node, and 'lost_highlights', how many comments on part of its text no longer find that text. It never carries their text: set comments=true to read them.".into(),
         parameters_schema: json!({
             "type": "object",
             "properties": {
@@ -1591,6 +1708,10 @@ fn def_get_node() -> ToolDefinition {
                     "type": "string",
                     "enum": ["json", "markdown"],
                     "description": "Output format: json (default) returns node fields, markdown returns the node and all descendants as a readable document, with a record's set fields beside it"
+                },
+                "comments": {
+                    "type": "boolean",
+                    "description": "Set true to add 'comments': every comment on the node, oldest first, each with its id, content, version, author (null when none is recorded), 'quote' (the text it is on, null for the whole node), 'highlight_lost' and its 'replies' in order. Read them only when comment_count is above zero."
                 }
             },
             "required": ["id"]
@@ -2503,6 +2624,110 @@ fn def_delete_node() -> ToolDefinition {
     }
 }
 
+fn def_add_comment() -> ToolDefinition {
+    ToolDefinition {
+        name: "add_comment".into(),
+        description: "Add a comment to a node, on the whole node or, with 'quote', on the part \
+            of its text the quote covers. The node itself is not changed. Returns the new \
+            comment's 'id' and 'version'. Not safe to repeat: a second call adds a second \
+            comment, so after an unclear outcome read the node's comments with get_node \
+            before trying again. Not for answering what is already said in the node's \
+            comments, such as a question someone asked there: reply_to_comment does that, \
+            under the comment, and add_comment would start a separate thread."
+            .into(),
+        parameters_schema: json!({
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "type": "string",
+                    "description": "Id of the node the comment is on, copied exactly from a tool result."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The comment's text (markdown)."
+                },
+                "quote": {
+                    "type": "string",
+                    "description": "Comment on this part of the node's text instead of the whole node: words copied exactly from the node's text as it reads, without markdown syntax. Refused, saying which, when it does not occur in the text or occurs more than once: then quote more words, or omit it. Omit it for a comment on the whole node."
+                }
+            },
+            "required": ["node_id", "content"]
+        }),
+    }
+}
+
+fn def_reply_to_comment() -> ToolDefinition {
+    ToolDefinition {
+        name: "reply_to_comment".into(),
+        description: "Reply to a comment, after its other replies. 'comment_id' is a comment's \
+            id from get_node with comments=true; a reply cannot itself be replied to, so to \
+            answer a reply, reply to the comment it is under. Returns the reply's 'id' and \
+            'version'. Not safe to repeat: a second call adds a second reply."
+            .into(),
+        parameters_schema: json!({
+            "type": "object",
+            "properties": {
+                "comment_id": {
+                    "type": "string",
+                    "description": "Id of the comment replied to, copied exactly from a tool result."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The reply's text (markdown)."
+                }
+            },
+            "required": ["comment_id", "content"]
+        }),
+    }
+}
+
+fn def_edit_comment() -> ToolDefinition {
+    ToolDefinition {
+        name: "edit_comment".into(),
+        description: "Replace the whole text of a comment or a reply. The node it is on is not \
+            changed. Returns its new 'version'."
+            .into(),
+        parameters_schema: json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Id of the comment or reply, copied exactly from get_node with comments=true."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The new text (markdown), in full."
+                },
+                "version": {
+                    "type": "integer",
+                    "description": "The comment's version as last read: the edit is refused if it has changed since. Omit to edit the current version."
+                }
+            },
+            "required": ["id", "content"]
+        }),
+    }
+}
+
+fn def_delete_comment() -> ToolDefinition {
+    ToolDefinition {
+        name: "delete_comment".into(),
+        description: "Delete a comment together with its replies, or delete one reply. The user \
+            is asked to confirm before anything is removed. Refused for a node that is not a \
+            comment or a reply: the node a comment is on is deleted with delete_node."
+            .into(),
+        parameters_schema: json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Id of the comment or reply, copied exactly from get_node with comments=true."
+                }
+            },
+            "required": ["id"]
+        }),
+    }
+}
+
 fn def_list_conflicts() -> ToolDefinition {
     ToolDefinition {
         name: "list_conflicts".into(),
@@ -2805,8 +3030,9 @@ fn def_get_node_context() -> ToolDefinition {
             under 'attached_to', or to a saved query the node currently matches, listed under \
             'matched_queries'. Follow it when working on the node. 'version' changes when the \
             node, a returned node or one of those skills changes: read again with \
-            'version_only' to learn whether anything moved. Use get_node for a node on its \
-            own. Read-only."
+            'version_only' to learn whether anything moved. The node carries \
+            'comment_count', never the comments' text: read them with get_node and \
+            comments=true. Use get_node for a node on its own. Read-only."
             .into(),
         parameters_schema: json!({
             "type": "object",
@@ -3370,6 +3596,10 @@ pub enum Tool {
     DeleteRelationship,
     CreateQuestionTask,
     CreateTask,
+    AddComment,
+    ReplyToComment,
+    EditComment,
+    DeleteComment,
 }
 
 impl Tool {
@@ -3410,6 +3640,10 @@ impl Tool {
         Tool::DeleteRelationship,
         Tool::CreateQuestionTask,
         Tool::CreateTask,
+        Tool::AddComment,
+        Tool::ReplyToComment,
+        Tool::EditComment,
+        Tool::DeleteComment,
     ];
 
     /// The number of variants, counted by walking every one of them.
@@ -3454,7 +3688,11 @@ impl Tool {
                 Tool::GetNodeContext => Tool::DeleteRelationship,
                 Tool::DeleteRelationship => Tool::CreateQuestionTask,
                 Tool::CreateQuestionTask => Tool::CreateTask,
-                Tool::CreateTask => break,
+                Tool::CreateTask => Tool::AddComment,
+                Tool::AddComment => Tool::ReplyToComment,
+                Tool::ReplyToComment => Tool::EditComment,
+                Tool::EditComment => Tool::DeleteComment,
+                Tool::DeleteComment => break,
             };
         }
         n
@@ -3509,6 +3747,10 @@ impl Tool {
                 Tool::DeleteRelationship => 25,
                 Tool::CreateQuestionTask => 26,
                 Tool::CreateTask => 27,
+                Tool::AddComment => 28,
+                Tool::ReplyToComment => 29,
+                Tool::EditComment => 30,
+                Tool::DeleteComment => 31,
             };
             assert!(expected == i, "Tool::ALL lists a variant out of order");
             i += 1;
@@ -3550,6 +3792,10 @@ impl Tool {
             Tool::DeleteRelationship => "delete_relationship",
             Tool::CreateQuestionTask => "create_question_task",
             Tool::CreateTask => "create_task",
+            Tool::AddComment => "add_comment",
+            Tool::ReplyToComment => "reply_to_comment",
+            Tool::EditComment => "edit_comment",
+            Tool::DeleteComment => "delete_comment",
         }
     }
 
@@ -3587,6 +3833,10 @@ impl Tool {
             Tool::DeleteRelationship => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961a",
             Tool::CreateQuestionTask => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961b",
             Tool::CreateTask => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961c",
+            Tool::AddComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961d",
+            Tool::ReplyToComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961e",
+            Tool::EditComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961f",
+            Tool::DeleteComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a9620",
         }
     }
 
@@ -3634,6 +3884,10 @@ impl Tool {
             // task, then each paragraph of its brief and each checklist item
             // under it, then link it from its project.
             Tool::CreateTask => None,
+            Tool::AddComment => Some("nodespace comment add"),
+            Tool::ReplyToComment => Some("nodespace comment reply"),
+            Tool::EditComment => Some("nodespace comment edit"),
+            Tool::DeleteComment => Some("nodespace comment delete"),
         }
     }
 
@@ -3682,6 +3936,10 @@ impl Tool {
             Tool::DeleteRelationship => def_delete_relationship(),
             Tool::CreateQuestionTask => def_create_question_task(),
             Tool::CreateTask => def_create_task(),
+            Tool::AddComment => def_add_comment(),
+            Tool::ReplyToComment => def_reply_to_comment(),
+            Tool::EditComment => def_edit_comment(),
+            Tool::DeleteComment => def_delete_comment(),
         }
     }
 
@@ -3720,6 +3978,10 @@ impl Tool {
             Tool::DeleteRelationship => "relationship removal",
             Tool::CreateQuestionTask => "question task creation",
             Tool::CreateTask => "task creation",
+            Tool::AddComment => "comment",
+            Tool::ReplyToComment => "comment reply",
+            Tool::EditComment => "comment edit",
+            Tool::DeleteComment => "comment deletion",
         }
     }
 
@@ -3763,12 +4025,16 @@ impl Tool {
             //
             // delete_relationship removes one edge, and removing an edge that
             // is already gone succeeds and changes nothing.
+            //
+            // edit_comment replaces a comment's text whole, so the same call
+            // twice leaves the same comment.
             Tool::UpdateNode
             | Tool::UpdateTaskStatus
             | Tool::DismissConflict
             | Tool::AdoptExistingConflict
             | Tool::UpdatePlay
-            | Tool::DeleteRelationship => WriteSemantics::IdempotentWrite,
+            | Tool::DeleteRelationship
+            | Tool::EditComment => WriteSemantics::IdempotentWrite,
 
             // Not idempotent, but not guarded either. A repeated `add_fields`
             // or `add_relationships` rejects the field as already present, and
@@ -3798,7 +4064,14 @@ impl Tool {
             // A repeat is a second question task for the same question.
             | Tool::CreateQuestionTask
             // A repeat is a second task with the same brief and checklist.
-            | Tool::CreateTask => WriteSemantics::DuplicableWrite,
+            | Tool::CreateTask
+            // A repeat is a second comment, or a second reply, with the same
+            // text.
+            | Tool::AddComment
+            | Tool::ReplyToComment
+            // A repeat re-attacks a comment the first call already removed,
+            // as for delete_node.
+            | Tool::DeleteComment => WriteSemantics::DuplicableWrite,
         }
     }
 
@@ -3818,14 +4091,20 @@ impl Tool {
             | Tool::UpdateTaskStatus
             | Tool::UpdatePlay
             | Tool::CreateQuestionTask
-            | Tool::CreateTask => Some(WrittenNode::Reported("id")),
+            | Tool::CreateTask
+            | Tool::AddComment
+            | Tool::ReplyToComment
+            | Tool::EditComment => Some(WrittenNode::Reported("id")),
             Tool::CreateSchema | Tool::UpdateSchema => Some(WrittenNode::Reported("schemaId")),
             Tool::CreateRelationship | Tool::DeleteRelationship => {
                 Some(WrittenNode::Anchor("from_id"))
             }
             Tool::CreateNodesFromMarkdown => Some(WrittenNode::Anchor("root_id")),
             Tool::MergeConflict => Some(WrittenNode::Anchor("survivor_id")),
-            Tool::DeleteNode | Tool::DismissConflict | Tool::AdoptExistingConflict => None,
+            Tool::DeleteNode
+            | Tool::DeleteComment
+            | Tool::DismissConflict
+            | Tool::AdoptExistingConflict => None,
             Tool::SearchNodes
             | Tool::ResolveQuery
             | Tool::SearchSemantic
@@ -3864,7 +4143,10 @@ impl Tool {
             | Tool::CreateNodesFromMarkdown
             | Tool::CreateSchema
             | Tool::CreateQuestionTask
-            | Tool::CreateTask => true,
+            | Tool::CreateTask
+            | Tool::AddComment
+            | Tool::ReplyToComment => true,
+            Tool::EditComment | Tool::DeleteComment => false,
             Tool::SearchNodes
             | Tool::ResolveQuery
             | Tool::SearchSemantic
@@ -3918,6 +4200,11 @@ impl Tool {
             // different verb. Deliberately widening the pinned destructive
             // set below rather than letting this default to false.
             Tool::DeleteNode | Tool::MergeConflict => true,
+            // Removes text a person wrote, and a comment's replies with it,
+            // which may be other people's; nothing puts them back.
+            Tool::DeleteComment => true,
+            // Add or change a comment; the node it is on stays as it was.
+            Tool::AddComment | Tool::ReplyToComment | Tool::EditComment => false,
             Tool::SearchNodes
             | Tool::ResolveQuery
             | Tool::SearchSemantic
@@ -3999,7 +4286,11 @@ impl Tool {
             | Tool::UpdatePlay
             | Tool::DeleteRelationship
             | Tool::CreateQuestionTask
-            | Tool::CreateTask => false,
+            | Tool::CreateTask
+            | Tool::AddComment
+            | Tool::ReplyToComment
+            | Tool::EditComment
+            | Tool::DeleteComment => false,
         }
     }
 
@@ -4048,7 +4339,11 @@ impl Tool {
             | Tool::GetNodeContext
             | Tool::DeleteRelationship
             | Tool::CreateQuestionTask
-            | Tool::CreateTask => false,
+            | Tool::CreateTask
+            | Tool::AddComment
+            | Tool::ReplyToComment
+            | Tool::EditComment
+            | Tool::DeleteComment => false,
         }
     }
 
@@ -4098,6 +4393,10 @@ impl Tool {
             // Its own `node_type` is task or issue, a closed pair, not a
             // type the call names out of the types in scope.
             Tool::CreateTask => None,
+            // Take the id of a node or a comment; a comment's type is fixed.
+            Tool::AddComment | Tool::ReplyToComment | Tool::EditComment | Tool::DeleteComment => {
+                None
+            }
         }
     }
 
@@ -4147,6 +4446,12 @@ impl Tool {
             // Creates a task of its own; it changes no existing node's type.
             Tool::CreateQuestionTask => None,
             Tool::CreateTask => None,
+            // Write a comment, never the node it is on, so the node's type
+            // has nothing to hold. delete_comment has its own score bar and
+            // confirmation, as delete_node does.
+            Tool::AddComment | Tool::ReplyToComment | Tool::EditComment | Tool::DeleteComment => {
+                None
+            }
         }
     }
 }
@@ -5389,6 +5694,29 @@ impl GraphToolExecutor {
             Err(e) => return Err(ops_error_to_tool(e, "get_node")),
         };
 
+        // Every read says how many comments are on the node; their text
+        // comes only when asked for, as `nodespace node get` and
+        // `node get --comments` do.
+        let comment_count = ns
+            .count_comments(&id)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), "get_node"))?;
+        let comments = if params.comments {
+            let threads = ns
+                .get_comments(&id)
+                .await
+                .map_err(|e| ops_error_to_tool(OpsError::from(e), "get_node"))?;
+            Some(comment_threads_json(&threads))
+        } else {
+            None
+        };
+        let put_comments = |payload: &mut Value| {
+            payload["comment_count"] = comment_count_json(&comment_count);
+            if let Some(comments) = &comments {
+                payload["comments"] = comments.clone();
+            }
+        };
+
         if format == "markdown" {
             // Reuse the MCP handler's markdown export (single source of truth)
             use nodespace_core::markdown::handle_get_markdown_from_node_id;
@@ -5406,6 +5734,7 @@ impl GraphToolExecutor {
                         .unwrap_or("");
                     let mut payload = json!({ "markdown": truncate(md, NODE_MARKDOWN_TRUNCATE) });
                     attach_set_fields(&mut payload, &node_data);
+                    put_comments(&mut payload);
                     Ok(ok_result(tool_call_id, "get_node", payload))
                 }
                 Err(e) => Ok(error_result(
@@ -5516,6 +5845,7 @@ impl GraphToolExecutor {
                 obj.insert("id".to_string(), json!(uri));
             }
         }
+        put_comments(&mut node_data);
         Ok(ok_result(tool_call_id, "get_node", node_data))
     }
 
@@ -6981,9 +7311,11 @@ impl GraphToolExecutor {
             ));
         }
 
-        let node = context_node_summary(&ns, context.node)
+        let mut node = context_node_summary(&ns, context.node)
             .await
             .map_err(|e| ops_error_to_tool(e, "get_node_context"))?;
+        // The count only: the comments are read with get_node.
+        node["comment_count"] = comment_count_json(&context.comments);
         let paths = context_paths_summary(&ns, context.paths)
             .await
             .map_err(|e| ops_error_to_tool(e, "get_node_context"))?;
@@ -7327,7 +7659,132 @@ impl GraphToolExecutor {
         Ok(ok_result(
             tool_call_id,
             "delete_node",
-            super::deletion_confirmation::held_result(&pending, &ancestors),
+            super::deletion_confirmation::held_result("delete_node", &pending, &ancestors),
+        ))
+    }
+
+    /// `add_comment`: a comment on the whole node, or by `quote` on the part
+    /// of its text the quote covers, through the same core operations as
+    /// `nodespace comment add`, so its rules and refusals are theirs.
+    async fn exec_add_comment(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+    ) -> Result<ToolResult, ToolError> {
+        const TOOL: &str = "add_comment";
+        let params: AddCommentParams =
+            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
+                tool: TOOL.to_string(),
+                reason: e.to_string(),
+            })?;
+        let ns = self.node_service()?;
+        let node_id = node_id_arg(&params.node_id);
+        // An empty quote is read as none, a comment on the whole node: a model
+        // fills an optional parameter with "" more often than it leaves it out,
+        // and core would refuse "" as text the node does not contain. The CLI
+        // passes `--quote ""` through, since a person typed it.
+        let quote = params.quote.filter(|quote| !quote.is_empty());
+        let created = match &quote {
+            Some(quote) => {
+                ns.create_comment_by_quote(&node_id, &params.content, quote)
+                    .await
+            }
+            None => ns.create_comment(&node_id, &params.content, None).await,
+        };
+        let id = created.map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
+        let mut result = written_comment(&ns, &id, TOOL).await?;
+        result["node_id"] = json!(node_uri(&node_id));
+        result["quote"] = json!(quote);
+        Ok(ok_result(tool_call_id, TOOL, result))
+    }
+
+    /// `reply_to_comment`: a reply after the comment's other replies, as
+    /// `nodespace comment reply` adds it.
+    async fn exec_reply_to_comment(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+    ) -> Result<ToolResult, ToolError> {
+        const TOOL: &str = "reply_to_comment";
+        let params: ReplyToCommentParams =
+            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
+                tool: TOOL.to_string(),
+                reason: e.to_string(),
+            })?;
+        let ns = self.node_service()?;
+        let comment_id = node_id_arg(&params.comment_id);
+        let id = ns
+            .reply_to_comment(&comment_id, &params.content)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
+        let mut result = written_comment(&ns, &id, TOOL).await?;
+        result["comment_id"] = json!(node_uri(&comment_id));
+        Ok(ok_result(tool_call_id, TOOL, result))
+    }
+
+    /// `edit_comment`: a comment's or a reply's text replaced, at the version
+    /// given or else the current one, as `nodespace comment edit` does.
+    async fn exec_edit_comment(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+    ) -> Result<ToolResult, ToolError> {
+        const TOOL: &str = "edit_comment";
+        let params: EditCommentParams =
+            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
+                tool: TOOL.to_string(),
+                reason: e.to_string(),
+            })?;
+        let ns = self.node_service()?;
+        let id = node_id_arg(&params.id);
+        let version = match params.version {
+            Some(version) => version,
+            None => {
+                ns.get_node(&id)
+                    .await
+                    .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?
+                    .ok_or_else(|| ops_error_to_tool(OpsError::NotFound { id: id.clone() }, TOOL))?
+                    .version
+            }
+        };
+        let edited = ns
+            .edit_comment(&id, version, &params.content)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
+        Ok(ok_result(tool_call_id, TOOL, comment_summary(&edited)))
+    }
+
+    /// `delete_comment`: held, not performed, as `delete_node` is. The user
+    /// confirms before the comment and its replies, or the one reply, go.
+    /// It refuses a node that is not a comment or a reply before holding
+    /// anything, so a confirmed delete cannot take the node a comment is on.
+    async fn exec_delete_comment(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+    ) -> Result<ToolResult, ToolError> {
+        const TOOL: &str = "delete_comment";
+        let params: DeleteCommentParams =
+            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
+                tool: TOOL.to_string(),
+                reason: e.to_string(),
+            })?;
+        let ns = self.node_service()?;
+        let id = node_id_arg(&params.id);
+        ns.ensure_comment_or_reply(&id)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
+        let pending = super::deletion_confirmation::preview_deletion(&ns, &id)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?
+            .ok_or_else(|| ops_error_to_tool(OpsError::NotFound { id: id.clone() }, TOOL))?;
+        let ancestors = super::deletion_confirmation::ancestor_ids(&ns, &id)
+            .await
+            .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
+        Ok(ok_result(
+            tool_call_id,
+            TOOL,
+            super::deletion_confirmation::held_result(TOOL, &pending, &ancestors),
         ))
     }
 
@@ -7720,6 +8177,10 @@ impl AgentToolExecutor for GraphToolExecutor {
             Tool::DeleteRelationship => self.exec_delete_relationship(&tool_call_id, args).await,
             Tool::CreateQuestionTask => self.exec_create_question_task(&tool_call_id, args).await,
             Tool::CreateTask => self.exec_create_task(&tool_call_id, args).await,
+            Tool::AddComment => self.exec_add_comment(&tool_call_id, args).await,
+            Tool::ReplyToComment => self.exec_reply_to_comment(&tool_call_id, args).await,
+            Tool::EditComment => self.exec_edit_comment(&tool_call_id, args).await,
+            Tool::DeleteComment => self.exec_delete_comment(&tool_call_id, args).await,
         }
     }
 
@@ -9016,7 +9477,7 @@ mod tests {
     fn definitions_count() {
         // Derived from the registry: one definition per `Tool::ALL` entry.
         assert_eq!(all_tool_definitions().len(), Tool::ALL.len());
-        assert_eq!(all_tool_definitions().len(), 28);
+        assert_eq!(all_tool_definitions().len(), 32);
     }
 
     #[test]
@@ -9058,7 +9519,13 @@ mod tests {
         // what they want for it, not slip in silently. merge_conflict joins
         // delete_node here because it archives the loser node — the same
         // "gone from under the user" shape, reached via a different verb.
-        assert_eq!(destructive, vec!["delete_node", "merge_conflict"]);
+        // delete_comment joins them because it removes what a person wrote,
+        // with the replies under it, and is held for confirmation as
+        // delete_node is.
+        assert_eq!(
+            destructive,
+            vec!["delete_node", "merge_conflict", "delete_comment"]
+        );
     }
 
     #[test]
@@ -12913,6 +13380,281 @@ mod tests {
         assert!(
             missing.is_err(),
             "a missing node cannot be held for deletion"
+        );
+    }
+
+    /// An executor over a fresh database holding one text node with
+    /// `content`, and that node's id.
+    async fn executor_with_text_node(
+        tmp: &tempfile::TempDir,
+        content: &str,
+    ) -> (GraphToolExecutor, Arc<NodeService>, String) {
+        use nodespace_core::db::SqliteStore;
+        use nodespace_core::services::{CreateNodeParams, InsertPositionOwned};
+
+        let mut store: Arc<SqliteStore> =
+            Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+        let ns = Arc::new(NodeService::new(&mut store).await.unwrap());
+        let node = ns
+            .create_node_with_parent(CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: content.to_string(),
+                parent_id: None,
+                position: InsertPositionOwned::End,
+                properties: json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap();
+        let executor = GraphToolExecutor {
+            node_service: Some(ns.clone()),
+            embedding_service: Arc::new(RwLock::new(None)),
+            inference_engine: None,
+            playbook_lifecycle: None,
+        };
+        (executor, ns, node)
+    }
+
+    /// The comment tools add, reply to, edit and read comments through the
+    /// core comment operations, with their refusals, and leave the node they
+    /// are on as it was. A read carries the count in both formats and the
+    /// comments' text only when asked for.
+    #[tokio::test]
+    async fn comment_tools_write_and_read_comments_without_changing_the_node() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (executor, ns, node) =
+            executor_with_text_node(&tmp, "Ship the **rollout** after the review and the review")
+                .await;
+        let before = ns.get_node(&node).await.unwrap().unwrap();
+
+        let read = executor
+            .execute("get_node", json!({ "id": node }))
+            .await
+            .unwrap();
+        assert_eq!(
+            read.result["comment_count"],
+            json!({ "comments": 0, "replies": 0, "lost_highlights": 0 })
+        );
+        assert!(read.result.get("comments").is_none());
+
+        let whole = executor
+            .execute(
+                "add_comment",
+                json!({ "node_id": node_uri(&node), "content": "Who signs off?" }),
+            )
+            .await
+            .unwrap();
+        assert!(!whole.is_error, "{}", whole.result);
+        let comment_id = whole.result["id"].as_str().unwrap().to_string();
+        assert_eq!(whole.result["quote"], Value::Null);
+
+        // The quote is read in the displayed text, without the markdown.
+        let ranged = executor
+            .execute(
+                "add_comment",
+                json!({ "node_id": node, "content": "Which one?", "quote": "rollout" }),
+            )
+            .await
+            .unwrap();
+        assert!(!ranged.is_error, "{}", ranged.result);
+        for (quote, says) in [
+            ("launch", "does not occur"),
+            ("the review", "occurs 2 times"),
+        ] {
+            let refused = executor
+                .execute(
+                    "add_comment",
+                    json!({ "node_id": node, "content": "x", "quote": quote }),
+                )
+                .await
+                .expect_err("a quote that is absent or repeated is refused");
+            assert!(refused.to_string().contains(says), "{refused}");
+        }
+
+        let reply = executor
+            .execute(
+                "reply_to_comment",
+                json!({ "comment_id": comment_id, "content": "The release lead." }),
+            )
+            .await
+            .unwrap();
+        assert!(!reply.is_error, "{}", reply.result);
+        let reply_id = reply.result["id"].as_str().unwrap().to_string();
+        executor
+            .execute(
+                "reply_to_comment",
+                json!({ "comment_id": reply_id, "content": "x" }),
+            )
+            .await
+            .expect_err("a reply cannot be replied to");
+
+        let edited = executor
+            .execute(
+                "edit_comment",
+                json!({ "id": comment_id, "content": "Who signs off on it?" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited.result["version"], 2);
+        executor
+            .execute(
+                "edit_comment",
+                json!({ "id": comment_id, "content": "stale", "version": 1 }),
+            )
+            .await
+            .expect_err("an edit at a version the comment has moved past is refused");
+        executor
+            .execute("edit_comment", json!({ "id": node, "content": "x" }))
+            .await
+            .expect_err("a node that is not a comment is not edited as one");
+
+        let read = executor
+            .execute("get_node", json!({ "id": node, "comments": true }))
+            .await
+            .unwrap();
+        assert_eq!(
+            read.result["comment_count"],
+            json!({ "comments": 2, "replies": 1, "lost_highlights": 0 })
+        );
+        let comments = read.result["comments"].as_array().unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0]["id"], json!(comment_id));
+        assert_eq!(comments[0]["content"], "Who signs off on it?");
+        assert_eq!(comments[0]["quote"], Value::Null);
+        assert_eq!(comments[0]["author"], Value::Null);
+        assert_eq!(comments[0]["replies"][0]["content"], "The release lead.");
+        assert_eq!(comments[1]["quote"], "rollout");
+        assert_eq!(comments[1]["highlight_lost"], false);
+
+        let markdown = executor
+            .execute("get_node", json!({ "id": node, "format": "markdown" }))
+            .await
+            .unwrap();
+        assert_eq!(markdown.result["comment_count"]["comments"], 2);
+        assert!(markdown.result.get("comments").is_none());
+
+        let context = executor
+            .execute("get_node_context", json!({ "id": node }))
+            .await
+            .unwrap();
+        assert_eq!(context.result["node"]["comment_count"]["replies"], 1);
+        assert!(!context.result.to_string().contains("Who signs off"));
+
+        let after = ns.get_node(&node).await.unwrap().unwrap();
+        assert_eq!(
+            (after.content, after.version),
+            (before.content, before.version)
+        );
+    }
+
+    /// `delete_comment` holds the delete for the user's yes, as `delete_node`
+    /// does, and refuses a node that is not a comment or a reply before
+    /// holding anything; the confirmed delete takes the comment's replies.
+    #[tokio::test]
+    async fn delete_comment_holds_the_delete_and_refuses_other_nodes() {
+        use super::super::deletion_confirmation::{
+            execute_confirmed, held_deletions, is_held_deletion,
+        };
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (executor, ns, node) = executor_with_text_node(&tmp, "Plan the offsite").await;
+        let comment = ns.create_comment(&node, "Which week?", None).await.unwrap();
+        ns.reply_to_comment(&comment, "The second.").await.unwrap();
+
+        executor
+            .execute("delete_comment", json!({ "id": node }))
+            .await
+            .expect_err("the node a comment is on is not deleted as a comment");
+
+        let held = executor
+            .execute("delete_comment", json!({ "id": node_uri(&comment) }))
+            .await
+            .unwrap();
+        assert!(is_held_deletion(&held.result), "{}", held.result);
+        assert_eq!(held.result["descendant_count"], 1);
+        assert!(held.result["message"]
+            .as_str()
+            .unwrap()
+            .contains("call delete_comment"));
+        assert_eq!(ns.count_comments(&node).await.unwrap().comments, 1);
+
+        let record = crate::agent_types::ToolExecutionRecord {
+            tool_call_id: held.tool_call_id.clone(),
+            name: "delete_comment".into(),
+            args: json!({ "id": comment }),
+            result: held.result.clone(),
+            is_error: false,
+            duration_ms: 0,
+        };
+        let outcome = execute_confirmed(&ns, &held_deletions(&[record])).await;
+        assert_eq!(outcome.stopped, None);
+        assert_eq!(outcome.deleted[0].1, 2, "the comment and its reply");
+        let count = ns.count_comments(&node).await.unwrap();
+        assert_eq!((count.comments, count.replies), (0, 0));
+        assert!(ns.get_node(&node).await.unwrap().is_some());
+
+        // A reply is deleted alone: its comment and the other reply stay.
+        let comment = ns
+            .create_comment(&node, "Who books it?", None)
+            .await
+            .unwrap();
+        let first = ns.reply_to_comment(&comment, "Dana.").await.unwrap();
+        ns.reply_to_comment(&comment, "Or Sam.").await.unwrap();
+        let held = executor
+            .execute("delete_comment", json!({ "id": first }))
+            .await
+            .unwrap();
+        assert_eq!(held.result["descendant_count"], 0);
+        let record = crate::agent_types::ToolExecutionRecord {
+            tool_call_id: held.tool_call_id.clone(),
+            name: "delete_comment".into(),
+            args: json!({ "id": first }),
+            result: held.result.clone(),
+            is_error: false,
+            duration_ms: 0,
+        };
+        let outcome = execute_confirmed(&ns, &held_deletions(&[record])).await;
+        assert_eq!(outcome.deleted[0].1, 1, "the reply alone");
+        let count = ns.count_comments(&node).await.unwrap();
+        assert_eq!((count.comments, count.replies), (1, 1));
+
+        // An id that names no node is the model's to resolve, as for any write.
+        let missing = executor
+            .execute(
+                "delete_comment",
+                json!({ "id": "nodespace://00000000-0000-4000-8000-000000000000" }),
+            )
+            .await
+            .expect_err("no such comment");
+        assert!(
+            matches!(missing, ToolError::UnresolvedId { .. }),
+            "{missing:?}"
+        );
+    }
+
+    /// A stale edit to a comment says to re-read the comments where the
+    /// skill reads them, on the node the comment is on, not get_node_context.
+    #[tokio::test]
+    async fn a_stale_comment_edit_names_the_read_the_skill_teaches() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (executor, ns, node) = executor_with_text_node(&tmp, "Plan the offsite").await;
+        let comment = ns.create_comment(&node, "Which week?", None).await.unwrap();
+        let version = ns.get_node(&comment).await.unwrap().unwrap().version;
+        ns.edit_comment(&comment, version, "Which week in May?")
+            .await
+            .unwrap();
+        let refused = executor
+            .execute(
+                "edit_comment",
+                json!({ "id": comment, "content": "Which day?", "version": version }),
+            )
+            .await
+            .expect_err("a stale version is refused");
+        let message = refused.to_string();
+        assert!(
+            message.contains("get_node and comments=true") && !message.contains("get_node_context"),
+            "{message}"
         );
     }
 

@@ -157,8 +157,9 @@ pub async fn ancestor_ids(
 /// subtree traversal.
 const MAX_ANCESTOR_DEPTH: usize = 100;
 
-/// The tool result a held `delete_node` returns to the model.
-pub fn held_result(pending: &PendingDeletion, ancestors: &[String]) -> Value {
+/// The tool result a held delete returns to the model: `tool` is the delete
+/// it called, `delete_node` or `delete_comment`.
+pub fn held_result(tool: &str, pending: &PendingDeletion, ancestors: &[String]) -> Value {
     json!({
         HELD_KEY: true,
         "id": super::tools::node_uri(&pending.node_id),
@@ -167,9 +168,11 @@ pub fn held_result(pending: &PendingDeletion, ancestors: &[String]) -> Value {
         "version": pending.version,
         "descendant_count": pending.descendant_count,
         "ancestor_ids": ancestors,
-        "message": "Not deleted yet. The user will be shown this record and asked to confirm; \
-                    it is deleted only if they say yes. If the request covers other records, \
-                    call delete_node for each of them too; otherwise stop.",
+        "message": format!(
+            "Not deleted yet. The user will be shown this record and asked to confirm; it is \
+             deleted only if they say yes. If the request covers other records, call {tool} \
+             for each of them too; otherwise stop."
+        ),
     })
 }
 
@@ -522,7 +525,7 @@ mod tests {
             tool_call_id: "c".into(),
             name: "delete_node".into(),
             args: json!({ "id": id }),
-            result: held_result(&target(id, title, 0), &ancestors),
+            result: held_result("delete_node", &target(id, title, 0), &ancestors),
             is_error: false,
             duration_ms: 0,
         }

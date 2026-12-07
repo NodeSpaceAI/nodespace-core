@@ -441,8 +441,10 @@ impl NodeService {
         }
     }
 
-    /// Refuse `id` unless it is a comment or a reply.
-    async fn ensure_comment_or_reply(&self, id: &str) -> Result<(), NodeServiceError> {
+    /// Refuse `id` unless it is a comment or a reply: what a comment edit or
+    /// delete checks first, and what a caller that holds a delete for
+    /// confirmation checks before holding it.
+    pub async fn ensure_comment_or_reply(&self, id: &str) -> Result<(), NodeServiceError> {
         let node = self
             .get_node(id)
             .await?

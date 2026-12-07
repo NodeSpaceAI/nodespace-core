@@ -1993,6 +1993,40 @@ async fn organization_not_for_leaves_filing_scores_unchanged() {
     );
 }
 
+/// The cost side of Commenting on a Node's `not_for`: these comment requests
+/// score exactly as they would without it. Two others are lowered and keep
+/// their place, leading the tool skills, which the matrix holds: "reply to
+/// Dana's comment on the rollout plan" by 0.007 (0.795 to 0.788) and "answer
+/// the question Priya asked in the comments on the pricing page" by 0.006
+/// (0.845 to 0.839), each nearest the pending-question sentence. Its deleting
+/// sentence says "a comment" and not "a reply": with "or a reply" Dana's
+/// request lost 0.025. What it buys is held by the matrix ("delete the comment
+/// I left on the venue list" leads with Node Deletion, which holds
+/// `delete_comment`, and "deal with pending question for me to reply to", the
+/// query Stage 1 writes for a question waiting on the user, is not led by
+/// this skill) and by `control_prompt_still_routes_organization_every_rep`
+/// ("Add this note to my reading list collection" keeps Organization in the
+/// window).
+#[tokio::test]
+#[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
+async fn commenting_not_for_leaves_comment_scores_unchanged() {
+    let Some(changed) = requests_its_not_for_changes(
+        "Commenting on a Node",
+        &[
+            "what did people say in the comments on the sync decision?",
+            "comment on the word 'quarterly' in the planning doc to ask which quarter",
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    assert!(
+        changed.is_empty(),
+        "Commenting on a Node's not_for changed its score on comment requests {changed:?}"
+    );
+}
+
 /// Every skill that carries a `not_for`, with the live guards that measured
 /// it: at least one showing the confused requests reach the right skill, and
 /// one showing the skill's own requests are left as they were.
@@ -2063,6 +2097,14 @@ const NOT_FOR_GUARDS: &[(&str, &[&str])] = &[
             "remove_requests_mentioning_a_state_route_node_deletion",
             "removing_a_field_still_reaches_graph_editing",
             "graph_editing_not_for_leaves_completion_state_scores_unchanged",
+        ],
+    ),
+    (
+        "Commenting on a Node",
+        &[
+            "skills_win_their_requests",
+            "control_prompt_still_routes_organization_every_rep",
+            "commenting_not_for_leaves_comment_scores_unchanged",
         ],
     ),
     (

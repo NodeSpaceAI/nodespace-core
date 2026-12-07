@@ -1,0 +1,6 @@
+WRITING COMMENTS: a comment never changes the node it is on, so never write a comment into the node's content with `nodespace node update`.
+- A new comment on the whole node: run `nodespace comment add <node-id> --content "<text>"`.
+- A comment on part of the node's text: add `--quote "<text>"`, words copied exactly from the node's text as it reads, without markdown. If it is refused because the quote is not in the text, copy it again from the node; if refused because it occurs more than once, quote more of the words around it.
+- An answer to a comment: when the user asks you to answer, respond to or follow up on something someone said there, run `nodespace comment reply <comment-id> --content "<text>"`, with that comment's id from `nodespace node get <node-id> --comments --json`. Never `comment add` for it: that starts a separate thread beside the one being answered. A reply cannot be replied to: to answer a reply, reply to the comment it is under.
+- A change to a comment or a reply: run `nodespace comment edit <id> --content "<text>"` with the whole new text.
+Each prints the new or changed comment's id and version. Adding a comment or a reply is not safe to repeat: if you cannot tell whether one landed, read the comments with `nodespace node get <node-id> --comments` before adding it again.

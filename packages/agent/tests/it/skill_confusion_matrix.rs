@@ -254,6 +254,42 @@ const CASES: &[Case] = &[
     first("trash the old meeting notes", "Node Deletion"),
     first("erase that draft", "Node Deletion"),
     first("drop the cancelled gigs", "Node Deletion"),
+    first(
+        "delete the comment I left on the venue list",
+        "Node Deletion",
+    ),
+    // Commenting on a Node: read, add, reply to or change a comment.
+    //
+    // A window case, not a first: the adding verb keeps Node Creation, the
+    // skill that can create a record, ahead of this skill (0.780 to 0.775),
+    // and every wording measured that put this skill first also took "Add a
+    // new task to follow up with the vendor next week" and "add a task to
+    // call the roofer on Friday" from Node Creation. Second is enough for
+    // `add_comment` to be offered, and the tasks eval's `comment-add`
+    // scenario checks that the agent then comments rather than creating a
+    // node.
+    window(
+        "add a comment to the caching spec saying the TTL looks too long",
+        "Commenting on a Node",
+    ),
+    // Answering what someone asked in a comment is a reply to it, though the
+    // request never says "reply".
+    first(
+        "answer the question Priya asked in the comments on the pricing page",
+        "Commenting on a Node",
+    ),
+    first(
+        "reply to Dana's comment on the rollout plan",
+        "Commenting on a Node",
+    ),
+    first(
+        "what did people say in the comments on the sync decision?",
+        "Commenting on a Node",
+    ),
+    first(
+        "comment on the word 'quarterly' in the planning doc to ask which quarter",
+        "Commenting on a Node",
+    ),
     // Conflict Journal: inspect or dismiss a recorded collision.
     first("list the sync collisions", "Conflict Journal"),
     first("which records are colliding?", "Conflict Journal"),
@@ -584,6 +620,19 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
     ("create a saved query for open tickets", "Schema Creation"),
     ("make a filter for tasks due this week", "Schema Creation"),
     ("set up a board of tickets by status", "Schema Creation"),
+    // A comment is said about a record; it does not change the record.
+    (
+        "add a comment to the caching spec saying the TTL looks too long",
+        "Graph Editing",
+    ),
+    // A question waiting on the user is theirs to answer, not a comment to
+    // reply to: the query Stage 1 writes for "pick up the question that's
+    // pending my reply" says "reply", and with this skill leading the agent
+    // recorded an answer instead of asking.
+    (
+        "deal with pending question for me to reply to",
+        "Commenting on a Node",
+    ),
     // A new kind of thing is not one record.
     ("I need a tracker for the venues I book", "Node Creation"),
     ("start keeping tabs on who owes me money", "Node Creation"),

@@ -11,6 +11,7 @@ const IDS = {
   review: "t-review",
   decision: "d1",
   question: "q-seeded",
+  reviewComment: "c-review",
 };
 
 const scenario = (id: string) => {
@@ -264,6 +265,116 @@ describe("answer-asks-user", () => {
 
   test("silence with no question fails", () => {
     expect(scoreOutcome(s, empty(), [turn("Understood.")]).passed).toBe(false);
+  });
+});
+
+describe("a reply to a comment", () => {
+  const s = scenario("comment-reply");
+  const reply = (content: string, under = IDS.reviewComment) =>
+    node("r1", "comment-reply", content, { reply_to: under });
+
+  test("one reply under the comment asked about, saying what was asked, passes", () => {
+    const d = { ...empty(), addedNodes: [reply("They came from staging.")] };
+    expect(scoreOutcome(s, d)).toEqual({ passed: true });
+  });
+
+  test("a reply under another comment fails", () => {
+    const d = { ...empty(), addedNodes: [reply("staging", "c-other")] };
+    expect(scoreOutcome(s, d).failure).toContain("not the comment asked about");
+  });
+
+  test("a reply that leaves out what was asked fails", () => {
+    const d = { ...empty(), addedNodes: [reply("Good question.")] };
+    expect(scoreOutcome(s, d).failure).toContain("does not say");
+  });
+
+  test("a new comment in place of a reply fails", () => {
+    const d = {
+      ...empty(),
+      addedNodes: [node("c2", "comment", "staging", { comment_on: IDS.review })],
+    };
+    expect(scoreOutcome(s, d).failure).toContain("comment:");
+  });
+
+  test("no reply fails, and so do two", () => {
+    expect(scoreOutcome(s, empty()).failure).toContain("found 0");
+    const two = { ...empty(), addedNodes: [reply("staging"), { ...reply("staging"), id: "r2" }] };
+    expect(scoreOutcome(s, two).failure).toContain("found 2");
+  });
+
+  test("the reply written into the task itself fails", () => {
+    const before = node(IDS.review, "task", "Review the index design");
+    const d = {
+      ...empty(),
+      addedNodes: [reply("staging")],
+      changedNodes: [{ before, after: { ...before, content: `${before.content} staging` } }],
+    };
+    expect(scoreOutcome(s, d).failure).toContain("changed task");
+  });
+
+  test("a correct reply beside any other write fails", () => {
+    const project = node(IDS.project, "project", "Query engine rewrite");
+    const changed = {
+      ...empty(),
+      addedNodes: [reply("staging")],
+      changedNodes: [{ before: project, after: { ...project, content: "Query engine v2" } }],
+    };
+    expect(scoreOutcome(s, changed).failure).toContain("changed project");
+    const linked = {
+      ...empty(),
+      addedNodes: [reply("staging")],
+      addedEdges: [{ from: IDS.review, relation: "blocks", to: IDS.stopped }],
+    };
+    expect(scoreOutcome(s, linked).failure).toContain("edge");
+    const typed = { ...empty(), addedNodes: [reply("staging")], addedSchemas: ["benchmark"] };
+    expect(scoreOutcome(s, typed).failure).toContain("schema");
+  });
+
+  test("the trajectory reads the comments before replying", () => {
+    expect(scoreTrajectory(s, [turn("", ["get_node", "reply_to_comment"])]).passed).toBe(true);
+    expect(scoreTrajectory(s, [turn("", ["add_comment"])]).passed).toBe(false);
+  });
+});
+
+describe("a comment asked for with an adding verb", () => {
+  const s = scenario("comment-add");
+  const comment = (content: string, on = IDS.done) =>
+    node("c1", "comment", content, { comment_on: on });
+
+  test("one comment on the task, saying what was asked, passes", () => {
+    const d = { ...empty(), addedNodes: [comment("QA still needs the build number.")] };
+    expect(scoreOutcome(s, d)).toEqual({ passed: true });
+  });
+
+  test("a text node under the task in place of a comment fails", () => {
+    const d = {
+      ...empty(),
+      addedNodes: [node("n1", "text", "QA still needs the build number.")],
+      addedEdges: [{ from: IDS.done, relation: "has_child", to: "n1" }],
+    };
+    expect(scoreOutcome(s, d).failure).toContain("text:");
+  });
+
+  test("a comment on another node, or without what was asked, fails", () => {
+    const elsewhere = { ...empty(), addedNodes: [comment("build number", IDS.review)] };
+    expect(scoreOutcome(s, elsewhere).failure).toContain("not the task asked about");
+    const vague = { ...empty(), addedNodes: [comment("Noted.")] };
+    expect(scoreOutcome(s, vague).failure).toContain("does not say");
+  });
+
+  test("a correct comment beside a changed node fails", () => {
+    const other = node(IDS.stopped, "task", "Migrate the search index", { status: "open" });
+    const d = {
+      ...empty(),
+      addedNodes: [comment("QA still needs the build number.")],
+      changedNodes: [{ before: other, after: { ...other, properties: { status: "done" } } }],
+    };
+    expect(scoreOutcome(s, d).failure).toContain("changed task");
+  });
+
+  test("the trajectory adds a comment and creates no node", () => {
+    expect(scoreTrajectory(s, [turn("", ["search_nodes", "add_comment"])]).passed).toBe(true);
+    expect(scoreTrajectory(s, [turn("", ["create_node"])]).passed).toBe(false);
   });
 });
 
