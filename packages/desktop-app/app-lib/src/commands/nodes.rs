@@ -947,6 +947,7 @@ pub async fn query_nodes_simple(
             // The app keeps one copy of each node in its store, whichever
             // view loaded it, so it takes every node at its own scope.
             own_scope: true,
+            with_root: false,
             include_archived: false,
             id: query.id,
             mentioned_by: query.mentioned_by,

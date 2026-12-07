@@ -387,6 +387,7 @@ nodespace node query --type task
 nodespace node query --content-contains "authentication" --limit 10
 nodespace node query --title-contains "Ticket" --type text
 nodespace node query --mentioned-by <node-id>
+nodespace node query --content-contains "authentication" --with-root
 ```
 
 **Options:**
@@ -1208,6 +1209,7 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--type <NODE_TYPE>` — Filter by node type (e.g. `text`, `task`)
 - `--limit <LIMIT>` — Maximum number of results (0 = server default)
 - `--offset <OFFSET>` — Result offset for pagination
+- `--with-root` — Show where each match sits: the id and title of its root node (a root names itself) and, with `--content-contains`, a short snippet around the matched text. Use it instead of walking up from each match
 
 **`nodespace node batch-get`** — Fetch multiple nodes in one request
 

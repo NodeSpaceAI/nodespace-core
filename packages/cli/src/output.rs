@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use nodespace_daemon::nodespace::{
     BodyNode, CommentCount, CommentThreadData, ConflictRecord as ConflictRecordProto, ContextItem,
-    ContextNode, DeleteNodeResponse, DryRunUpdateResponse, GetNodeContextResponse,
+    ContextNode, DeleteNodeResponse, DryRunUpdateResponse, GetNodeContextResponse, MatchContext,
     MergeNodesResponse, NodeBody, NodeListResponse, NodeReference, PathNodes,
     RunSavedQueryResponse, SkillComparison,
 };
@@ -397,7 +397,18 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
         let value = json!({
             "count": response.count,
             "collection_id": response.collection_id,
-            "nodes": response.nodes.iter().map(node_to_json).collect::<Vec<_>>(),
+            "nodes": response
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(idx, node)| {
+                    let mut value = node_to_json(node);
+                    if let Some(context) = response.match_contexts.get(idx) {
+                        add_match_context_json(&mut value, context);
+                    }
+                    value
+                })
+                .collect::<Vec<_>>(),
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
@@ -414,7 +425,38 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
         if idx > 0 {
             writeln!(out)?;
         }
-        write_human_node(out, node)?;
+        write_node_fields(out, node)?;
+        if let Some(context) = response.match_contexts.get(idx) {
+            write_match_context(out, context)?;
+        }
+        write_node_content(out, node)?;
+    }
+    Ok(())
+}
+
+/// Adds a match's root (and snippet, when it has one) to its node's JSON:
+/// `root: {id, title}` (no `title` for a root of a type that gets none) and
+/// `snippet`. Only called for a query that asked for them.
+fn add_match_context_json(value: &mut serde_json::Value, context: &MatchContext) {
+    let mut root = json!({ "id": context.root_id });
+    if let Some(title) = &context.root_title {
+        root["title"] = json!(title);
+    }
+    value["root"] = root;
+    if let Some(snippet) = &context.snippet {
+        value["snippet"] = json!(snippet);
+    }
+}
+
+/// A match's root and snippet lines in human mode, under the node's fields.
+fn write_match_context(out: &mut impl Write, context: &MatchContext) -> Result<()> {
+    let clean = sanitize_for_terminal;
+    writeln!(out, "root_id:         {}", clean(&context.root_id))?;
+    if let Some(title) = &context.root_title {
+        writeln!(out, "root_title:      {}", clean(title))?;
+    }
+    if let Some(snippet) = &context.snippet {
+        writeln!(out, "snippet:         {}", clean(snippet))?;
     }
     Ok(())
 }
@@ -436,6 +478,7 @@ pub fn print_saved_query_run(response: &RunSavedQueryResponse, json: bool) -> Re
             nodes: response.nodes.clone(),
             count: response.count,
             collection_id: String::new(),
+            match_contexts: Vec::new(),
         },
         false,
     )?;

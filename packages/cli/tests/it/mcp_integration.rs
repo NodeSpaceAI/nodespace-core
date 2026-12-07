@@ -558,6 +558,58 @@ async fn mcp_edits_a_nodes_text_in_place() {
     wait_for_clean_exit(child).await;
 }
 
+/// A client with only the `nodespace` tool asks a node query for each match's
+/// root and snippet, as a shell does.
+#[tokio::test]
+async fn mcp_node_query_with_root_names_the_root_and_a_snippet() {
+    let (sock, _shutdown, _daemon_dir) = spawn_routing_daemon().await;
+    let home = isolated_home();
+    let mut child = spawn_server(nodespace_mcp(&sock, home.path()));
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let root = result_json(
+        &call_tool(
+            &mut stdin,
+            &mut stdout,
+            1,
+            "node create --type task --content 'Plan the launch'",
+        )
+        .await,
+    );
+    let root_id = root["id"].as_str().expect("id").to_string();
+    let args =
+        format!("node create --type text --parent {root_id} --content 'Book the quokkahall early'");
+    let child_id = result_json(&call_tool(&mut stdin, &mut stdout, 2, &args).await)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+
+    let found = result_json(
+        &call_tool(
+            &mut stdin,
+            &mut stdout,
+            3,
+            "node query --content-contains quokkahall --with-root",
+        )
+        .await,
+    );
+    let hit = &found["nodes"][0];
+    assert_eq!(hit["id"], child_id, "{found}");
+    assert_eq!(hit["root"]["id"], root_id, "{found}");
+    assert_eq!(hit["root"]["title"], "Plan the launch", "{found}");
+    assert!(
+        hit["snippet"]
+            .as_str()
+            .expect("snippet")
+            .contains("Book the quokkahall early"),
+        "{found}"
+    );
+
+    drop(stdin);
+    wait_for_clean_exit(child).await;
+}
+
 /// A fake, always-resolvable `nodespace` executable placed first on `PATH`,
 /// so `resolveNodespaceBinaryPath`'s real `which nodespace` call (in
 /// `packages/skill/src/mcp-installer.ts`) deterministically finds this
