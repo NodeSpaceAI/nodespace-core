@@ -152,9 +152,19 @@ impl Harness {
         self.assignees(task).await
     }
 
-    /// Wait long enough for a reactive rule that would fire to have fired.
-    async fn quiet(&self) {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+    /// Wait until the engine has handled every change made so far, by
+    /// starting a control issue after them and waiting for the Play to assign
+    /// it. The engine handles changes in the order they are made, so once the
+    /// control is assigned, a change made before it that would have assigned
+    /// someone has done so. Needs the Play switched on.
+    async fn settle(&self) -> Result<()> {
+        let control = self.issue().await?;
+        self.set_status(&control, "in_progress").await?;
+        assert!(
+            !self.settled_assignees(&control).await?.is_empty(),
+            "the control issue was never assigned, so the engine did not run"
+        );
+        Ok(())
     }
 
     async fn local_person(&self) -> Result<String> {
@@ -190,8 +200,9 @@ async fn set_status_with(service: &NodeService, id: &str, status: &str) -> Resul
     Ok(())
 }
 
+/// A play's switch, as a play node stores it: under its type's namespace.
 fn play_enabled(play: &Node) -> bool {
-    play.properties["play"]["enabled"] == json!(true) || play.properties["enabled"] == json!(true)
+    play.properties["play"]["enabled"] == json!(true)
 }
 
 #[tokio::test]
@@ -206,7 +217,9 @@ async fn the_play_is_seeded_off_and_starting_an_issue_then_assigns_nobody() -> R
 
     let issue = h.issue().await?;
     h.set_status(&issue, "in_progress").await?;
-    h.quiet().await;
+    // With the Play off there is no control issue to wait on, so this waits
+    // for longer than a switched-on Play takes to assign one.
+    tokio::time::sleep(Duration::from_millis(800)).await;
 
     assert!(h.assignees(&issue).await?.is_empty());
     h.shutdown().await;
@@ -253,7 +266,7 @@ async fn starting_an_issue_assigned_to_someone_else_leaves_its_assignee() -> Res
     h.assign(&grace, &issue).await?;
 
     h.set_status(&issue, "in_progress").await?;
-    h.quiet().await;
+    h.settle().await?;
 
     assert_eq!(h.assignees(&issue).await?, [grace]);
     h.shutdown().await;
@@ -269,7 +282,7 @@ async fn a_refused_status_change_assigns_nobody() -> Result<()> {
 
     let refused = h.set_status(&issue, "in_progress").await;
     assert!(refused.is_err(), "the start should be refused");
-    h.quiet().await;
+    h.settle().await?;
 
     assert!(h.assignees(&issue).await?.is_empty());
     h.shutdown().await;
@@ -283,7 +296,7 @@ async fn the_play_never_assigns_a_plain_task() -> Result<()> {
     let task = h.create("task", json!({ "status": "open" })).await?;
 
     h.set_status(&task, "in_progress").await?;
-    h.quiet().await;
+    h.settle().await?;
 
     assert!(h.assignees(&task).await?.is_empty());
     h.shutdown().await;
@@ -301,11 +314,11 @@ async fn a_start_applied_from_another_device_assigns_nobody() -> Result<()> {
         .with_write_context(WriteContext {
             skip_playbook_triggers: true,
             skip_invariant_rules: true,
-            skip_author_links: false,
+            skip_author_links: true,
         });
 
     set_status_with(&applying, &issue, "in_progress").await?;
-    h.quiet().await;
+    h.settle().await?;
 
     assert!(h.assignees(&issue).await?.is_empty());
     h.shutdown().await;

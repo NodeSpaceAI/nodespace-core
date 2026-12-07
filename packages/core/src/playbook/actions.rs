@@ -288,6 +288,12 @@ pub(crate) const CURRENT_PERSON_ROOT: &str = "current_person";
 /// Whether a binding template (the text between `{` and `}`, or a `for_each`
 /// path) reads the current person anywhere: as its root, or inside a
 /// function call's arguments such as `add_days(current_person.joined, 1)`.
+///
+/// It matches the word in the text, not in a parse, so it errs toward
+/// refusing: a quoted `'current_person'` inside a `.where(...)` predicate
+/// counts too. A rule that names the current person where it cannot is
+/// refused at save time, so a false match costs a rewording, while a miss
+/// would let a rule save that names someone it cannot know.
 pub(crate) fn binding_reads_current_person(binding: &str) -> bool {
     let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     binding

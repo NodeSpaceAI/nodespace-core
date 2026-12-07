@@ -23,7 +23,7 @@
 use crate::models::SchemaNode;
 use crate::playbook::actions::{
     action_list_signature, binding_reads_current_person, collect_binding_templates_in_value,
-    collect_where_chains, extract_binding_templates, parse_function_call, parse_where_chain,
+    collect_where_chains, parse_function_call, parse_where_chain,
 };
 use crate::playbook::graph_resolver::declared_collection_type;
 use crate::playbook::path_extractor;
@@ -235,10 +235,17 @@ pub enum PlayValidationError {
     /// invariant rule is re-run by a device that pulls a node violating it
     /// (the repair), where the current person is someone else.
     CurrentPersonUnavailable {
-        /// `"scheduled"` or `"invariant"`: the kind of rule that cannot name it.
-        rule_kind: &'static str,
+        rule_kind: CurrentPersonRuleKind,
         location: String,
     },
+}
+
+/// The kinds of rule that cannot name the current person, each for its own
+/// reason (see [`PlayValidationError::CurrentPersonUnavailable`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurrentPersonRuleKind {
+    Scheduled,
+    Invariant,
 }
 
 impl std::fmt::Display for PlayValidationError {
@@ -410,17 +417,22 @@ impl std::fmt::Display for PlayValidationError {
                 rule_kind,
                 location,
             } => {
-                let why = if *rule_kind == "scheduled" {
-                    "it runs on a schedule, so no person made the change it acts on"
-                } else {
-                    "another device re-runs it on a node pulled from sync, where the current \
-                     person is someone else"
+                let (kind, why) = match rule_kind {
+                    CurrentPersonRuleKind::Scheduled => (
+                        "scheduled",
+                        "it runs on a schedule, so no person made the change it acts on",
+                    ),
+                    CurrentPersonRuleKind::Invariant => (
+                        "invariant",
+                        "another device re-runs it on a node pulled from sync, where the \
+                         current person is someone else",
+                    ),
                 };
                 write!(
                     f,
                     "a {} rule can't refer to the current person (at {}): {}. Use a \
                      reactive graph_event rule, or name the person through the node",
-                    rule_kind, location, why
+                    kind, location, why
                 )
             }
         }
@@ -698,8 +710,8 @@ pub async fn validate_play(
             // differently; both spellings are refused, in the `for_each` path
             // and in every `{binding}` of the params.
             let current_person_unavailable = match (&rule.trigger, rule.class) {
-                (ParsedTrigger::Scheduled { .. }, _) => Some("scheduled"),
-                (_, RuleClass::Invariant) => Some("invariant"),
+                (ParsedTrigger::Scheduled { .. }, _) => Some(CurrentPersonRuleKind::Scheduled),
+                (_, RuleClass::Invariant) => Some(CurrentPersonRuleKind::Invariant),
                 _ => None,
             };
             for (binding, site) in where_chain_sources(action) {
@@ -1742,17 +1754,14 @@ async fn validate_relationship_action(
     }
 
     // The relationship is declared on the source's type. The source is the
-    // trigger node unless it is the current person, which is a person. If the
-    // trigger node_type is unknown (already flagged), skip this check.
-    let names_current_person = params
+    // trigger node unless it is the current person's id, which names a
+    // person. If the trigger node_type is unknown (already flagged), skip
+    // this check.
+    let source_is_current_person = params
         .get("source_id")
         .and_then(|v| v.as_str())
-        .is_some_and(|source| {
-            extract_binding_templates(source)
-                .iter()
-                .any(|binding| binding_reads_current_person(binding))
-        });
-    let Some(nt) = (if names_current_person {
+        .is_some_and(|source| source.trim() == "{current_person.id}");
+    let Some(nt) = (if source_is_current_person {
         Some(crate::models::CoreNodeType::Person.as_str())
     } else {
         trigger_node_type
@@ -6610,7 +6619,7 @@ mod tests {
             })
         }
 
-        fn current_person_errors(errors: &[PlayValidationError]) -> Vec<&'static str> {
+        fn current_person_errors(errors: &[PlayValidationError]) -> Vec<CurrentPersonRuleKind> {
             errors
                 .iter()
                 .filter_map(|e| match e {
@@ -6664,7 +6673,11 @@ mod tests {
             });
             let in_params = parsed(rule("reactive", scheduled.clone(), assign_action()));
             let errors = validate_play(&[in_params], &svc).await.unwrap_err();
-            assert_eq!(current_person_errors(&errors), ["scheduled"], "{errors:?}");
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Scheduled],
+                "{errors:?}"
+            );
             assert!(
                 errors
                     .iter()
@@ -6685,7 +6698,11 @@ mod tests {
                 }),
             ));
             let errors = validate_play(&[in_a_property], &svc).await.unwrap_err();
-            assert_eq!(current_person_errors(&errors), ["scheduled"], "{errors:?}");
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Scheduled],
+                "{errors:?}"
+            );
         }
 
         /// An invariant rule is re-run on another device by the repair, where
@@ -6706,7 +6723,11 @@ mod tests {
                 }),
             ));
             let errors = validate_play(&[rule], &svc).await.unwrap_err();
-            assert_eq!(current_person_errors(&errors), ["invariant"], "{errors:?}");
+            assert_eq!(
+                current_person_errors(&errors),
+                [CurrentPersonRuleKind::Invariant],
+                "{errors:?}"
+            );
         }
 
         /// Saving a play whose scheduled rule names the current person is
