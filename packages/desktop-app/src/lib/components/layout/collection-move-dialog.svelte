@@ -31,16 +31,19 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    <!-- Mounted with the dialog's content: the form starts on the first choice
-         each time the dialog opens, and a recomputed list of choices while it is
-         open does not undo what the person has picked. -->
-    <CollectionMoveForm
-      {targets}
-      onMove={(parentId) => {
-        onMove(parentId);
-        open = false;
-      }}
-      onCancel={() => (open = false)}
-    />
+    <!-- Mounted only while open: the form starts on the first choice each time
+         the dialog opens, even when it is reopened while its closing content is
+         still mounted for an exit animation, and a recomputed list of choices
+         while it is open does not undo what the person has picked. -->
+    {#if open}
+      <CollectionMoveForm
+        {targets}
+        onMove={(parentId) => {
+          onMove(parentId);
+          open = false;
+        }}
+        onCancel={() => (open = false)}
+      />
+    {/if}
   </Dialog.Content>
 </Dialog.Root>
