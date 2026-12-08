@@ -12,17 +12,20 @@ vi.mock('$lib/utils/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
 }));
 
-import type { CommentThread, Node } from '$lib/types';
+import type { CommentRange, CommentThread, Node } from '$lib/types';
 
 const mockGetRootComments = vi.fn<(rootId: string) => Promise<CommentThread[]>>();
-const mockCreateComment = vi.fn<(targetId: string, content: string) => Promise<Node>>();
+const mockCreateComment =
+  vi.fn<(targetId: string, content: string, selection?: CommentRange | null) => Promise<Node>>();
 const mockReply = vi.fn<(commentId: string, content: string) => Promise<Node>>();
 const mockDelete = vi.fn<(id: string, version: number) => Promise<unknown>>();
 const mockEdit = vi.fn<(id: string, content: string, version: number) => Promise<Node>>();
 vi.mock('$lib/services/backend-adapter', () => ({
   backendAdapter: {
     getRootComments: (rootId: string) => mockGetRootComments(rootId),
-    createComment: (targetId: string, content: string) => mockCreateComment(targetId, content),
+    createComment: (targetId: string, content: string, selection?: CommentRange | null) =>
+      mockCreateComment(targetId, content, selection),
+    getHighlights: async () => ({ displayedText: null, highlights: [] }),
     replyToComment: (commentId: string, content: string) => mockReply(commentId, content),
     deleteComment: (id: string, version: number) => mockDelete(id, version),
     editComment: (id: string, content: string, version: number) => mockEdit(id, content, version)
@@ -65,14 +68,31 @@ function thread(
 
 let detach: (() => void) | null = null;
 
-async function openPanel(threads: CommentThread[] | Error, targetId = 'root') {
+async function openPanel(
+  threads: CommentThread[] | Error,
+  targetId = 'root',
+  selection: CommentRange | null = null
+) {
   if (threads instanceof Error) mockGetRootComments.mockRejectedValue(threads);
   else mockGetRootComments.mockResolvedValue(threads);
   detach = commentsStore.attach('root');
   await waitFor(() => expect(commentsStore.get('root')?.status).not.toBe('loading'));
   return render(CommentsPanel, {
-    props: { rootId: 'root', paneId: 'pane', targetId, activeCommentId: null }
+    props: { rootId: 'root', paneId: 'pane', targetId, activeCommentId: null, selection }
   });
+}
+
+/** A range comment made at `minute` past ten, drawn or with its highlight lost. */
+function onRange(id: string, minute: number, lost: boolean): CommentThread {
+  const range = { start: 0, end: 5, quote: `quote ${id}` };
+  const made = `2026-12-01T10:${String(minute).padStart(2, '0')}:00Z`;
+  return {
+    ...thread(id, 'child', `Comment ${id}`),
+    comment: { ...node(id, 'comment', `Comment ${id}`, 3), createdAt: made },
+    range,
+    highlight: lost ? null : range,
+    highlightLost: lost
+  };
 }
 
 describe('CommentsPanel', () => {
@@ -138,7 +158,53 @@ describe('CommentsPanel', () => {
     await fireEvent.input(getByLabelText('New comment'), { target: { value: 'New' } });
     await fireEvent.click(getByRole('button', { name: 'Comment' }));
 
-    await waitFor(() => expect(mockCreateComment).toHaveBeenCalledWith('child', 'New'));
+    await waitFor(() => expect(mockCreateComment).toHaveBeenCalledWith('child', 'New', null));
+  });
+
+  it('adds a comment on selected text, showing its quote, and marks the new comment open', async () => {
+    const selection = { start: 5, end: 14, quote: '\uFFFC for two' };
+    const { getByLabelText, getByRole, container } = await openPanel([], 'child', selection);
+    commentsStore.openPanelOnSelection('pane', 'root', 'child', selection);
+    mockCreateComment.mockResolvedValue(node('c9', 'comment', 'Why?'));
+
+    expect(container.querySelector('[data-comments-selection]')?.textContent).toBe('@ for two');
+    const box = getByLabelText('New comment');
+    expect(box.getAttribute('placeholder')).toBe('Comment on the selected text');
+    await fireEvent.input(box, { target: { value: 'Why?' } });
+    await fireEvent.click(getByRole('button', { name: 'Comment' }));
+
+    await waitFor(() =>
+      expect(mockCreateComment).toHaveBeenCalledWith('child', 'Why?', selection)
+    );
+    await waitFor(() =>
+      expect(commentsStore.panel('pane', 'root')).toEqual({
+        targetId: 'child',
+        activeCommentId: 'c9',
+        align: false,
+        selection: null
+      })
+    );
+  });
+
+  it('lists a lost highlight among the whole-node comments, struck through as text changed', async () => {
+    // As the daemon orders them: range comments, then whole-node ones, oldest first.
+    const whole = {
+      ...thread('w', 'child', 'Comment w'),
+      comment: { ...node('w', 'comment', 'Comment w', 3), createdAt: '2026-12-01T10:02:00Z' }
+    };
+    const { container } = await openPanel([
+      onRange('lost', 1, true),
+      onRange('drawn', 3, false),
+      whole
+    ]);
+
+    const bodies = [...container.querySelectorAll('[data-comment-group="child"] .thread')].map(
+      (el) => el.getAttribute('data-comment-thread')
+    );
+    expect(bodies).toEqual(['drawn', 'lost', 'w']);
+    const lost = container.querySelector('.thread__quote--lost') as HTMLElement;
+    expect(lost.querySelector('s')?.textContent).toBe('quote lost');
+    within(lost).getByText('text changed');
   });
 
   it('shows an author only when one is recorded', async () => {

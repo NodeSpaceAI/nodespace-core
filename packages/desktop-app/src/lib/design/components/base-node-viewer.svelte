@@ -1293,6 +1293,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       {paneId}
       targetId={commentsPanel.targetId}
       activeCommentId={commentsPanel.activeCommentId}
+      selection={commentsPanel.selection}
     />
     {#if viewerElement && scrollContainer}
       <CommentsConnector

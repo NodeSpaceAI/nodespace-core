@@ -17,6 +17,11 @@
 //! each time it is asked for and never written back
 //! ([`resolve_highlight`]): at the range when the text there still equals the
 //! quote, else at the quote's only occurrence, else it is lost.
+//!
+//! A range taken from a selection is widened to whole formatting units
+//! ([`widen_to_units`]): one that starts or ends inside bold, italic,
+//! strikethrough, a link or a code span covers all of it. A mention is one
+//! character, so a range always covers it whole.
 
 use crate::models::{CommentRange, CoreNodeType};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -52,10 +57,47 @@ static UUID: LazyLock<Regex> = LazyLock::new(|| {
 /// when the app does not show the type as inline markdown and so no range of
 /// it can be commented on.
 pub fn displayed_text(core: Option<CoreNodeType>, content: &str) -> Option<String> {
+    displayed_text_with_units(core, content).map(|shown| shown.text)
+}
+
+/// A node's displayed text with the spans of its formatting units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayedText {
+    pub text: String,
+    /// Where each piece of bold, italic, strikethrough, link, image and code
+    /// span is, in UTF-16 code units of `text`, nested ones included.
+    pub units: Vec<Range<u64>>,
+}
+
+/// [`displayed_text`] with the spans of its formatting units, which
+/// [`widen_to_units`] widens a selection to.
+pub fn displayed_text_with_units(
+    core: Option<CoreNodeType>,
+    content: &str,
+) -> Option<DisplayedText> {
     if !core.is_none_or(CoreNodeType::shows_inline_markdown) {
         return None;
     }
-    Some(inline_markdown_text(&display_source(core, content)))
+    Some(walk_inline_markdown(&display_source(core, content)))
+}
+
+/// Widen `start..end` until no formatting unit in `units` is cut by it: a
+/// unit the range overlaps but does not cover joins it, and so on until
+/// none is left, since a widened range can reach into a unit next to it.
+pub fn widen_to_units(start: u64, end: u64, units: &[Range<u64>]) -> (u64, u64) {
+    let (mut start, mut end) = (start, end);
+    loop {
+        let cut = units.iter().find(|unit| {
+            unit.start < end && unit.end > start && (unit.start < start || unit.end > end)
+        });
+        match cut {
+            Some(unit) => {
+                start = start.min(unit.start);
+                end = end.max(unit.end);
+            }
+            None => return (start, end),
+        }
+    }
 }
 
 /// The markdown the app renders for a node: its content with the marks its
@@ -78,6 +120,10 @@ fn display_source(core: Option<CoreNodeType>, content: &str) -> Cow<'_, str> {
 
 /// The text the app's inline view shows for `source` markdown.
 pub fn inline_markdown_text(source: &str) -> String {
+    walk_inline_markdown(source).text
+}
+
+fn walk_inline_markdown(source: &str) -> DisplayedText {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     let mut walker = Walker::new(source);
@@ -111,6 +157,10 @@ struct Walker<'a> {
     /// trailing line breaks.
     last_end: usize,
     lists: Vec<ListLevel>,
+    /// The formatting units open now: the depth of each one's tag and where
+    /// it starts in `out`, in UTF-16 code units.
+    open_units: Vec<(usize, u64)>,
+    units: Vec<Range<u64>>,
 }
 
 impl<'a> Walker<'a> {
@@ -123,6 +173,8 @@ impl<'a> Walker<'a> {
             skip_from: None,
             last_end: 0,
             lists: Vec::new(),
+            open_units: Vec::new(),
+            units: Vec::new(),
         }
     }
 
@@ -154,7 +206,9 @@ impl<'a> Walker<'a> {
             }
             Event::Code(text) => {
                 self.flush();
+                let start = utf16_len(&self.out);
                 self.out.push_str(&text);
+                self.units.push(start..utf16_len(&self.out));
             }
             Event::SoftBreak | Event::HardBreak => {
                 self.flush();
@@ -249,8 +303,17 @@ impl<'a> Walker<'a> {
                 self.out.push(MENTION_PLACEHOLDER);
                 self.skip_from = Some(self.depth);
             }
-            // Emphasis, strong, strikethrough, links, images and table parts
-            // show their text only.
+            // Emphasis, strong, strikethrough, links and images show their
+            // text only, and are each one unit a selection widens to.
+            Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Link { .. }
+            | Tag::Image { .. } => {
+                self.flush();
+                self.open_units.push((self.depth, utf16_len(&self.out)));
+            }
+            // Table parts show their text only.
             _ => self.flush(),
         }
     }
@@ -263,6 +326,15 @@ impl<'a> Walker<'a> {
         }
         if self.skip_from.is_none() {
             self.flush();
+            if let Some(&(depth, start)) = self.open_units.last() {
+                if depth == self.depth {
+                    self.open_units.pop();
+                    let end = utf16_len(&self.out);
+                    if end > start {
+                        self.units.push(start..end);
+                    }
+                }
+            }
             if self.depth == 0 {
                 self.end_block(&range);
             }
@@ -304,13 +376,16 @@ impl<'a> Walker<'a> {
         self.out.push_str(&text[last..]);
     }
 
-    fn finish(mut self) -> String {
+    fn finish(mut self) -> DisplayedText {
         self.flush();
         let breaks = self.source[self.last_end.min(self.source.len())..]
             .matches('\n')
             .count();
         self.out.extend(std::iter::repeat_n('\n', breaks));
-        self.out
+        DisplayedText {
+            text: self.out,
+            units: self.units,
+        }
     }
 }
 

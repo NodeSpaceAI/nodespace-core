@@ -56,9 +56,12 @@ enum Anchor {
 
 impl NodeService {
     /// Add a comment with `content` to `target_id`: on the whole node, or on
-    /// `range` of its displayed text. The comment and its `comment_on` edge
-    /// are written in one transaction; the target is not changed. Returns the
-    /// comment's id.
+    /// `range` of its displayed text, as a person selected it. A range that
+    /// starts or ends inside a formatting unit (bold, italic, strikethrough,
+    /// a link or a code span) is widened to cover it, and the widened range
+    /// is stored with the text it covers as its quote. The comment and its
+    /// `comment_on` edge are written in one transaction; the target is not
+    /// changed. Returns the comment's id.
     ///
     /// Refused when the target does not exist, or is a chat, a chat message,
     /// a comment or a reply; and, for a range, when the app does not show the
@@ -553,16 +556,23 @@ async fn anchored_range(
         .await
         .map_err(NodeServiceError::from_store)?;
     let id = &target.id;
-    let Some(shown) = crate::utils::displayed_text(core, &target.content) else {
+    let Some(shown) = crate::utils::displayed_text_with_units(core, &target.content) else {
         return Err(NodeServiceError::invalid_update(format!(
             "Node '{id}' is a '{}' node, whose text is not shown as inline markdown, so a \
              comment cannot cover part of it: comment on the whole node instead",
             target.node_type
         )));
     };
+    let crate::utils::DisplayedText { text: shown, units } = shown;
     match anchor {
         Anchor::Range(range) => match crate::utils::text_between(&shown, range.start, range.end) {
-            Some(text) if text == range.quote => Ok(Some(range)),
+            Some(text) if text == range.quote => {
+                let (start, end) = crate::utils::widen_to_units(range.start, range.end, &units);
+                let quote = crate::utils::text_between(&shown, start, end)
+                    .unwrap_or(text)
+                    .to_string();
+                Ok(Some(CommentRange { start, end, quote }))
+            }
             found => Err(NodeServiceError::invalid_update(format!(
                 "The range {}..{} of node '{id}' does not show the quote \"{}\"{}",
                 range.start,
@@ -1952,6 +1962,35 @@ mod tests {
         svc.create_comment(&target, "x", Some(range(4, 9, "quick")))
             .await
             .unwrap();
+    }
+
+    /// A selection that starts or ends inside formatting is widened to the
+    /// whole unit, and is stored as the start, end and quote a comment by
+    /// quote on the same text stores.
+    #[tokio::test]
+    async fn a_selection_is_widened_and_stored_as_a_comment_by_its_quote_is() {
+        let (svc, _tmp) = service().await;
+        let mention = text(&svc, "IT help desk", None).await;
+        let content =
+            format!("meet [IT](nodespace://{mention}) for accounts and **two-factor** setup");
+        let by_selection = text(&svc, &content, None).await;
+        let by_quote = text(&svc, &content, None).await;
+        // "meet \u{FFFC} for accounts and two-factor setup": "two" ends inside the bold.
+        svc.create_comment(
+            &by_selection,
+            "x",
+            Some(range(5, 27, "\u{FFFC} for accounts and two")),
+        )
+        .await
+        .unwrap();
+        let widened = "\u{FFFC} for accounts and two-factor";
+        svc.create_comment_by_quote(&by_quote, "x", widened)
+            .await
+            .unwrap();
+        let stored = |threads: Vec<CommentThread>| threads[0].range.clone().unwrap();
+        let selected = stored(svc.get_comments(&by_selection).await.unwrap());
+        assert_eq!(selected, range(5, 34, widened));
+        assert_eq!(selected, stored(svc.get_comments(&by_quote).await.unwrap()));
     }
 
     #[tokio::test]

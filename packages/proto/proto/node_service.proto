@@ -1900,10 +1900,18 @@ message CreateCommentRequest {
   // The node the comment is on.
   string target_id = 1;
   string content = 2;
-  // Set: the comment covers this text, which must occur exactly once in the
-  // node's displayed text, and its start, end and quote are stored. Unset:
-  // the comment is on the whole node.
+  // Set alone: the comment covers this text, which must occur exactly once
+  // in the node's displayed text, and its start, end and quote are stored.
+  // Set with start and end: a selection, whose displayed text from start to
+  // end must be quote; a selection that starts or ends inside bold, italic,
+  // strikethrough, a link or a code span is widened to cover it, and the
+  // widened range is stored with the text it covers. Unset: the comment is on
+  // the whole node.
   optional string quote = 3;
+  // A selection's start and end in UTF-16 code units of the node's displayed
+  // text; both or neither, and only with quote.
+  optional uint64 start = 4;
+  optional uint64 end = 5;
 }
 
 message ReplyToCommentRequest {

@@ -722,16 +722,27 @@ impl GrpcNodeService for NodeServiceImpl {
     ) -> Result<Response<CommentResponse>, Status> {
         let this = self.route(&request).await?;
         let req = request.into_inner();
-        let created = match &req.quote {
-            Some(quote) => {
+        let created = match (req.quote, req.start, req.end) {
+            (Some(quote), Some(start), Some(end)) => {
+                let selection = nodespace_core::models::CommentRange { start, end, quote };
                 this.node_service
-                    .create_comment_by_quote(&req.target_id, &req.content, quote)
+                    .create_comment(&req.target_id, &req.content, Some(selection))
                     .await
             }
-            None => {
+            (Some(quote), None, None) => {
+                this.node_service
+                    .create_comment_by_quote(&req.target_id, &req.content, &quote)
+                    .await
+            }
+            (None, None, None) => {
                 this.node_service
                     .create_comment(&req.target_id, &req.content, None)
                     .await
+            }
+            _ => {
+                return Err(Status::invalid_argument(
+                    "A comment's start and end are given together, and only with its quote",
+                ))
             }
         };
         let id = created.map_err(service_error_to_status)?;
@@ -6484,6 +6495,8 @@ mod tests {
                 target_id: target.id.clone(),
                 content: "Looks right".to_string(),
                 quote: None,
+                start: None,
+                end: None,
             }))
             .await
             .unwrap()
@@ -6523,6 +6536,8 @@ mod tests {
                 target_id: "00000000-0000-0000-0000-000000000000".to_string(),
                 content: "nowhere".to_string(),
                 quote: None,
+                start: None,
+                end: None,
             }))
             .await
             .unwrap_err();
@@ -6609,6 +6624,68 @@ mod tests {
         assert_eq!(after.content, target.content);
     }
 
+    /// A selection's start, end and quote come in the one CreateComment: a
+    /// selection that ends inside bold is stored widened to the whole bold,
+    /// and a start or an end without the other or without the quote is
+    /// refused.
+    #[tokio::test]
+    async fn a_comment_on_a_selection_is_stored_widened_to_whole_units() {
+        use crate::nodespace::{CreateCommentRequest, GetCommentsRequest};
+        let (svc, _tmp) = make_service().await;
+        let target = svc
+            .node_service
+            .create_node_with_parent(nodespace_core::services::CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: "the **quick brown** fox".to_string(),
+                parent_id: None,
+                position: nodespace_core::services::InsertPositionOwned::End,
+                properties: serde_json::json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap();
+        let add = |quote: Option<&str>, start: Option<u64>, end: Option<u64>| {
+            Request::new(CreateCommentRequest {
+                target_id: target.clone(),
+                content: "a note".to_string(),
+                quote: quote.map(str::to_string),
+                start,
+                end,
+            })
+        };
+
+        for (quote, start, end) in [
+            (None, Some(4), Some(9)),
+            (Some("quick"), Some(4), None),
+            (Some("quick"), None, Some(9)),
+        ] {
+            let refused = svc
+                .create_comment(add(quote, start, end))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        }
+
+        // "the quick brown fox": "the quick" ends inside the bold.
+        svc.create_comment(add(Some("the quick"), Some(0), Some(9)))
+            .await
+            .unwrap();
+        let threads = svc
+            .get_comments(Request::new(GetCommentsRequest {
+                node_id: target.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .comments;
+        let stored = threads[0].range.as_ref().unwrap();
+        assert_eq!(
+            (stored.start, stored.end, stored.quote.as_str()),
+            (0, 15, "the quick brown")
+        );
+    }
+
     /// A comment added by quote stores the displayed text's range; the
     /// highlights RPC and a comment read say where it is drawn as the text
     /// changes, and the count says when it is lost.
@@ -6634,6 +6711,8 @@ mod tests {
                 target_id: target.clone(),
                 content: "a note".to_string(),
                 quote: Some(quote.to_string()),
+                start: None,
+                end: None,
             })
         };
 

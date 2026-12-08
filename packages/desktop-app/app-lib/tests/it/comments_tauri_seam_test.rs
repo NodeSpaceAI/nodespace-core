@@ -4,10 +4,11 @@
 
 use nodespace_app_lib::commands::comments::{
     create_comment, delete_comment, delete_merged_node, edit_comment, get_comment_target,
-    get_root_comments, reply_to_comment,
+    get_highlights, get_root_comments, reply_to_comment,
 };
 use nodespace_app_lib::commands::nodes::{create_node, get_node, CreateNodeInput};
 use nodespace_app_lib::services::GrpcClient;
+use nodespace_app_lib::types::CommentRange;
 use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
 use serde_json::json;
 use tauri::State;
@@ -40,7 +41,7 @@ async fn version(state: &State<'_, GrpcClient>, id: &str) -> i64 {
 }
 
 async fn comment(state: &State<'_, GrpcClient>, target: &str, content: &str) -> String {
-    create_comment(state.clone(), target.to_string(), content.to_string())
+    create_comment(state.clone(), target.to_string(), content.to_string(), None)
         .await
         .expect("create_comment failed")
         .id
@@ -86,6 +87,51 @@ async fn a_pages_comments_come_root_first_in_outline_order_naming_their_node() {
     assert!(wire.get("targetId").is_some(), "camelCase on the wire");
 }
 
+/// A comment on a selection is written with its start, end and quote in one
+/// command and stored widened to whole formatting units; the node's
+/// highlights come back with its displayed text, in camel case.
+#[tokio::test]
+async fn a_selection_is_commented_on_and_its_highlight_read_back() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let node = text(&state, "meet **two-factor** desk", None).await;
+
+    // "meet two-factor desk": the selection "meet two" ends inside the bold.
+    let selection = CommentRange {
+        start: 0,
+        end: 8,
+        quote: "meet two".to_string(),
+    };
+    let created = create_comment(
+        state.clone(),
+        node.clone(),
+        "Why?".to_string(),
+        Some(selection),
+    )
+    .await
+    .expect("create_comment failed");
+
+    let found = get_highlights(state.clone(), node.clone())
+        .await
+        .expect("get_highlights failed");
+    assert_eq!(
+        found.displayed_text.as_deref(),
+        Some("meet two-factor desk")
+    );
+    assert_eq!(found.highlights.len(), 1);
+    assert_eq!(found.highlights[0].comment_id, created.id);
+    let widened = CommentRange {
+        start: 0,
+        end: 15,
+        quote: "meet two-factor".to_string(),
+    };
+    assert_eq!(found.highlights[0].range, widened);
+    assert_eq!(found.highlights[0].highlight.as_ref(), Some(&widened));
+    let wire = serde_json::to_value(&found).unwrap();
+    assert!(wire.get("displayedText").is_some(), "camelCase on the wire");
+}
+
 #[tokio::test]
 async fn comments_and_replies_are_written_edited_and_deleted() {
     let daemon = SpawnedDaemon::spawn();
@@ -93,7 +139,7 @@ async fn comments_and_replies_are_written_edited_and_deleted() {
     let state = harness.client_state();
     let page = text(&state, "commented on", None).await;
 
-    let created = create_comment(state.clone(), page.clone(), "Looks right".to_string())
+    let created = create_comment(state.clone(), page.clone(), "Looks right".to_string(), None)
         .await
         .expect("create_comment failed");
     assert_eq!(created.node_type, "comment");

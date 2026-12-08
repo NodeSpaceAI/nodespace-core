@@ -19,6 +19,11 @@
   - Header syntax preserved as text (# Header stays as text)
   - List syntax preserved as text (1. Item stays as text)
 
+  Range comment highlights (highlights + displayedText):
+  - Each highlight is drawn as <mark class="comment-highlight"> over the text it covers,
+    inside bold, links and mentions, which keep their own look
+  - Drawn only when the rendered text is the daemon's displayed text (markHighlights)
+
   Block-level rendering (enableBlockElements: true):
   - Used by quote-blocks to render full markdown within quoted content
   - ## Heading → <h2 class="quote-heading">
@@ -27,7 +32,12 @@
 -->
 
 <script lang="ts">
-  import { parseContent, type ViewNode } from './view-mode-parser';
+  import {
+    markHighlights,
+    parseContent,
+    type ViewHighlight,
+    type ViewNode
+  } from './view-mode-parser';
   import NodeRefInline from './node-ref-inline.svelte';
   import { isSafeLinkHref } from '$lib/utils/safe-link';
 
@@ -37,15 +47,31 @@
     displayContent?: string | null;
     disableMarkdown?: boolean;
     enableBlockElements?: boolean; // Enable h2, bullet lists for quote-blocks
+    /** The daemon's displayed text of the node, which the highlights' positions count. */
+    displayedText?: string | null;
+    /** Where the node's range comments are highlighted in its displayed text. */
+    highlights?: readonly ViewHighlight[];
+    /** The comment whose highlight is marked as open. */
+    activeCommentId?: string | null;
   }
 
-  let { content, displayContent = null, disableMarkdown = false, enableBlockElements = false }: Props = $props();
-
+  let {
+    content,
+    displayContent = null,
+    disableMarkdown = false,
+    enableBlockElements = false,
+    displayedText = null,
+    highlights = [],
+    activeCommentId = null
+  }: Props = $props();
 
   // Compute nodes from content using $derived
   let viewNodes = $derived.by(() => {
     const sourceContent = displayContent ?? content;
-    return parseContent(sourceContent, !disableMarkdown, enableBlockElements);
+    const nodes = parseContent(sourceContent, !disableMarkdown, enableBlockElements);
+    return displayedText === null || disableMarkdown || enableBlockElements
+      ? nodes
+      : markHighlights(nodes, displayedText, highlights);
   });
 </script>
 
@@ -93,6 +119,12 @@
     {/if}
   {:else if node.type === 'paragraph'}
     <p class="quote-paragraph">{#each node.children as child}{@render renderNode(child)}{/each}</p>
+  {:else if node.type === 'mark'}
+    <mark
+      class="comment-highlight"
+      class:comment-highlight--active={node.commentId === activeCommentId}
+      data-comment-id={node.commentId}
+    >{#each node.children as child}{@render renderNode(child)}{/each}</mark>
   {/if}
 {/snippet}
 
@@ -102,6 +134,20 @@
 {/each}
 
 <style>
+  /* A range comment's highlight: the muted fill behind the text, no underline, since
+     links and mentions are already underlined. Clicking it opens its comment. */
+  .comment-highlight {
+    background: hsl(var(--muted));
+    color: inherit;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  /* The highlight of the comment open in the panel, as after following its link. */
+  .comment-highlight--active {
+    background: hsl(var(--primary) / 0.2);
+  }
+
   /* Block-level element styles for quote blocks */
 
   /* Headings within quote blocks */

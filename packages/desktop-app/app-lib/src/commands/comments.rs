@@ -1,5 +1,5 @@
-//! Comment commands: read a page's comments, and add, reply to, edit and
-//! delete whole-node comments; plus the delete that ends the editor's merge
+//! Comment commands: read a page's comments and a node's highlights, and
+//! add, reply to, edit and delete comments; plus the delete that ends the editor's merge
 //! of a node into the one before it, which moves the merged node's comments.
 //!
 //! All commands proxy through the in-process gRPC server (nodespace-daemon).
@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use nodespace_proto::nodespace::{
     CommentRange as CommentRangeProto, CommentResponse, CommentThreadData, CreateCommentRequest,
     DeleteCommentRequest, DeleteMergedNodeRequest, EditCommentRequest, GetCommentTargetRequest,
-    GetRootCommentsRequest, ReplyToCommentRequest,
+    GetHighlightsRequest, GetRootCommentsRequest, ReplyToCommentRequest,
 };
 use tauri::State;
 use tonic::Request;
@@ -19,7 +19,8 @@ use tonic::Request;
 use super::nodes::{proto_node_data_to_node, status_to_command_error, CommandError};
 use crate::services::GrpcClient;
 use crate::types::{
-    CommentRange, CommentTarget, CommentThread, DeleteResult, DeletedComment, Node, NodeReference,
+    CommentRange, CommentTarget, CommentThread, DeleteResult, DeletedComment, Node, NodeHighlights,
+    NodeReference, RangeHighlight,
 };
 
 /// Every comment on `root_id` and on every node under it, in outline order,
@@ -41,19 +42,58 @@ pub async fn get_root_comments(
         .collect()
 }
 
-/// Add a comment with `content` on the whole of `target_id`.
+/// `node_id`'s displayed text and where each of its range comments is drawn
+/// in it now. Nothing is written.
+#[tauri::command]
+pub async fn get_highlights(
+    client: State<'_, GrpcClient>,
+    node_id: String,
+) -> Result<NodeHighlights, CommandError> {
+    let mut c = client.client().await;
+    let resp = c
+        .get_highlights(Request::new(GetHighlightsRequest { node_id }))
+        .await
+        .map_err(status_to_command_error)?
+        .into_inner();
+    let highlights = resp
+        .highlights
+        .into_iter()
+        .map(|h| {
+            Ok(RangeHighlight {
+                comment_id: h.comment_id,
+                range: comment_range_from_proto(h.range.ok_or_else(|| missing("range"))?),
+                highlight: h.highlight.map(comment_range_from_proto),
+            })
+        })
+        .collect::<Result<Vec<_>, CommandError>>()?;
+    Ok(NodeHighlights {
+        displayed_text: resp.displayed_text,
+        highlights,
+    })
+}
+
+/// Add a comment with `content` on `target_id`: on the whole node, or on
+/// `selection`, a range of its displayed text as a person selected it, which
+/// the daemon widens to whole formatting units.
 #[tauri::command]
 pub async fn create_comment(
     client: State<'_, GrpcClient>,
     target_id: String,
     content: String,
+    selection: Option<CommentRange>,
 ) -> Result<Node, CommandError> {
     let mut c = client.echo_suppressed_client().await;
+    let (quote, start, end) = match selection {
+        Some(range) => (Some(range.quote), Some(range.start), Some(range.end)),
+        None => (None, None, None),
+    };
     let resp = c
         .create_comment(Request::new(CreateCommentRequest {
             target_id,
             content,
-            quote: None,
+            quote,
+            start,
+            end,
         }))
         .await
         .map_err(status_to_command_error)?;

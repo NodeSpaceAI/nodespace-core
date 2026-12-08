@@ -1,0 +1,39 @@
+[
+  { "name": "plain text", "content": "hello world", "displayed": "hello world" },
+  { "name": "bold", "content": "a **bold** b", "displayed": "a bold b" },
+  { "name": "italic and strikethrough", "content": "*it* and ~~gone~~", "displayed": "it and gone" },
+  { "name": "bold inside italic", "content": "*very **much** so*", "displayed": "very much so" },
+  { "name": "code span", "content": "run `bun x` now", "displayed": "run bun x now" },
+  { "name": "link", "content": "see [the guide](https://example.com) here", "displayed": "see the guide here" },
+  { "name": "bold link", "content": "see [**the** guide](https://example.com)", "displayed": "see the guide" },
+  {
+    "name": "mention as a nodespace link",
+    "content": "ask [IT help desk](nodespace://3f2a1b4c-0000-4000-8000-000000000001) now",
+    "displayed": "ask ￼ now"
+  },
+  {
+    "name": "mention as a wikilink",
+    "content": "ask [[3f2a1b4c-0000-4000-8000-000000000001]] now",
+    "displayed": "ask ￼ now"
+  },
+  { "name": "date mention", "content": "due [[2026-12-08]]", "displayed": "due ￼" },
+  { "name": "a wikilink to no id stays as text", "content": "[[later]] stays", "displayed": "[[later]] stays" },
+  {
+    "name": "bold, a link and a mention",
+    "content": "accounts and **two-factor** setup with [the desk](https://example.com) and [[3f2a1b4c-0000-4000-8000-000000000001]]",
+    "displayed": "accounts and two-factor setup with the desk and ￼"
+  },
+  { "name": "escaped syntax", "content": "a \\*b\\* c", "displayed": "a *b* c" },
+  { "name": "line break", "content": "one\ntwo", "displayed": "one\ntwo" },
+  { "name": "blank line", "content": "one\n\ntwo", "displayed": "one\n\ntwo" },
+  { "name": "two blank lines", "content": "one\n\n\ntwo", "displayed": "one\n\n\ntwo" },
+  { "name": "a list", "content": "- a\n- b", "displayed": "- a\n- b" },
+  { "name": "an ordered list", "content": "1. a\n2. b", "displayed": "1. a\n2. b" },
+  { "name": "a list after a line", "content": "intro\n- a\n- b", "displayed": "intro\n- a\n- b" },
+  { "name": "an ordered list after a line", "content": "intro\n1. a\n2. b", "displayed": "intro\n1. a\n2. b" },
+  { "name": "a heading after a line", "content": "intro\n# Title", "displayed": "intro\n# Title" },
+  { "name": "a heading between lines", "content": "intro\n## Part\nmore", "displayed": "intro\n## Part\nmore" },
+  { "name": "a fenced block after a line", "content": "intro\n```\ncode\n```", "displayed": "intro\n```\ncode\n```" },
+  { "name": "a list after a blank line", "content": "intro\n\n- a", "displayed": "intro\n\n- a" },
+  { "name": "bold in a list after a line", "content": "intro\n- **a** b", "displayed": "intro\n- a b" }
+]

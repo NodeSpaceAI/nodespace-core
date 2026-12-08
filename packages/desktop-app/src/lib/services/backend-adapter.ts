@@ -54,7 +54,13 @@ import type { CreateRelationshipResult, RawNodeRelationships } from './relations
 import { createLogger } from '$lib/utils/logger';
 import { withDiagnosticLogging } from './diagnostic-logger';
 import { invoke } from '@tauri-apps/api/core';
-import type { CommentTarget, CommentThread, DeletedComment } from '$lib/types/generated';
+import type {
+  CommentRange,
+  CommentTarget,
+  CommentThread,
+  DeletedComment,
+  NodeHighlights
+} from '$lib/types/generated';
 import {
   buildCreateNodeFields,
   buildExecuteQueryWire,
@@ -265,11 +271,23 @@ class TauriAdapter implements BackendAdapter {
     );
   }
 
-  async createComment(targetId: string, content: string): Promise<Node> {
+  async createComment(
+    targetId: string,
+    content: string,
+    selection: CommentRange | null = null
+  ): Promise<Node> {
     return withDiagnosticLogging(
       'createComment',
-      () => invoke<Node>('create_comment', { targetId, content }),
+      () => invoke<Node>('create_comment', { targetId, content, selection }),
       [targetId]
+    );
+  }
+
+  async getHighlights(nodeId: string): Promise<NodeHighlights> {
+    return withDiagnosticLogging(
+      'getHighlights',
+      () => invoke<NodeHighlights>('get_highlights', { nodeId }),
+      [nodeId]
     );
   }
 
@@ -764,6 +782,9 @@ class MockAdapter implements BackendAdapter {
   }
   async createComment(targetId: string, content: string): Promise<Node> {
     return mockCommentNode('comment', content, targetId);
+  }
+  async getHighlights(_nodeId: string): Promise<NodeHighlights> {
+    return { displayedText: null, highlights: [] };
   }
   async replyToComment(commentId: string, content: string): Promise<Node> {
     return mockCommentNode('comment-reply', content, commentId);
