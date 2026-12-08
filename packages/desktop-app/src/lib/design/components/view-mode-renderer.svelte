@@ -135,11 +135,12 @@
 
 <style>
   /* A range comment's highlight: the muted fill behind the text, no underline, since
-     links and mentions are already underlined. Clicking it opens its comment. */
+     links and mentions are already underlined. Clicking it opens its comment. One
+     highlight is drawn as a mark per piece of text (inside bold, a link), so the marks
+     take no rounded corners: they meet as one fill. */
   .comment-highlight {
     background: hsl(var(--muted));
     color: inherit;
-    border-radius: 2px;
     cursor: pointer;
   }
 
