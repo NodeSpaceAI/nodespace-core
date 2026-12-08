@@ -1311,7 +1311,11 @@ impl Harness {
 
     /// How many decisions exist.
     async fn decision_count(&self) -> Result<usize> {
-        Ok(self.service.query_nodes_by_type("decision", true).await?.len())
+        Ok(self
+            .service
+            .query_nodes_by_type("decision", true)
+            .await?
+            .len())
     }
 }
 

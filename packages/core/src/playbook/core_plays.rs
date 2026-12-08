@@ -312,7 +312,12 @@ fn reject_change(
 /// `rule` fired when a node of its type is created instead of when its field
 /// changes, under `name`: the same conditions read the node as it is created,
 /// with the links the same create makes (ADR-060 §1).
-fn on_creation(rule: &serde_json::Value, name: &str, description: &str, message: &str) -> serde_json::Value {
+fn on_creation(
+    rule: &serde_json::Value,
+    name: &str,
+    description: &str,
+    message: &str,
+) -> serde_json::Value {
     let mut rule = rule.clone();
     rule["name"] = json!(name);
     rule["description"] = json!(description);
