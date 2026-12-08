@@ -175,13 +175,61 @@ On macOS, get the user's go-ahead before launching it, and restore afterwards.
    Do not set `NODESPACED_SOCKET` for the app: the app registers a daemon on its
    home socket, so the two must agree.
 5. Afterwards restore the registration: `launchctl bootout
-   gui/$(id -u)/app.nodespace.daemon.dev`, then `launchctl bootstrap
+   gui/$(id -u)/app.nodespace.daemon.dev`, wait until `launchctl print` on the
+   label fails (a bootstrap while the old job still shows `SIGTERMed` fails with
+   `5: Input/output error`), then `launchctl bootstrap
    gui/$(id -u) <the plist path noted in step 1>`, and confirm `path` and
    `program` match step 1 (the `pid` will differ: the job restarts). Stop the
    scratch daemon and remove `/tmp/nsh`. Delete the scratch webview store,
    `~/Library/WebKit/nodespace-app/WebsiteDataStore/<uuid>/`; the uuid is
    `python3 -c "import uuid; print(uuid.uuid5(uuid.UUID(int=0x6f1c2a5e8d3b4c719e0ab4d257c8e913), '/tmp/nsh'))"`.
    Leave `WebsiteData/` alone: it is the user's own store.
+
+### Running beside the installed app (macOS)
+
+The dev build has the installed app's identifier, `com.nodespace.desktop`. The
+single-instance plugin locks on `/tmp/<identifier, with . and - as _>_si.sock`,
+which is not under `HOME`, so a scratch home does not move it. While the
+installed NodeSpace.app runs, the dev app hands its launch to it and exits right
+after cargo's `Running target/debug/nodespace-app` line, having written nothing to
+the scratch home.
+
+Do not quit the installed app. Give the dev build its own identifier for the one
+run instead, with a config override file kept outside the repository and never
+committed: `{"identifier": "com.nodespace.desktop.scratch"}`. With the sidecars
+already built (`bun run build:sidecars --debug`), run the last step of `dev:tauri`
+with the override as a second `--config` (step 4 with this command in place of
+`bun run dev:tauri`):
+
+```bash
+cd packages/desktop-app
+env HOME=/tmp/nsh NODESPACE_HOME=/tmp/nsh CARGO_HOME=/Users/<you>/.cargo RUSTUP_HOME=/Users/<you>/.rustup \
+  bunx tauri dev --features devtools,debug-bridge \
+  --config src-tauri/tauri.debug-bridge.conf.json \
+  --config <scratch dir>/tauri.scratch-id.conf.json \
+  -- --bin nodespace-app
+```
+
+- **What it avoids:** quitting the installed app. The dev app locks on
+  `/tmp/com_nodespace_desktop_scratch_si.sock`, beside the installed app's
+  `/tmp/com_nodespace_desktop_si.sock`. Stopping the dev app with ctrl+c leaves its
+  socket behind: delete that one at cleanup, never the installed app's.
+- **What it does not change:** everything else above. The app still replaces the
+  `app.nodespace.daemon.dev` registration, and it replaced a hand-started scratch
+  daemon with that job pointing at the scratch install, so step 5 still applies.
+  The webview store is still under `~/Library/WebKit/nodespace-app/`, named
+  after the binary: observed on macOS 27.2, nothing named after the scratch
+  identifier appeared under `~/Library/WebKit` or `~/Library/Caches`.
+- **The link scheme:** the `nodespace` scheme belongs to `com.nodespace.desktop`
+  (`app-lib/src/deep_link.rs`), and the scratch build does not take it. A debug
+  build never registers the scheme (`registration_policy`), macOS never registers
+  at runtime, and `tauri dev` runs an unbundled binary that Launch Services does
+  not record. Observed: after the run, `lsregister -dump` held no `nodespace:`
+  claim and no entry for the scratch identifier. The cost is that a `nodespace://`
+  link opened during the run does not reach the dev app, so links cannot be tested
+  this way. Never bundle with the override (`tauri build`): a bundle is recorded
+  by Launch Services, and one that declares the scheme under another identifier
+  competes with the installed app for it.
 
 A session that cannot set `HOME` (a worktree-isolated agent) cannot do step 3
 or 4; have the user run them in their own terminal.
