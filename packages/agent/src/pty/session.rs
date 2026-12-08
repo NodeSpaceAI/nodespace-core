@@ -84,14 +84,6 @@ const DEFAULT_PTY_COLS: u16 = 80;
 /// [`crate::agent_catalog::registry::AgentDefinition::env_vars`].
 const BASE_ENV_ALLOWLIST: &[&str] = &["HOME", "PATH", "TERM", "SHELL", "LANG", "USER", "TMPDIR"];
 
-/// Tells a harness its terminal shows OSC 8 hyperlinks, which the app's
-/// terminal panel does: with it, a harness that otherwise draws a titled link
-/// as the title and its URL in plain text (Claude Code, finding no
-/// `TERM_PROGRAM` it knows) makes the title a link instead, and the panel
-/// opens a `nodespace://` one in the app. A terminal that does not support
-/// OSC 8 ignores the sequence and shows the title.
-const FORCE_HYPERLINK_ENV: (&str, &str) = ("FORCE_HYPERLINK", "1");
-
 /// Clear the command's inherited environment and repopulate it from
 /// `std::env::var` using `BASE_ENV_ALLOWLIST` plus `extra_vars` (typically an
 /// agent's `env_vars`). Only variables actually present in the daemon's
@@ -319,7 +311,6 @@ impl PtySession {
         let mut cmd = CommandBuilder::new(binary_path);
         cmd.cwd(&working_dir);
         apply_env_allowlist(&mut cmd, forwarded_vars);
-        cmd.env(FORCE_HYPERLINK_ENV.0, FORCE_HYPERLINK_ENV.1);
         if let Some(path) = search_path {
             cmd.env("PATH", path);
         }
@@ -1150,7 +1141,6 @@ mod tests {
             text.contains(&format!("{SESSION_ENV_VAR}={}", session.id)),
             "{text:?}"
         );
-        assert!(text.contains("FORCE_HYPERLINK=1"), "{text:?}");
     }
 
     /// An agent's own variables reach it when the daemon has them, and no
