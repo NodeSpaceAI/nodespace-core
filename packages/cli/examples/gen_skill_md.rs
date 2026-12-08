@@ -4,8 +4,10 @@
 //!
 //! Two source families are covered:
 //!
-//! 1. **Schema rules** — [`nodespace_agent::skill_rules`], the shared rule
-//!    fragments the seeded skills also include.
+//! 1. **Shared rules** — [`nodespace_agent::skill_rules`], the shared rule
+//!    fragments the seeded skills and the in-app agent's guidance also
+//!    include (the schema, play and relationship rules, and how to name a
+//!    record to the user).
 //! 2. **The CLI surface** — the clap derive definitions in
 //!    [`nodespace_cli::Cli`]. Every command, subcommand, argument and flag is
 //!    walked from `Cli::command()`, so a command or flag added to the CLI
@@ -89,6 +91,12 @@ fn regions() -> Vec<GeneratedRegion> {
                 "packages/agent/src/seeds/rules/skill-md/relationship-direction.md, \
                           packages/agent/src/seeds/rules/skill-md/relationship-reverse-traversal.md",
             render: nodespace_agent::skill_rules::skill_md_relationship_rules,
+        },
+        GeneratedRegion {
+            id: "node-reference-link",
+            file: "SKILL.md",
+            source_note: "packages/agent/src/seeds/rules/skill-md/node-reference-link.md",
+            render: nodespace_agent::skill_rules::skill_md_node_reference_link,
         },
         GeneratedRegion {
             id: "cli-surface",

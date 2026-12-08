@@ -773,6 +773,17 @@ pub const DELIVERY_GATES: InteractionRule = InteractionRule {
     prose: skill_md_form!("delivery-gates"),
 };
 
+/// How an agent names a record to the user: as a markdown link to its
+/// `nodespace://` id. The local agent reads it in the resident prompt's
+/// Response Formatting Rules, and an agent outside the app in the
+/// `node-reference-link` region of the shipped `SKILL.md`, so the two cannot
+/// drift apart.
+pub const NODE_REFERENCE_LINK: InteractionRule = InteractionRule {
+    id: "node-reference-link",
+    imperative: agent_form!("node-reference-link"),
+    prose: skill_md_form!("node-reference-link"),
+};
+
 /// All generic interaction-pattern rules, in no particular required order —
 /// each is consumed independently by whichever skill needs it.
 pub const INTERACTION_RULES: &[InteractionRule] = &[
@@ -793,6 +804,7 @@ pub const INTERACTION_RULES: &[InteractionRule] = &[
     RELATIONSHIP_DIRECTION,
     RELATIONSHIP_REVERSE_TRAVERSAL,
     BULK_IMPORT_NO_FOLLOWUP_SEARCH,
+    NODE_REFERENCE_LINK,
 ];
 
 /// Every step of a seeded skill's procedure that names a tool or a command,
@@ -1010,6 +1022,13 @@ pub fn skill_md_relationship_rules() -> String {
         "{}\n\n{}",
         RELATIONSHIP_DIRECTION.prose, RELATIONSHIP_REVERSE_TRAVERSAL.prose
     )
+}
+
+/// The node-reference-link region of the shipped `SKILL.md`: how an agent
+/// outside the app names a record to the user, in the words the in-app
+/// agent's Response Formatting Rules take their own form of the rule from.
+pub fn skill_md_node_reference_link() -> String {
+    NODE_REFERENCE_LINK.prose.to_string()
 }
 
 /// The play-rules region of the shipped skill: the play-authoring rules in
@@ -1232,6 +1251,22 @@ mod tests {
                     .iter()
                     .flat_map(|r| [(r.id, r.imperative), (r.id, r.prose)]),
             )
+    }
+
+    /// A record named to the user is a titled `nodespace://` link in both
+    /// forms, and the shipped form keeps the link out of commands, which
+    /// take the plain id.
+    #[test]
+    fn a_record_is_named_as_a_link_and_a_command_takes_the_plain_id() {
+        assert!(NODE_REFERENCE_LINK
+            .imperative
+            .contains("[Title](nodespace://abc-123)"));
+        let prose = NODE_REFERENCE_LINK.prose;
+        assert!(prose.contains("`[Title](nodespace://<id>)`"));
+        assert!(prose.contains("a command takes the plain id"));
+        assert!(prose.contains("`nodespace node get 4f2a9c1e-…`"));
+        assert!(!prose.contains("nodespace node get nodespace://"));
+        assert_eq!(skill_md_node_reference_link(), prose);
     }
 
     #[test]

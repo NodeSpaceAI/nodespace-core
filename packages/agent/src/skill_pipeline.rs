@@ -1610,14 +1610,16 @@ mod tests {
     }
 
     /// Every interaction rule and every procedure rule is included by at
-    /// least one seed skill.
+    /// least one seed skill or resident guidance section.
     ///
     /// A rule is registered in a table and published by an include marker in
     /// a body, and nothing ties the two: `relationship-reverse-traversal` was
     /// registered and included nowhere, so neither audience was ever shown
     /// it. One marker serves both audiences, so a rule a body includes
     /// reaches the local agent in its tool form and an agent outside the app
-    /// in its CLI form.
+    /// in its CLI form. A rule a resident guidance section includes, such as
+    /// `node-reference-link`, reaches the local agent in every turn, and an
+    /// agent outside the app through its region of the shipped `SKILL.md`.
     ///
     /// Schema rules have their own check,
     /// `schema_rules_are_wired_or_explicitly_excluded`, which also allows the
@@ -1626,7 +1628,13 @@ mod tests {
     fn every_interaction_and_procedure_rule_reaches_a_seed_skill() {
         let included: std::collections::HashSet<&str> = SKILL_SEEDS
             .iter()
-            .flat_map(|seed| included_rule_ids(seed.body))
+            .map(|seed| seed.body)
+            .chain(
+                crate::prompt_assembler::GUIDANCE_SEEDS
+                    .iter()
+                    .map(|seed| seed.body),
+            )
+            .flat_map(included_rule_ids)
             .collect();
 
         let registered = crate::skill_rules::INTERACTION_RULES
@@ -1637,9 +1645,9 @@ mod tests {
 
         assert!(
             unreached.is_empty(),
-            "these rules are registered in skill_rules.rs but no seed skill includes them, so \
-             no agent is ever shown them: {}. Include each in the body of the skill it belongs \
-             to (packages/agent/src/seeds/skills/), or delete the rule.",
+            "these rules are registered in skill_rules.rs but no seed skill or guidance section \
+             includes them, so no agent is ever shown them: {}. Include each in the body of the \
+             skill it belongs to (packages/agent/src/seeds/skills/), or delete the rule.",
             unreached.join(", ")
         );
     }

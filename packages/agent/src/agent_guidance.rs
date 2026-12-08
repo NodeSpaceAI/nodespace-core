@@ -109,9 +109,14 @@ mod tests {
         );
     }
 
+    /// The section takes the rule from `node-reference-link`, the fragment the
+    /// shipped `SKILL.md` takes its own form of the rule from too.
     #[test]
     fn node_reference_format_specifies_markdown_link() {
-        let rules = section("Response Formatting Rules");
+        use crate::skill_rules::{resolve_includes, RuleForm};
+        let raw = section("Response Formatting Rules");
+        assert!(raw.contains("<!-- include: node-reference-link -->"));
+        let rules = resolve_includes(raw, RuleForm::Agent);
         assert!(rules.contains("[Title](nodespace://abc-123)"));
         assert!(rules.contains("Link every node you name"));
         assert!(rules.contains("no bare URI"));
