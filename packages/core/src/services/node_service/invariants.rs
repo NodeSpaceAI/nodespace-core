@@ -4,8 +4,10 @@
 //! `with_transaction` commits it: from `crud.rs`'s `create_node_in_tx` for a
 //! bare create, and through
 //! [`NodeService::dispatch_creation_rules_after_edges_in_tx`] for a create
-//! that places, files or links the node in the same call, once those edges
-//! have landed. Looks up
+//! that places, files, links or comments with the node in the same call,
+//! once those edges have landed. Schema creation is the exception: a schema
+//! node's rules run before `handle_create_schema` writes its relationship
+//! declarations. Looks up
 //! any `RuleClass::Invariant` rules whose trigger matches the node just
 //! created, evaluates their conditions, and runs their actions through the
 //! transaction-scoped executor (`playbook::actions::execute_actions_in_tx`).

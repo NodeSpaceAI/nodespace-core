@@ -839,7 +839,7 @@ impl NodeService {
 
     /// [`Self::insert_node_in_tx_no_invariant_dispatch`], where `creator`
     /// names a writer allowed a create the others are refused.
-    async fn insert_node_in_tx(
+    pub(crate) async fn insert_node_in_tx(
         &self,
         tx: &NodeServiceTx<'_>,
         mut node: Node,
@@ -1077,7 +1077,9 @@ impl NodeService {
         tx: &NodeServiceTx<'_>,
         params: CreateNodeParams,
     ) -> Result<String, NodeServiceError> {
-        let created = self.insert_node_with_parent_in_tx(tx, params).await?;
+        let created = self
+            .insert_node_with_parent_in_tx_no_invariant_dispatch(tx, params)
+            .await?;
         self.dispatch_creation_rules_after_edges_in_tx(tx, &created)
             .await?;
         Ok(created.id)
@@ -1087,7 +1089,7 @@ impl NodeService {
     /// node and its parent edge, for a caller that writes more edges and then
     /// runs the rules itself
     /// ([`Self::dispatch_creation_rules_after_edges_in_tx`]).
-    pub(crate) async fn insert_node_with_parent_in_tx(
+    pub(crate) async fn insert_node_with_parent_in_tx_no_invariant_dispatch(
         &self,
         tx: &NodeServiceTx<'_>,
         params: CreateNodeParams,

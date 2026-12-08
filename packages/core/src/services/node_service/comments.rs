@@ -160,13 +160,17 @@ impl NodeService {
                         })?,
                         None => serde_json::json!({}),
                     };
-                    let comment_id = service
-                        .create_node_in_tx_as(tx, comment, true, CreateAs::Comment)
+                    let created = service
+                        .insert_node_in_tx(tx, comment, true, CreateAs::Comment)
                         .await?;
                     service
-                        .create_comment_on_in_tx(tx, &comment_id, &target_id, edge_data)
+                        .create_comment_on_in_tx(tx, &created.id, &target_id, edge_data)
                         .await?;
-                    Ok(comment_id)
+                    // The rules read the comment with its `comment_on` edge.
+                    service
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                        .await?;
+                    Ok(created.id)
                 })
             })
             .await?;
