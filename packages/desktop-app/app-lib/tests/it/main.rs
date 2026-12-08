@@ -10,6 +10,7 @@
 //! `cargo test` runs the whole binary's tests as threads of one process.
 
 mod ai_chat_send_to_idle_test;
+mod comments_tauri_seam_test;
 mod commits_per_edit_test;
 mod cross_window_hierarchy_sync_test;
 mod daemon_binary_freshness_test;
