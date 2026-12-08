@@ -317,10 +317,12 @@ impl NodeService {
                 let conflict_id = conflict_id.clone();
                 let service = service_for_tx.clone();
                 Box::pin(async move {
-                    // The merge rewrites the survivor and archives the loser
-                    // without a node event: it ends any remote-tool approval
-                    // of either here, under the write guard, so no approval
-                    // can land between this and the merge. A schema's merge
+                    // End any remote-tool approval of either node here, under
+                    // the write guard and before anything is written, so no
+                    // approval can land between this and the merge. The
+                    // merge's own node events would end them only as they are
+                    // buffered, after the writes, and the survivor has none
+                    // when only edges moved onto it. A schema's merge
                     // re-points what extends the loser, which can reach any
                     // tool: then every approval of the database ends.
                     super::comments::refuse_comment_merge_in_tx(
@@ -345,19 +347,38 @@ impl NodeService {
                         crate::db::SqliteStore::get_parent_id_in_tx(ns_tx.store_tx(), &loser_id)
                             .await
                             .map_err(NodeServiceError::from_store)?;
-                    let (properties_merged, superseded, repointed_edges, edges_dropped) =
-                        crate::db::SqliteStore::merge_nodes_in_tx(
-                            ns_tx.store_tx(),
-                            &survivor_id,
-                            &loser_id,
-                        )
-                        .await
-                        .map_err(NodeServiceError::from_store)?;
+                    let survivor_before =
+                        crate::db::SqliteStore::get_node_in_tx(ns_tx.store_tx(), &survivor_id)
+                            .await
+                            .map_err(NodeServiceError::from_store)?;
+                    let merged = crate::db::SqliteStore::merge_nodes_in_tx(
+                        ns_tx.store_tx(),
+                        &survivor_id,
+                        &loser_id,
+                    )
+                    .await
+                    .map_err(NodeServiceError::from_store)?;
+                    service
+                        .emit_merge_edges_in_tx(ns_tx, &loser_id, &merged)
+                        .await?;
 
                     // The store-level repoint above is schema-blind (see its
                     // doc comment) — close any cardinality-one violation it
                     // may have just produced, in the same transaction, before
-                    // anything else reads the survivor's edge set.
+                    // anything else reads the survivor's edge set. An edge it
+                    // evicts is announced as deleted after the re-point's own
+                    // creation above.
+                    let repointed_edges: Vec<(String, String, String)> = merged
+                        .repointed
+                        .iter()
+                        .map(|edge| {
+                            (
+                                edge.after.relationship_type.clone(),
+                                edge.after.in_node.clone(),
+                                edge.after.out_node.clone(),
+                            )
+                        })
+                        .collect();
                     let evicted_for_cardinality = service
                         .enforce_cardinality_after_merge_in_tx(
                             ns_tx,
@@ -365,9 +386,11 @@ impl NodeService {
                             &repointed_edges,
                         )
                         .await?;
+                    let properties_merged = merged.properties_merged;
+                    let superseded = merged.superseded;
                     let edges_repointed =
                         (repointed_edges.len() as u32).saturating_sub(evicted_for_cardinality);
-                    let edges_dropped = edges_dropped + evicted_for_cardinality;
+                    let edges_dropped = merged.dropped.len() as u32 + evicted_for_cardinality;
 
                     // Re-pointing can hand a root survivor the loser's parent
                     // edge, changing whether it is a root, so its title
@@ -389,6 +412,9 @@ impl NodeService {
                             survivor_is_root,
                             loser_parent.as_deref(),
                         )
+                        .await?;
+                    service
+                        .emit_merged_survivor_in_tx(ns_tx, &survivor_id, survivor_before.as_ref())
                         .await?;
 
                     if let Some(conflict_id) = conflict_id {
@@ -420,6 +446,114 @@ impl NodeService {
             edges_repointed,
             edges_dropped,
         })
+    }
+
+    /// Announce the edges [`crate::db::SqliteStore::merge_nodes_in_tx`]
+    /// moved and dropped and the loser's archiving, buffered on `tx` so
+    /// nothing is published unless the merge commits: each edge it re-pointed
+    /// (its new endpoints as created, its old ones as deleted), each edge it
+    /// dropped, and the archived loser. The survivor is announced by
+    /// [`Self::emit_merged_survivor_in_tx`] once its title is final.
+    ///
+    /// A re-pointed `has_child` edge is announced as a move announces one:
+    /// the new edge first and then the replaced one, each with an id naming
+    /// its parent and child, so a page never holds the child without a
+    /// parent. Any other re-pointed edge keeps its row id, so it is announced
+    /// deleted and then created under that id, and a consumer that keys edges
+    /// by id ends up holding it.
+    async fn emit_merge_edges_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        loser_id: &str,
+        merged: &crate::db::MergeWrite,
+    ) -> Result<(), NodeServiceError> {
+        use crate::db::events::{node_thing, RelationshipEvent};
+        use crate::db::RelationshipRecord;
+
+        let edge_id = |edge: &RelationshipRecord| {
+            if edge.relationship_type == "has_child" {
+                format!("relationship:{}:{}", edge.in_node, edge.out_node)
+            } else {
+                edge.id.clone()
+            }
+        };
+        let created = |edge: &RelationshipRecord| DomainEvent::RelationshipCreated {
+            relationship: RelationshipEvent::new(
+                edge_id(edge),
+                &edge.in_node,
+                &edge.out_node,
+                edge.relationship_type.clone(),
+                edge.properties.clone(),
+            ),
+        };
+        let deleted = |edge: &RelationshipRecord| DomainEvent::RelationshipDeleted {
+            id: edge_id(edge),
+            from_id: node_thing(&edge.in_node),
+            to_id: node_thing(&edge.out_node),
+            relationship_type: edge.relationship_type.clone(),
+        };
+
+        for edge in &merged.repointed {
+            if edge.after.relationship_type == "has_child" {
+                self.emit_event_in_tx(tx, created(&edge.after));
+                self.emit_event_in_tx(tx, deleted(&edge.before));
+            } else {
+                self.emit_event_in_tx(tx, deleted(&edge.before));
+                self.emit_event_in_tx(tx, created(&edge.after));
+            }
+        }
+        for edge in &merged.dropped {
+            self.emit_event_in_tx(tx, deleted(edge));
+        }
+
+        let loser = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), loser_id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+            .ok_or_else(|| NodeServiceError::node_not_found(loser_id))?;
+        self.emit_event_in_tx(
+            tx,
+            DomainEvent::NodeUpdated {
+                node_id: loser.id.clone(),
+                node_type: loser.node_type.clone(),
+                node: loser,
+                changed_properties: vec![],
+            },
+        );
+        Ok(())
+    }
+
+    /// Announce the survivor when the merge changed it: the loser's
+    /// properties copied onto it, or a title that followed a change of
+    /// rootness. Buffered on `tx`, and read after both, so the snapshot is
+    /// the one the merge commits. A title-only change keeps the survivor's
+    /// version, since a title write does not bump it (as after a move).
+    async fn emit_merged_survivor_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        survivor_id: &str,
+        before: Option<&Node>,
+    ) -> Result<(), NodeServiceError> {
+        let survivor = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), survivor_id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+            .ok_or_else(|| NodeServiceError::node_not_found(survivor_id))?;
+        let changed_properties = before
+            .map(|before| compute_property_changes(&before.properties, &survivor.properties))
+            .unwrap_or_default();
+        let title_changed = before.is_some_and(|before| before.title != survivor.title);
+        if changed_properties.is_empty() && !title_changed {
+            return Ok(());
+        }
+        self.emit_event_in_tx(
+            tx,
+            DomainEvent::NodeUpdated {
+                node_id: survivor.id.clone(),
+                node_type: survivor.node_type.clone(),
+                node: survivor,
+                changed_properties,
+            },
+        );
+        Ok(())
     }
 
     /// What [`Self::merge_nodes`] would do to the tree, without doing it: the

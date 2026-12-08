@@ -57,6 +57,8 @@ mod dry_run_tests;
 mod hierarchy_event_tests;
 #[cfg(test)]
 mod inherited_behavior_rule_tests;
+#[cfg(test)]
+mod merge_event_tests;
 
 pub use bulk::TrustedImportFollowUp;
 pub use comments::{CommentCount, CommentHighlight, NodeHighlights};

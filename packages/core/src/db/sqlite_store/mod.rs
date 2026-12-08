@@ -931,6 +931,7 @@ mod authors;
 pub(crate) use authors::refuse_author_link;
 pub use authors::{AuthorLinkRefused, FilledAuthors, NotAPerson};
 mod conflicts;
+pub(crate) use conflicts::MergeWrite;
 mod connections;
 mod embedding_roots;
 mod embeddings;

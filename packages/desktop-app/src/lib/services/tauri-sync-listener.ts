@@ -42,9 +42,9 @@ import { normalizeNodeData } from './node-normalize';
 import { savedQueriesData } from '$lib/stores/saved-queries.svelte';
 import { playsData } from '$lib/stores/plays.svelte';
 import { isActiveDatabaseEvent } from '$lib/stores/database.svelte';
-import { collectionsState } from '$lib/stores/collections.svelte';
 import { notifyRelationshipChanged } from './relationship-changes';
-import { notifyWatchCatchUp, stampChange } from './event-catch-up';
+import { stampChange } from './event-catch-up';
+import { catchUpAfterMissedEvents } from './missed-events-catch-up';
 import { commentsStore } from '$lib/stores/comments.svelte';
 
 const log = createLogger('TauriSync');
@@ -608,18 +608,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
     await listen<{ databaseId?: string }>('watch:resubscribed', (event) => {
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       log.info('Watch stream reopened; re-reading open pages');
-      sharedNodeStore.markPossiblyStaleAfterReconnect();
-      // Open viewers re-read their pages (and each page's backlinks with
-      // them), and relationship fields re-read their node's edges.
-      notifyWatchCatchUp();
-      // Comment events may be missing too: the shown comments are read again.
-      commentsStore.refreshAll();
-      // The sidebars list nodes and memberships whose events may be missing.
-      scheduleCollectionRefresh(collectionsState.state.selectedCollectionId ?? undefined);
-      scheduleSchemaRefresh();
-      scheduleAiChatRefresh();
-      scheduleSavedQueryRefresh();
-      schedulePlayRefresh();
+      catchUpAfterMissedEvents();
     });
 
     log.info('Real-time sync listeners initialized successfully');

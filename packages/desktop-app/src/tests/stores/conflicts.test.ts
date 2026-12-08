@@ -36,6 +36,7 @@ import {
 } from '$lib/stores/conflicts.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { onWatchCatchUp } from '$lib/services/event-catch-up';
 import * as collectionRefresh from '$lib/utils/collection-refresh';
 import type { Node } from '$lib/types';
 
@@ -183,6 +184,27 @@ describe('conflicts store', () => {
 
       expect(mockInvoke).toHaveBeenCalledTimes(1);
       expect(mockInvoke).not.toHaveBeenCalledWith('conflicts_for_node', expect.anything());
+    });
+
+    it('does not re-read open pages when a switch landed during the merge', async () => {
+      const reread = vi.fn();
+      const stop = onWatchCatchUp(reread);
+      let resolveMerge!: (v: unknown) => void;
+      mockInvoke.mockImplementationOnce(() => new Promise((r) => (resolveMerge = r)));
+      const merging = conflictsStore.merge('n1', 'n2');
+
+      conflictsStore.invalidateForDatabaseSwitch();
+      resolveMerge({
+        survivorId: 'n1',
+        loserId: 'n2',
+        propertiesMerged: 0,
+        edgesRepointed: 0,
+        edgesDropped: 0
+      });
+      await merging;
+      stop();
+
+      expect(reread).not.toHaveBeenCalled();
     });
   });
 
@@ -356,6 +378,41 @@ describe('conflicts store', () => {
         loserId: 'loser',
         conflictId: null
       });
+    });
+
+    it('has open pages and sidebars re-read what the merge changed, since this window gets no events for it', async () => {
+      const reread = vi.fn();
+      const collections = vi.spyOn(collectionRefresh, 'scheduleCollectionRefresh');
+      const stop = onWatchCatchUp(reread);
+      sharedNodeStore.setNode(
+        {
+          id: 'survivor',
+          nodeType: 'person',
+          content: '',
+          properties: {},
+          mentions: [],
+          lifecycleStatus: 'active',
+          createdAt: '2026-01-01T00:00:00Z',
+          modifiedAt: '2026-01-01T00:00:00Z',
+          version: 1
+        },
+        { type: 'database', reason: 'test' },
+        true
+      );
+      mockInvoke.mockResolvedValueOnce({
+        survivorId: 'survivor',
+        loserId: 'loser',
+        propertiesMerged: 1,
+        edgesRepointed: 1,
+        edgesDropped: 0
+      });
+
+      await conflictsStore.merge('survivor', 'loser');
+      stop();
+
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(sharedNodeStore.isPossiblyStale('survivor')).toBe(true);
+      expect(collections).toHaveBeenCalled();
     });
   });
 });

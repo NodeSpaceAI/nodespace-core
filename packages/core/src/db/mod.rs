@@ -18,7 +18,7 @@ pub(crate) use sqlite_store::refuse_author_link;
 pub(crate) use sqlite_store::tx::Tx;
 pub(crate) use sqlite_store::Placed;
 pub(crate) use sqlite_store::{
-    comment_move_refusal, composite_similarity_score, cosine_similarity, NodeMove,
+    comment_move_refusal, composite_similarity_score, cosine_similarity, MergeWrite, NodeMove,
 };
 pub use sqlite_store::{
     ensure_sqlite_vec_registered, AuthorLinkRefused, BulkHasChildOutcome, BulkNodeRow,

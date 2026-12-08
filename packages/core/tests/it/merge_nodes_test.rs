@@ -1,6 +1,6 @@
 //! `NodeService::merge_nodes` (ADR-068 §5.2, S3 — the highest-risk slice per
 //! the spec, landed last): property union, edge re-pointing (including
-//! collision-drop and order preservation), loser archival (not a literal
+//! collision-drop and child order), loser archival (not a literal
 //! "deleted" tombstone — see `SqliteStore::merge_nodes_in_tx`'s doc comment
 //! for why `archived` is the correct local analog), and conflict-record
 //! closure, all in one transaction.
@@ -128,7 +128,7 @@ async fn merge_unions_the_ancestor_buckets_of_a_subtype() -> Result<()> {
 }
 
 #[tokio::test]
-async fn merge_repoints_has_child_and_preserves_order() -> Result<()> {
+async fn merge_repoints_has_child_after_the_survivors_children() -> Result<()> {
     let (svc, _tmp) = service().await?;
 
     let survivor_id = svc
@@ -163,18 +163,20 @@ async fn merge_repoints_has_child_and_preserves_order() -> Result<()> {
         "no collision — the survivor has no edge to this child"
     );
 
-    // The loser's child now hangs off the survivor, alongside its existing
-    // two — the edge MOVED (single row, endpoint UPDATE) rather than being
-    // duplicated or losing its `properties.order` (which a delete-and-
-    // reinsert would reset, defaulting it ahead of or behind where it should
-    // sort — `get_children` sorts by that same order, so a lost/zeroed value
-    // would surface here as a wrong position, not just a missing assertion).
+    // The loser's child now hangs off the survivor, after its existing two:
+    // the edge moved (one row, endpoint update) and took an order key past
+    // the survivor's last child. Keeping its own key would tie it with the
+    // survivor's first child, leaving no stored order between them.
     let survivor_children = svc.get_children(&survivor_id).await?;
     let child_ids: Vec<&str> = survivor_children.iter().map(|n| n.id.as_str()).collect();
-    assert_eq!(child_ids.len(), 3);
-    assert!(child_ids.contains(&survivor_child_1.id.as_str()));
-    assert!(child_ids.contains(&survivor_child_2.id.as_str()));
-    assert!(child_ids.contains(&loser_child.id.as_str()));
+    assert_eq!(
+        child_ids,
+        [
+            survivor_child_1.id.as_str(),
+            survivor_child_2.id.as_str(),
+            loser_child.id.as_str()
+        ]
+    );
 
     let loser_children = svc.get_children(&loser_id).await?;
     assert!(
