@@ -607,7 +607,8 @@ struct LocalAgentServiceInner {
     /// message only. Held in memory: a restart forgets them, and the change is
     /// refused again and its dependents named again before anything is
     /// written. A stored record would need a declaration that databases
-    /// already created do not take up (decided 2026-12-08).
+    /// already created do not take up
+    /// ([decision](nodespace://d0788465-f973-43ea-9324-95b8481c76b1)).
     agreements_asked: Mutex<HashMap<String, Vec<serde_json::Value>>>,
 }
 
@@ -1196,6 +1197,17 @@ impl LocalAgentServiceImpl {
         // or cancellation — releases it rather than wedging the gate busy.
         let active_turn = self.inner.shared.idle_gate().begin_turn();
 
+        // The schema changes the last turn refused for agreement are taken,
+        // not read, before anything can end this turn: they answer to this
+        // message alone, whatever it turns out to answer.
+        let agreements_asked = self
+            .inner
+            .agreements_asked
+            .lock()
+            .await
+            .remove(&node_id)
+            .unwrap_or_default();
+
         // One read of the conversation serves both of the things this turn
         // needs from it: the rendered inference history, and the record of
         // what earlier turns wrote (which seeds the duplicate guard below).
@@ -1225,14 +1237,6 @@ impl LocalAgentServiceImpl {
         }
 
         let prior_writes = prior_writes_from_history(&messages);
-        // Taken, not read: they answer to this message alone.
-        let agreements_asked = self
-            .inner
-            .agreements_asked
-            .lock()
-            .await
-            .remove(&node_id)
-            .unwrap_or_default();
         let prior_turns = prior_turns_from_history(&messages);
         let offered_options = opening_options_on_offer(&messages);
         let opening_text = application_opening_text(&messages);

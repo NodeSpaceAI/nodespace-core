@@ -1245,12 +1245,10 @@ pub fn schema_agreements_asked(executions: &[ToolExecutionRecord]) -> Vec<serde_
 /// dropped.
 ///
 /// The refusal names the saved queries and plays the change breaks, so the
-/// user hears them before anything is written. On the locked model the first
-/// call after "Yes, go ahead" to a rename already carried `force: true`, and
-/// the field was renamed without the saved query being named, three times in
-/// three. Only an earlier turn's refusal counts: one from this turn has not
-/// reached the user, and a model that repeats it at once with `force` would
-/// agree for them.
+/// user hears them before anything is written; a model may send `force` with
+/// its first call, before there is anything to agree to. Only an earlier
+/// turn's refusal counts: one from this turn has not reached the user, and a
+/// model that repeats it at once with `force` would agree for them.
 fn drop_force_not_yet_agreed(args: &mut serde_json::Value, agreed: &[serde_json::Value]) -> bool {
     if args.get("force").and_then(|v| v.as_bool()) != Some(true) {
         return false;
@@ -5743,10 +5741,10 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                         if tc.function_name == "update_schema"
                             && drop_force_not_yet_agreed(&mut args, &session.agreements_asked)
                         {
-                            tracing::warn!(
+                            tracing::debug!(
                                 session_id = %session.id,
                                 iteration = iteration,
-                                "update_schema force dropped: no earlier turn asked the user \
+                                "update_schema force held: no earlier turn asked the user \
                                  to agree to this change"
                             );
                         }
@@ -18255,6 +18253,68 @@ mod tests {
             asked_again.len(),
             1,
             "the other change is asked about itself"
+        );
+    }
+
+    /// A refusal in this turn has not reached the user, so a repeat of the
+    /// change with `force` in the same turn is refused too.
+    #[tokio::test]
+    async fn a_refusal_is_not_agreed_to_within_its_own_turn() {
+        let call = |id: &str, args: &str| {
+            vec![
+                StreamingChunk::ToolCallStart {
+                    id: id.to_string(),
+                    name: "update_schema".to_string(),
+                    provider_extra: None,
+                },
+                StreamingChunk::ToolCallArgs {
+                    id: id.to_string(),
+                    args_json: args.to_string(),
+                },
+                StreamingChunk::Done {
+                    usage: InferenceUsage {
+                        prompt_tokens: 20,
+                        completion_tokens: 10,
+                    },
+                },
+            ]
+        };
+        let without_force =
+            r#"{"schema_id":"ticket","rename_fields":[{"from":"state","to":"status"}]}"#;
+        let engine = Arc::new(MockEngine::new(vec![
+            call("tc_1", without_force),
+            call("tc_2", RENAME_STATE),
+            vec![
+                StreamingChunk::Token {
+                    text: "Done.".to_string(),
+                },
+                StreamingChunk::Done {
+                    usage: InferenceUsage {
+                        prompt_tokens: 30,
+                        completion_tokens: 15,
+                    },
+                },
+            ],
+        ]));
+        let executor = Arc::new(AgreementExecutor::new());
+        let calls = Arc::clone(&executor.calls);
+        let agent_loop = LocalAgentLoop::new(engine, executor);
+        let mut session = new_session();
+        agent_loop
+            .run_turn(
+                &mut session,
+                "Yes, go ahead",
+                |_| {},
+                |_| {},
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn should succeed");
+        let received = calls.lock().unwrap().clone();
+        assert_eq!(received.len(), 2, "both calls reach the tool: {received:?}");
+        assert!(
+            received.iter().all(|a| a.get("force").is_none()),
+            "{received:?}"
         );
     }
 
