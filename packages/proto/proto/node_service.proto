@@ -44,6 +44,14 @@ service NodeService {
   // not evaluated, and a request that names any is refused.
   rpc DryRunUpdateNode(UpdateNodeRequest) returns (DryRunUpdateResponse);
   rpc DeleteNode(DeleteNodeRequest) returns (DeleteNodeResponse);
+  // Delete a node merged into another, as DeleteNode does, moving the
+  // comments on it, with their ranges and replies, to the node it was merged
+  // into in the same transaction: the editor's merge of a node into the one
+  // before it. Refused with INVALID_ARGUMENT when the survivor is the node
+  // itself, is in its subtree, or takes no comments while the node has some;
+  // NOT_FOUND when the survivor does not exist. A node already gone is
+  // existed = false, as for DeleteNode.
+  rpc DeleteMergedNode(DeleteMergedNodeRequest) returns (DeleteNodeResponse);
   // Explicitly discard a seeded node's user-modified config and/or guidance
   // aspect, restoring it to the currently-compiled template (ADR-072). It
   // overrides `_seed.config_modified` / `_seed.guidance_modified` whether or
@@ -227,6 +235,16 @@ service NodeService {
   // Every comment on a node, oldest first and then by id, each with its
   // replies in order.
   rpc GetComments(GetCommentsRequest) returns (GetCommentsResponse);
+  // Every comment on a node and on every node under it, each naming the
+  // node it is on in target_id: what a page shows of its comments. They come
+  // in outline order: those on the node first, then those on each node
+  // under it depth first in sibling order; on one node, range comments
+  // before whole-node ones, then oldest first, then by id. Nothing is
+  // written.
+  rpc GetRootComments(GetRootCommentsRequest) returns (GetCommentsResponse);
+  // Where a link to a comment or a reply leads: the comment it is, or the
+  // comment it replies to, and the node that comment is on.
+  rpc GetCommentTarget(GetCommentTargetRequest) returns (CommentTargetResponse);
   // A node's displayed text and where each of its range comments is
   // highlighted in it now. Worked out on each call; nothing is written.
   rpc GetHighlights(GetHighlightsRequest) returns (GetHighlightsResponse);
@@ -709,6 +727,14 @@ message DeleteNodeRequest {
   // sets it to `schema`, so it cannot be used to remove an ordinary node
   // (and its subtree) without the two-step preview.
   optional string expected_node_type = 5;
+}
+
+message DeleteMergedNodeRequest {
+  string node_id = 1;
+  // unset = the current version.
+  optional int64 version = 2;
+  // The node it was merged into, which takes its comments.
+  string survivor_id = 3;
 }
 
 message DeleteNodeResponse {
@@ -1943,10 +1969,29 @@ message CommentThreadData {
   // The same as range set and highlight unset, given so a reader need not
   // work it out.
   bool highlight_lost = 6;
+  // The node the comment is on.
+  string target_id = 7;
 }
 
 message GetCommentsResponse {
   repeated CommentThreadData comments = 1;
+}
+
+message GetRootCommentsRequest {
+  // The node whose comments, and whose descendants' comments, are read.
+  string root_id = 1;
+}
+
+message GetCommentTargetRequest {
+  // A comment or a reply.
+  string id = 1;
+}
+
+message CommentTargetResponse {
+  // The comment, or for a reply the comment it replies to.
+  string comment_id = 1;
+  // The node that comment is on.
+  string target_id = 2;
 }
 
 message GetHighlightsRequest {

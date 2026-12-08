@@ -585,8 +585,11 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
       }
       // A merged row deleted remotely meanwhile is already gone
       if (latest) {
-        // Content update must persist before the delete
-        sharedNodeStore.deleteNode(currentNodeId, viewerSource, false, [previousNodeId]);
+        // Content update must persist before the delete. The daemon moves the merged
+        // node's comments to the node it merged into.
+        sharedNodeStore.deleteMergedNode(currentNodeId, previousNodeId, viewerSource, [
+          previousNodeId
+        ]);
       }
       delete _uiState[currentNodeId];
 

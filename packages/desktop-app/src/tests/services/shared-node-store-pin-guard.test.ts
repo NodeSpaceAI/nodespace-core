@@ -73,6 +73,8 @@ const REACHABLE_WITHOUT_PIN: Record<string, string> = {
     "Reads a row's own node by id (readRowNode) and the types of its children (outlineChildIds) — a structureTree member of the document the row is rendered in, or the viewer's blank placeholder, which is not stored.",
   'lib/design/components/schema-field-update.ts':
     'Writes a field on the node the calling property-form is already displaying (itself structureTree-reachable or the open tab root).',
+  'lib/components/comments/comments-panel.svelte':
+    "Reads the text of the node the viewer's Comments panel is open on, for the composer's placeholder: the viewer's own root or one of its rendered rows, so the open tab root or a structureTree member of the document it sits beside.",
   'lib/components/schema/generic-schema-form.svelte':
     "Property panel for the currently-open node's own nodeId.",
   'lib/components/schema/typed-form-shell.svelte':

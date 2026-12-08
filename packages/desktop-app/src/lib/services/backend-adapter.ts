@@ -54,6 +54,7 @@ import type { CreateRelationshipResult, RawNodeRelationships } from './relations
 import { createLogger } from '$lib/utils/logger';
 import { withDiagnosticLogging } from './diagnostic-logger';
 import { invoke } from '@tauri-apps/api/core';
+import type { CommentTarget, CommentThread, DeletedComment } from '$lib/types/generated';
 import {
   buildCreateNodeFields,
   buildExecuteQueryWire,
@@ -245,6 +246,62 @@ class TauriAdapter implements BackendAdapter {
       'deleteNode',
       () => invoke<DeleteResult>('delete_node', { id, version }),
       [id, version]
+    );
+  }
+
+  async deleteMergedNode(id: string, version: number, survivorId: string): Promise<DeleteResult> {
+    return withDiagnosticLogging(
+      'deleteMergedNode',
+      () => invoke<DeleteResult>('delete_merged_node', { id, version, survivorId }),
+      [id, version, survivorId]
+    );
+  }
+
+  async getRootComments(rootId: string): Promise<CommentThread[]> {
+    return withDiagnosticLogging(
+      'getRootComments',
+      () => invoke<CommentThread[]>('get_root_comments', { rootId }),
+      [rootId]
+    );
+  }
+
+  async createComment(targetId: string, content: string): Promise<Node> {
+    return withDiagnosticLogging(
+      'createComment',
+      () => invoke<Node>('create_comment', { targetId, content }),
+      [targetId]
+    );
+  }
+
+  async replyToComment(commentId: string, content: string): Promise<Node> {
+    return withDiagnosticLogging(
+      'replyToComment',
+      () => invoke<Node>('reply_to_comment', { commentId, content }),
+      [commentId]
+    );
+  }
+
+  async editComment(id: string, content: string, version: number): Promise<Node> {
+    return withDiagnosticLogging(
+      'editComment',
+      () => invoke<Node>('edit_comment', { id, content, version }),
+      [id, version]
+    );
+  }
+
+  async deleteComment(id: string, version: number): Promise<DeletedComment> {
+    return withDiagnosticLogging(
+      'deleteComment',
+      () => invoke<DeletedComment>('delete_comment', { id, version }),
+      [id, version]
+    );
+  }
+
+  async getCommentTarget(id: string): Promise<CommentTarget> {
+    return withDiagnosticLogging(
+      'getCommentTarget',
+      () => invoke<CommentTarget>('get_comment_target', { id }),
+      [id]
     );
   }
 
@@ -590,6 +647,21 @@ async function getDescendantsViaChildrenLevels(
 // Mock Adapter (Test Environment)
 // ============================================================================
 
+/** A comment or reply as the mock adapter returns it. */
+function mockCommentNode(nodeType: string, content: string, idHint: string): Node {
+  const now = new Date().toISOString();
+  return {
+    id: `mock-${nodeType}-${idHint}`,
+    nodeType,
+    content,
+    version: 1,
+    createdAt: now,
+    modifiedAt: now,
+    properties: {},
+    lifecycleStatus: 'active'
+  };
+}
+
 class MockAdapter implements BackendAdapter {
   async createNode(_input: CreateNodeInput | Node): Promise<CreatedNode> {
     return { id: 'mock-id', placement: null };
@@ -679,6 +751,31 @@ class MockAdapter implements BackendAdapter {
   }
   async deleteNode(_id: string, _version: number): Promise<DeleteResult> {
     return { existed: true, deleted_count: 0 };
+  }
+  async deleteMergedNode(
+    _id: string,
+    _version: number,
+    _survivorId: string
+  ): Promise<DeleteResult> {
+    return { existed: true, deleted_count: 0 };
+  }
+  async getRootComments(_rootId: string): Promise<CommentThread[]> {
+    return [];
+  }
+  async createComment(targetId: string, content: string): Promise<Node> {
+    return mockCommentNode('comment', content, targetId);
+  }
+  async replyToComment(commentId: string, content: string): Promise<Node> {
+    return mockCommentNode('comment-reply', content, commentId);
+  }
+  async editComment(id: string, content: string, version: number): Promise<Node> {
+    return { ...mockCommentNode('comment', content, id), id, version: version + 1 };
+  }
+  async deleteComment(id: string, _version: number): Promise<DeletedComment> {
+    return { id, deletedCount: 1 };
+  }
+  async getCommentTarget(id: string): Promise<CommentTarget> {
+    return { commentId: id, targetId: id };
   }
   async getChildren(_parentId: string): Promise<Node[]> {
     return [];

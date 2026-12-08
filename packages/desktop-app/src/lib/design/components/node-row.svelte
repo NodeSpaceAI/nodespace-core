@@ -28,6 +28,9 @@
   import type { NodeRowCallbacks } from '$lib/design/components/node-row-types';
   import { getNodeServices } from '$lib/contexts/node-service-context.svelte';
   import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+  import CommentCountButton from '$lib/components/comments/comment-count-button.svelte';
+  import { getCommentsView } from '$lib/contexts/comments-view-context';
+  import { commentsStore } from '$lib/stores/comments.svelte';
 
   let {
     id,
@@ -64,6 +67,26 @@
   // Expanded by default; a placeholder row has no children to show
   const expanded = $derived(isPlaceholder ? false : (nodeManager?.getUIState(id)?.expanded ?? true));
   const loadedNodeComponent = $derived(components.get(row.nodeType));
+
+  // The viewer this row is in, for its comment count; none outside a viewer, and none
+  // until the comments are read (unavailable comments are not shown as none).
+  const commentsView = getCommentsView();
+  const commentCount = $derived(
+    commentsView &&
+      !isPlaceholder &&
+      commentsStore.get(commentsView.rootId)?.status === 'ready'
+      ? commentsStore.countOn(commentsView.rootId, id)
+      : null
+  );
+  const commentsOpenHere = $derived(
+    commentsView ? commentsStore.panel(commentsView.paneId, commentsView.rootId)?.targetId === id : false
+  );
+
+  function openComments(event: MouseEvent) {
+    event.stopPropagation();
+    if (!commentsView) return;
+    commentsStore.openPanel(commentsView.paneId, commentsView.rootId, id);
+  }
 
   /** Open a custom schema entity node in the other pane (or a new tab with modifier). */
   async function openEntity(event: MouseEvent) {
@@ -167,6 +190,9 @@
       </button>
     {/if}
   {/if}
+  {#if commentCount !== null}
+    <CommentCountButton count={commentCount} active={commentsOpenHere} onclick={openComments} />
+  {/if}
 </div>
 
 <style>
@@ -216,9 +242,25 @@
 
   /* Flex children (node wrappers) should fill available space */
   /* Use :global() to apply across component boundaries (TaskNode, CodeBlock, etc. have different scopes) */
-  .node-content-wrapper > :global(:not(.chevron-icon):not(.chevron-spacer)) {
+  .node-content-wrapper > :global(:not(.chevron-icon):not(.chevron-spacer):not(.comment-count)) {
     flex: 1;
     min-width: 0; /* Allow flex item to shrink below content size if needed */
+  }
+
+  /* The comment count sits on the row's first line. With no comments it shows only while
+     the row is hovered, to add the first one. */
+  .node-content-wrapper > :global(.comment-count) {
+    margin-top: 0.25rem;
+  }
+
+  .node-content-wrapper > :global(.comment-count--empty) {
+    visibility: hidden;
+  }
+
+  .node-content-wrapper:hover > :global(.comment-count--empty),
+  .node-content-wrapper > :global(.comment-count--empty:focus-visible),
+  .node-content-wrapper > :global(.comment-count--active) {
+    visibility: visible;
   }
 
   /*

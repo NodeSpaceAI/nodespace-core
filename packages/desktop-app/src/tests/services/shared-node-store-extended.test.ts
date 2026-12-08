@@ -286,6 +286,54 @@ describe('SharedNodeStore - Extended Coverage', () => {
   // Delete Node - Dependency Handling
   // ========================================================================
 
+  describe('a delete reaching the daemon', () => {
+    it('deletes a merged node as a merge into its survivor, then tells the listeners', async () => {
+      const merged = vi
+        .spyOn(backendAdapter, 'deleteMergedNode')
+        .mockResolvedValue({ existed: true, deleted_count: 1 });
+      const plain = vi.spyOn(backendAdapter, 'deleteNode');
+      const listener = vi.fn();
+      store.onNodeDeletePersisted(listener);
+      store.setNode(mockNode, databaseSource);
+
+      store.deleteMergedNode(mockNode.id, 'survivor', viewerSource);
+      await store.flushAllPending();
+
+      expect(merged).toHaveBeenCalledWith(mockNode.id, 1, 'survivor');
+      expect(plain).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledWith(mockNode.id);
+    });
+
+    it('tells the listeners after a plain delete, and stops once unsubscribed', async () => {
+      vi.spyOn(backendAdapter, 'deleteNode').mockResolvedValue({ existed: true, deleted_count: 1 });
+      const listener = vi.fn();
+      const stop = store.onNodeDeletePersisted(listener);
+      const other = { ...mockNode, id: 'test-node-2' };
+      store.setNode(mockNode, databaseSource);
+      store.setNode(other, databaseSource);
+
+      store.deleteNode(mockNode.id, viewerSource);
+      await store.flushAllPending();
+      stop();
+      store.deleteNode(other.id, viewerSource);
+      await store.flushAllPending();
+
+      expect(listener.mock.calls).toEqual([[mockNode.id]]);
+    });
+
+    it('tells no listener when the daemon refuses the delete', async () => {
+      vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValue(new Error('refused'));
+      const listener = vi.fn();
+      store.onNodeDeletePersisted(listener);
+      store.setNode(mockNode, databaseSource);
+
+      store.deleteNode(mockNode.id, viewerSource);
+      await store.flushAllPending().catch(() => {});
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+  });
+
   describe('deleteNode - Dependencies', () => {
     it('should handle deletion with dependencies', () => {
       const parent = { ...mockNode, id: 'parent' };

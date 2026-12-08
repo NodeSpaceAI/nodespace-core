@@ -2001,6 +2001,7 @@ mod tests {
                 ]
                 .into_iter()
                 .collect(),
+                ..Default::default()
             },
             CommentThreadData {
                 comment: Some(comment_node(
@@ -2133,6 +2134,7 @@ mod tests {
             authors: [("c1".to_string(), person("p1", "\u{1b}[2JAda"))]
                 .into_iter()
                 .collect(),
+            ..Default::default()
         }];
         let lines = comment_thread_lines(&threads);
         assert!(lines.iter().all(|line| !line.contains('\u{1b}')));

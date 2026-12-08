@@ -5,6 +5,7 @@
 pub mod agent_session;
 pub mod chat_models;
 pub mod collections;
+pub mod comments;
 pub mod conflicts;
 pub mod database;
 pub mod embeddings;

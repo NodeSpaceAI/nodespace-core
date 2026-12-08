@@ -52,22 +52,23 @@ use crate::nodespace::{
     BatchUpdateFailure, BodyNode, CloseSkill, CollectionIdResponse, CollectionIdsResponse,
     CollectionInfo, CollectionListResponse, CollectionMembersRequest,
     CommentCount as CommentCountProto, CommentHighlightData, CommentRange as CommentRangeProto,
-    CommentResponse, CommentThreadData, ConflictListResponse,
+    CommentResponse, CommentTargetResponse, CommentThreadData, ConflictListResponse,
     ConflictRecord as ConflictRecordProto, ConflictResponse, ConflictsForNodeRequest, ContextItem,
     ContextItemSkill, ContextNode, CountNodesResponse, CreateCollectionRequest,
     CreateCommentRequest, CreateMentionRequest, CreateNodeRequest, CreateRelationshipRequest,
     CreateRelationshipResponse, DeleteCollectionRequest, DeleteCommentRequest,
-    DeleteCommentResponse, DeleteMentionRequest, DeleteNodeRequest, DeleteNodeResponse,
-    DeleteRelationshipRequest, DeleteRelationshipResponse, DryRunUpdateResponse,
-    EditCommentRequest, Empty, ExecuteQueryRequest, FindCollectionByPathRequest,
-    FindDuplicateRequest, GetAllCollectionsRequest, GetAllSchemasRequest, GetChildrenRequest,
-    GetChildrenTreeRequest, GetCollectionByNameRequest, GetCommentsRequest, GetCommentsResponse,
-    GetConflictRequest, GetDaemonMemoryRequest, GetDaemonMemoryResponse, GetDaemonVersionRequest,
+    DeleteCommentResponse, DeleteMentionRequest, DeleteMergedNodeRequest, DeleteNodeRequest,
+    DeleteNodeResponse, DeleteRelationshipRequest, DeleteRelationshipResponse,
+    DryRunUpdateResponse, EditCommentRequest, Empty, ExecuteQueryRequest,
+    FindCollectionByPathRequest, FindDuplicateRequest, GetAllCollectionsRequest,
+    GetAllSchemasRequest, GetChildrenRequest, GetChildrenTreeRequest, GetCollectionByNameRequest,
+    GetCommentTargetRequest, GetCommentsRequest, GetCommentsResponse, GetConflictRequest,
+    GetDaemonMemoryRequest, GetDaemonMemoryResponse, GetDaemonVersionRequest,
     GetDaemonVersionResponse, GetHighlightsRequest, GetHighlightsResponse, GetNodeContextRequest,
     GetNodeContextResponse, GetNodeRelationshipsRequest, GetNodeRelationshipsResponse,
     GetNodeRequest, GetNodesBatchRequest, GetNodesBatchResponse, GetRelatedNodesRequest,
-    GetRelatedNodesResponse, GetRootsRequest, GetSchemaDefinitionRequest, GetSkillRequest,
-    GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
+    GetRelatedNodesResponse, GetRootCommentsRequest, GetRootsRequest, GetSchemaDefinitionRequest,
+    GetSkillRequest, GetWorkflowStateRequest, GetWorkflowStateResponse, ListConflictsRequest,
     ListPendingSeedUpdatesRequest, MatchContext, MatchedQuery, MentionAutocompleteRequest,
     MentionIdsResponse, MentionResponse, MentionTargetRequest, MergeNodesRequest,
     MergeNodesResponse, MoveChildrenToParentRequest, MoveChildrenToParentResponse, MoveNodeRequest,
@@ -806,36 +807,41 @@ impl GrpcNodeService for NodeServiceImpl {
             .get_comments(&req.node_id)
             .await
             .map_err(service_error_to_status)?;
-        let mut comments = Vec::with_capacity(threads.len());
-        for thread in threads {
-            let highlight_lost = thread.highlight_lost();
-            let mut replies = Vec::with_capacity(thread.replies.len());
-            for reply in thread.replies {
-                replies.push(node_to_proto_collapsed(&this.node_service, reply).await?);
-            }
-            comments.push(CommentThreadData {
-                comment: Some(node_to_proto_collapsed(&this.node_service, thread.comment).await?),
-                range: thread.range.map(comment_range_to_proto),
-                highlight: thread.highlight.map(comment_range_to_proto),
-                highlight_lost,
-                replies,
-                authors: thread
-                    .authors
-                    .into_iter()
-                    .map(|(id, author)| {
-                        (
-                            id,
-                            NodeReference {
-                                id: author.id,
-                                title: author.title,
-                                node_type: author.node_type,
-                            },
-                        )
-                    })
-                    .collect(),
-            });
-        }
-        Ok(Response::new(GetCommentsResponse { comments }))
+        comments_response(&this.node_service, threads).await
+    }
+
+    async fn get_root_comments(
+        &self,
+        request: Request<GetRootCommentsRequest>,
+    ) -> Result<Response<GetCommentsResponse>, Status> {
+        let this = self.route(&request).await?;
+        let req = request.into_inner();
+        // A root that does not exist is not found, rather than a page with
+        // no comments.
+        fetch_node(&this.node_service, &req.root_id).await?;
+        let threads = this
+            .node_service
+            .get_root_comments(&req.root_id)
+            .await
+            .map_err(service_error_to_status)?;
+        comments_response(&this.node_service, threads).await
+    }
+
+    async fn get_comment_target(
+        &self,
+        request: Request<GetCommentTargetRequest>,
+    ) -> Result<Response<CommentTargetResponse>, Status> {
+        let this = self.route(&request).await?;
+        let req = request.into_inner();
+        let target = this
+            .node_service
+            .get_comment_target(&req.id)
+            .await
+            .map_err(service_error_to_status)?;
+        Ok(Response::new(CommentTargetResponse {
+            comment_id: target.comment_id,
+            target_id: target.target_id,
+        }))
     }
 
     async fn get_highlights(
@@ -1044,6 +1050,43 @@ impl GrpcNodeService for NodeServiceImpl {
             node_id: output.node_id,
             existed: output.existed,
             deleted_count: output.deleted_count,
+            ..Default::default()
+        }))
+    }
+
+    async fn delete_merged_node(
+        &self,
+        request: Request<DeleteMergedNodeRequest>,
+    ) -> Result<Response<DeleteNodeResponse>, Status> {
+        let this = self.route(&request).await?;
+        let req = request.into_inner();
+        let version = match req.version {
+            Some(version) => version,
+            None => match this
+                .node_service
+                .get_node(&req.node_id)
+                .await
+                .map_err(service_error_to_status)?
+            {
+                Some(node) => node.version,
+                None => {
+                    return Ok(Response::new(DeleteNodeResponse {
+                        node_id: req.node_id,
+                        existed: false,
+                        ..Default::default()
+                    }))
+                }
+            },
+        };
+        let result = this
+            .node_service
+            .delete_merged_node(&req.node_id, version, &req.survivor_id)
+            .await
+            .map_err(service_error_to_status)?;
+        Ok(Response::new(DeleteNodeResponse {
+            node_id: req.node_id,
+            existed: result.existed,
+            deleted_count: result.deleted_count,
             ..Default::default()
         }))
     }
@@ -3432,6 +3475,44 @@ fn comment_range_to_proto(range: nodespace_core::models::CommentRange) -> Commen
         end: range.end,
         quote: range.quote,
     }
+}
+
+/// Comment threads as `GetComments` and `GetRootComments` return them.
+async fn comments_response(
+    service: &Arc<CoreNodeService>,
+    threads: Vec<nodespace_core::services::CommentThread>,
+) -> Result<Response<GetCommentsResponse>, Status> {
+    let mut comments = Vec::with_capacity(threads.len());
+    for thread in threads {
+        let highlight_lost = thread.highlight_lost();
+        let mut replies = Vec::with_capacity(thread.replies.len());
+        for reply in thread.replies {
+            replies.push(node_to_proto_collapsed(service, reply).await?);
+        }
+        comments.push(CommentThreadData {
+            comment: Some(node_to_proto_collapsed(service, thread.comment).await?),
+            target_id: thread.target_id,
+            range: thread.range.map(comment_range_to_proto),
+            highlight: thread.highlight.map(comment_range_to_proto),
+            highlight_lost,
+            replies,
+            authors: thread
+                .authors
+                .into_iter()
+                .map(|(id, author)| {
+                    (
+                        id,
+                        NodeReference {
+                            id: author.id,
+                            title: author.title,
+                            node_type: author.node_type,
+                        },
+                    )
+                })
+                .collect(),
+        });
+    }
+    Ok(Response::new(GetCommentsResponse { comments }))
 }
 
 /// The comment or reply a comment write just made, read back whole.
@@ -6638,6 +6719,172 @@ mod tests {
             .comments
             .unwrap();
         assert_eq!(counted.lost_highlights, 1);
+    }
+
+    /// Create a text node through the core service, under `parent` when given.
+    async fn text_node(svc: &NodeServiceImpl, content: &str, parent: Option<&str>) -> String {
+        svc.node_service
+            .create_node_with_parent(nodespace_core::services::CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: content.to_string(),
+                parent_id: parent.map(str::to_string),
+                position: nodespace_core::services::InsertPositionOwned::End,
+                properties: serde_json::json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap()
+    }
+
+    /// A page's comments are those on it and on every node under it, each
+    /// naming the node it is on; the per-node read names its node too, and
+    /// a missing page is not found.
+    #[tokio::test]
+    async fn get_root_comments_reads_a_pages_comments_with_the_node_each_is_on() {
+        use crate::nodespace::{GetCommentsRequest, GetRootCommentsRequest};
+        let (svc, _tmp) = make_service().await;
+        let page = text_node(&svc, "the page", None).await;
+        let child = text_node(&svc, "a child", Some(&page)).await;
+        let elsewhere = text_node(&svc, "another page", None).await;
+        let on_page = svc
+            .node_service
+            .create_comment(&page, "on the page", None)
+            .await
+            .unwrap();
+        let on_child = svc
+            .node_service
+            .create_comment(&child, "on the child", None)
+            .await
+            .unwrap();
+        svc.node_service
+            .create_comment(&elsewhere, "elsewhere", None)
+            .await
+            .unwrap();
+        let reply = svc
+            .node_service
+            .reply_to_comment(&on_child, "a reply")
+            .await
+            .unwrap();
+
+        let threads = svc
+            .get_root_comments(Request::new(GetRootCommentsRequest {
+                root_id: page.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .comments;
+        let mut found: Vec<(String, String)> = threads
+            .iter()
+            .map(|t| (t.comment.as_ref().unwrap().id.clone(), t.target_id.clone()))
+            .collect();
+        found.sort();
+        let mut expected = vec![(on_page, page.clone()), (on_child.clone(), child.clone())];
+        expected.sort();
+        assert_eq!(found, expected);
+        let child_thread = threads
+            .iter()
+            .find(|t| t.comment.as_ref().unwrap().id == on_child)
+            .unwrap();
+        assert_eq!(child_thread.replies[0].id, reply);
+
+        // A link to the reply leads to its comment and the node it is on;
+        // a node that is neither is refused.
+        let target = svc
+            .get_comment_target(Request::new(crate::nodespace::GetCommentTargetRequest {
+                id: reply.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            (target.comment_id, target.target_id),
+            (on_child.clone(), child.clone())
+        );
+        let refused = svc
+            .get_comment_target(Request::new(crate::nodespace::GetCommentTargetRequest {
+                id: page.clone(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+
+        let on_node = svc
+            .get_comments(Request::new(GetCommentsRequest {
+                node_id: child.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .comments;
+        assert_eq!(on_node[0].target_id, child);
+
+        let missing = svc
+            .get_root_comments(Request::new(GetRootCommentsRequest {
+                root_id: "00000000-0000-0000-0000-000000000000".to_string(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code(), tonic::Code::NotFound);
+    }
+
+    /// Deleting a merged node moves its comments to the node it was merged
+    /// into; a survivor in its own subtree is refused with nothing deleted,
+    /// and a node already gone is reported missing.
+    #[tokio::test]
+    async fn delete_merged_node_moves_the_nodes_comments_to_the_survivor() {
+        use crate::nodespace::DeleteMergedNodeRequest;
+        let (svc, _tmp) = make_service().await;
+        let survivor = text_node(&svc, "kept", None).await;
+        let merged = text_node(&svc, "merged", None).await;
+        let under_merged = text_node(&svc, "under it", Some(&merged)).await;
+        let comment = svc
+            .node_service
+            .create_comment(&merged, "moves", None)
+            .await
+            .unwrap();
+        let request = |survivor_id: &str, version: Option<i64>| {
+            Request::new(DeleteMergedNodeRequest {
+                node_id: merged.clone(),
+                version,
+                survivor_id: survivor_id.to_string(),
+            })
+        };
+
+        let refused = svc
+            .delete_merged_node(request(&under_merged, None))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        assert!(svc.node_service.get_node(&merged).await.unwrap().is_some());
+
+        let version = svc
+            .node_service
+            .get_node(&merged)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        let deleted = svc
+            .delete_merged_node(request(&survivor, Some(version)))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(deleted.existed);
+        assert_eq!(deleted.node_id, merged);
+        assert_eq!(deleted.deleted_count, 2, "the node and its child");
+        let moved = svc.node_service.get_comments(&survivor).await.unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].comment.id, comment);
+
+        let gone = svc
+            .delete_merged_node(request(&survivor, None))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(!gone.existed);
+        assert_eq!(gone.deleted_count, 0);
     }
 
     /// A dry run counts what is nested under the node, and confirming that

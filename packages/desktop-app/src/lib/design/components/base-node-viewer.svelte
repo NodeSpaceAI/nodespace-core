@@ -14,6 +14,11 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   import HeaderInput from '$lib/design/components/header-input.svelte';
   import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
   import NodeRow from '$lib/design/components/node-row.svelte';
+  import CommentCountButton from '$lib/components/comments/comment-count-button.svelte';
+  import CommentsConnector from '$lib/components/comments/comments-connector.svelte';
+  import CommentsPanel from '$lib/components/comments/comments-panel.svelte';
+  import { setCommentsView } from '$lib/contexts/comments-view-context';
+  import { commentsStore, countThreads } from '$lib/stores/comments.svelte';
   import { createLogger } from '$lib/utils/logger';
 
   // Logger instance for BaseNodeViewer component
@@ -139,7 +144,14 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
 
   // Scroll position tracking
   // Reference to the scroll container element
-  let scrollContainer: HTMLElement | null = null;
+  let scrollContainer: HTMLElement | null = $state(null);
+  // The viewer's outer element, which holds the node area and the Comments panel
+  let viewerElement: HTMLElement | null = $state(null);
+
+  // Rows show their comment count and open this viewer's Comments panel on themselves.
+  // nodeId is fixed for the component's life ({#key} in pane-content).
+  const commentsRootId = (() => nodeId)();
+  if (commentsRootId) setCommentsView({ rootId: commentsRootId, paneId });
   // Generate unique viewer ID for this viewer instance
   // Use IIFE to capture props at initialization and avoid Svelte state_referenced_locally warning
   // ViewerId is computed once at component creation - this is intentional one-time capture
@@ -314,11 +326,15 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       loadAndSettle(true);
     });
 
+    // Read every comment under the viewed node, shared with other viewers of it.
+    const detachComments = commentsRootId ? commentsStore.attach(commentsRootId) : null;
+
     // Return cleanup function
     return () => {
       unsubscribeReconnect();
       unsubscribeCatchUp();
       scrollCleanup?.();
+      detachComments?.();
     };
   });
 
@@ -1106,6 +1122,30 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   }
 
   // The rows to render: the visible rows, or the one placeholder row of an empty page
+  // The Comments panel: open or closed, the node it is open on, and the total shown on
+  // the header's count (none while unread or unavailable: never shown as zero).
+  const commentsPanel = $derived(
+    commentsRootId ? commentsStore.panel(paneId, commentsRootId) : undefined
+  );
+  const commentsTotal = $derived.by(() => {
+    const state = commentsRootId ? commentsStore.get(commentsRootId) : undefined;
+    return state?.status === 'ready' ? countThreads(state.threads) : null;
+  });
+
+  /** The open node's row and its descendants' rows, which the bracket holds. */
+  const bracketRowIds = $derived.by<string[]>(() => {
+    const target = commentsPanel?.targetId;
+    if (!target || target === commentsRootId) return [];
+    const start = rowsToRender.findIndex((row) => row.id === target);
+    if (start < 0) return [];
+    const ids = [target];
+    for (let i = start + 1; i < rowsToRender.length; i++) {
+      if (rowsToRender[i].depth <= rowsToRender[start].depth) break;
+      ids.push(rowsToRender[i].id);
+    }
+    return ids;
+  });
+
   const rowsToRender = $derived.by<OutlineRow[]>(() => {
     if (visibleRows.length > 0) return visibleRows;
     return placeholderId ? [{ id: placeholderId, depth: 0 }] : [];
@@ -1148,12 +1188,25 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
 </script>
 
 <!-- Base Node Viewer: Header + Scrollable Children Area -->
-<div class="base-node-viewer">
+{#snippet commentsCount()}
+  {#if commentsRootId && commentsTotal !== null}
+    <CommentCountButton
+      size="header"
+      count={commentsTotal}
+      active={commentsPanel !== undefined}
+      onclick={() => commentsStore.togglePanel(paneId, commentsRootId)}
+    />
+  {/if}
+{/snippet}
+
+<div class="base-node-viewer" bind:this={viewerElement}>
+<div class="viewer-main">
   <!-- Header Section - Default editable header or custom snippet -->
   {#if header}
     <!-- Custom header provided via snippet (e.g., DateNodeViewer's date navigation) -->
     <div class="viewer-header">
-      {@render header()}
+      <div class="viewer-header-content">{@render header()}</div>
+      {@render commentsCount()}
     </div>
   {:else}
     <!-- Default editable header (no custom snippet provided) -->
@@ -1172,6 +1225,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
           : 'Untitled'}
         ariaLabel="Page title"
       />
+      {@render commentsCount()}
     </div>
   {/if}
 
@@ -1233,19 +1287,48 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   {/if}
 </div>
 
+  {#if commentsRootId && commentsPanel}
+    <CommentsPanel
+      rootId={commentsRootId}
+      {paneId}
+      targetId={commentsPanel.targetId}
+      activeCommentId={commentsPanel.activeCommentId}
+    />
+    {#if viewerElement && scrollContainer}
+      <CommentsConnector
+        host={viewerElement}
+        nodeArea={scrollContainer}
+        rowIds={bracketRowIds}
+        targetId={commentsPanel.targetId}
+        align={commentsPanel.align}
+      />
+    {/if}
+  {/if}
+</div>
+
 <!-- Template structure fixed -->
 
 <style>
-  /* Base container - full height layout */
+  /* Base container - full height layout: the viewer, and the Comments panel at its right */
   .base-node-viewer {
+    position: relative;
     display: flex;
-    flex-direction: column;
     height: 100%;
     width: 100%;
   }
 
+  .viewer-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   /* Default editable header section - borderless design */
   .viewer-editable-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
     flex-shrink: 0;
     padding: 1rem;
     border-bottom: 1px solid hsl(var(--border));
@@ -1254,6 +1337,9 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
 
   /* Custom header section - fixed at top, doesn't scroll */
   .viewer-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
     flex-shrink: 0;
     padding: 1rem;
     border-bottom: 1px solid hsl(var(--border));
@@ -1286,8 +1372,20 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
     margin: 0;
   }
 
-  /* Scrollable node content area for children structure */
+  .viewer-editable-header > :global(:first-child) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .viewer-header-content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Scrollable node content area for children structure. Positioned, so the comments
+     bracket drawn inside it scrolls with the rows. */
   .node-content-area {
+    position: relative;
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;

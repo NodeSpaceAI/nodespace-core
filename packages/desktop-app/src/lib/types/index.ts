@@ -81,6 +81,7 @@ export type {
   CaptureContent,
   CollectionNode,
   CollectionNodeUpdate,
+  CommentThread,
   DatabaseSettingsFields,
   DatabaseSettingsNode,
   DatabaseSettingsNodeUpdate,

@@ -925,6 +925,20 @@ export class SharedNodeStore {
   // Avoids querying database on every update to check existence
   private persistedNodeIds = new Set<string>();
 
+  /** Called after a node's delete has reached the daemon (see `onNodeDeletePersisted`). */
+  private readonly deletePersistedListeners = new Set<(nodeId: string) => void>();
+
+  /**
+   * Run `listener` each time a node's delete, or a merge's delete, has reached the
+   * daemon. This window's own writes are not echoed back as events, so state kept
+   * outside this store that the daemon changes along with a delete (what the daemon
+   * deletes or moves with the node) is told here. Returns the unsubscribe.
+   */
+  onNodeDeletePersisted(listener: (nodeId: string) => void): () => void {
+    this.deletePersistedListeners.add(listener);
+    return () => this.deletePersistedListeners.delete(listener);
+  }
+
   // NOTE: childrenCache and parentsCache REMOVED
   // Hierarchy is now managed by ReactiveStructureTree (domain events)
   // Use structureTree.getChildren() and structureTree.getParent() instead
@@ -3273,6 +3287,31 @@ export class SharedNodeStore {
     dependencies: string[] = [],
     onRefused?: () => void
   ): void {
+    this.removeNode(nodeId, source, skipPersistence, dependencies, onRefused, null);
+  }
+
+  /**
+   * Delete a node the editor merged into `survivorId` (Backspace at its start), as
+   * `deleteNode` does, except that the daemon moves the merged node's comments to the
+   * survivor in the same transaction (`deleteMergedNode`).
+   */
+  deleteMergedNode(
+    nodeId: string,
+    survivorId: string,
+    source: UpdateSource,
+    dependencies: string[] = []
+  ): void {
+    this.removeNode(nodeId, source, false, dependencies, undefined, { survivorId });
+  }
+
+  private removeNode(
+    nodeId: string,
+    source: UpdateSource,
+    skipPersistence: boolean,
+    dependencies: string[],
+    onRefused: (() => void) | undefined,
+    merge: { survivorId: string } | null
+  ): void {
     // Cancel any active batch before deletion
     this.cancelBatch(nodeId);
 
@@ -3331,9 +3370,14 @@ export class SharedNodeStore {
               // Get current version for optimistic concurrency control
               // Note: node has already been removed from this.nodes, so we use the captured node variable
               const currentVersion = node.version ?? 1;
-              await backendAdapter.deleteNode(nodeId, currentVersion);
+              if (merge) {
+                await backendAdapter.deleteMergedNode(nodeId, currentVersion, merge.survivorId);
+              } else {
+                await backendAdapter.deleteNode(nodeId, currentVersion);
+              }
               // A tree read in flight neither restores the node nor places it.
               stampChange('edge', nodeId);
+              for (const listener of this.deletePersistedListeners) listener(nodeId);
             } catch (dbError) {
               const error = dbError instanceof Error ? dbError : new Error(String(dbError));
 
@@ -3417,11 +3461,11 @@ export class SharedNodeStore {
           // server.
           //
           // PlayRuleRejected audit: this closure's only backend call is
-          // `backendAdapter.deleteNode` (above). A synchronous invariant
+          // `backendAdapter.deleteNode` or `deleteMergedNode` (above). A synchronous invariant
           // rule's `reject` action only ever fires from `create_node`'s and
           // `update_node`'s write paths (see `dispatch_invariant_rules_in_tx`/
           // `dispatch_invariant_rules_for_update_in_tx`, the only two
-          // callers) — `delete_node` never runs that dispatch, so a
+          // callers) — neither delete runs that dispatch, so a
           // PlayRuleRejected error is structurally unreachable here. No
           // branch needed; this generic write-failure fallback (and the
           // SUBTREE_ACCESS_DENIED branch above it) already cover every

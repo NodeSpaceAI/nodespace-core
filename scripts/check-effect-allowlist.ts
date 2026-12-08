@@ -73,6 +73,12 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   },
   { file: `${L}components/chat/node-card-inline.svelte`, effects: [{ drives: PIN }] },
   {
+    file: `${L}components/comments/comments-connector.svelte`,
+    effects: [
+      { drives: "DOM: draws the comments bracket and its connector lines, redrawn on scroll, resize and DOM changes through listeners and observers removed on cleanup, and scrolls the panel to line a node's comments up with it" },
+    ],
+  },
+  {
     file: `${L}components/chat/remote-tool-confirmation-card.svelte`,
     effects: [
       { drives: "Web Crypto digest of the confirmation text, awaited before it is trusted", writesState: writes("intact", "the async digest result has no handler to hang off; deriving it needs a decision on a derived promise or an await block") },
