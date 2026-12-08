@@ -1121,7 +1121,6 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
     }
   }
 
-  // The rows to render: the visible rows, or the one placeholder row of an empty page
   // The Comments panel: open or closed, the node it is open on, and the total shown on
   // the header's count (none while unread or unavailable: never shown as zero).
   const commentsPanel = $derived(
@@ -1146,6 +1145,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
     return ids;
   });
 
+  // The rows to render: the visible rows, or the one placeholder row of an empty page
   const rowsToRender = $derived.by<OutlineRow[]>(() => {
     if (visibleRows.length > 0) return visibleRows;
     return placeholderId ? [{ id: placeholderId, depth: 0 }] : [];

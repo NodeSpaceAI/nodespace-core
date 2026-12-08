@@ -18,12 +18,14 @@ const mockGetRootComments = vi.fn<(rootId: string) => Promise<CommentThread[]>>(
 const mockCreateComment = vi.fn<(targetId: string, content: string) => Promise<Node>>();
 const mockReply = vi.fn<(commentId: string, content: string) => Promise<Node>>();
 const mockDelete = vi.fn<(id: string, version: number) => Promise<unknown>>();
+const mockEdit = vi.fn<(id: string, content: string, version: number) => Promise<Node>>();
 vi.mock('$lib/services/backend-adapter', () => ({
   backendAdapter: {
     getRootComments: (rootId: string) => mockGetRootComments(rootId),
     createComment: (targetId: string, content: string) => mockCreateComment(targetId, content),
     replyToComment: (commentId: string, content: string) => mockReply(commentId, content),
-    deleteComment: (id: string, version: number) => mockDelete(id, version)
+    deleteComment: (id: string, version: number) => mockDelete(id, version),
+    editComment: (id: string, content: string, version: number) => mockEdit(id, content, version)
   }
 }));
 
@@ -105,7 +107,9 @@ describe('CommentsPanel', () => {
 
     const list = container.querySelector('[data-comments-list]') as HTMLElement;
     const order = [...list.children].map(
-      (el) => el.getAttribute('data-comment-group') ?? (el.hasAttribute('data-comments-separator') ? '---' : '?')
+      (el) =>
+        el.getAttribute('data-comment-group') ??
+        (el.hasAttribute('data-comments-separator') ? '---' : '?')
     );
     expect(order).toEqual(['root', '---', 'child', 'grandchild']);
   });
@@ -139,7 +143,9 @@ describe('CommentsPanel', () => {
 
   it('shows an author only when one is recorded', async () => {
     const { container, getByText } = await openPanel([
-      thread('c1', 'root', 'Signed', [], { c1: { id: 'p1', title: 'Ada Lovelace', nodeType: 'person' } }),
+      thread('c1', 'root', 'Signed', [], {
+        c1: { id: 'p1', title: 'Ada Lovelace', nodeType: 'person' }
+      }),
       thread('c2', 'root', 'Unsigned')
     ]);
 
@@ -165,6 +171,47 @@ describe('CommentsPanel', () => {
     const confirm = getByRole('alert');
     await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('c1', 3));
+  });
+
+  it('saves an edit at the version shown, and a cancelled edit writes nothing', async () => {
+    const { container, getByRole } = await openPanel([thread('c1', 'root', 'Before')]);
+    mockEdit.mockResolvedValue(node('c1', 'comment', 'After', 4));
+    const comment = () => container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'Changed my mind' }
+    });
+    await fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    expect(mockEdit).not.toHaveBeenCalled();
+    expect(comment().querySelector('textarea')).toBeNull();
+
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'After' }
+    });
+    await fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockEdit).toHaveBeenCalledWith('c1', 'After', 3));
+  });
+
+  it('says an edit failed, keeps the text, and reads the comments again', async () => {
+    const { container, getByRole, findByRole } = await openPanel([thread('c1', 'root', 'Before')]);
+    mockEdit.mockRejectedValue(new Error('VERSION_CONFLICT'));
+    const comment = () => container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'After' }
+    });
+    mockGetRootComments.mockClear();
+
+    await fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    expect((await findByRole('alert')).textContent).toContain('Could not save the edit');
+    expect((within(comment()).getByLabelText('Edit comment') as HTMLTextAreaElement).value).toBe(
+      'After'
+    );
+    await waitFor(() => expect(mockGetRootComments).toHaveBeenCalledWith('root'));
   });
 
   it('offers one Reply per thread, and none on a reply', async () => {

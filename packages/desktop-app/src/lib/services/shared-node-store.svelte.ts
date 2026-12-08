@@ -89,10 +89,16 @@ const log = createLogger('SharedNodeStore');
  * newly created or updated node — so subscribers that fold incoming nodes into
  * a view must skip it (see `isStoreEviction`).
  */
-export const STORE_CLEARED_SOURCE = Object.freeze({ type: 'database', reason: 'store-cleared' } as const);
+export const STORE_CLEARED_SOURCE = Object.freeze({
+  type: 'database',
+  reason: 'store-cleared'
+} as const);
 
 /** Source reported for each node `restore()` puts back from a snapshot. */
-export const STORE_RESTORED_SOURCE = Object.freeze({ type: 'database', reason: 'store-restored' } as const);
+export const STORE_RESTORED_SOURCE = Object.freeze({
+  type: 'database',
+  reason: 'store-restored'
+} as const);
 
 /** Whether a subscription notification reports a node evicted by `clearAll()`. */
 export function isStoreEviction(source: UpdateSource): boolean {
@@ -869,11 +875,7 @@ const TYPED_UPDATERS: Record<
   project: (nodeId, version, payload) =>
     backendAdapter.updateProjectNode(nodeId, version, payload as ProjectNodeUpdate),
   'software-project': (nodeId, version, payload) =>
-    backendAdapter.updateSoftwareProjectNode(
-      nodeId,
-      version,
-      payload as SoftwareProjectNodeUpdate
-    ),
+    backendAdapter.updateSoftwareProjectNode(nodeId, version, payload as SoftwareProjectNodeUpdate),
   collection: (nodeId, version, payload) =>
     backendAdapter.updateCollectionNode(nodeId, version, payload as CollectionNodeUpdate),
   spec: (nodeId, version, payload) =>
@@ -1250,10 +1252,7 @@ export class SharedNodeStore {
    * stays fully dormant until navigation actually starts reporting real tab
    * state, rather than evicting nodes no caller ever declared "open".
    */
-  private isReachable(
-    nodeId: string,
-    anchorAncestors: ReadonlySet<string>
-  ): boolean {
+  private isReachable(nodeId: string, anchorAncestors: ReadonlySet<string>): boolean {
     if (!this.hasOpenDocumentReport) return true;
     if (this.pinnedNodeRefCounts.has(nodeId)) return true;
     if (!structureTree) return true;
@@ -1366,7 +1365,9 @@ export class SharedNodeStore {
   }
 
   private hasPendingWrite(nodeId: string): boolean {
-    return PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId);
+    return (
+      PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId)
+    );
   }
 
   /**
@@ -1903,7 +1904,11 @@ export class SharedNodeStore {
 
     // A held placeholder is not in the backend yet: edits stay local until the
     // node is complete enough to be created.
-    if (!options.isComputedField && source.type !== 'database' && this.unsavedPlaceholders.has(nodeId)) {
+    if (
+      !options.isComputedField &&
+      source.type !== 'database' &&
+      this.unsavedPlaceholders.has(nodeId)
+    ) {
       this.applyUnsavedPlaceholderUpdate(nodeId, changes, source, options);
       return;
     }
@@ -2028,7 +2033,11 @@ export class SharedNodeStore {
           : mergeProperties(existingNode.properties, changes.properties)
         : existingNode.properties;
       const promotedFields = changes.properties
-        ? promoteTypedFields(changes.nodeType ?? existingNode.nodeType, changes.properties, mergedProperties)
+        ? promoteTypedFields(
+            changes.nodeType ?? existingNode.nodeType,
+            changes.properties,
+            mergedProperties
+          )
         : {};
       const updatedNode: Node = {
         ...existingNode,
@@ -2334,10 +2343,7 @@ export class SharedNodeStore {
                         if (key === 'content' || key === 'properties' || key === 'version') {
                           continue;
                         }
-                        if (
-                          changedFields.includes(key) ||
-                          localRec[key] === currentRec[key]
-                        ) {
+                        if (changedFields.includes(key) || localRec[key] === currentRec[key]) {
                           scopedFields[key] = value;
                         }
                       }
@@ -3377,7 +3383,6 @@ export class SharedNodeStore {
               }
               // A tree read in flight neither restores the node nor places it.
               stampChange('edge', nodeId);
-              for (const listener of this.deletePersistedListeners) listener(nodeId);
             } catch (dbError) {
               const error = dbError instanceof Error ? dbError : new Error(String(dbError));
 
@@ -3423,6 +3428,15 @@ export class SharedNodeStore {
               }
 
               throw error; // Re-throw to mark operation as failed in coordinator
+            }
+            // Only a delete that reached the daemon gets here: the catch above re-throws.
+            // A listener's own failure is logged and never marks the delete as failed.
+            for (const listener of this.deletePersistedListeners) {
+              try {
+                listener(nodeId);
+              } catch (listenerError) {
+                log.error(`A delete listener failed for ${nodeId}:`, listenerError);
+              }
             }
           },
           {
@@ -3689,8 +3703,7 @@ export class SharedNodeStore {
       // A synchronous invariant rule vetoed the write. Nothing changed
       // server-side, so only the rule's own message needs surfacing.
       log.warn(
-        `Play rule rejected update for ${nodeType} node ${nodeId}: ` +
-          dbError.conflictData.message
+        `Play rule rejected update for ${nodeType} node ${nodeId}: ` + dbError.conflictData.message
       );
       conflictNotifications.add({
         nodeId,
@@ -3904,9 +3917,7 @@ export class SharedNodeStore {
     }
 
     if (existingNode.nodeType !== nodeType) {
-      log.warn(
-        `Typed ${nodeType} update called on a ${existingNode.nodeType} node: ${nodeId}`
-      );
+      log.warn(`Typed ${nodeType} update called on a ${existingNode.nodeType} node: ${nodeId}`);
       return;
     }
 
@@ -4180,10 +4191,7 @@ export class SharedNodeStore {
 
       // Helper to recursively process NodeWithChildren and collect nodes + edges
       // OPTIMIZED: Collects all nodes first, then batch adds them
-      const processNode = (
-        child: import('$lib/types').ChildTreeNode,
-        nodeParentId: string
-      ) => {
+      const processNode = (child: import('$lib/types').ChildTreeNode, nodeParentId: string) => {
         // Extract Node fields (the nesting and the edge's key are not the node's)
         const { children, siblingOrder, ...nodeFields } = child;
         const node: Node = nodeFields as Node;

@@ -159,6 +159,71 @@ describe('CommentsStore', () => {
     expect(mockGetRootComments).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a comment shown under two roots live in both, and in the other after one closes', async () => {
+    // A page and, in another pane, a node of it opened as its own page: both show c1.
+    mockGetRootComments.mockResolvedValue([thread('c1', 'task')]);
+    store.attach('page');
+    const detachTask = store.attach('task');
+    await settle();
+    mockGetRootComments.mockClear();
+
+    store.noteCommentEvent('c1', undefined);
+    await settle();
+    expect(mockGetRootComments.mock.calls.map((c) => c[0]).sort()).toEqual(['page', 'task']);
+
+    detachTask();
+    mockGetRootComments.mockClear();
+    store.noteCommentEvent('c1', undefined);
+    store.noteNodeDeleted('task');
+    await settle();
+    expect(mockGetRootComments.mock.calls.map((c) => c[0])).toEqual(['page']);
+  });
+
+  it('never applies a read from an earlier viewer of a root after it is shown again', async () => {
+    let resolveOld: (threads: CommentThread[]) => void = () => {};
+    let resolveNew: (threads: CommentThread[]) => void = () => {};
+    mockGetRootComments
+      .mockReturnValueOnce(new Promise((r) => (resolveOld = r)))
+      .mockReturnValueOnce(new Promise((r) => (resolveNew = r)));
+
+    const detach = store.attach('root');
+    detach();
+    store.attach('root');
+    resolveNew([thread('new', 'root')]);
+    await settle();
+    resolveOld([thread('old', 'root')]);
+    await settle();
+
+    expect(store.threadsOn('root', 'root').map((t) => t.comment.id)).toEqual(['new']);
+  });
+
+  it("closes a root's panels in every pane once no viewer shows it", () => {
+    const detach = store.attach('root');
+    store.attach('other');
+    store.openPanel('pane-1', 'root', 'child');
+    store.openPanel('pane-2', 'root', 'root');
+    store.openPanel('pane-1', 'other', 'other');
+
+    detach();
+
+    expect(store.panel('pane-1', 'root')).toBeUndefined();
+    expect(store.panel('pane-2', 'root')).toBeUndefined();
+    expect(store.panel('pane-1', 'other')).toBeDefined();
+  });
+
+  it('after a write under one root, reads the other shown roots too', async () => {
+    store.attach('page');
+    store.attach('task');
+    await settle();
+    mockGetRootComments.mockClear();
+    mockCreateComment.mockResolvedValue(node('c9'));
+
+    await store.addComment('task', 'task', 'New');
+    await settle();
+
+    expect(mockGetRootComments.mock.calls.map((c) => c[0]).sort()).toEqual(['page', 'task']);
+  });
+
   it('keeps one panel per pane and root, opening on the root when toggled', () => {
     store.togglePanel('pane-1', 'root');
     expect(store.panel('pane-1', 'root')).toEqual({

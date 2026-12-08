@@ -392,7 +392,8 @@ function flushPendingHasChildOps(): void {
 function loadAttachedSubtree(parentId: string, childId: string): void {
   // A later op in the same burst may have moved it on.
   if (structureTree.getParent(childId) !== parentId) return;
-  const parentHeld = sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
+  const parentHeld =
+    sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
   // A node whose children are in the tree has been read already.
   if (!parentHeld || structureTree.hasChildren(childId)) return;
   sharedNodeStore
@@ -435,6 +436,9 @@ function applyTypedEdgeChange(relationshipType: string, fromId: string, toId: st
   }
 }
 
+/** Unsubscribes the comments store from this window's own deletes; set while initialized. */
+let stopCommentsOnDelete: (() => void) | null = null;
+
 /**
  * Initialize Tauri real-time synchronization event listeners
  *
@@ -444,9 +448,6 @@ function applyTypedEdgeChange(relationshipType: string, fromId: string, toId: st
  *
  * @returns Promise resolving when all listeners are registered
  */
-/** Unsubscribes the comments store from this window's own deletes; set while initialized. */
-let stopCommentsOnDelete: (() => void) | null = null;
-
 export async function initializeTauriSyncListeners(): Promise<void> {
   if (!isRunningInTauri()) {
     log.debug('Not running in Tauri environment, skipping sync listener initialization');
@@ -611,6 +612,8 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       // Open viewers re-read their pages (and each page's backlinks with
       // them), and relationship fields re-read their node's edges.
       notifyWatchCatchUp();
+      // Comment events may be missing too: the shown comments are read again.
+      commentsStore.refreshAll();
       // The sidebars list nodes and memberships whose events may be missing.
       scheduleCollectionRefresh(collectionsState.state.selectedCollectionId ?? undefined);
       scheduleSchemaRefresh();

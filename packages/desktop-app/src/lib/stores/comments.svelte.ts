@@ -44,8 +44,17 @@ export interface CommentsPanelState {
 /** Wait this long after a comment event before reading, so a burst reads once. */
 const REFRESH_DELAY_MS = 50;
 
+const PANEL_KEY_SEPARATOR = '\u0000';
+
 function panelKey(paneId: string, rootId: string): string {
-  return `${paneId}\u0000${rootId}`;
+  return `${paneId}${PANEL_KEY_SEPARATOR}${rootId}`;
+}
+
+/** Record that `id` was read under `rootId`. */
+function remember(map: Map<string, Set<string>>, id: string, rootId: string): void {
+  const roots = map.get(id);
+  if (roots) roots.add(rootId);
+  else map.set(id, new Set([rootId]));
 }
 
 /** The number of comments and replies in a list of threads. */
@@ -60,12 +69,21 @@ export class CommentsStore {
   private readonly panels = new SvelteMap<string, CommentsPanelState>();
   /** How many viewers show each root, so a root nobody shows is dropped. */
   private readonly viewerCounts = new Map<string, number>();
-  /** The ids of every comment and reply loaded, with the root they were read under. */
-  private readonly knownIds = new Map<string, string>();
-  /** The nodes the loaded comments are on, with the root they were read under. */
-  private readonly knownTargets = new Map<string, string>();
-  /** A sequence per root, so a slow read never overwrites a newer one. */
-  private readonly readSeq = new Map<string, number>();
+  /**
+   * The ids of every comment and reply loaded, with each root they were read under. One
+   * node can be under two open roots (a page and, in another pane, a node of it opened
+   * as its own page), so an id has a set of roots.
+   */
+  private readonly knownIds = new Map<string, Set<string>>();
+  /** The nodes the loaded comments are on, with each root they were read under. */
+  private readonly knownTargets = new Map<string, Set<string>>();
+  /**
+   * The latest read started for each root. Read numbers come from one counter for the
+   * whole store and are never reused, so a read still in flight from an earlier viewer
+   * of a root can never pass for the latest after the root is shown again.
+   */
+  private readonly latestRead = new Map<string, number>();
+  private readCounter = 0;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pendingRefresh = new Set<string>();
 
@@ -101,27 +119,31 @@ export class CommentsStore {
       }
       this.viewerCounts.delete(rootId);
       this.roots.delete(rootId);
-      this.readSeq.delete(rootId);
+      this.latestRead.delete(rootId);
       this.forget(rootId);
+      // The root is no longer shown in any pane, so neither is its panel.
+      for (const key of [...this.panels.keys()]) {
+        if (key.endsWith(`${PANEL_KEY_SEPARATOR}${rootId}`)) this.panels.delete(key);
+      }
     };
   }
 
   /** Read a root's comments again. A failure shows them as unavailable. */
   async refresh(rootId: string): Promise<void> {
-    const seq = (this.readSeq.get(rootId) ?? 0) + 1;
-    this.readSeq.set(rootId, seq);
+    const read = ++this.readCounter;
+    this.latestRead.set(rootId, read);
     try {
       const threads = await backendAdapter.getRootComments(rootId);
-      if (this.readSeq.get(rootId) !== seq || !this.viewerCounts.has(rootId)) return;
+      if (this.latestRead.get(rootId) !== read) return;
       this.forget(rootId);
       for (const thread of threads) {
-        this.knownTargets.set(thread.targetId, rootId);
-        this.knownIds.set(thread.comment.id, rootId);
-        for (const reply of thread.replies) this.knownIds.set(reply.id, rootId);
+        remember(this.knownTargets, thread.targetId, rootId);
+        remember(this.knownIds, thread.comment.id, rootId);
+        for (const reply of thread.replies) remember(this.knownIds, reply.id, rootId);
       }
       this.roots.set(rootId, { status: 'ready', threads });
     } catch (error) {
-      if (this.readSeq.get(rootId) !== seq || !this.viewerCounts.has(rootId)) return;
+      if (this.latestRead.get(rootId) !== read) return;
       log.error(`Could not read the comments under ${rootId}:`, error);
       this.roots.set(rootId, { status: 'unavailable' });
     }
@@ -138,9 +160,9 @@ export class CommentsStore {
    * A new comment's target is not in the event, so every shown root reads again.
    */
   noteCommentEvent(id: string, nodeType: string | undefined): void {
-    const knownRoot = this.knownIds.get(id);
-    if (knownRoot) {
-      this.scheduleRefresh(knownRoot);
+    const knownRoots = this.knownIds.get(id);
+    if (knownRoots) {
+      for (const root of knownRoots) this.scheduleRefresh(root);
       return;
     }
     if (isA(nodeType, 'comment') || isA(nodeType, 'comment-reply')) this.refreshAll();
@@ -151,14 +173,30 @@ export class CommentsStore {
    * on it, so a root showing comments on it, or showing it as a comment, reads again.
    */
   noteNodeDeleted(id: string): void {
-    const root = this.knownTargets.get(id) ?? this.knownIds.get(id);
-    if (root) this.scheduleRefresh(root);
+    for (const map of [this.knownTargets, this.knownIds]) {
+      for (const root of map.get(id) ?? []) this.scheduleRefresh(root);
+    }
   }
 
+  /** Drop what a root's last read recorded, leaving what other roots read. */
   private forget(rootId: string): void {
     for (const map of [this.knownIds, this.knownTargets]) {
-      for (const [id, root] of map) if (root === rootId) map.delete(id);
+      for (const [id, roots] of map) {
+        roots.delete(rootId);
+        if (roots.size === 0) map.delete(id);
+      }
     }
+  }
+
+  /**
+   * After this window's own write under a root: read that root now, and the other shown
+   * roots soon, since the node written to may be shown under them too.
+   */
+  private async afterWrite(rootId: string): Promise<void> {
+    for (const other of this.viewerCounts.keys()) {
+      if (other !== rootId) this.scheduleRefresh(other);
+    }
+    await this.refresh(rootId);
   }
 
   private scheduleRefresh(rootId: string): void {
@@ -205,24 +243,24 @@ export class CommentsStore {
   /** Add a comment on a whole node, then read the root again. */
   async addComment(rootId: string, targetId: string, content: string): Promise<void> {
     await backendAdapter.createComment(targetId, content);
-    await this.refresh(rootId);
+    await this.afterWrite(rootId);
   }
 
   async reply(rootId: string, commentId: string, content: string): Promise<void> {
     await backendAdapter.replyToComment(commentId, content);
-    await this.refresh(rootId);
+    await this.afterWrite(rootId);
   }
 
   /** Replace a comment's or a reply's text, at the version shown. */
   async edit(rootId: string, id: string, version: number, content: string): Promise<void> {
     await backendAdapter.editComment(id, content, version);
-    await this.refresh(rootId);
+    await this.afterWrite(rootId);
   }
 
   /** Delete a comment with its replies, or one reply, at the version shown. */
   async remove(rootId: string, id: string, version: number): Promise<void> {
     await backendAdapter.deleteComment(id, version);
-    await this.refresh(rootId);
+    await this.afterWrite(rootId);
   }
 }
 

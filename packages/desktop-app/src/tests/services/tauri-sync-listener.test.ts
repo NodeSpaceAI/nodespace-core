@@ -13,6 +13,7 @@ import { schemasStore } from '$lib/stores/schemas.svelte';
 import { collectionsData } from '$lib/stores/collections.svelte';
 import { savedQueriesData } from '$lib/stores/saved-queries.svelte';
 import { playsData } from '$lib/stores/plays.svelte';
+import { commentsStore } from '$lib/stores/comments.svelte';
 import {
   clearAiChatRefreshTimer,
   clearPlayRefreshTimer,
@@ -1816,6 +1817,53 @@ describe('TauriSyncListener', () => {
 
       expect(sharedNodeStore.getNode('b')).toBeUndefined();
       expect(structureTree.getChildren('page')).toEqual(['a']);
+    });
+  });
+  describe('Comments against other clients and missed events', () => {
+    beforeEach(async () => {
+      resetEventCatchUp();
+      await initializeTauriSyncListeners();
+    });
+
+    afterEach(() => {
+      resetEventCatchUp();
+    });
+
+    it('tells the comments store about every created, updated and deleted node', () => {
+      const noted = vi.spyOn(commentsStore, 'noteCommentEvent').mockImplementation(() => {});
+      const deleted = vi.spyOn(commentsStore, 'noteNodeDeleted').mockImplementation(() => {});
+
+      emitTauriEvent('node:created', { id: 'c1', nodeType: 'comment' });
+      emitTauriEvent('node:updated', { id: 'c1', nodeType: 'comment' });
+      emitTauriEvent('node:deleted', { id: 'n1', nodeType: 'text' });
+
+      expect(noted.mock.calls).toEqual([
+        ['c1', 'comment'],
+        ['c1', 'comment']
+      ]);
+      expect(deleted).toHaveBeenCalledWith('n1');
+    });
+
+    it('reads the shown comments again when the watch stream reopens', () => {
+      const refreshAll = vi.spyOn(commentsStore, 'refreshAll').mockImplementation(() => {});
+
+      emitTauriEvent('watch:resubscribed', {});
+
+      expect(refreshAll).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the shown comments again once this window's own delete reaches the daemon", async () => {
+      const refreshAll = vi.spyOn(commentsStore, 'refreshAll').mockImplementation(() => {});
+      vi.spyOn(backendAdapterModule.backendAdapter, 'deleteNode').mockResolvedValue({
+        existed: true,
+        deleted_count: 1
+      });
+      sharedNodeStore.setNode(createTestNode('gone'), { type: 'database', reason: 'seed' });
+
+      sharedNodeStore.deleteNode('gone', { type: 'viewer', viewerId: 'v' });
+      await sharedNodeStore.flushAllPending();
+
+      expect(refreshAll).toHaveBeenCalled();
     });
   });
 });
