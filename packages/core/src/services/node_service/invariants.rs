@@ -1,7 +1,13 @@
 //! Synchronous, pre-commit invariant-rule dispatch (ADR-060 §1).
 //!
-//! Called from `crud.rs`'s `create_node_in_tx` after the node row lands on
-//! the open transaction but before `with_transaction` commits it. Looks up
+//! Called after the node row lands on the open transaction but before
+//! `with_transaction` commits it: from `crud.rs`'s `create_node_in_tx` for a
+//! bare create, and through
+//! [`NodeService::dispatch_creation_rules_after_edges_in_tx`] for a create
+//! that places, files, links or comments with the node in the same call,
+//! once those edges have landed. Schema creation is the exception: a schema
+//! node's rules run before `handle_create_schema` writes its relationship
+//! declarations. Looks up
 //! any `RuleClass::Invariant` rules whose trigger matches the node just
 //! created, evaluates their conditions, and runs their actions through the
 //! transaction-scoped executor (`playbook::actions::execute_actions_in_tx`).
@@ -30,15 +36,18 @@
 //! sync-applied event, `handle_event`'s repair-and-log branch has) — so an
 //! invariant rule is never run twice.
 //!
-//! One scope note for `create_node_with_parent`/`create_node_with_parent_in_tx`
-//! composed creates specifically: this dispatch runs from inside
-//! `create_node_in_tx`, called BEFORE the parent/collection edge is added in
-//! that composition. A condition that inspects the trigger node's
-//! parent/collection relationship therefore always sees it as absent at
-//! evaluation time, for every node created this way — not a bug (nothing
-//! about "same-graph scope", ADR-060 §2, promises a not-yet-created edge is
-//! visible), but worth naming: it is a real constraint on what an invariant
-//! rule can usefully condition on for a node created with a parent.
+//! A write's rules read the graph through the write's own transaction
+//! ([`GraphResolver::reading_through`](crate::playbook::graph_resolver::GraphResolver)),
+//! so a condition sees what the write has made so far and not yet
+//! committed. A create that places, files or links the node in the same call
+//! is checked once its parent edge, collections and links are in place, so a
+//! rule reads the node as it will commit: a decision created as accepted with
+//! an open issue linked in the same call passes the acceptance rule.
+//!
+//! The order within such a create: each edge's own `relationship_added`
+//! invariant rules run as that edge lands, so they run before the node's
+//! `node_created` rules, and the creation rules then read the node as those
+//! edge rules left it.
 
 use super::*;
 use crate::playbook::types::{NodeEventType, RelEventType, RuleClass, TriggerKey};
@@ -111,6 +120,36 @@ impl NodeService {
     ) -> Result<(), NodeServiceError> {
         let matched = self.invariant_rules_for_creation(&node.node_type);
         self.run_creation_invariant_rules_in_tx(tx, node, matched)
+            .await
+    }
+
+    /// Run the creation rules of `created`, a node inserted on `tx` without
+    /// dispatch, once the edges its create makes (a parent edge, collections,
+    /// links) have landed on `tx`. The one place a create that writes edges
+    /// runs its creation rules, so each such path inserts with
+    /// [`Self::insert_node_in_tx`] and ends here.
+    ///
+    /// The node is read again on `tx` before the rules run: an edge's own
+    /// invariant rules run as it lands and may have updated the node.
+    pub(crate) async fn dispatch_creation_rules_after_edges_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        created: &Node,
+    ) -> Result<(), NodeServiceError> {
+        let matched = self.invariant_rules_for_creation(&created.node_type);
+        if matched.is_empty() {
+            return Ok(());
+        }
+        let node = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &created.id)
+            .await
+            .map_err(NodeServiceError::from_store)?
+            .ok_or_else(|| {
+                NodeServiceError::invalid_update(format!(
+                    "the node {} created in this write is gone before its rules ran",
+                    created.id
+                ))
+            })?;
+        self.run_creation_invariant_rules_in_tx(tx, &node, matched)
             .await
     }
 
@@ -429,6 +468,11 @@ impl NodeService {
                     &rule_ref.rule,
                     None,
                 ));
+            // A write's rules read the graph as the write will commit it: the
+            // node and the links the same call has made so far.
+            if let InvariantRun::Write(tx) = run {
+                resolver = resolver.reading_through(tx.store_tx());
+            }
             let condition_result = crate::playbook::cel::evaluate_conditions_at_scope(
                 &rule_ref.rule.conditions,
                 node,

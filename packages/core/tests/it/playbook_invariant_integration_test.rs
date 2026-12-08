@@ -4704,3 +4704,92 @@ async fn a_node_an_invariant_action_creates_is_linked_to_what_its_content_mentio
     );
     Ok(())
 }
+
+/// A `relationship_added` invariant reads the graph through the write's own
+/// transaction, so a condition that walks the relationship sees the edge
+/// just written. The rule caps a bug at one blocked target: the second edge
+/// is refused only if the walk counts it.
+#[tokio::test]
+async fn a_relationship_rule_counts_the_edge_its_write_adds() -> Result<()> {
+    let (service, _tmp) = create_test_service().await?;
+    handle_create_schema(&service, json!({ "name": "iv-cap-target", "fields": [] })).await?;
+    handle_create_schema(
+        &service,
+        json!({
+            "name": "iv-cap-bug",
+            "fields": [],
+            "relationships": [{
+                "name": "blocks",
+                "targetType": "iv-cap-target",
+                "direction": "out",
+                "cardinality": "many",
+                "reverseName": "blocked_by",
+                "reverseCardinality": "many"
+            }]
+        }),
+    )
+    .await?;
+
+    let engine = PlaybookEngine::new(Arc::clone(&service));
+    service.set_playbook_lifecycle(engine.lifecycle().clone());
+    let play_node = Node::new(
+        "play".to_string(),
+        "cap-blocked-targets-play".to_string(),
+        json!({ "play": { "rules": [{
+            "name": "one-blocked-target",
+            "class": "invariant",
+            "description": "Test rule",
+            "trigger": {
+                "type": "graph_event",
+                "on": "relationship_added",
+                "select": { "target_type": "iv-cap-bug" },
+            },
+            "conditions": [{
+                "expr": "has(node.blocks) && size(node.blocks) > 1",
+                "description": "The bug blocks more than one target",
+            }],
+            "actions": [{
+                "description": "Test action",
+                "action_type": "reject",
+                "params": { "message": "a bug blocks one target at most" }
+            }]
+        }] } }),
+    );
+    {
+        let lifecycle = engine.lifecycle();
+        let mut lm = lifecycle.write().unwrap();
+        lm.activate_play(&play_node)
+            .expect("play must parse and activate");
+    }
+
+    let target = |name: &str| Node::new("iv-cap-target".to_string(), name.to_string(), json!({}));
+    let first = service.create_node(target("first")).await?;
+    let second = service.create_node(target("second")).await?;
+    let bug = service
+        .create_node(Node::new(
+            "iv-cap-bug".to_string(),
+            "bug".to_string(),
+            json!({}),
+        ))
+        .await?;
+
+    service
+        .create_relationship(&bug, "blocks", &first, json!({}))
+        .await?;
+    let err = service
+        .create_relationship(&bug, "blocks", &second, json!({}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, NodeServiceError::PlayRuleRejected { .. }),
+        "the second edge must be counted and refused, got {err:?}"
+    );
+    let blocked: Vec<String> = service
+        .get_related_nodes(&bug, "blocks", "out")
+        .await?
+        .into_iter()
+        .map(|n| n.id)
+        .collect();
+    assert_eq!(blocked, vec![first], "only the first edge may land");
+    Ok(())
+}

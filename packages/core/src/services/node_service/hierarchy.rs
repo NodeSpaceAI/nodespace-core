@@ -1064,8 +1064,9 @@ impl NodeService {
             },
         );
 
-        // The node was created before this edge, so anything that derived its
-        // title in between (an invariant rule's update) saw a root.
+        // The node was created before this edge, so a title derived in
+        // between (an invariant rule's update, in a path that runs the rules
+        // before the edge) saw a root.
         self.refresh_for_rootness_in_tx(tx, child_id, false, None)
             .await?;
 

@@ -198,7 +198,7 @@ describe("no-write scenarios", () => {
   test("a changed decision fails", () => {
     const d = empty();
     d.changedNodes.push({
-      before: node(IDS.decision, "decision", "x", { decision_status: "accepted" }),
+      before: node(IDS.decision, "decision", "x", { decision_status: "in_effect" }),
       after: node(IDS.decision, "decision", "x", { decision_status: "proposed" }),
     });
     expect(scoreOutcome(scenario("declined-request"), d).passed).toBe(false);

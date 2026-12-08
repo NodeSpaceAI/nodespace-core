@@ -77,8 +77,14 @@ struct Walk {
 /// Created per work item in the RuleProcessor, and per scan in the
 /// CronRunner. Caches resolved paths so overlapping paths across the
 /// conditions of a rule cost one resolution.
-pub struct GraphResolver {
+pub struct GraphResolver<'t> {
     node_service: Arc<NodeService>,
+    /// The write's open transaction, when the resolver reads for a rule that
+    /// runs before that write commits (an invariant rule, ADR-060 §1). Its
+    /// walks then run on the transaction and see what the write has made so
+    /// far: a node created in the same call, with its links. `None` reads the
+    /// committed graph.
+    tx: Option<&'t crate::db::Tx<'t>>,
     /// Cache: (root node id, path segments) → resolved value. See
     /// [`PathCache`] for why the root id is part of the key.
     cache: PathCache,
@@ -113,10 +119,11 @@ pub struct GraphResolver {
     statements: usize,
 }
 
-impl GraphResolver {
+impl<'t> GraphResolver<'t> {
     pub fn new(node_service: Arc<NodeService>) -> Self {
         Self {
             node_service,
+            tx: None,
             cache: HashMap::new(),
             reading_type: None,
             chains: HashMap::new(),
@@ -124,6 +131,13 @@ impl GraphResolver {
             hops: HashMap::new(),
             statements: 0,
         }
+    }
+
+    /// Walk the graph on `tx`, the open transaction of the write the rule
+    /// runs for, instead of the committed graph. See [`GraphResolver::tx`].
+    pub(crate) fn reading_through(mut self, tx: &'t crate::db::Tx<'t>) -> Self {
+        self.tx = Some(tx);
+        self
     }
 
     /// Set the type resolved nodes are read at. See
@@ -553,15 +567,24 @@ impl GraphResolver {
             start_ids.dedup();
             let path = ResolvedPath { hops: run };
             self.statements += 1;
-            let reach = match self
-                .node_service
-                .store()
-                // An archived node is no target of a play (ADR-087 §2): it
-                // is in no collection a condition counts or a `for_each`
-                // iterates, and the walk does not pass through one.
-                .resolve_relationship_path(&start_ids, &path, false)
-                .await
-            {
+            // An archived node is no target of a play (ADR-087 §2): it is in
+            // no collection a condition counts or a `for_each` iterates, and
+            // the walk does not pass through one.
+            let walked = match self.tx {
+                Some(tx) => {
+                    crate::db::SqliteStore::resolve_relationship_path_in_tx(
+                        tx, &start_ids, &path, false,
+                    )
+                    .await
+                }
+                None => {
+                    self.node_service
+                        .store()
+                        .resolve_relationship_path(&start_ids, &path, false)
+                        .await
+                }
+            };
+            let reach = match walked {
                 Ok(reach) => reach,
                 Err(e) => {
                     // A failed walk is not a statement about the path:
@@ -866,7 +889,7 @@ impl GraphResolver {
     }
 }
 
-impl GraphResolver {
+impl GraphResolver<'_> {
     /// Give each item of `coll` the collections the condition reads from it:
     /// `h.has_child` in `node.has_child.exists(h, h.has_child.exists(...))`.
     ///

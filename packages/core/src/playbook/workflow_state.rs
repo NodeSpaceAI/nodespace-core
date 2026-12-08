@@ -503,7 +503,7 @@ async fn evaluate_one_condition(
     condition: &cel::CompiledCondition,
     node: &Node,
     event: &DomainEvent,
-    resolver: &mut GraphResolver,
+    resolver: &mut GraphResolver<'_>,
     scope: Option<&cel::CelScope>,
     schema: Option<&crate::models::SchemaNode>,
     degraded: &mut Vec<String>,

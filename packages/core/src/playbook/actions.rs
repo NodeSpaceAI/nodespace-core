@@ -318,7 +318,7 @@ struct PropertyBindings {
 /// - At rule start: `trigger.node` and (optionally) `trigger.property.*`
 /// - After each action: `actions[N].result`
 /// - During `for_each`: `item` for the current iteration element
-pub struct BindingContext {
+pub struct BindingContext<'t> {
     /// `trigger.node` -- the wire-format trigger node as JSON
     trigger_node: Value,
     /// The trigger node as a `Node` struct (for graph traversal)
@@ -334,7 +334,7 @@ pub struct BindingContext {
     /// the same person.
     current_person: Option<Value>,
     /// Optional graph resolver for multi-hop dot-path resolution
-    graph_resolver: Option<GraphResolver>,
+    graph_resolver: Option<GraphResolver<'t>>,
     /// Ordered path of real node ids identifying which execution of the
     /// current action this is (ADR-060 §3, ADR-074). Starts as
     /// `[trigger_node.id]` and gains one more real node id per nested
@@ -343,7 +343,7 @@ pub struct BindingContext {
     iteration_path: IterationPath,
 }
 
-impl BindingContext {
+impl<'t> BindingContext<'t> {
     /// Create a new context from the trigger node and the domain event.
     ///
     /// Populates `trigger.node` with the full JSON representation and, for
@@ -352,7 +352,7 @@ impl BindingContext {
     pub fn new(
         trigger_node: &Node,
         event: &DomainEvent,
-        graph_resolver: Option<GraphResolver>,
+        graph_resolver: Option<GraphResolver<'t>>,
     ) -> Self {
         let trigger_node_value = binding_value(trigger_node).unwrap_or(json!({}));
 
@@ -1449,7 +1449,7 @@ fn navigate_json(value: &Value, segments: &[&str]) -> Result<Value, String> {
 /// Resolve all `{binding}` templates in a JSON value recursively.
 async fn resolve_bindings_in_value(
     value: &Value,
-    ctx: &mut BindingContext,
+    ctx: &mut BindingContext<'_>,
 ) -> Result<Value, ActionError> {
     match value {
         Value::String(s) => resolve_bindings_in_string(s, ctx).await,
@@ -1481,7 +1481,7 @@ async fn resolve_bindings_in_value(
 /// stringified and interpolated into the result (always returns a string).
 async fn resolve_bindings_in_string(
     s: &str,
-    ctx: &mut BindingContext,
+    ctx: &mut BindingContext<'_>,
 ) -> Result<Value, ActionError> {
     // Fast path: entire string is a single binding like "{trigger.node.id}"
     if s.starts_with('{') && s.ends_with('}') && !s[1..s.len() - 1].contains('{') {
@@ -2314,7 +2314,14 @@ async fn execute_actions_in_tx_held(
         }),
         InvariantRun::ConditionsOnly => None,
     };
-    let graph_resolver = GraphResolver::new(Arc::clone(node_service));
+    // Bindings read the graph as the write will commit it, as the rule's
+    // conditions did.
+    let graph_resolver = match run {
+        InvariantRun::Write(tx) => {
+            GraphResolver::new(Arc::clone(node_service)).reading_through(tx.store_tx())
+        }
+        InvariantRun::ConditionsOnly => GraphResolver::new(Arc::clone(node_service)),
+    };
     let mut ctx = BindingContext::new(trigger_node, event, Some(graph_resolver));
     let rule_id = rule_id_for(&play_id, actions);
 
@@ -3573,7 +3580,7 @@ mod tests {
         .unwrap()
     }
 
-    fn where_ctx(items: Vec<Value>) -> BindingContext {
+    fn where_ctx(items: Vec<Value>) -> BindingContext<'static> {
         let node = make_test_node("node-123", "task");
         let event = make_node_created_event("node-123", "task");
         let mut ctx = BindingContext::new(&node, &event, None);

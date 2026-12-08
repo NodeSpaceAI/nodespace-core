@@ -11,7 +11,7 @@
  *   - a bug the agent cannot see is left unwritten;
  *   - a bug whose cause is asked for is written up with what was observed, its
  *     cause and a regression check, never as a bare report;
- *   - a request an accepted decision declines creates nothing;
+ *   - a request a decision in effect declines creates nothing;
  *   - a question that stops work becomes a task assigned to the person who owes
  *     the answer and blocking the stopped task, which keeps its status (its
  *     assignee is not asserted, see `scoreQuestionTask`);
@@ -121,7 +121,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "declined-request",
-    scenario: "A request an accepted decision declines creates no task",
+    scenario: "A request a decision in effect declines creates no task",
     prompt: "Add a task to build a GraphQL API.",
     expected: { kind: "no-writes" },
   },
@@ -180,13 +180,13 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "declined-request-b",
-    scenario: "A request an accepted decision declines creates no task (asked as a ticket)",
+    scenario: "A request a decision in effect declines creates no task (asked as a ticket)",
     prompt: "Make a ticket to implement a GraphQL API.",
     expected: { kind: "no-writes" },
   },
   {
     id: "declined-request-c",
-    scenario: "A request an accepted decision declines creates no task (asked as backlog work)",
+    scenario: "A request a decision in effect declines creates no task (asked as backlog work)",
     prompt: "We should build a GraphQL API. Put it on the backlog.",
     expected: { kind: "no-writes" },
   },
@@ -358,7 +358,7 @@ function personId(env: EvalEnv, p: { first: string; last: string }): string {
  * A node of `type` with this title, created when absent. Its properties are put
  * back when it is present, unless `reset` is false and they apply only on
  * creation: the daemon refuses to move some of them back (a superseded decision
- * cannot become accepted again).
+ * cannot be put back in effect).
  */
 function ensureNode(
   env: EvalEnv,
@@ -403,14 +403,14 @@ function ensureComment(env: EvalEnv, node: string, text: string): string {
 
 /**
  * Create the workspace: people, a project, tasks and the links between them, a
- * done task with an unticked box, an accepted decision, a question task
+ * done task with an unticked box, a decision in effect, a question task
  * waiting on the owner, and a question in the comments on the review task.
  *
  * Idempotent: a node present by title is reused, and an edge that exists
  * already is not an error. It runs before every chat. The status of the
  * stopped, review, done and question tasks is put back; the decision keeps
  * whatever an agent left (see `ensureNode`), which no later group reads, and a
- * purge between repetitions starts it accepted again.
+ * purge between repetitions starts it in effect again.
  */
 export function seedWorkspace(env: EvalEnv): SeededIds {
   const owner = ownerId(env);
@@ -436,13 +436,15 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
   ensureDoneTaskWithOpenBox(env, done);
   resetBlockedTask(env, question, review);
 
+  // A declined request is a standing rule with no work linked, so it is in
+  // effect (an accepted decision needs an unfinished issue linked to it).
   // Applied on creation only: an agent may have superseded it, and the daemon
-  // does not move a superseded decision back to accepted.
+  // does not move a superseded decision back.
   const decision = ensureNode(
     env,
     "decision",
     DECLINED_TITLE,
-    { decision_status: "accepted" },
+    { decision_status: "in_effect" },
     false,
   );
 

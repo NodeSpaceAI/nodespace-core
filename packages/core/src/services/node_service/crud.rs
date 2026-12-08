@@ -590,11 +590,11 @@ impl NodeService {
         };
 
         // All schema/behavior validation, normalization, title computation,
-        // play-rule validation, the actual insert, and — new here —
-        // synchronous invariant-rule dispatch (ADR-060 §1) happen inside
-        // `create_node_in_tx`'s pipeline, run inside one transaction via
-        // `with_transaction`. An invariant action failure fails this whole
-        // call: the node is not created.
+        // play-rule validation and the insert happen in `insert_node_in_tx`,
+        // and synchronous invariant-rule dispatch (ADR-060 §1) runs once the
+        // node's collections and links have landed, all inside one
+        // transaction via `with_transaction`. An invariant action failure
+        // fails this whole call: the node is not created.
         let service = self.clone();
         let service_for_tx = service.clone();
         let node_for_tx = node.clone();
@@ -602,16 +602,19 @@ impl NodeService {
         let created_id = service
             .with_transaction(move |tx| {
                 Box::pin(async move {
-                    let created_id = service_for_tx
-                        .create_node_in_tx(tx, node_for_tx, true)
+                    let created = service_for_tx
+                        .insert_node_in_tx(tx, node_for_tx, true, CreateAs::Ordinary)
                         .await?;
                     service_for_tx
-                        .join_collections_in_tx(tx, &created_id, &collection_ids)
+                        .join_collections_in_tx(tx, &created.id, &collection_ids)
                         .await?;
                     service_for_tx
-                        .create_new_relationships_in_tx(tx, &created_id, &links)
+                        .create_new_relationships_in_tx(tx, &created.id, &links)
                         .await?;
-                    Ok(created_id)
+                    service_for_tx
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                        .await?;
+                    Ok(created.id)
                 })
             })
             .await?;
@@ -812,11 +815,13 @@ impl NodeService {
     /// WITHOUT invariant-rule dispatch — returns the fully-resolved `Node`
     /// (normalized properties/title/etc. applied) rather than just its id,
     /// so a caller needing it (both callers do) never has to re-read it back
-    /// through the transaction a second time. The only callers are
-    /// `create_node_in_tx` itself and the invariant-rule action executor
-    /// (`playbook::actions::execute_create_node_in_tx`) — see
-    /// `create_node_in_tx`'s doc for why an invariant action's own
-    /// `create_node` must not recurse into dispatch.
+    /// through the transaction a second time. The invariant-rule action
+    /// executor (`playbook::actions::execute_create_node_in_tx`) calls it so
+    /// an invariant action's own `create_node` never recurses into dispatch
+    /// (see `create_node_in_tx`'s doc). A create that writes edges in the
+    /// same call inserts through `insert_node_in_tx` instead and runs the
+    /// rules itself once the edges land
+    /// ([`Self::dispatch_creation_rules_after_edges_in_tx`]).
     ///
     /// `is_root` must come from the caller: a node being inserted has no
     /// parent edge yet — a composed parent-edge write runs after this, in
@@ -834,7 +839,7 @@ impl NodeService {
 
     /// [`Self::insert_node_in_tx_no_invariant_dispatch`], where `creator`
     /// names a writer allowed a create the others are refused.
-    async fn insert_node_in_tx(
+    pub(crate) async fn insert_node_in_tx(
         &self,
         tx: &NodeServiceTx<'_>,
         mut node: Node,
@@ -1014,22 +1019,27 @@ impl NodeService {
                         service_for_tx
                             .ensure_date_exists_in_tx(tx, &parent_id)
                             .await?;
-                        let created_id = service_for_tx.create_node_in_tx(tx, node, false).await?;
+                        let created = service_for_tx
+                            .insert_node_in_tx(tx, node, false, CreateAs::Ordinary)
+                            .await?;
                         let placement = service_for_tx
                             .create_parent_edge_in_tx(
                                 tx,
-                                &created_id,
+                                &created.id,
                                 &parent_id,
                                 position.as_ref(),
                             )
                             .await?;
                         service_for_tx
-                            .join_collections_in_tx(tx, &created_id, &collection_ids)
+                            .join_collections_in_tx(tx, &created.id, &collection_ids)
                             .await?;
                         service_for_tx
-                            .create_new_relationships_in_tx(tx, &created_id, &links)
+                            .create_new_relationships_in_tx(tx, &created.id, &links)
                             .await?;
-                        Ok((created_id, Some(placement)))
+                        service_for_tx
+                            .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                            .await?;
+                        Ok((created.id, Some(placement)))
                     })
                 })
                 .await?
@@ -1067,18 +1077,37 @@ impl NodeService {
         tx: &NodeServiceTx<'_>,
         params: CreateNodeParams,
     ) -> Result<String, NodeServiceError> {
+        let created = self
+            .insert_node_with_parent_in_tx_no_invariant_dispatch(tx, params)
+            .await?;
+        self.dispatch_creation_rules_after_edges_in_tx(tx, &created)
+            .await?;
+        Ok(created.id)
+    }
+
+    /// [`Self::create_node_with_parent_in_tx`] without its creation rules: the
+    /// node and its parent edge, for a caller that writes more edges and then
+    /// runs the rules itself
+    /// ([`Self::dispatch_creation_rules_after_edges_in_tx`]).
+    pub(crate) async fn insert_node_with_parent_in_tx_no_invariant_dispatch(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        params: CreateNodeParams,
+    ) -> Result<Node, NodeServiceError> {
         let (node, parent, _node_type) = self.prepare_create_node_with_parent(params).await?;
 
         if let Some((parent_id, _)) = &parent {
             self.ensure_date_exists_in_tx(tx, parent_id).await?;
         }
-        let created_id = self.create_node_in_tx(tx, node, parent.is_none()).await?;
+        let created = self
+            .insert_node_in_tx(tx, node, parent.is_none(), CreateAs::Ordinary)
+            .await?;
         if let Some((parent_id, position)) = parent {
-            self.create_parent_edge_in_tx(tx, &created_id, &parent_id, position.as_ref())
+            self.create_parent_edge_in_tx(tx, &created.id, &parent_id, position.as_ref())
                 .await?;
         }
 
-        Ok(created_id)
+        Ok(created)
     }
 
     /// Create a schema node with its fields on it, in the caller's
@@ -1898,7 +1927,12 @@ impl NodeService {
             self.validate_templated_content(&updated).await?;
         }
         let title_update = if content_changed || node_type_changed || properties_changed {
-            Some(self.compute_title(&updated, None).await?)
+            // Rootness is read on `tx`, where a node created in the same
+            // transaction already has its parent edge.
+            Some(
+                self.compute_title_on(Some(tx.store_tx()), &updated, None)
+                    .await?,
+            )
         } else {
             None
         };
@@ -2204,7 +2238,12 @@ impl NodeService {
             self.validate_templated_content(&updated).await?;
         }
         let title_update = if content_changed || node_type_changed || properties_changed {
-            let new_title = self.compute_title(&updated, None).await?;
+            // Rootness is read on the write's transaction: a node created in
+            // the same transaction has its parent edge there and not yet in
+            // the committed graph.
+            let new_title = self
+                .compute_title_on(tx.map(NodeServiceTx::store_tx), &updated, None)
+                .await?;
             Some(new_title)
         } else {
             None
@@ -4732,6 +4771,17 @@ impl NodeService {
         node: &Node,
         is_root: Option<bool>,
     ) -> Result<Option<String>, NodeServiceError> {
+        self.compute_title_on(None, node, is_root).await
+    }
+
+    /// [`Self::compute_title`], looking rootness up on `tx` when one is
+    /// given, so a write sees the parent edge it has made and not committed.
+    pub(crate) async fn compute_title_on(
+        &self,
+        tx: Option<&crate::db::Tx<'_>>,
+        node: &Node,
+        is_root: Option<bool>,
+    ) -> Result<Option<String>, NodeServiceError> {
         let schema = self.title_schema(&node.node_type).await;
         let rootness_matters = schema
             .as_ref()
@@ -4740,12 +4790,12 @@ impl NodeService {
             && !self.is_always_titled(&node.node_type).await?;
         let is_root = match is_root {
             Some(v) => v,
-            None if rootness_matters => self
-                .store
-                .get_parent_id(&node.id)
-                .await
-                .map_err(NodeServiceError::from_store)?
-                .is_none(),
+            None if rootness_matters => match tx {
+                Some(tx) => crate::db::SqliteStore::get_parent_id_in_tx(tx, &node.id).await,
+                None => self.store.get_parent_id(&node.id).await,
+            }
+            .map_err(NodeServiceError::from_store)?
+            .is_none(),
             None => false,
         };
         self.derive_title(node, is_root, schema.as_ref(), None)

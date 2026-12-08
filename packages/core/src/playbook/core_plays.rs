@@ -309,6 +309,32 @@ fn reject_change(
     })
 }
 
+/// `rule` fired when a node of its type is created instead of when its field
+/// changes, under `name`: the same conditions read the node as it is created,
+/// with the links the same create makes (ADR-060 §1).
+fn on_creation(
+    rule: &serde_json::Value,
+    name: &str,
+    description: &str,
+    message: &str,
+) -> serde_json::Value {
+    let mut rule = rule.clone();
+    rule["name"] = json!(name);
+    rule["description"] = json!(description);
+    let target_type = rule["trigger"]["select"]["target_type"].clone();
+    rule["trigger"] = json!({
+        "type": "graph_event",
+        "on": "node_created",
+        "select": { "target_type": target_type },
+    });
+    debug_assert_eq!(
+        rule["actions"][0]["action_type"], "reject",
+        "on_creation replaces the message of a rule whose first action is its reject"
+    );
+    rule["actions"][0]["params"]["message"] = json!(message);
+    rule
+}
+
 /// Refuse to approve a spec that does not say how done is judged.
 ///
 /// A spec's success criteria are its checkbox children (ADR-092 §2), or the
@@ -342,10 +368,12 @@ pub fn spec_approval_rules() -> serde_json::Value {
 /// `accepted` means agreed with work outstanding, so at least one issue linked
 /// to the decision (its `issues` reverse edge) must be neither done nor
 /// cancelled. Specs take no part: the condition reads directly linked issues
-/// only. It fires on a status change, not on a link change, so unlinking the
-/// last issue of an accepted decision is not caught.
+/// only. It fires on a status change and on a decision created already
+/// accepted, where it reads the issues the same create links. It does not
+/// fire on a link change, so unlinking the last issue of an accepted decision
+/// is not caught.
 pub fn decision_acceptance_rules() -> serde_json::Value {
-    json!([reject_change(
+    let change = reject_change(
         "reject-accepting-a-decision-without-open-work",
         "Refuse to accept a decision that has no unfinished issue linked to it",
         "decision",
@@ -366,7 +394,18 @@ pub fn decision_acceptance_rules() -> serde_json::Value {
          and not finished. Link an issue to it (the issue's decisions link), then accept the \
          decision. A decision that is already built or a rule in force goes straight from \
          proposed to in_effect.",
-    )])
+    );
+    let creation = on_creation(
+        &change,
+        "reject-creating-a-decision-accepted-without-open-work",
+        "Refuse to create a decision as accepted when no unfinished issue is linked to it",
+        "This decision was not created: it cannot be created as accepted unless an issue that \
+         carries it out, and is not finished, is linked to it in the same create (the issue's \
+         decisions link). Create it as proposed and accept it once the issue is linked, or \
+         link the issue as you create it. A decision that is already built or a rule in \
+         force is created as in_effect.",
+    );
+    json!([change, creation])
 }
 
 /// Refuse to put a decision in effect while a linked issue is open.
@@ -374,9 +413,11 @@ pub fn decision_acceptance_rules() -> serde_json::Value {
 /// A decision with no linked issue may go from `proposed` straight to
 /// `in_effect`: that is the path for a standing rule. It can go back to
 /// `accepted` when more work is filed. Reads directly linked issues only, and
-/// fires on a status change, not on a link change.
+/// fires on a status change and on a decision created already in effect,
+/// where it reads the issues the same create links. It does not fire on a
+/// link change.
 pub fn decision_in_effect_rules() -> serde_json::Value {
-    json!([reject_change(
+    let change = reject_change(
         "reject-putting-a-decision-in-effect-with-open-work",
         "Refuse to put a decision in effect while an issue linked to it is unfinished",
         "decision",
@@ -395,7 +436,16 @@ pub fn decision_in_effect_rules() -> serde_json::Value {
         "Refuse the change and say the linked work must be finished first",
         "This decision cannot be put in effect while an issue linked to it is not finished. \
          Finish or cancel the issue, or unlink it, then set the decision in effect.",
-    )])
+    );
+    let creation = on_creation(
+        &change,
+        "reject-creating-a-decision-in-effect-with-open-work",
+        "Refuse to create a decision as in effect while an issue linked to it is unfinished",
+        "This decision was not created: it cannot be created as in_effect while an issue \
+         linked to it in the same create is not finished. Create it as accepted with that \
+         issue linked, or finish the issue first.",
+    );
+    json!([change, creation])
 }
 
 /// Whether a node is linked to a software project. A plain project is not
@@ -876,15 +926,17 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
         seeded_play(
             DECISION_ACCEPTANCE_PLAY_ID,
             "Require a linked open issue before accepting a decision",
-            "Rejects accepting a decision unless at least one issue linked to it is neither \
-             done nor cancelled. Reads directly linked issues only.",
+            "Rejects accepting a decision, or creating one as accepted, unless at least one \
+             issue linked to it is neither done nor cancelled. Reads directly linked issues \
+             only, including those the create links.",
             decision_acceptance_rules(),
         ),
         seeded_play(
             DECISION_IN_EFFECT_PLAY_ID,
             "Require linked issues to be finished before a decision is in effect",
-            "Rejects putting a decision in effect while an issue linked to it is open. A \
-             decision with no linked issue may go straight from proposed to in_effect.",
+            "Rejects putting a decision in effect, or creating one as in effect, while an \
+             issue linked to it is open. A decision with no linked issue may go straight from \
+             proposed to in_effect, or be created in effect.",
             decision_in_effect_rules(),
         ),
         seeded_play(
@@ -944,8 +996,8 @@ mod tests {
         for (rules, count) in [
             (parent_task_completion_rules(), 1),
             (spec_approval_rules(), 1),
-            (decision_acceptance_rules(), 1),
-            (decision_in_effect_rules(), 1),
+            (decision_acceptance_rules(), 2),
+            (decision_in_effect_rules(), 2),
             (issue_project_rules(), 1),
             (issue_pull_request_rules(), 1),
             (task_blockers_rules(), 1),

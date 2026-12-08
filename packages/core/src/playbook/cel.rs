@@ -1025,7 +1025,7 @@ pub async fn evaluate_conditions(
     conditions: &[CompiledCondition],
     node: &Node,
     event: &DomainEvent,
-    resolver: Option<&mut GraphResolver>,
+    resolver: Option<&mut GraphResolver<'_>>,
 ) -> ConditionResult {
     evaluate_conditions_at_scope(conditions, node, event, resolver, None).await
 }
@@ -1049,7 +1049,7 @@ pub async fn evaluate_conditions_at_scope(
     conditions: &[CompiledCondition],
     node: &Node,
     event: &DomainEvent,
-    resolver: Option<&mut GraphResolver>,
+    resolver: Option<&mut GraphResolver<'_>>,
     scope: Option<&CelScope>,
 ) -> ConditionResult {
     if conditions.is_empty() {

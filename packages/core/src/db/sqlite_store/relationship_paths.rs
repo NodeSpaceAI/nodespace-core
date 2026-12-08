@@ -271,6 +271,34 @@ pub(crate) fn path_reaches_condition(
     format!("{column} IN (WITH RECURSIVE {ctes} SELECT node_id FROM {reached})")
 }
 
+fn roots_json(root_ids: &[String]) -> Result<String> {
+    serde_json::to_string(root_ids).context("Failed to encode path root ids")
+}
+
+impl PathReach {
+    /// A reach of `path` that reached nothing.
+    fn empty(path: &ResolvedPath) -> Self {
+        Self {
+            hops: vec![HashMap::new(); path.len()],
+        }
+    }
+
+    /// Add one row of a walk's statement: a node, the hop that reached it
+    /// and the root the walk started from.
+    fn add(&mut self, row: &libsql::Row) -> Result<()> {
+        let node = SqliteStore::row_to_node(row)?;
+        let hop: i64 = row.get(NODE_COLUMNS)?;
+        let root_id: String = row.get(NODE_COLUMNS + 1)?;
+        self.hops
+            .get_mut(hop as usize)
+            .context("A relationship path row named a hop the path does not have")?
+            .entry(root_id)
+            .or_default()
+            .push(node);
+        Ok(())
+    }
+}
+
 impl SqliteStore {
     /// Walk `path` from every node in `root_ids`, in one statement.
     ///
@@ -286,30 +314,44 @@ impl SqliteStore {
         path: &ResolvedPath,
         include_archived: bool,
     ) -> Result<PathReach> {
-        let mut reach = PathReach {
-            hops: vec![HashMap::new(); path.len()],
-        };
         if root_ids.is_empty() || path.is_empty() {
-            return Ok(reach);
+            return Ok(PathReach::empty(path));
         }
-        let roots_json =
-            serde_json::to_string(root_ids).context("Failed to encode path root ids")?;
-        let (sql, params) = batch_statement(path, roots_json, include_archived);
+        let (sql, params) = batch_statement(path, roots_json(root_ids)?, include_archived);
         let mut rows = self
             .read()
             .await?
             .query(&sql, params)
             .await
             .context("Failed to resolve a relationship path")?;
+        let mut reach = PathReach::empty(path);
         while let Some(row) = rows.next().await? {
-            let node = Self::row_to_node(&row)?;
-            let hop: i64 = row.get(NODE_COLUMNS)?;
-            let root_id: String = row.get(NODE_COLUMNS + 1)?;
-            let by_root = reach
-                .hops
-                .get_mut(hop as usize)
-                .context("A relationship path row named a hop the path does not have")?;
-            by_root.entry(root_id).or_default().push(node);
+            reach.add(&row)?;
+        }
+        Ok(reach)
+    }
+
+    /// [`Self::resolve_relationship_path`] on an open transaction, so the walk
+    /// sees what the transaction has written and not yet committed: the rules
+    /// a write runs before it commits read the graph as it will commit.
+    pub async fn resolve_relationship_path_in_tx(
+        tx: &Tx<'_>,
+        root_ids: &[String],
+        path: &ResolvedPath,
+        include_archived: bool,
+    ) -> Result<PathReach> {
+        if root_ids.is_empty() || path.is_empty() {
+            return Ok(PathReach::empty(path));
+        }
+        let (sql, params) = batch_statement(path, roots_json(root_ids)?, include_archived);
+        let mut rows = tx
+            .conn()
+            .query(&sql, params)
+            .await
+            .context("Failed to resolve a relationship path")?;
+        let mut reach = PathReach::empty(path);
+        while let Some(row) = rows.next().await? {
+            reach.add(&row)?;
         }
         Ok(reach)
     }
