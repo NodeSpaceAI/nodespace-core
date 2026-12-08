@@ -482,7 +482,7 @@ pub struct CreateNodeParams {
 /// 128 overflowed on a ~320-edge collection import; 4096 covers a realistic
 /// multi-collection import while staying tiny in memory (each envelope is a few
 /// small ids).
-const DOMAIN_EVENT_CHANNEL_CAPACITY: usize = 4096;
+pub const DOMAIN_EVENT_CHANNEL_CAPACITY: usize = 4096;
 
 /// The `_seed` key on a seeded root holding the fingerprint of the body
 /// seeding last wrote beneath it. Reconciliation replaces a body only while

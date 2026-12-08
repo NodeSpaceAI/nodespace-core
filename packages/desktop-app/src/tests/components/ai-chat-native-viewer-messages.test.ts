@@ -81,6 +81,9 @@ function messageIds(container: HTMLElement): (string | null)[] {
 describe('AiChatNativeNodeViewer message nodes', () => {
   beforeEach(() => {
     seedChat();
+    // The seeded nodes stand in for what the daemon holds; the test backend
+    // holds none, and a tree read removes the edges the database lacks.
+    vi.spyOn(sharedNodeStore, 'loadChildrenTree').mockResolvedValue([]);
   });
 
   afterEach(() => {

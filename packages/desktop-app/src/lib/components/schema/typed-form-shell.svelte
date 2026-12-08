@@ -48,6 +48,7 @@
   import NestedPropertyModal from './nested-property-modal.svelte';
   import { NodeRelationshipsState } from '$lib/services/node-relationships-state.svelte';
   import { onRelationshipChanged } from '$lib/services/relationship-changes';
+  import { onWatchCatchUp } from '$lib/services/event-catch-up';
   import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 
@@ -92,14 +93,17 @@
   });
   // An edge written elsewhere (another pane, the CLI, an agent) changes what
   // the fields and the Relationships count show. Events come one per edge, so
-  // the reload is scheduled: a burst touching this node is one fetch.
+  // the reload is scheduled: a burst touching this node is one fetch. After
+  // the watch stream reopens, edge events may have been missed, so it reloads.
   $effect(() => {
     const id = nodeId;
     const unsubscribe = onRelationshipChanged((fromId, toId) => {
       if (fromId === id || toId === id) relationships.scheduleReload();
     });
+    const unsubscribeCatchUp = onWatchCatchUp(() => relationships.scheduleReload());
     return () => {
       unsubscribe();
+      unsubscribeCatchUp();
       relationships.cancelScheduledReload();
     };
   });

@@ -360,6 +360,26 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
     expect(uiState?.expanded).toBe(false);
     expect(uiState?.inheritHeaderLevel).toBe(2);
   });
+
+  it('keeps what the person collapsed when a refresh re-initializes the page', () => {
+    const node = (id: string): Node => ({
+      lifecycleStatus: 'active',
+      id,
+      nodeType: 'text',
+      content: id,
+      version: 1,
+      properties: {},
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
+    service.initializeNodes([node('kept')], { expanded: true });
+    service.setExpanded('kept', false);
+
+    service.initializeNodes([node('kept'), node('new')], { expanded: true, keepUiState: true });
+
+    expect(service.getUIState('kept')?.expanded).toBe(false);
+    expect(service.getUIState('new')?.expanded).toBe(true);
+  });
 });
 
 describe('ReactiveNodeService - Update Node Content', () => {

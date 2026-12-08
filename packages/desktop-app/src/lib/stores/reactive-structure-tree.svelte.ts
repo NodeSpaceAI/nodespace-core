@@ -376,6 +376,54 @@ export class ReactiveStructureTree {
   }
 
   /**
+   * Apply a tree read: the complete child lists of `parentsRead`, as the
+   * daemon held them. Adds and updates the read's edges, and removes a cached
+   * edge under a parent read that the read does not hold, so the tree matches
+   * the database under those parents.
+   *
+   * `changedSinceRead(childId)` names a child whose edge changed after the
+   * read began (an event, or this window's own write or move); the read
+   * neither adds, moves nor removes it. `keepCached(childId)` names a cached
+   * child the read must not remove although it does not hold it: one the
+   * daemon has not created yet. A child the read holds is in the daemon, so
+   * that second check never stops an edge being added.
+   */
+  applyTreeRead(
+    relationships: Array<{ parentId: string; childId: string; order: number }>,
+    parentsRead: Iterable<string>,
+    changedSinceRead: (childId: string) => boolean,
+    keepCached: (childId: string) => boolean
+  ) {
+    const readChildren = new Map<string, Set<string>>();
+    for (const parentId of parentsRead) readChildren.set(parentId, new Set());
+    for (const rel of relationships) {
+      readChildren.get(rel.parentId)?.add(rel.childId);
+      if (!changedSinceRead(rel.childId)) this.addChildInternal(rel);
+    }
+
+    for (const [parentId, childIds] of readChildren) {
+      const cached = this.children.get(parentId);
+      if (!cached) continue;
+      const removed = new Set<string>();
+      for (const c of cached) {
+        const id = c.nodeId;
+        if (!childIds.has(id) && !changedSinceRead(id) && !keepCached(id)) removed.add(id);
+      }
+      if (removed.size === 0) continue;
+      for (const id of removed) {
+        if (this.parentIndex.get(id) === parentId) this.parentIndex.delete(id);
+      }
+      const kept = cached.filter((c) => !removed.has(c.nodeId));
+      if (kept.length === 0) {
+        this.children.delete(parentId);
+      } else {
+        this.children.set(parentId, kept);
+      }
+    }
+    this.notifyChange();
+  }
+
+  /**
    * Move a child from one parent to another in-memory
    *
    * @param oldParentId - The current parent ID (null if root)

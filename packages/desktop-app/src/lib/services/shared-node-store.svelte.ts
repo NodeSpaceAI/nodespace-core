@@ -24,7 +24,8 @@ import { isVersionConflict, isSubtreeAccessDenied, isPlayRuleRejected } from '$l
 import { showSubtreeAccessDenied } from './subtree-access-denied.svelte';
 import { isValidDateId } from '$lib/types/date-node';
 import { createLogger } from '$lib/utils/logger';
-import { movesAheadOfWrite } from './pending-operations';
+import { hasPendingEdgeWrite, movesAheadOfWrite } from './pending-operations';
+import { beginRead, changedSince, endRead, stampChange } from './event-catch-up';
 import { onDaemonReconnect } from './daemon-status';
 import { focusManager } from './focus-manager.svelte';
 import type { Node } from '$lib/types';
@@ -372,6 +373,10 @@ export class SimplePersistenceCoordinator {
         }
 
         await op();
+        // The daemon sends this window no event for its own writes, so a tree
+        // read in flight learns of one here and leaves the node's data as this
+        // write left it. Writes that change an edge stamp it themselves.
+        stampChange('node', nodeId);
         coordLog.debug(`[op#${opId}] executeOperation() completed for ${shortNodeId}`);
         onDone();
       } catch (error) {
@@ -1480,6 +1485,8 @@ export class SharedNodeStore {
 
   // Track pending tree loads to prevent duplicate concurrent loads from multiple tabs
   private pendingTreeLoads = new Map<string, Promise<Node[]>>();
+  /** Per parent, the number of the latest tree read applied for it (see `beginRead`). */
+  private appliedTreeReads = new Map<string, number>();
 
   // Track nodes currently being resynced to prevent concurrent resync operations
   private resyncingNodes = new Set<string>();
@@ -1695,6 +1702,8 @@ export class SharedNodeStore {
     input: import('$lib/services/backend-adapter').CreateNodeInput
   ): Promise<void> {
     const { id, placement } = await backendAdapter.createNode(this.withTypedFields(input));
+    // A tree read in flight leaves the new node's edge as this create placed it.
+    stampChange('edge', id);
     if (placement && structureTree) {
       applyChildPlacement(structureTree, id, placement);
     }
@@ -1758,6 +1767,9 @@ export class SharedNodeStore {
    */
   markPossiblyStaleAfterReconnect(): void {
     this.reconnectGeneration++;
+    // A tree load in flight may have been served before the gap; a load asked
+    // for from now on reads afresh instead of joining it.
+    this.pendingTreeLoads.clear();
   }
 
   /**
@@ -3320,6 +3332,8 @@ export class SharedNodeStore {
               // Note: node has already been removed from this.nodes, so we use the captured node variable
               const currentVersion = node.version ?? 1;
               await backendAdapter.deleteNode(nodeId, currentVersion);
+              // A tree read in flight neither restores the node nor places it.
+              stampChange('edge', nodeId);
             } catch (dbError) {
               const error = dbError instanceof Error ? dbError : new Error(String(dbError));
 
@@ -3953,6 +3967,7 @@ export class SharedNodeStore {
     this.batchedNotifications.clear();
     this.activeBatches.clear();
     this.pendingTreeLoads.clear();
+    this.appliedTreeReads.clear();
     this.resyncingNodes.clear();
     this.resyncQueued.clear();
     for (const { timer } of this.evictionTimers.values()) {
@@ -4032,12 +4047,16 @@ export class SharedNodeStore {
       const result = await loadPromise;
       return result;
     } finally {
-      // Clean up tracking after load completes (success or failure)
-      this.pendingTreeLoads.delete(parentId);
+      // Clean up tracking after load completes (success or failure). A catch-up
+      // forgets loads in flight, so a later load may hold this slot by now.
+      if (this.pendingTreeLoads.get(parentId) === loadPromise) {
+        this.pendingTreeLoads.delete(parentId);
+      }
     }
   }
 
   private async doLoadChildrenTree(parentId: string): Promise<Node[]> {
+    const ticket = beginRead();
     try {
       // ADR-053: capture the database generation before the daemon read so a
       // switch mid-flight is detectable below.
@@ -4054,6 +4073,11 @@ export class SharedNodeStore {
       // belongs to the previous database, so drop it rather than batch it (and
       // its structureTree edges) into the now-active store.
       if (this.databaseEpoch !== epoch) return [];
+
+      // A read of this parent that started later has already been applied:
+      // this one was served before it and would undo what it showed.
+      if ((this.appliedTreeReads.get(parentId) ?? 0) > ticket.number) return [];
+      this.appliedTreeReads.set(parentId, ticket.number);
 
       if (!tree) {
         // Date nodes are virtual — they are created lazily in the backend when their first
@@ -4096,13 +4120,18 @@ export class SharedNodeStore {
       // 500ms debounce persist fires.
       const { children: _children, ...parentNodeFields } = tree;
       const parentNode: Node = parentNodeFields as Node;
-      if (!this.nodes.has(parentNode.id)) {
+      const cachedParent = this.nodes.get(parentNode.id);
+      if (!cachedParent) {
         allNodes.push({ ...parentNode, mentionedIn });
-      } else {
-        // Parent object itself is already cached (and kept as-is, per the
-        // optimistic-update note above) — but mentionedIn must still refresh
-        // here, since this is the only place it's fetched for this node.
-        this.applyMentionedIn(parentNode.id, mentionedIn);
+      } else if (
+        typeof parentNode.version === 'number' &&
+        typeof cachedParent.version === 'number' &&
+        parentNode.version > cachedParent.version
+      ) {
+        // Another writer changed the parent since it was cached (a reopen
+        // after missed events re-reads it here). The remote-update policy in
+        // batchSetNodes still leaves it alone while the user edits it.
+        allNodes.push({ ...parentNode, mentionedIn });
       }
 
       // Helper to recursively process NodeWithChildren and collect nodes + edges
@@ -4134,20 +4163,41 @@ export class SharedNodeStore {
         processNode(child, parentId);
       }
 
+      // A change made after this read began, by an event or by this window's
+      // own write or move, may be newer than the read: the read leaves each
+      // node and edge it touched as that change left it. A node this window
+      // is deleting is not restored. Node data is also guarded by version in
+      // batchSetNodes.
+      const coordinator = PersistenceCoordinator.getInstance();
+      const freshNodes = allNodes.filter(
+        (node) =>
+          !changedSince(ticket, 'node', node.id) &&
+          (this.nodes.has(node.id) || !coordinator.hasPending(node.id))
+      );
+
       // OPTIMIZATION: Batch add all nodes at once (single notification cycle)
-      if (allNodes.length > 0) {
-        this.batchSetNodes(allNodes, databaseSource);
+      if (freshNodes.length > 0) {
+        this.batchSetNodes(freshNodes, databaseSource);
       }
 
-      // Batch register all relationships to avoid effect loops
-      // This triggers only ONE reactivity update instead of N updates
-      // Always pass ALL relationships — batchAddRelationships / addChildInternal handles
-      // deduplication internally: existing children get their order updated and re-sorted,
-      // which corrects any stale optimistic order values (e.g. from empty nodes whose
-      // relationship:created event fired before the backend persisted the correct order).
-      if (allRelationships.length > 0) {
-        structureTree.batchAddRelationships(allRelationships);
-      }
+      // Backlinks are fetched only here, so they apply whether or not the
+      // parent node itself was taken from the read.
+      this.applyMentionedIn(parentNode.id, mentionedIn);
+
+      // The read holds the complete child list of the parent and of every node
+      // under it, so the tree takes the read's edges and orders under those
+      // parents and drops the edges the database no longer has. It leaves a
+      // child whose edge changed after the read began or is still being
+      // written, and keeps a cached child the daemon has not created yet.
+      structureTree.applyTreeRead(
+        allRelationships,
+        [parentId, ...allNodes.map((node) => node.id)],
+        (childId) =>
+          changedSince(ticket, 'edge', childId) ||
+          hasPendingEdgeWrite(childId) ||
+          coordinator.hasPending(childId),
+        (childId) => !this.persistedNodeIds.has(childId)
+      );
 
       // Run invariant check after hydration completes (skipped in test environment
       // because the structureTree singleton accumulates state across tests and
@@ -4166,7 +4216,9 @@ export class SharedNodeStore {
         structureTree.assertInvariants(nodeIdSet, virtualIds, parentId);
       }
 
-      return allNodes;
+      // Hand back what the store now holds for the read's nodes, not the
+      // read's copies: a node changed or deleted during the read stays so.
+      return allNodes.flatMap((node) => this.nodes.get(node.id) ?? []);
     } catch (error) {
       // Suppress expected errors in in-memory test mode
       if (shouldLogDatabaseErrors()) {
@@ -4174,6 +4226,8 @@ export class SharedNodeStore {
       }
 
       throw error;
+    } finally {
+      endRead();
     }
   }
 

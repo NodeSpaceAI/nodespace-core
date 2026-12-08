@@ -85,6 +85,22 @@ export function decideRemoteUpdate(
   const isDatabaseSource = source.type === 'database';
   const isActivelyEdited = editingState.isFocused || editingState.hasPending;
 
+  // A snapshot older than the one held is stale whoever is editing: a tree
+  // read or a fetch that was served before a newer one it resolved after.
+  // Versions order snapshots within one lifetime of a node. A node a person
+  // deletes and creates again under a fixed id (a date page, a schema) while
+  // this window misses the delete starts over at version 1, and is taken once
+  // its version passes the cached one or on the next load of the app.
+  if (
+    isDatabaseSource &&
+    existingNode &&
+    typeof incoming.version === 'number' &&
+    typeof existingNode.version === 'number' &&
+    incoming.version < existingNode.version
+  ) {
+    return { apply: false, notifyConflict: false };
+  }
+
   if (!isDatabaseSource || !existingNode || !isActivelyEdited) {
     return { apply: true };
   }

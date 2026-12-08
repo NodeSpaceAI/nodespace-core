@@ -7,6 +7,7 @@
  */
 
 import { createLogger } from '$lib/utils/logger';
+import { stampChange } from './event-catch-up';
 
 const log = createLogger('PendingOps');
 
@@ -74,6 +75,9 @@ export function trackMoveOperation(
   move.promise = operation.finally(() => {
     log.debug(`Move completed for ${label}`);
     for (const key of keys) {
+      // The daemon sends this window no event for its own move; a tree read
+      // in flight leaves the moved node where the move put it.
+      stampChange('edge', key);
       const moves = pendingMoves.get(key);
       moves?.delete(move);
       if (moves?.size === 0) pendingMoves.delete(key);
@@ -85,6 +89,35 @@ export function trackMoveOperation(
     pendingMoves.set(key, moves);
   }
   return move.promise;
+}
+
+/** Edge writes in flight that are not tracked moves, counted per node id. */
+const pendingEdgeWrites = new Map<string, number>();
+
+/**
+ * Mark `nodeIds` as having an edge written for them until `write` settles,
+ * then stamp them, so a tree read in flight leaves their edges as this window
+ * set them (the daemon sends a window no events for its own writes). Used for
+ * a child transfer, whose optimistic move happens before its write starts. It
+ * does not order other moves or writes behind it, as `trackMoveOperation` does.
+ */
+export function trackEdgeWrite(nodeIds: readonly string[], write: Promise<unknown>): void {
+  if (nodeIds.length === 0) return;
+  for (const id of nodeIds) pendingEdgeWrites.set(id, (pendingEdgeWrites.get(id) ?? 0) + 1);
+  const settle = () => {
+    for (const id of nodeIds) {
+      stampChange('edge', id);
+      const count = (pendingEdgeWrites.get(id) ?? 1) - 1;
+      if (count === 0) pendingEdgeWrites.delete(id);
+      else pendingEdgeWrites.set(id, count);
+    }
+  };
+  write.then(settle, settle);
+}
+
+/** Whether a move or another edge write of `nodeId` is still in flight. */
+export function hasPendingEdgeWrite(nodeId: string): boolean {
+  return (pendingMoves.get(nodeId)?.size ?? 0) > 0 || pendingEdgeWrites.has(nodeId);
 }
 
 /**

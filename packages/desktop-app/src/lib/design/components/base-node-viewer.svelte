@@ -32,6 +32,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
   import { getViewerId, saveScrollPosition, getScrollPosition } from '$lib/stores/scroll-state';
   import { onDaemonReconnect } from '$lib/services/daemon-status';
+  import { onWatchCatchUp } from '$lib/services/event-catch-up';
   import { NodeComponentLoader } from '$lib/design/components/node-component-loader.svelte';
   import { SchemaFormLoader } from '$lib/design/components/schema-form-loader.svelte';
   import {
@@ -306,9 +307,17 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       loadAndSettle(true);
     });
 
+    // The watch stream reopened, so events may have been missed: re-read the
+    // page so it matches the database without being closed.
+    const unsubscribeCatchUp = onWatchCatchUp(() => {
+      if (isDestroyed) return;
+      loadAndSettle(true);
+    });
+
     // Return cleanup function
     return () => {
       unsubscribeReconnect();
+      unsubscribeCatchUp();
       scrollCleanup?.();
     };
   });
@@ -421,7 +430,9 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         nodeManager.initializeNodes(allNodes, {
           expanded: true,
           autoFocus: false,
-          inheritHeaderLevel: 0
+          inheritHeaderLevel: 0,
+          // A refresh of an open page keeps what the person expanded or collapsed.
+          keepUiState: forceRefresh
         });
       }
 

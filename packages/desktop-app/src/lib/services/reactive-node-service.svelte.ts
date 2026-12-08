@@ -27,7 +27,11 @@ import type { Node, NodeUIState } from '$lib/types';
 import { createDefaultUIState } from '$lib/types';
 import type { UpdateSource } from '$lib/types/update-protocol';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
-import { waitForPendingMoveOperations, trackMoveOperation } from './pending-operations';
+import {
+  waitForPendingMoveOperations,
+  trackMoveOperation,
+  trackEdgeWrite
+} from './pending-operations';
 import { confirmNodeDeletion } from './delete-confirmation.svelte';
 
 const log = createLogger('ReactiveNodeService');
@@ -262,7 +266,8 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
       // BACKGROUND PERSISTENCE: Atomically transfer all children in one RPC (C3c).
       // Structure tree already updated above; this persists to the daemon.
-      Promise.resolve().then(async () => {
+      // A tree read in flight leaves the moved children where this put them.
+      const transfer = Promise.resolve().then(async () => {
         try {
           // Wait for newNode to be persisted so children can reference it as parent.
           // waitForNodeSaves reports failures rather than throwing: a new node whose save
@@ -285,6 +290,10 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
           notifyChildTransferFailure(nodeId);
         }
       });
+      trackEdgeWrite(
+        children.map((c) => c.id),
+        transfer
+      );
     }
 
     // Handle hierarchy positioning
@@ -1210,7 +1219,9 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
 
     // Track move operation to prevent race conditions with subsequent indent/outdent
     // CRITICAL: Other hierarchy operations must wait for this move to complete
-    void trackMoveOperation(nodeId, async (ticket) => {
+    // The trailing siblings move with the node; a tree read in flight leaves
+    // them where this outdent put them.
+    const outdent = trackMoveOperation(nodeId, async (ticket) => {
       // Whether the node itself now sits under newParentId in the backend (its CREATE or MOVE
       // committed). Decides how much of the optimistic outdent a later failure may undo.
       let nodeCommitted = false;
@@ -1307,6 +1318,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         // Ignorable error: keep UI updates (for unit tests without server)
       }
     });
+    trackEdgeWrite(siblingsBelow, outdent);
 
     return true;
   }
@@ -1635,6 +1647,8 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         autoFocus?: boolean;
         inheritHeaderLevel?: number;
         isInitialPlaceholder?: boolean;
+        /** Keep the UI state of nodes this viewer already shows (a refresh). */
+        keepUiState?: boolean;
       }
     ): void {
       // NOTE: We no longer cleanup unpersisted nodes here
@@ -1674,6 +1688,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         const skipPersistence = defaults.isInitialPlaceholder && isPlaceholder;
 
         sharedNodeStore.setNode(node, source, skipPersistence);
+        if (options?.keepUiState && _uiState[node.id]) continue;
         _uiState[node.id] = createDefaultUIState(node.id, {
           expanded: defaults.expanded,
           autoFocus: defaults.autoFocus,

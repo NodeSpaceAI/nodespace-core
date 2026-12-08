@@ -28,6 +28,7 @@ import {
   type RawRelationshipGroup
 } from '$lib/services/relationship-grouping';
 import { notifyRelationshipChanged } from '$lib/services/relationship-changes';
+import { notifyWatchCatchUp } from '$lib/services/event-catch-up';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 
 const NODE_ID = 'gadget-1';
@@ -269,6 +270,17 @@ describe('TypedFormShell — summary row and Relationships entry point', () => {
     notifyRelationshipChanged(NODE_ID, 'parts-2');
     await waitFor(() => expect(summary(container)).toBe('0 related nodes'));
     expect(loadNodeRelationshipsView).toHaveBeenCalledTimes(3);
+  });
+
+  it('reloads the relationships when the watch stream reopens', async () => {
+    loadNodeRelationshipsView.mockResolvedValue(view([group('parts', 'many', 1)]));
+    const { container } = renderForm();
+    await waitFor(() => expect(summary(container)).toBe('1 related node'));
+
+    // Edge events may have been missed while the stream was down.
+    loadNodeRelationshipsView.mockResolvedValue(view([group('parts', 'many', 3)]));
+    notifyWatchCatchUp();
+    await waitFor(() => expect(summary(container)).toBe('3 related nodes'));
   });
 
   // A reload is scheduled a moment after the event, so these run the clock
