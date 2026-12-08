@@ -1,1 +1,1 @@
-Call get_node_context with the spec's id: it returns the spec, its criteria under checkboxes and the decisions linked from it.
+Call get_node_context with the spec's id: it returns the spec with its body, its sections and every criterion as a "- [ ]" line, and the decisions linked from it.

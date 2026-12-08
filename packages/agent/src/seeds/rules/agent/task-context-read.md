@@ -1,1 +1,1 @@
-Call get_node_context with the issue's id: it returns the issue as a run of its queue does, with what governs it under paths. Its own content is only its title: call get_node with its id and format "markdown" to read its brief and its checklist, which sits under its Acceptance Criteria heading.
+Call get_node_context with the issue's id: it returns the issue as a run of its queue does, with its body under body (its brief, and its checklist under its Acceptance Criteria heading) and what governs it under paths.

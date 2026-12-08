@@ -10,7 +10,7 @@ use nodespace_agent::local_agent::tools::{GraphToolExecutor, Tool};
 use nodespace_agent::skill_pipeline::{seed_tool_nodes, SKILL_SEEDS};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
 use nodespace_core::db::SqliteStore;
-use nodespace_core::models::{Node, SkillFields, SKILL_ATTACHED_TO};
+use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_ATTACHED_TO};
 use nodespace_core::services::NodeService;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -109,7 +109,11 @@ async fn get_node_context_returns_the_node_what_its_paths_reach_and_the_attached
     let result = call(
         &executor,
         "get_node_context",
-        json!({ "id": format!("nodespace://{}", fixture.task), "paths": [["project"]] }),
+        json!({
+            "id": format!("nodespace://{}", fixture.task),
+            "paths": [["project"]],
+            "format": "json",
+        }),
     )
     .await;
     assert!(!result.is_error, "{}", result.result);
@@ -118,7 +122,11 @@ async fn get_node_context_returns_the_node_what_its_paths_reach_and_the_attached
     assert_eq!(context["node"]["title"], "Write the spec");
     let task_version = ns.get_node(&fixture.task).await.unwrap().unwrap().version;
     assert_eq!(context["node"]["node_version"], task_version);
-    let checkboxes = context["node"]["checkboxes"].as_array().expect("items");
+    // The body holds the checkbox, so it is not listed again beside it.
+    assert!(context["node"].get("checkboxes").is_none(), "{context}");
+    let checkboxes = context["node"]["body"]["children"]
+        .as_array()
+        .expect("items");
     assert_eq!(checkboxes.len(), 1);
     assert_eq!(checkboxes[0]["content"], "- [ ] Draft it");
 
@@ -403,7 +411,13 @@ async fn run_query_with_context_returns_each_item_with_its_skills() {
 
     let items = run.result["items"].as_array().expect("items");
     assert_eq!(items[0]["title"], "Write the spec");
-    assert_eq!(items[0]["checkboxes"][0]["content"], "- [ ] Draft it");
+    assert!(
+        items[0]["body"]["markdown"]
+            .as_str()
+            .is_some_and(|body| body.contains("- [ ] Draft it")),
+        "{}",
+        items[0]
+    );
     assert!(items[0]["node_version"].is_i64(), "{}", items[0]);
     assert_eq!(items[1]["title"], "Review the spec");
     for item in items {
@@ -477,4 +491,227 @@ fn both_tools_are_registered_seeded_and_offered() {
             "no seeded skill offers {name}, so the built-in agent could never call it"
         );
     }
+}
+
+/// A task written as an issue is: a Behaviour section with its text, and an
+/// Acceptance Criteria heading with two criteria under it, the second with
+/// evidence under it. Returns the task and the two criteria.
+async fn seed_sectioned_task(ns: &Arc<NodeService>) -> (String, [String; 2]) {
+    let create = |node_type: &str, content: &str| {
+        let node = Node::new(node_type.to_string(), content.to_string(), json!({}));
+        async move { ns.create_node(node).await.expect("the node is created") }
+    };
+    let under = |parent: String, child: String| async move {
+        ns.create_relationship(&parent, "has_child", &child, json!({}))
+            .await
+            .unwrap();
+    };
+    let task = create("task", "Export the report").await;
+    let behaviour = create("header", "## Behaviour").await;
+    under(task.clone(), behaviour.clone()).await;
+    let text = create("text", "Exports write one CSV per sheet.").await;
+    under(behaviour, text).await;
+    let criteria = create("header", "## Acceptance Criteria").await;
+    under(task.clone(), criteria.clone()).await;
+    let first = create("checkbox", "- [ ] Each sheet is a CSV").await;
+    under(criteria.clone(), first.clone()).await;
+    let second = create("checkbox", "- [ ] An empty sheet is skipped").await;
+    under(criteria, second.clone()).await;
+    let evidence = create("text", "Not yet tested.").await;
+    under(second.clone(), evidence).await;
+    (task, [first, second])
+}
+
+#[tokio::test]
+async fn get_node_context_returns_the_body_with_every_section_and_criterion() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, [first, second]) = seed_sectioned_task(&ns).await;
+
+    // No parameter: the whole body, as markdown with each node's id and
+    // version above it.
+    let read = call(&executor, "get_node_context", json!({ "id": task })).await;
+    assert!(!read.is_error, "{}", read.result);
+    let body = &read.result["node"]["body"];
+    let markdown = body["markdown"].as_str().expect("markdown");
+    for expected in [
+        "## Behaviour",
+        "Exports write one CSV per sheet.",
+        "## Acceptance Criteria",
+        "- [ ] Each sheet is a CSV",
+        "- [ ] An empty sheet is skipped",
+        "Not yet tested.",
+    ] {
+        assert!(markdown.contains(expected), "{expected} missing: {markdown}");
+    }
+    let second_version = ns.get_node(&second).await.unwrap().unwrap().version;
+    assert!(
+        markdown.contains(&format!("<!-- {second} v{second_version} -->")),
+        "{markdown}"
+    );
+    assert_eq!(body["node_count"], 6);
+    assert!(body.get("depth_reached").is_none(), "{body}");
+    assert!(body.get("limit_reached").is_none(), "{body}");
+
+    // As nested nodes, each criterion with the id and version a tick names.
+    let json_read = call(
+        &executor,
+        "get_node_context",
+        json!({ "id": task, "format": "json" }),
+    )
+    .await;
+    let sections = json_read.result["node"]["body"]["children"]
+        .as_array()
+        .expect("sections");
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[0]["content"], "## Behaviour");
+    let items = sections[1]["children"].as_array().expect("criteria");
+    assert_eq!(items[0]["id"], format!("nodespace://{first}"));
+    assert_eq!(items[1]["node_version"], second_version);
+    assert_eq!(items[1]["children"][0]["content"], "Not yet tested.");
+    // The form changes nothing that was read.
+    assert_eq!(json_read.result["version"], read.result["version"]);
+}
+
+#[tokio::test]
+async fn get_node_context_reads_the_body_to_a_depth_or_leaves_it_out() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, _) = seed_sectioned_task(&ns).await;
+
+    // Depth 1: the headings alone, and the read says it was cut.
+    let shallow = call(
+        &executor,
+        "get_node_context",
+        json!({ "id": task, "depth": 1 }),
+    )
+    .await;
+    let body = &shallow.result["node"]["body"];
+    let markdown = body["markdown"].as_str().expect("markdown");
+    assert!(markdown.contains("## Acceptance Criteria"), "{markdown}");
+    assert!(!markdown.contains("Each sheet is a CSV"), "{markdown}");
+    assert_eq!(body["node_count"], 2);
+    assert!(body["depth_reached"].is_string(), "{body}");
+
+    // No children: no body at all.
+    let bare = call(
+        &executor,
+        "get_node_context",
+        json!({ "id": task, "no_children": true }),
+    )
+    .await;
+    assert!(!bare.is_error, "{}", bare.result);
+    assert!(bare.result["node"].get("body").is_none(), "{}", bare.result);
+
+    // What node get refuses, the tool refuses with a message the model reads.
+    for (args, says) in [
+        (
+            json!({ "id": task, "depth": 2, "no_children": true }),
+            "cannot both",
+        ),
+        (json!({ "id": task, "depth": 0 }), "takes 1 to 50"),
+        (json!({ "id": task, "depth": 51 }), "takes 1 to 50"),
+        (
+            json!({ "id": task, "format": "xml" }),
+            "\"markdown\" or \"json\"",
+        ),
+    ] {
+        let refused = call(&executor, "get_node_context", args.clone()).await;
+        assert!(refused.is_error, "{args} was accepted: {}", refused.result);
+        let message = refused.result["error"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{args}: {message}");
+    }
+}
+
+#[tokio::test]
+async fn get_node_context_version_moves_with_a_change_anywhere_in_the_body() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, [_, second]) = seed_sectioned_task(&ns).await;
+    let version = |mut args: Value| {
+        let executor = &executor;
+        async move {
+            args["version_only"] = json!(true);
+            let read = call(executor, "get_node_context", args).await;
+            read.result["version"]
+                .as_str()
+                .expect("version")
+                .to_string()
+        }
+    };
+    let whole = version(json!({ "id": task })).await;
+    let bare = version(json!({ "id": task, "no_children": true })).await;
+
+    // The evidence under a criterion, three levels below the task.
+    let evidence = ns.get_children(&second).await.unwrap().remove(0);
+    ns.update_node(
+        &evidence.id,
+        evidence.version,
+        NodeUpdate::new().with_content("Tested: 3 passed".to_string()),
+    )
+    .await
+    .unwrap();
+
+    assert_ne!(version(json!({ "id": task })).await, whole);
+    // A read that left the body out did not read the change.
+    assert_eq!(
+        version(json!({ "id": task, "no_children": true })).await,
+        bare
+    );
+}
+
+#[tokio::test]
+async fn run_query_with_context_returns_each_items_body_as_get_node_context_does() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, _) = seed_sectioned_task(&ns).await;
+    ns.create_node(Node::new(
+        "query".to_string(),
+        "All tasks".to_string(),
+        json!({ "target_type": "task", "filters": [] }),
+    ))
+    .await
+    .unwrap();
+
+    let run = call(
+        &executor,
+        "run_query",
+        json!({ "query": "All tasks", "with_context": true }),
+    )
+    .await;
+    assert!(!run.is_error, "{}", run.result);
+    let item = &run.result["items"][0];
+    let read = call(&executor, "get_node_context", json!({ "id": task })).await;
+    assert!(
+        item["body"]["markdown"]
+            .as_str()
+            .is_some_and(|body| body.contains("- [ ] An empty sheet is skipped")),
+        "{item}"
+    );
+    assert_eq!(item["body"], read.result["node"]["body"]);
+    assert!(item.get("checkboxes").is_none(), "{item}");
+
+    let bare = call(
+        &executor,
+        "run_query",
+        json!({ "query": "All tasks", "with_context": true, "no_children": true }),
+    )
+    .await;
+    assert!(
+        bare.result["items"][0].get("body").is_none(),
+        "{}",
+        bare.result
+    );
+
+    // The body options read each item's body, so they need with_context.
+    let refused = call(
+        &executor,
+        "run_query",
+        json!({ "query": "All tasks", "depth": 2 }),
+    )
+    .await;
+    assert!(refused.is_error, "{}", refused.result);
+    assert!(
+        refused.result["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("with_context")),
+        "{}",
+        refused.result
+    );
 }

@@ -214,7 +214,7 @@ impl Harness {
             let read = self
                 .ok(
                     "get_node_context",
-                    json!({ "id": node["id"], "paths": paths }),
+                    json!({ "id": node["id"], "paths": paths, "format": "json" }),
                 )
                 .await;
             let mut row = read["node"].clone();
@@ -310,6 +310,22 @@ fn bare(id: &str) -> String {
 
 fn uri(id: &str) -> String {
     format!("nodespace://{id}")
+}
+
+/// Every checkbox in a node's body, read with format "json", in document
+/// order: the issue's checklist wherever it sits under it.
+fn body_checkboxes(node: &Value) -> Vec<Value> {
+    fn walk(rows: &Value, found: &mut Vec<Value>) {
+        for row in rows.as_array().into_iter().flatten() {
+            if row["type"] == "checkbox" {
+                found.push(row.clone());
+            }
+            walk(&row["children"], found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(&node["body"]["children"], &mut found);
+    found
 }
 
 fn skill_names(read: &Value) -> Vec<&str> {
@@ -850,7 +866,7 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
     assert_eq!(h.status(&work.task).await, "in_progress");
 
     // Step 5: tick each item with the version read, evidence beneath it.
-    for checkbox in item["checkboxes"].as_array().unwrap() {
+    for checkbox in body_checkboxes(item) {
         let text = checkbox["content"].as_str().unwrap();
         h.ok(
             "update_node",
@@ -1251,8 +1267,10 @@ async fn a_review_that_fails_sends_the_task_back_to_the_implementer() {
     h.set(&work.task, json!({ "status": "in_progress" })).await;
     h.set(&work.task, json!({ "status": "in_review" })).await;
 
-    let read = h.ok("get_node_context", json!({ "id": task })).await;
-    let unmet = &read["node"]["checkboxes"][1];
+    let read = h
+        .ok("get_node_context", json!({ "id": task, "format": "json" }))
+        .await;
+    let unmet = &body_checkboxes(&read["node"])[1];
     h.ok(
         "update_node",
         json!({ "id": unmet["id"], "content": "- [ ] A test covers 10,000 rows" }),
