@@ -111,6 +111,22 @@ function gapsInBottomLine(bar: HTMLElement): Array<[number, number]> {
   return gaps;
 }
 
+/**
+ * How far, in CSS pixels, the line's farthest segment sits from the bar's
+ * bottom edge. Unrounded: on a 2x display a half-pixel offset is a visible step
+ * in the line even when no span is missing.
+ */
+function lineOffset(bar: HTMLElement): number {
+  const bottom = bar.getBoundingClientRect().bottom;
+  let offset = 0;
+  for (const child of Array.from(bar.children)) {
+    if (hasBottomLine(child)) {
+      offset = Math.max(offset, Math.abs(child.getBoundingClientRect().bottom - bottom));
+    }
+  }
+  return offset;
+}
+
 function tabSpan(bar: HTMLElement, index: number): Array<[number, number]> {
   const r = bar.querySelectorAll('.tab-item')[index].getBoundingClientRect();
   return [[Math.round(r.left), Math.round(r.right)]];
@@ -133,6 +149,7 @@ describe('TabSystem bottom line', () => {
       const bar = renderPane(makeHost(theme, 600), pane, tabs, tabs[2].id);
 
       expect(gapsInBottomLine(bar)).toEqual(tabSpan(bar, 2));
+      expect(lineOffset(bar)).toBeLessThan(0.25);
     });
 
     it(`is broken only under the active tab when the last tab is inactive (${theme})`, () => {
@@ -141,6 +158,7 @@ describe('TabSystem bottom line', () => {
       const bar = renderPane(makeHost(theme, 600), pane, tabs, tabs[0].id);
 
       expect(gapsInBottomLine(bar)).toEqual(tabSpan(bar, 0));
+      expect(lineOffset(bar)).toBeLessThan(0.25);
     });
   }
 
@@ -169,6 +187,8 @@ describe('TabSystem bottom line', () => {
 
     expect(gapsInBottomLine(leftBar)).toEqual(tabSpan(leftBar, 1));
     expect(gapsInBottomLine(rightBar)).toEqual(tabSpan(rightBar, 2));
+    expect(lineOffset(leftBar)).toBeLessThan(0.25);
+    expect(lineOffset(rightBar)).toBeLessThan(0.25);
   });
 
   it('shows the drop indicator on the end zone and moves a dropped tab to the end', () => {
@@ -192,7 +212,8 @@ describe('TabSystem bottom line', () => {
     expect(endZone.classList.contains('tab-end-drop-zone--active')).toBe(true);
     expect(parseFloat(getComputedStyle(endZone).borderLeftWidth)).toBe(3);
     expect(getComputedStyle(endZone, '::before').content).not.toBe('none');
-    expect(hasBottomLine(endZone)).toBe(true);
+    expect(gapsInBottomLine(bar)).toEqual(tabSpan(bar, 0));
+    expect(lineOffset(bar)).toBeLessThan(0.25);
 
     endZone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
     source.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer }));
