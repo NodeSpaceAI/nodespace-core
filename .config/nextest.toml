@@ -1,0 +1,32 @@
+# nextest reads this for every run: `rust:test`, `test:changed`'s Rust tier
+# and the merge gate all use the default profile.
+#
+# A test that hangs is ended after a bounded time and reported as a failure by
+# its name, so it cannot hold the machine slot and the merge queue until a
+# person notices. nextest prints SLOW at each 60s period and ends the test at
+# `terminate-after` periods. The slowest tests of a default run finish under
+# 80s even in a loaded gate, so 5 minutes is far above any of them and far below
+# the gate's 20-minute Rust stage. A test that is slow by design gets an
+# override below instead of a higher default.
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# `cargo run`s the SKILL.md generator, which waits on the cargo build lock while
+# other crates compile: up to 213s seen in a loaded gate.
+[[profile.default.overrides]]
+filter = "test(=skill_md_generation::checked_in_skill_md_is_up_to_date)"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The `RUN_LONG_TESTS=1` tests (`bun run rust:test:long`) build 20k-30k node
+# trees: 90-390s each depending on load. Without the variable they return at
+# once, so the bound matters only when they run. Named one by one: the rest of
+# their modules runs in every run and keeps the default.
+[[profile.default.overrides]]
+filter = """
+test(=db::sqlite_store::nodes::large_subtree_chunking_tests::get_subtree_with_relationships_survives_over_ceiling_descendant_count)
+| test(=db::sqlite_store::nodes::large_subtree_chunking_tests::delete_subtree_atomic_survives_over_ceiling_descendant_count)
+| test(=services::node_service::hierarchy::tree_size_limit_tests::get_children_tree_rejects_subtree_over_the_node_limit)
+| test(=services::node_service::hierarchy::tree_size_limit_tests::get_children_tree_accepts_subtree_at_exactly_the_node_limit)
+"""
+slow-timeout = { period = "60s", terminate-after = 15 }

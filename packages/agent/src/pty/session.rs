@@ -484,9 +484,9 @@ impl PtySession {
                 return Ok(());
             }
             if exit_rx.changed().await.is_err() {
-                // Sender dropped — only happens if the session itself was
-                // dropped concurrently, which would be a logic error in
-                // the caller. Treat as success since the process is gone.
+                // Every sender is gone. The session's own `exit_tx` lives as
+                // long as `self`, so this does not happen; returning ends the
+                // loop rather than spinning if it ever does.
                 return Ok(());
             }
         }
@@ -630,7 +630,10 @@ fn spawn_exit_watcher_task(
         // The reader never sends a value; this returns when its sender drops
         // (`Disconnected`) or when the bound passes (`Timeout`).
         let _ = reader_done.recv_timeout(drain_bound);
-        let _ = exit_tx.send(Some(status));
+        // `send_replace`, not `send`: `send` drops the value when no receiver
+        // exists, and a child that exits before the manager subscribes would
+        // then look alive forever, so `terminate` would wait on it for good.
+        exit_tx.send_replace(Some(status));
     });
 }
 
@@ -761,6 +764,51 @@ mod tests {
         );
         let status = await_exit(&mut exit_rx, Duration::from_secs(5)).await;
         assert!(status.success);
+    }
+
+    /// A child that exits before anyone subscribes still has its exit kept:
+    /// a later subscriber (the manager's prune task, `terminate`) sees it. A
+    /// lost exit leaves `terminate` waiting for a child that is already gone.
+    #[tokio::test]
+    async fn exit_published_with_no_subscriber_is_kept_for_a_later_one() {
+        let (exit_tx, exit_rx) = watch::channel::<Option<ExitStatus>>(None);
+        drop(exit_rx);
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        drop(done_tx);
+        let watched = exit_tx.clone();
+        spawn_exit_watcher_task(
+            Box::new(ImmediateChild),
+            exit_tx,
+            done_rx,
+            Duration::from_secs(30),
+        );
+
+        // The watcher drops its sender once it has published: only `watched`
+        // is left. No receiver exists at any point before then.
+        timeout(Duration::from_secs(5), async {
+            while watched.sender_count() > 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the exit watcher finished within 5s");
+        let mut later = watched.subscribe();
+        let status = await_exit(&mut later, Duration::from_secs(1)).await;
+        assert!(status.success);
+    }
+
+    /// The same through a real launch: nothing subscribes before the child
+    /// exits, and the session still reports the exit.
+    #[tokio::test]
+    async fn a_session_whose_child_exits_unwatched_reports_the_exit() {
+        let session = PtySession::launch_for_test("true", vec![]).expect("launch test session");
+        timeout(Duration::from_secs(10), async {
+            while session.exit_status().is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the session reported its child's exit within 10s");
     }
 
     #[tokio::test]

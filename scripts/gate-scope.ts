@@ -51,7 +51,7 @@ const RUST_DIRS = [
 ];
 
 /** Workspace-wide Rust inputs outside any one crate. */
-const RUST_ROOT_FILES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"];
+const RUST_ROOT_FILES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain", ".config/nextest.toml"];
 
 /**
  * Tooling fixtures Rust tests read: the eval golden files under scripts/ are
