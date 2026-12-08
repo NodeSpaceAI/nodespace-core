@@ -438,8 +438,8 @@
     border-left: none;
   }
 
-  /* Add right border to the last tab */
-  .tab-item:last-child {
+  /* Add right border to the last tab (the end drop zone is the bar's last child) */
+  .tab-item:has(+ .tab-end-drop-zone) {
     border-right: 1px solid hsl(var(--border));
   }
 
@@ -615,12 +615,14 @@
     border-right: 3px solid hsl(var(--primary)) !important;
   }
 
-  /* End drop zone - invisible area after last tab */
+  /* End drop zone - area after the last tab; carries the bar's bottom line */
   .tab-end-drop-zone {
     min-width: 40px;
     height: 40px;
     flex-shrink: 0;
     position: relative;
+    box-sizing: border-box;
+    border-bottom: 1px solid hsl(var(--border));
   }
 
   /* Show visual indicator when hovering over end zone */
