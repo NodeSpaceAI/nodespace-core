@@ -1060,33 +1060,18 @@ impl GrpcNodeService for NodeServiceImpl {
     ) -> Result<Response<DeleteNodeResponse>, Status> {
         let this = self.route(&request).await?;
         let req = request.into_inner();
-        let version = match req.version {
-            Some(version) => version,
-            None => match this
-                .node_service
-                .get_node(&req.node_id)
-                .await
-                .map_err(service_error_to_status)?
-            {
-                Some(node) => node.version,
-                None => {
-                    return Ok(Response::new(DeleteNodeResponse {
-                        node_id: req.node_id,
-                        existed: false,
-                        ..Default::default()
-                    }))
-                }
-            },
-        };
-        let result = this
-            .node_service
-            .delete_merged_node(&req.node_id, version, &req.survivor_id)
-            .await
-            .map_err(service_error_to_status)?;
-        Ok(Response::new(DeleteNodeResponse {
+        let input = node_ops::DeleteMergedNodeInput {
             node_id: req.node_id,
-            existed: result.existed,
-            deleted_count: result.deleted_count,
+            version: req.version,
+            survivor_id: req.survivor_id,
+        };
+        let output = node_ops::delete_merged_node(&this.node_service, input)
+            .await
+            .map_err(ops_error_to_status)?;
+        Ok(Response::new(DeleteNodeResponse {
+            node_id: output.node_id,
+            existed: output.existed,
+            deleted_count: output.deleted_count,
             ..Default::default()
         }))
     }
@@ -3480,11 +3465,10 @@ fn comment_range_to_proto(range: nodespace_core::models::CommentRange) -> Commen
 /// Comment threads as `GetComments` and `GetRootComments` return them.
 async fn comments_response(
     service: &Arc<CoreNodeService>,
-    threads: Vec<nodespace_core::services::CommentThread>,
+    threads: Vec<nodespace_core::models::CommentThread>,
 ) -> Result<Response<GetCommentsResponse>, Status> {
     let mut comments = Vec::with_capacity(threads.len());
     for thread in threads {
-        let highlight_lost = thread.highlight_lost();
         let mut replies = Vec::with_capacity(thread.replies.len());
         for reply in thread.replies {
             replies.push(node_to_proto_collapsed(service, reply).await?);
@@ -3494,7 +3478,7 @@ async fn comments_response(
             target_id: thread.target_id,
             range: thread.range.map(comment_range_to_proto),
             highlight: thread.highlight.map(comment_range_to_proto),
-            highlight_lost,
+            highlight_lost: thread.highlight_lost,
             replies,
             authors: thread
                 .authors

@@ -11,40 +11,9 @@
 use super::crud::CreateAs;
 use super::*;
 use crate::models::schema::CREATED_BY_RELATIONSHIP;
-use crate::models::{CommentRange, CommentTarget, CoreNodeType, NodeReference};
+use crate::models::{CommentRange, CommentTarget, CommentThread, CoreNodeType, NodeReference};
 use crate::utils::QuoteSearch;
 use std::collections::HashMap;
-
-/// A comment on a node, as [`NodeService::get_comments`] and
-/// [`NodeService::get_root_comments`] return it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CommentThread {
-    pub comment: Node,
-    /// The node the comment is on.
-    pub target_id: String,
-    /// The part of the node's text the comment covers; `None` for a comment
-    /// on the whole node.
-    pub range: Option<CommentRange>,
-    /// Where the comment's highlight is drawn in the node's displayed text
-    /// as it is now, worked out on this read and never stored: `None` for a
-    /// comment on the whole node, and for a range comment whose highlight is
-    /// lost.
-    pub highlight: Option<CommentRange>,
-    /// Its replies, in order.
-    pub replies: Vec<Node>,
-    /// Who wrote the comment and each reply: the person its `created_by`
-    /// names, keyed by the comment's or the reply's id. One with no author,
-    /// as in a database that records none, is absent.
-    pub authors: HashMap<String, NodeReference>,
-}
-
-impl CommentThread {
-    /// Whether this is a range comment whose text can no longer be found in
-    /// the node: shown among the whole-node comments with its quote.
-    pub fn highlight_lost(&self) -> bool {
-        self.range.is_some() && self.highlight.is_none()
-    }
-}
 
 /// How many comments are on a node and how many replies they have, as
 /// [`NodeService::count_comments`] returns it.
@@ -281,6 +250,12 @@ impl NodeService {
         &self,
         comments: Vec<(Node, String, serde_json::Value)>,
     ) -> Result<Vec<CommentThread>, NodeServiceError> {
+        let comment_ids: Vec<String> = comments.iter().map(|(c, _, _)| c.id.clone()).collect();
+        let mut replies = self
+            .store
+            .get_children_of(&comment_ids)
+            .await
+            .map_err(NodeServiceError::from_store)?;
         let mut threads = Vec::with_capacity(comments.len());
         let mut shown: HashMap<String, Shown> = HashMap::new();
         for (comment, target_id, edge) in comments {
@@ -292,8 +267,9 @@ impl NodeService {
                 }
                 None => None,
             };
-            let replies = self.get_children(&comment.id).await?;
+            let replies = replies.remove(&comment.id).unwrap_or_default();
             threads.push(CommentThread {
+                highlight_lost: range.is_some() && highlight.is_none(),
                 comment,
                 target_id,
                 range,
@@ -850,6 +826,44 @@ mod tests {
             vec![on_child.clone(), on_grandchild.clone()]
         );
         assert!(svc.get_root_comments(&first).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_comment_on_a_page_carries_all_its_replies_in_order() {
+        let (svc, _tmp) = service().await;
+        let root = text(&svc, "the page", None).await;
+        let child = text(&svc, "a child", Some(&root)).await;
+        let mut expected: HashMap<String, Vec<String>> = HashMap::new();
+        for (target, replies) in [(&root, 3), (&root, 0), (&child, 2), (&child, 1)] {
+            let comment = svc.create_comment(target, "a note", None).await.unwrap();
+            let mut ids = Vec::new();
+            for n in 0..replies {
+                ids.push(
+                    svc.reply_to_comment(&comment, &format!("reply {n}"))
+                        .await
+                        .unwrap(),
+                );
+            }
+            expected.insert(comment, ids);
+        }
+
+        let threads = svc.get_root_comments(&root).await.unwrap();
+        assert_eq!(threads.len(), 4);
+        for thread in &threads {
+            let replies: Vec<String> = thread.replies.iter().map(|r| r.id.clone()).collect();
+            assert_eq!(replies, expected[&thread.comment.id]);
+            let one_by_one: Vec<String> = svc
+                .get_children(&thread.comment.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect();
+            assert_eq!(
+                replies, one_by_one,
+                "the order a node's children are read in"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1899,7 +1913,7 @@ mod tests {
         // The same range a selection of that text in the app stores.
         assert_eq!(threads[0].range, Some(range(9, 21, "new importer")));
         assert_eq!(threads[0].highlight, Some(range(9, 21, "new importer")));
-        assert!(!threads[0].highlight_lost());
+        assert!(!threads[0].highlight_lost);
     }
 
     #[tokio::test]
@@ -1994,9 +2008,9 @@ mod tests {
         // Gone, or repeated away from the range: lost.
         set_content(&svc, &target, "the slow fox").await;
         let thread = svc.get_comments(&target).await.unwrap().remove(0);
-        assert!(thread.highlight_lost());
+        assert!(thread.highlight_lost);
         set_content(&svc, &target, "a quick, quick fox").await;
-        assert!(svc.get_comments(&target).await.unwrap()[0].highlight_lost());
+        assert!(svc.get_comments(&target).await.unwrap()[0].highlight_lost);
         assert_eq!(
             svc.count_comments(&target).await.unwrap().lost_highlights,
             1

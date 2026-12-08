@@ -436,6 +436,17 @@ WHERE {is_comment}"#,
     )
 }
 
+/// The `has_child` children of each id in the JSON array `?1`, each row the
+/// child's node columns followed by its parent's id, in sibling order as
+/// `get_children` sorts it. `CROSS JOIN` keeps the id list outside, so each
+/// parent's children are found through an index led by `in_node`, never by
+/// scanning every `has_child` edge.
+const CHILDREN_OF_SQL: &str = "SELECT n.*, r.in_node AS child_parent_id \
+     FROM json_each(?1) p CROSS JOIN relationship r \
+         ON r.in_node = p.value AND r.relationship_type = 'has_child' \
+     JOIN node n ON n.id = r.out_node \
+     ORDER BY json_extract(r.properties, '$.order') ASC";
+
 /// One step of a node's outline path: the sibling order its `has_child`
 /// edge stores, absent when it stores none, and the node's id.
 type OutlineStep = (Option<f64>, String);
@@ -3314,6 +3325,34 @@ impl SqliteStore {
         Ok(nodes)
     }
 
+    /// The children of each of `parent_ids`, keyed by parent, each list in
+    /// the order [`Self::get_children`] gives it, read in one query. A parent
+    /// with no children has no entry.
+    pub async fn get_children_of(
+        &self,
+        parent_ids: &[String],
+    ) -> Result<HashMap<String, Vec<Node>>> {
+        let mut children: HashMap<String, Vec<Node>> = HashMap::new();
+        if parent_ids.is_empty() {
+            return Ok(children);
+        }
+        let ids_json = serde_json::to_string(parent_ids).context("Failed to encode ids")?;
+        let mut rows = self
+            .read()
+            .await?
+            .query(CHILDREN_OF_SQL, libsql::params![ids_json])
+            .await
+            .context("Failed to get the children of several nodes")?;
+        while let Some(row) = rows.next().await? {
+            let node = Self::row_to_node(&row)?;
+            let parent_id: String = row
+                .get(row.column_count() - 1)
+                .context("Failed to read a child's parent")?;
+            children.entry(parent_id).or_default().push(node);
+        }
+        Ok(children)
+    }
+
     pub async fn get_roots(
         &self,
         limit: Option<usize>,
@@ -5518,6 +5557,39 @@ mod comment_thread_plan_tests {
         assert!(
             !detail.contains("idx_rel_type"),
             "the comments-under walk must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
+    }
+
+    /// A page's replies are read for all its comments at once, so each
+    /// comment's replies must be found through an index led by `in_node`,
+    /// never by scanning every `has_child` edge.
+    #[tokio::test]
+    async fn the_children_of_several_nodes_do_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {CHILDREN_OF_SQL}"),
+                libsql::params!["[\"x\",\"y\"]".to_string()],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?; // (id, parent, notused, detail)
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("(in_node=?"),
+            "each parent's children must be found by in_node; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "the children read must not scan idx_rel_type; plan was: {detail}"
         );
         Ok(())
     }
