@@ -360,6 +360,18 @@ pub struct AgentSession {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prior_writes: Vec<PriorWrite>,
 
+    /// The schema changes the previous turn's `update_schema` refused for the
+    /// user's agreement, each as its arguments without `force` (see
+    /// `schema_change_identity`). A call with `force` runs with it only when
+    /// it repeats one of these; any other `force` is dropped, so the tool
+    /// names what the change breaks before anything is written.
+    ///
+    /// Kept by the caller between turns, because the session is rebuilt every
+    /// turn. Empty for a caller that keeps none, which only makes every
+    /// change with dependents ask again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agreements_asked: Vec<serde_json::Value>,
+
     /// Whether Stage-2 candidate-block injection is disabled for this
     /// session's model.
     ///

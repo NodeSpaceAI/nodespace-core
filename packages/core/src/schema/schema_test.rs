@@ -7986,6 +7986,12 @@ async fn test_update_schema_holds_a_user_field_of_a_built_in_type_for_what_names
     let held = handle_update_schema(&svc, removal.clone())
         .await
         .expect_err("a field a saved query names is held");
+    // A caller tells this refusal from the others by its variant, not its
+    // text: the agent keeps the change for the user's agreement by it.
+    assert!(
+        matches!(held, crate::markdown::MarkdownError::NeedsAgreement(_)),
+        "{held:?}"
+    );
     // The seeded plays that trigger on a task and the saved query are one
     // refusal, one agreement.
     let held = held.to_string();

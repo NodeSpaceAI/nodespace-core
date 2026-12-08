@@ -20,7 +20,7 @@ use nodespace_agent::agent_types::{
     PinnedSubject, PriorTurn, PriorWrite, ToolExecutionRecord,
 };
 use nodespace_agent::local_agent::agent_loop::{
-    canonical_args, canonical_args_identity, LocalAgentService,
+    canonical_args, canonical_args_identity, schema_agreements_asked, LocalAgentService,
 };
 use nodespace_agent::local_agent::cli_runner::CliRunner;
 use nodespace_agent::local_agent::deletion_confirmation::{
@@ -601,6 +601,14 @@ struct LocalAgentServiceInner {
     /// constructed without a playbook engine (tests).
     playbook_lifecycle:
         Option<Arc<std::sync::RwLock<nodespace_core::playbook::PlaybookLifecycleManager>>>,
+    /// The schema changes each chat's last turn refused for the user's
+    /// agreement, keyed by chat node id (see `schema_agreements_asked`). The
+    /// next turn takes them, so a refusal can be agreed to by the user's next
+    /// message only. Held in memory: a restart forgets them, and the change is
+    /// refused again and its dependents named again before anything is
+    /// written. A stored record would need a declaration that databases
+    /// already created do not take up (decided 2026-12-08).
+    agreements_asked: Mutex<HashMap<String, Vec<serde_json::Value>>>,
 }
 
 /// What the system dialog says about the tool `shown` describes.
@@ -703,6 +711,7 @@ impl LocalAgentServiceImpl {
                 openai_compat_discovery_cache: Mutex::new(None),
                 token_tx,
                 turn_tokens: Arc::new(Mutex::new(HashMap::new())),
+                agreements_asked: Mutex::new(HashMap::new()),
                 confirmations: PendingConfirmations::default(),
                 answer_gate: Arc::new(SpawnedProcessGate::for_this_process()),
                 peer_signature: crate::peer_signature::for_this_process(),
@@ -742,6 +751,7 @@ impl LocalAgentServiceImpl {
                 openai_compat_discovery_cache: Mutex::new(None),
                 token_tx,
                 turn_tokens: Arc::new(Mutex::new(HashMap::new())),
+                agreements_asked: Mutex::new(HashMap::new()),
                 confirmations: PendingConfirmations::default(),
                 answer_gate: Arc::new(SpawnedProcessGate::for_this_process()),
                 peer_signature: crate::peer_signature::for_this_process(),
@@ -1215,6 +1225,14 @@ impl LocalAgentServiceImpl {
         }
 
         let prior_writes = prior_writes_from_history(&messages);
+        // Taken, not read: they answer to this message alone.
+        let agreements_asked = self
+            .inner
+            .agreements_asked
+            .lock()
+            .await
+            .remove(&node_id)
+            .unwrap_or_default();
         let prior_turns = prior_turns_from_history(&messages);
         let offered_options = opening_options_on_offer(&messages);
         let opening_text = application_opening_text(&messages);
@@ -1353,6 +1371,11 @@ impl LocalAgentServiceImpl {
                 .set_session_prior_writes(&session_id, prior_writes)
                 .await;
         }
+        if !agreements_asked.is_empty() {
+            service
+                .set_session_agreements_asked(&session_id, agreements_asked)
+                .await;
+        }
 
         // How earlier turns ended, for the one-clarification-per-intent
         // contract. The rebuilt history carries only their text.
@@ -1441,6 +1464,15 @@ impl LocalAgentServiceImpl {
                 });
 
                 let completed_writes = completed_writes_from(&result.tool_calls_made);
+
+                let asked = schema_agreements_asked(&result.tool_calls_made);
+                if !asked.is_empty() {
+                    self.inner
+                        .agreements_asked
+                        .lock()
+                        .await
+                        .insert(node_id.clone(), asked);
+                }
 
                 // A turn that creates two or more schemas but never links any of
                 // them together is a silent, valid outcome (see
@@ -5389,6 +5421,136 @@ mod tests {
     const REFUSE_REPLIES: &str = "CREATE TRIGGER refuse_replies BEFORE INSERT ON node \
          WHEN new.node_type = 'ai-chat-message' AND new.content NOT LIKE '%could not be saved%' \
          BEGIN SELECT RAISE(ABORT, 'secret database detail'); END";
+
+    /// An engine that answers every user message by renaming the ticket's
+    /// `state` field with `force`, and a tool result with text: the model
+    /// that sends `force` before the user has heard what the change breaks.
+    struct ForcedRenameEngine;
+
+    #[async_trait]
+    impl ChatInferenceEngine for ForcedRenameEngine {
+        async fn generate(
+            &self,
+            request: nodespace_nlp_engine::InferenceRequest,
+            on_chunk: Box<dyn Fn(StreamingChunk) + Send>,
+        ) -> Result<InferenceUsage, InferenceError> {
+            let usage = InferenceUsage {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+            };
+            if request.messages.last().map(|m| m.role) == Some(Role::Tool) {
+                on_chunk(StreamingChunk::Token {
+                    text: "Done.".to_string(),
+                });
+            } else {
+                on_chunk(StreamingChunk::ToolCallStart {
+                    id: "tc_1".to_string(),
+                    name: "update_schema".to_string(),
+                    provider_extra: None,
+                });
+                on_chunk(StreamingChunk::ToolCallArgs {
+                    id: "tc_1".to_string(),
+                    args_json: r#"{"schema_id":"ticket","rename_fields":[{"from":"state","to":"status"}],"force":true}"#
+                        .to_string(),
+                });
+            }
+            on_chunk(StreamingChunk::Done { usage });
+            Ok(usage)
+        }
+
+        async fn model_info(
+            &self,
+        ) -> Result<Option<nodespace_nlp_engine::ChatModelSpec>, InferenceError> {
+            Ok(None)
+        }
+
+        async fn token_count(&self, text: &str) -> Result<u32, InferenceError> {
+            Ok((text.len() as f32 / 4.0).ceil() as u32)
+        }
+    }
+
+    /// A ticket type whose `state` field the saved query "Open tickets"
+    /// filters on, so renaming the field needs the user's agreement.
+    async fn ticket_with_a_saved_query(node_service: &Arc<NodeService>) {
+        nodespace_core::schema::handle_create_schema(
+            node_service,
+            serde_json::json!({
+                "name": "Ticket",
+                "fields": [
+                    { "name": "summary", "type": "text" },
+                    { "name": "state", "type": "text" }
+                ]
+            }),
+        )
+        .await
+        .expect("create the ticket type");
+        node_service
+            .create_node(Node::new(
+                "query".to_string(),
+                "Open tickets".to_string(),
+                serde_json::json!({
+                    "target_type": "ticket",
+                    "filters": [{
+                        "type": "property", "operator": "equals",
+                        "property": "state", "value": "open"
+                    }]
+                }),
+            ))
+            .await
+            .expect("create the saved query");
+    }
+
+    async fn ticket_fields(node_service: &Arc<NodeService>) -> Vec<String> {
+        node_service
+            .get_schema_node("ticket")
+            .await
+            .expect("read the ticket type")
+            .expect("the ticket type exists")
+            .fields
+            .into_iter()
+            .map(|f| f.name)
+            .collect()
+    }
+
+    /// A change with dependents is refused in the turn that first sends it,
+    /// even with `force`, and applies when the user's next message agrees.
+    /// Each turn runs on a session of its own; the daemon carries the refusal.
+    #[tokio::test]
+    async fn a_refused_schema_change_applies_when_the_next_message_agrees() {
+        let (svc, node_service, _tempdir) = test_service().await;
+        svc.replace_engine(Arc::new(ForcedRenameEngine)).await;
+        ticket_with_a_saved_query(&node_service).await;
+
+        let chat_id =
+            create_processing_node_with_user_message(&node_service, "Rename state to status").await;
+        svc.maybe_handle_ai_chat_node(&chat_id).await;
+        assert_eq!(
+            ticket_fields(&node_service).await,
+            ["summary", "state"],
+            "nothing is written before the user hears what the change breaks"
+        );
+
+        send_user_message(&node_service, &chat_id, "Yes, go ahead").await;
+        svc.maybe_handle_ai_chat_node(&chat_id).await;
+        assert_eq!(ticket_fields(&node_service).await, ["summary", "status"]);
+    }
+
+    /// Agreement belongs to the chat that was asked: another chat's `force`
+    /// is refused for agreement of its own.
+    #[tokio::test]
+    async fn a_refusal_in_one_chat_is_not_agreed_to_from_another() {
+        let (svc, node_service, _tempdir) = test_service().await;
+        svc.replace_engine(Arc::new(ForcedRenameEngine)).await;
+        ticket_with_a_saved_query(&node_service).await;
+
+        let asked =
+            create_processing_node_with_user_message(&node_service, "Rename state to status").await;
+        svc.maybe_handle_ai_chat_node(&asked).await;
+
+        let other = create_processing_node_with_user_message(&node_service, "Yes, go ahead").await;
+        svc.maybe_handle_ai_chat_node(&other).await;
+        assert_eq!(ticket_fields(&node_service).await, ["summary", "state"]);
+    }
 
     /// A turn whose reply cannot be stored says so in the chat: no half-stored
     /// reply, no raw database error, and the turn still ends idle.

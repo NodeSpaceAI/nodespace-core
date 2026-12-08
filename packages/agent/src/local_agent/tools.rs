@@ -6550,7 +6550,15 @@ impl GraphToolExecutor {
             )),
             Err(e) => {
                 // Display rather than Debug — see exec_create_schema.
-                Ok(error_result(tool_call_id, "update_schema", &e.to_string()))
+                let mut result = error_result(tool_call_id, "update_schema", &e.to_string());
+                // The code is how a later turn finds this refusal to agree to.
+                if matches!(
+                    e,
+                    nodespace_core::markdown::MarkdownError::NeedsAgreement(_)
+                ) {
+                    result.result["code"] = json!(super::agent_loop::SCHEMA_AGREEMENT_CODE);
+                }
+                Ok(result)
             }
         }
     }
@@ -12413,6 +12421,11 @@ mod tests {
                 .await
                 .unwrap();
             assert!(refused.is_error);
+            // The code is how the next turn finds the change to agree to.
+            assert_eq!(
+                refused.result["code"],
+                json!(crate::local_agent::agent_loop::SCHEMA_AGREEMENT_CODE)
+            );
             let text = refused.result.to_string();
             assert!(
                 text.contains("Not applied")
@@ -12474,6 +12487,10 @@ mod tests {
                 .await
                 .unwrap();
             assert!(built_in.is_error);
+            assert!(
+                built_in.result.get("code").is_none(),
+                "a refusal no agreement can lift asks for none"
+            );
             let text = built_in.result.to_string();
             assert!(
                 !text.contains("force=true") && text.contains("protected"),
