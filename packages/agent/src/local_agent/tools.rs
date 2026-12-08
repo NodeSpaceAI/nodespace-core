@@ -7597,8 +7597,12 @@ impl GraphToolExecutor {
         let mut first_without_body: Option<usize> = None;
         for item in context.items {
             let mut row = context_node_summary(&ns, item.node).await.map_err(failed)?;
-            put_body(&mut row, item.body, body_read.format, body_read.depth);
-            if let Some(body) = row.get("body") {
+            // The body is put on a copy, kept only when it fits: an item left
+            // without its body is a read with no body, and keeps its own
+            // checkbox items.
+            let mut with_body = row.clone();
+            put_body(&mut with_body, item.body, body_read.format, body_read.depth);
+            if let Some(body) = with_body.get("body") {
                 let chars = body.to_string().chars().count();
                 // The first item always keeps its body: it is the one a
                 // queue hands over.
@@ -7606,11 +7610,9 @@ impl GraphToolExecutor {
                     || (!items.is_empty() && body_chars + chars > RUN_QUERY_BODY_BUDGET)
                 {
                     first_without_body.get_or_insert(items.len());
-                    if let Some(row) = row.as_object_mut() {
-                        row.remove("body");
-                    }
                 } else {
                     body_chars += chars;
+                    row = with_body;
                 }
             }
             row["paths"] = json!(context_paths_summary(&ns, item.paths)

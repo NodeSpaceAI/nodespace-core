@@ -719,7 +719,7 @@ async fn run_query_with_context_returns_each_items_body_as_get_node_context_does
     );
 }
 
-/// A task named `title` whose body is twenty paragraphs of a thousand
+/// A task named `title` whose body is twenty paragraphs of 1,800
 /// characters: more than a markdown read returns whole.
 async fn seed_long_task(ns: &Arc<NodeService>, title: &str) -> String {
     let task = ns
@@ -730,7 +730,7 @@ async fn seed_long_task(ns: &Arc<NodeService>, title: &str) -> String {
         let text = ns
             .create_node(Node::new(
                 "text".to_string(),
-                format!("Paragraph {n}: {}", "x".repeat(1000)),
+                format!("Paragraph {n}: {}", "x".repeat(1800)),
                 json!({}),
             ))
             .await
@@ -782,9 +782,23 @@ async fn a_markdown_body_cut_at_the_cap_says_so() {
 #[tokio::test]
 async fn run_query_with_context_leaves_out_the_bodies_past_its_budget() {
     let (executor, ns, _tmp) = make_executor().await;
+    let mut tasks = Vec::new();
     for title in ["First", "Second", "Third"] {
-        seed_long_task(&ns, title).await;
+        tasks.push(seed_long_task(&ns, title).await);
     }
+    // A checkbox directly under the last task: left without its body, it
+    // still carries its checkbox items.
+    let checkbox = ns
+        .create_node(Node::new(
+            "checkbox".to_string(),
+            "- [ ] Ship it".to_string(),
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    ns.create_relationship(&tasks[2], "has_child", &checkbox, json!({}))
+        .await
+        .unwrap();
     ns.create_node(Node::new(
         "query".to_string(),
         "Long tasks".to_string(),
@@ -809,9 +823,30 @@ async fn run_query_with_context_leaves_out_the_bodies_past_its_budget() {
     // The first item keeps its body; once the budget is spent, the rest go
     // without, and the result says from which item on.
     assert!(items[0]["body"]["markdown"].is_string(), "{}", items[0]);
+    // Two bodies of about 16,000 characters each pass the budget, so the
+    // cut starts at the second item.
+    assert!(items[1].get("body").is_none(), "{}", items[1]);
     assert!(items[2].get("body").is_none(), "{}", items[2]);
+    assert_eq!(items[2]["checkboxes"][0]["content"], "- [ ] Ship it");
     let note = run.result["bodies_left_out"].as_str().expect("a note");
+    assert!(note.contains("from item 2 on"), "{note}");
     assert!(note.contains("get_node_context"), "{note}");
+
+    // The first item keeps its body even when that body alone is over the
+    // budget, as a body read as nested nodes can be.
+    let json_run = call(
+        &executor,
+        "run_query",
+        json!({ "query": "Long tasks", "with_context": true, "format": "json" }),
+    )
+    .await;
+    let first = &json_run.result["items"][0];
+    assert!(
+        first["body"].to_string().chars().count() > 32_000,
+        "the fixture no longer puts the first body over the budget"
+    );
+    assert_eq!(first["body"]["children"].as_array().map(Vec::len), Some(20));
+    assert!(json_run.result["items"][1].get("body").is_none());
 
     // One item with its body is within the budget: nothing is left out.
     let one = call(
