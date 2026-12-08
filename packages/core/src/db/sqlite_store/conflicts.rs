@@ -19,6 +19,28 @@ pub(crate) struct MergePlan {
     pub takes_loser_parent: bool,
 }
 
+/// What [`SqliteStore::merge_nodes_in_tx`] wrote, so the caller can announce
+/// it after commit and close what the store cannot see.
+#[derive(Debug, Clone)]
+pub(crate) struct MergeWrite {
+    /// Properties copied from the loser onto the survivor.
+    pub properties_merged: u32,
+    /// The loser's values the survivor overwrote, by key.
+    pub superseded: Value,
+    /// Each edge re-pointed from the loser to the survivor, as it was and as
+    /// it is now. The row keeps its id and properties.
+    pub repointed: Vec<RepointedEdge>,
+    /// Each edge the merge deleted, as it was.
+    pub dropped: Vec<RelationshipRecord>,
+}
+
+/// One edge a merge moved onto the survivor.
+#[derive(Debug, Clone)]
+pub(crate) struct RepointedEdge {
+    pub before: RelationshipRecord,
+    pub after: RelationshipRecord,
+}
+
 impl MergePlan {
     /// The survivor's parent after the merge; `None` means it is a root.
     pub fn resulting_parent(&self) -> Option<&str> {
@@ -333,9 +355,11 @@ impl SqliteStore {
     ///    a node the loser person authored was authored by the survivor, even
     ///    when that node is the survivor itself. The loser's own author link
     ///    is dropped when the survivor has one of that kind, since a node has
-    ///    at most one of each. `has_child`'s `properties.order` (and every other
-    ///    edge property) travels with the re-point for free: this is a plain
-    ///    endpoint `UPDATE`, not a delete-and-reinsert.
+    ///    at most one of each. A re-point is an endpoint `UPDATE`, not a
+    ///    delete-and-reinsert, so the row keeps its id and properties, except
+    ///    that each of the loser's children takes a new `order` key after the
+    ///    survivor's own children, in the loser's order (see
+    ///    `merged_child_orders_in_tx`).
     ///
     ///    `has_child` keeps the tree single-parent. The loser's children
     ///    always re-point and join the survivor's tree. The loser's own parent
@@ -371,17 +395,16 @@ impl SqliteStore {
     /// 4. Caller closes the conflict record (if any) via
     ///    [`Self::resolve_conflict_in_tx`] with a `Resolution::Merge`.
     ///
-    /// Returns `(properties_merged, superseded, repointed_edges, edges_dropped)`,
-    /// where `repointed_edges` is `(relationship_type, new_source_id,
-    /// new_target_id)` for every edge this step actually re-pointed (i.e.
-    /// `in_node`/`out_node` after the update) — `edges_dropped` counts only
-    /// this step's own self-edge, parent-edge and unique-constraint drops,
-    /// not anything the caller's cardinality pass may additionally evict.
+    /// Returns a [`MergeWrite`]: every edge this step re-pointed, before and
+    /// after, and every edge it dropped (its own self-edge, author-link,
+    /// parent-edge and unique-constraint drops, not anything the caller's
+    /// cardinality pass may additionally evict). The store emits no events;
+    /// the caller announces these after commit.
     pub(crate) async fn merge_nodes_in_tx(
         tx: &Tx<'_>,
         survivor_id: &str,
         loser_id: &str,
-    ) -> Result<(u32, Value, Vec<(String, String, String)>, u32)> {
+    ) -> Result<MergeWrite> {
         let conn = tx.conn();
 
         let (survivor, loser) = Self::read_merge_pair_in_tx(tx, survivor_id, loser_id).await?;
@@ -506,8 +529,11 @@ impl SqliteStore {
             edges.push(Self::row_to_relationship(&row)?);
         }
 
-        let mut repointed_edges: Vec<(String, String, String)> = Vec::new();
-        let mut edges_dropped: u32 = 0;
+        let appended_orders =
+            Self::merged_child_orders_in_tx(tx, survivor_id, loser_id, &edges).await?;
+
+        let mut repointed: Vec<RepointedEdge> = Vec::new();
+        let mut dropped: Vec<RelationshipRecord> = Vec::new();
         let now = Utc::now().to_rfc3339();
 
         for edge in edges {
@@ -545,7 +571,7 @@ impl SqliteStore {
                     )
                     .await
                     .context("Failed to drop the loser's author link")?;
-                    edges_dropped += 1;
+                    dropped.push(edge);
                     continue;
                 }
             }
@@ -561,7 +587,7 @@ impl SqliteStore {
                 )
                 .await
                 .context("Failed to drop self-edge produced by merge re-point")?;
-                edges_dropped += 1;
+                dropped.push(edge);
                 continue;
             }
 
@@ -578,7 +604,7 @@ impl SqliteStore {
                 )
                 .await
                 .context("Failed to drop the loser's parent edge")?;
-                edges_dropped += 1;
+                dropped.push(edge);
                 continue;
             }
 
@@ -606,21 +632,40 @@ impl SqliteStore {
                 )
                 .await
                 .context("Failed to drop edge colliding with an existing survivor edge")?;
-                edges_dropped += 1;
+                dropped.push(edge);
                 continue;
             }
 
+            let mut properties = edge.properties.clone();
+            if let (Some(order), Some(props)) =
+                (appended_orders.get(&edge.id), properties.as_object_mut())
+            {
+                props.insert("order".to_string(), serde_json::json!(order));
+            }
+            let props_json = serde_json::to_string(&properties)
+                .context("Failed to serialize re-pointed edge properties")?;
             conn.execute(
-                "UPDATE relationship SET in_node = ?1, out_node = ?2, version = version + 1, modified_at = ?3 WHERE id = ?4",
-                libsql::params![new_in.to_string(), new_out.to_string(), now.clone(), edge.id.clone()],
+                "UPDATE relationship SET in_node = ?1, out_node = ?2, properties = ?3, version = version + 1, modified_at = ?4 WHERE id = ?5",
+                libsql::params![
+                    new_in.to_string(),
+                    new_out.to_string(),
+                    props_json,
+                    now.clone(),
+                    edge.id.clone()
+                ],
             )
             .await
             .context("Failed to re-point relationship edge during merge")?;
-            repointed_edges.push((
-                edge.relationship_type.clone(),
-                new_in.to_string(),
-                new_out.to_string(),
-            ));
+            let after = RelationshipRecord {
+                in_node: new_in.to_string(),
+                out_node: new_out.to_string(),
+                properties,
+                ..edge.clone()
+            };
+            repointed.push(RepointedEdge {
+                before: edge,
+                after,
+            });
         }
 
         // --- Step 3: archive the loser (see doc comment above for why
@@ -634,12 +679,61 @@ impl SqliteStore {
         Self::leave_vector_index_if_archiving(conn, loser_id, Some(crate::governance::ARCHIVED))
             .await?;
 
-        Ok((
+        Ok(MergeWrite {
             properties_merged,
-            Value::Object(superseded),
-            repointed_edges,
-            edges_dropped,
-        ))
+            superseded: Value::Object(superseded),
+            repointed,
+            dropped,
+        })
+    }
+
+    /// The order key each of the loser's children takes under the survivor,
+    /// by edge id: after the survivor's own last child, in the loser's order.
+    /// Keeping the loser's keys would tie them with the survivor's children's
+    /// keys, and children with equal keys have no stored order.
+    async fn merged_child_orders_in_tx(
+        tx: &Tx<'_>,
+        survivor_id: &str,
+        loser_id: &str,
+        loser_edges: &[RelationshipRecord],
+    ) -> Result<HashMap<String, f64>> {
+        // A survivor that is the loser's direct child is not one of its
+        // children here: that edge becomes a self-edge and is dropped.
+        let mut children: Vec<&RelationshipRecord> = loser_edges
+            .iter()
+            .filter(|edge| {
+                edge.relationship_type == "has_child"
+                    && edge.in_node == loser_id
+                    && edge.out_node != survivor_id
+            })
+            .collect();
+        if children.is_empty() {
+            return Ok(HashMap::new());
+        }
+        children.sort_by(|a, b| a.order().total_cmp(&b.order()).then(a.id.cmp(&b.id)));
+
+        let mut rows = tx
+            .conn()
+            .query(
+                "SELECT json_extract(properties, '$.order') FROM relationship \
+                 WHERE in_node = ?1 AND relationship_type = 'has_child' AND out_node != ?2 \
+                 ORDER BY json_extract(properties, '$.order') DESC LIMIT 1",
+                libsql::params![survivor_id.to_string(), loser_id.to_string()],
+            )
+            .await
+            .context("Failed to read the survivor's last child order")?;
+        let mut last = match rows.next().await? {
+            Some(row) => Some(edge_order(&row, 0)?.unwrap_or(0.0)),
+            None => None,
+        };
+
+        let mut orders = HashMap::new();
+        for edge in children {
+            let order = FractionalOrderCalculator::calculate_order(last, None);
+            orders.insert(edge.id.clone(), order);
+            last = Some(order);
+        }
+        Ok(orders)
     }
 
     /// Step 0 of [`Self::merge_nodes_in_tx`] on its own: where merging

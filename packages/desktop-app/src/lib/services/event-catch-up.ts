@@ -4,8 +4,11 @@
  *
  * Missed events: the daemon ends a watch stream whose subscriber fell behind,
  * and the app's watcher emits `watch:resubscribed` once a stream reopens on
- * the same database. The sync listener then calls `notifyWatchCatchUp`, and
- * each open viewer re-reads what it shows.
+ * the same database. The daemon also sends no window the events of its own
+ * writes, so a write that changes what the window shows without placing it
+ * (a merge) is caught up the same way. Either calls `notifyWatchCatchUp`
+ * (through `catchUpAfterMissedEvents` in `missed-events-catch-up.ts`), and each open
+ * viewer re-reads what it shows.
  *
  * Reads racing events: a tree read is a snapshot taken when the daemon served
  * it, and an event that arrives while the read is in flight may describe a
@@ -54,7 +57,7 @@ export function changedSince(ticket: ReadTicket, kind: ChangeKind, id: string): 
 type CatchUpListener = () => void;
 const catchUpListeners = new Set<CatchUpListener>();
 
-/** Run `listener` whenever the watch stream reopened and events may have been missed. */
+/** Run `listener` whenever this window may have missed events: a reopened watch stream, or a write of its own whose events it never gets. */
 export function onWatchCatchUp(listener: CatchUpListener): () => void {
   catchUpListeners.add(listener);
   return () => catchUpListeners.delete(listener);

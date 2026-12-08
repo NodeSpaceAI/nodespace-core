@@ -876,6 +876,31 @@ describe('TauriSyncListener', () => {
       expect(structureTree.getChildrenWithOrder('parent1')[0].order).toBe(2);
     });
 
+    it('shows a merge made elsewhere as the database holds it', async () => {
+      // A page holding the loser (with a child) and the survivor (with its own
+      // child). Merging the loser into its sibling announces, after commit,
+      // the child's new edge under the survivor (after the survivor's own
+      // child), the replaced edge, the loser's dropped parent edge and the
+      // loser's archiving, in that order.
+      structureTree.addChild({ parentId: 'page', childId: 'loser', order: 1 });
+      structureTree.addChild({ parentId: 'page', childId: 'survivor', order: 2 });
+      structureTree.addChild({ parentId: 'loser', childId: 'moved', order: 1 });
+      structureTree.addChild({ parentId: 'survivor', childId: 'own', order: 1 });
+      registerMockNode({ ...createTestNode('loser'), lifecycleStatus: 'archived', version: 2 });
+
+      emitHasChildCreated('survivor', 'moved', 2);
+      emitHasChildDeleted('loser', 'moved');
+      emitHasChildDeleted('page', 'loser');
+      emitTauriEvent('node:updated', { id: 'loser' });
+      await settleCoalescer();
+
+      expect(structureTree.getChildren('page')).toEqual(['survivor']);
+      expect(structureTree.getChildren('survivor')).toEqual(['own', 'moved']);
+      expect(structureTree.getChildren('loser')).toEqual([]);
+      expect(structureTree.getParent('loser')).toBeNull();
+      expect(sharedNodeStore.getNode('loser')?.lifecycleStatus).toBe('archived');
+    });
+
     it('drops relationship ops buffered before a database switch', async () => {
       emitHasChildCreated('parent1', 'child1', 1); // buffered
 

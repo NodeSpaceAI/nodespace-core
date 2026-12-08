@@ -3,6 +3,7 @@ import { createLogger } from '$lib/utils/logger';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { scheduleCollectionRefresh } from '$lib/utils/collection-refresh';
+import { catchUpAfterMissedEvents } from '$lib/services/missed-events-catch-up';
 
 const log = createLogger('Conflicts');
 
@@ -209,6 +210,8 @@ class ConflictsStore {
    * If `conflictId` is given, the record is closed as `resolved` with a
    * `Resolution::Merge` server-side in the same transaction; this refreshes
    * that record locally afterward so the UI reflects it without a full reload.
+   * Every open page and sidebar list re-reads after the merge, since this
+   * window gets no events for it.
    */
   async merge(
     survivorId: string,
@@ -223,7 +226,12 @@ class ConflictsStore {
       loserId,
       conflictId: conflictId ?? null
     });
-    if (conflictId && generation === this.#generation) {
+    if (generation !== this.#generation) return outcome;
+    // The daemon sends no window the events of its own writes, and a merge
+    // rewrites nodes and edges this window may show without placing any of
+    // them itself: re-read what is open, as after missed events.
+    catchUpAfterMissedEvents();
+    if (conflictId) {
       await this.loadForNode(survivorId);
     }
     return outcome;
