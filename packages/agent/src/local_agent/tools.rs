@@ -378,8 +378,8 @@ struct RunQueryParams {
     pub limit: Option<usize>,
     #[serde(default)]
     pub with_context: bool,
-    // How each item's body is read with `with_context`, as get_node_context
-    // takes them.
+    /// How each item's body is read with `with_context`, as get_node_context
+    /// takes them.
     #[serde(default)]
     pub depth: Option<u64>,
     #[serde(default)]
@@ -515,6 +515,12 @@ const BODY_TRUNCATE_FULL: usize = 2000;
 /// cut is set well past a realistic document and not at the search-result
 /// limit, which would drop the last sections and the criteria.
 const NODE_MARKDOWN_TRUNCATE: usize = 16_000;
+
+/// The most characters of body one `run_query` with context returns across
+/// its items. Each item's body is read whole up to [`NODE_MARKDOWN_TRUNCATE`],
+/// and fifty of them would fill a local model's context many times over, so
+/// the bodies after this are left out and the result says so.
+const RUN_QUERY_BODY_BUDGET: usize = 2 * NODE_MARKDOWN_TRUNCATE;
 
 /// How many of the definitions that name a schema's fields a schema read
 /// lists. The rest are counted, so a type used everywhere does not fill the
@@ -1377,6 +1383,13 @@ fn put_body(
     value["node_count"] = json!(body.node_count);
     // A cut body is said to be one, so a node missing from it is not read
     // as a node that does not exist.
+    if format == BodyFormat::Markdown && body.markdown.chars().count() > NODE_MARKDOWN_TRUNCATE {
+        value["truncated"] = json!(format!(
+            "The markdown was cut at {NODE_MARKDOWN_TRUNCATE} characters, so the nodes after \
+             the cut are missing from it. Read again with format \"json\", or with a smaller \
+             'depth'."
+        ));
+    }
     if body.depth_reached {
         value["depth_reached"] = json!(format!(
             "Nodes more than {depth} levels below this one were left out; read again with \
@@ -3144,7 +3157,7 @@ fn def_run_query() -> ToolDefinition {
                 },
                 "with_context": {
                     "type": "boolean",
-                    "description": "Set true to return each node under 'items' with its body and what governs it: the related nodes its type's context paths reach, its 'node_version' for a write that names the version read, the ids of the skills that apply to it, and a 'version' to compare later with get_node_context. Each skill is listed once, under 'skills'. At most 50 items come back."
+                    "description": "Set true to return each node under 'items' with its body and what governs it: the related nodes its type's context paths reach, its 'node_version' for a write that names the version read, the ids of the skills that apply to it, and a 'version' to compare later with get_node_context. Each skill is listed once, under 'skills'. At most 50 items come back; pair it with a small 'limit', since the bodies after the first few are left out when they grow large."
                 }
             },
             "required": ["query"]
@@ -7578,9 +7591,28 @@ impl GraphToolExecutor {
         };
 
         let mut items = Vec::with_capacity(context.items.len());
+        // The characters of body returned so far, and the first item whose
+        // body was left out to keep the result within the budget.
+        let mut body_chars = 0;
+        let mut first_without_body: Option<usize> = None;
         for item in context.items {
             let mut row = context_node_summary(&ns, item.node).await.map_err(failed)?;
             put_body(&mut row, item.body, body_read.format, body_read.depth);
+            if let Some(body) = row.get("body") {
+                let chars = body.to_string().chars().count();
+                // The first item always keeps its body: it is the one a
+                // queue hands over.
+                if first_without_body.is_some()
+                    || (!items.is_empty() && body_chars + chars > RUN_QUERY_BODY_BUDGET)
+                {
+                    first_without_body.get_or_insert(items.len());
+                    if let Some(row) = row.as_object_mut() {
+                        row.remove("body");
+                    }
+                } else {
+                    body_chars += chars;
+                }
+            }
             row["paths"] = json!(context_paths_summary(&ns, item.paths)
                 .await
                 .map_err(failed)?);
@@ -7612,6 +7644,13 @@ impl GraphToolExecutor {
             result["limit_reached"] = json!(format!(
                 "These are the first {limit} matches; the saved query may match more. \
                  Do not report {limit} as the total."
+            ));
+        }
+        if let Some(index) = first_without_body {
+            result["bodies_left_out"] = json!(format!(
+                "The bodies of the items from item {} on were left out to keep the result \
+                 small. Read one with get_node_context, or run again with a smaller 'limit'.",
+                index + 1
             ));
         }
         note_permitted_unresolved(&mut result, unresolved);

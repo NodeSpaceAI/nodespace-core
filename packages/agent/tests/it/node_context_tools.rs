@@ -718,3 +718,181 @@ async fn run_query_with_context_returns_each_items_body_as_get_node_context_does
         refused.result
     );
 }
+
+/// A task named `title` whose body is twenty paragraphs of a thousand
+/// characters: more than a markdown read returns whole.
+async fn seed_long_task(ns: &Arc<NodeService>, title: &str) -> String {
+    let task = ns
+        .create_node(Node::new("task".to_string(), title.to_string(), json!({})))
+        .await
+        .unwrap();
+    for n in 0..20 {
+        let text = ns
+            .create_node(Node::new(
+                "text".to_string(),
+                format!("Paragraph {n}: {}", "x".repeat(1000)),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        ns.create_relationship(&task, "has_child", &text, json!({}))
+            .await
+            .unwrap();
+    }
+    task
+}
+
+#[tokio::test]
+async fn a_markdown_body_cut_at_the_cap_says_so() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let task = seed_long_task(&ns, "Long task").await;
+
+    let read = call(&executor, "get_node_context", json!({ "id": task })).await;
+    let body = &read.result["node"]["body"];
+    assert!(body["truncated"].is_string(), "{body}");
+    assert!(
+        !body["markdown"]
+            .as_str()
+            .expect("markdown")
+            .contains("Paragraph 19"),
+        "{body}"
+    );
+
+    // As nested nodes nothing is cut, and nothing is said.
+    let whole = call(
+        &executor,
+        "get_node_context",
+        json!({ "id": task, "format": "json" }),
+    )
+    .await;
+    let body = &whole.result["node"]["body"];
+    assert!(body.get("truncated").is_none(), "{body}");
+    assert_eq!(body["children"].as_array().map(Vec::len), Some(20));
+
+    // A short body is not marked.
+    let (short, _) = seed_sectioned_task(&ns).await;
+    let read = call(&executor, "get_node_context", json!({ "id": short })).await;
+    assert!(
+        read.result["node"]["body"].get("truncated").is_none(),
+        "{}",
+        read.result
+    );
+}
+
+#[tokio::test]
+async fn run_query_with_context_leaves_out_the_bodies_past_its_budget() {
+    let (executor, ns, _tmp) = make_executor().await;
+    for title in ["First", "Second", "Third"] {
+        seed_long_task(&ns, title).await;
+    }
+    ns.create_node(Node::new(
+        "query".to_string(),
+        "Long tasks".to_string(),
+        json!({
+            "target_type": "task",
+            "filters": [],
+            "sorting": [{ "field": "created_at", "direction": "asc" }]
+        }),
+    ))
+    .await
+    .unwrap();
+
+    let run = call(
+        &executor,
+        "run_query",
+        json!({ "query": "Long tasks", "with_context": true }),
+    )
+    .await;
+    assert!(!run.is_error, "{}", run.result);
+    let items = run.result["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3);
+    // The first item keeps its body; once the budget is spent, the rest go
+    // without, and the result says from which item on.
+    assert!(items[0]["body"]["markdown"].is_string(), "{}", items[0]);
+    assert!(items[2].get("body").is_none(), "{}", items[2]);
+    let note = run.result["bodies_left_out"].as_str().expect("a note");
+    assert!(note.contains("get_node_context"), "{note}");
+
+    // One item with its body is within the budget: nothing is left out.
+    let one = call(
+        &executor,
+        "run_query",
+        json!({ "query": "Long tasks", "with_context": true, "limit": 1 }),
+    )
+    .await;
+    assert!(
+        one.result.get("bodies_left_out").is_none(),
+        "{}",
+        one.result
+    );
+    assert!(one.result["items"][0]["body"].is_object(), "{}", one.result);
+}
+
+/// The model reads the markdown body and ticks an item by the id and version
+/// in the comment above it: that pair is accepted by update_node, and refused
+/// once the item has moved past it.
+#[tokio::test]
+async fn an_item_is_ticked_by_the_id_and_version_the_markdown_body_gives() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, [first, _]) = seed_sectioned_task(&ns).await;
+
+    let read = call(&executor, "get_node_context", json!({ "id": task })).await;
+    let markdown = read.result["node"]["body"]["markdown"]
+        .as_str()
+        .expect("markdown")
+        .to_string();
+    let mut comment = None;
+    let mut found = None;
+    for line in markdown.lines() {
+        if let Some(inner) = line
+            .strip_prefix("<!-- ")
+            .and_then(|rest| rest.strip_suffix(" -->"))
+        {
+            comment = Some(inner.to_string());
+        } else if line.trim_start() == "- [ ] Each sheet is a CSV" {
+            found = comment.clone();
+            break;
+        }
+    }
+    let comment = found.unwrap_or_else(|| panic!("no comment above the item: {markdown}"));
+    let (id, version) = comment.split_once(" v").expect("id and version");
+    assert_eq!(id, first);
+
+    let tick = json!({
+        "id": id,
+        "content": "- [x] Each sheet is a CSV",
+        "version": version.parse::<i64>().expect("a version number"),
+    });
+    let ticked = call(&executor, "update_node", tick.clone()).await;
+    assert!(!ticked.is_error, "{}", ticked.result);
+    let mut untick = tick;
+    untick["content"] = json!("- [ ] Each sheet is a CSV");
+    let stale = executor
+        .execute("update_node", untick)
+        .await
+        .expect_err("the version read is refused once the item has moved");
+    assert!(
+        stale.to_string().contains("has changed since it was read"),
+        "{stale}"
+    );
+}
+
+/// A read with no body keeps the node's own checkbox items, the one list
+/// that carries them then.
+#[tokio::test]
+async fn a_read_without_the_body_keeps_the_nodes_checkbox_items() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+
+    let bare = call(
+        &executor,
+        "get_node_context",
+        json!({ "id": fixture.task, "no_children": true }),
+    )
+    .await;
+    assert!(bare.result["node"].get("body").is_none(), "{}", bare.result);
+    assert_eq!(
+        bare.result["node"]["checkboxes"][0]["content"],
+        "- [ ] Draft it"
+    );
+}
