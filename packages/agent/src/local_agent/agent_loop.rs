@@ -1203,46 +1203,6 @@ fn is_unread_schema_hold(record: &ToolExecutionRecord) -> bool {
         && record.result.get("code").and_then(|v| v.as_str()) == Some(SCHEMA_UNREAD_ERROR)
 }
 
-/// Drop `force` from an `update_schema` call when no earlier `update_schema`
-/// on the same schema in `earlier` (the session's calls so far) was refused
-/// for agreement ([`nodespace_core::schema::AGREE_WITH_FORCE`]). Returns
-/// whether it was dropped.
-///
-/// `force` is the user's agreement to a change that the saved queries or
-/// active plays naming a field would not survive, and the refusal is what
-/// tells the user which ones. On the locked model, after "Yes, go ahead" to a
-/// rename, the first call carried `force: true` in every rep, so the change
-/// skipped the refusal and the user never heard which saved query it breaks.
-/// Without `force` the call runs as asked when nothing names the field, and is
-/// refused naming what does otherwise; the repeat after that refusal keeps
-/// its `force`.
-fn drop_force_not_yet_agreed(
-    earlier: &[ToolExecutionRecord],
-    tool: &str,
-    args: &mut serde_json::Value,
-) -> bool {
-    if tool != "update_schema" || args.get("force").and_then(|v| v.as_bool()) != Some(true) {
-        return false;
-    }
-    let schema_id = args.get("schema_id").and_then(|v| v.as_str());
-    let refused_for_agreement = earlier.iter().any(|record| {
-        record.name == "update_schema"
-            && record.is_error
-            && record.args.get("schema_id").and_then(|v| v.as_str()) == schema_id
-            && record
-                .result
-                .to_string()
-                .contains(nodespace_core::schema::AGREE_WITH_FORCE)
-    });
-    if refused_for_agreement {
-        return false;
-    }
-    if let Some(object) = args.as_object_mut() {
-        object.remove("force");
-    }
-    true
-}
-
 /// The current definition of a built-in type, handed back in place of the
 /// first `update_schema` that adds a field to it when the turn has not read
 /// that schema.
@@ -5693,18 +5653,6 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                         // through the same helper, so the set of malformations
                         // handled cannot drift apart as new ones are found.
                         repair_parsed_tool_arguments(&mut args);
-
-                        if drop_force_not_yet_agreed(
-                            &session.tool_executions,
-                            &tc.function_name,
-                            &mut args,
-                        ) {
-                            tracing::warn!(
-                                session_id = %session.id,
-                                iteration = iteration,
-                                "update_schema force dropped — no earlier refusal asked for agreement"
-                            );
-                        }
 
                         // A display name that is exactly one offered type's
                         // name is that type; see `resolve_display_name`. A
@@ -16367,78 +16315,6 @@ mod tests {
 
     const ADD_EFFORT: &str =
         r#"{"schema_id":"task","add_fields":[{"name":"effort","type":"number"}]}"#;
-
-    /// The refusal `update_schema` returns for a rename a saved query names.
-    fn refused_for_agreement(schema_id: &str) -> ToolExecutionRecord {
-        let mut record = exec_record_with(
-            "update_schema",
-            json!({"schema_id": schema_id, "rename_fields": [{"from": "state", "to": "status"}]}),
-            json!({"error": format!(
-                "Not applied: this change would leave saved query \"Open tickets\" naming a \
-                 field that is gone. Tell the user what is affected and, once they agree, {}.",
-                nodespace_core::schema::AGREE_WITH_FORCE
-            )}),
-        );
-        record.is_error = true;
-        record
-    }
-
-    #[test]
-    fn force_is_dropped_until_a_refusal_asks_for_agreement() {
-        let forced = || {
-            json!({
-                "schema_id": "ticket",
-                "rename_fields": [{"from": "state", "to": "status"}],
-                "force": true
-            })
-        };
-
-        // First call of the session: the refusal has not run, so `force` goes.
-        let mut args = forced();
-        assert!(drop_force_not_yet_agreed(&[], "update_schema", &mut args));
-        assert_eq!(args.get("force"), None, "{args}");
-        assert_eq!(args["rename_fields"], forced()["rename_fields"]);
-
-        // A refusal of another schema, or an error that is not the refusal,
-        // is not agreement to this one.
-        let other_schema = refused_for_agreement("invoice");
-        let mut other_error = exec_record_with(
-            "update_schema",
-            json!({"schema_id": "ticket"}),
-            json!({"error": "Schema 'ticket' not found"}),
-        );
-        other_error.is_error = true;
-        let mut args = forced();
-        assert!(drop_force_not_yet_agreed(
-            &[other_schema, other_error],
-            "update_schema",
-            &mut args
-        ));
-        assert_eq!(args.get("force"), None, "{args}");
-
-        // The repeat after the refusal keeps `force`.
-        let mut args = forced();
-        assert!(!drop_force_not_yet_agreed(
-            &[refused_for_agreement("ticket")],
-            "update_schema",
-            &mut args
-        ));
-        assert_eq!(args, forced());
-
-        // Nothing else is touched: no force, `force: false`, another tool.
-        for (tool, mut args) in [
-            ("update_schema", json!({"schema_id": "ticket"})),
-            (
-                "update_schema",
-                json!({"schema_id": "ticket", "force": false}),
-            ),
-            ("delete_node", json!({"id": "x", "force": true})),
-        ] {
-            let before = args.clone();
-            assert!(!drop_force_not_yet_agreed(&[], tool, &mut args));
-            assert_eq!(args, before);
-        }
-    }
 
     #[tokio::test]
     async fn the_first_field_added_to_a_built_in_type_unread_is_held_with_its_schema() {

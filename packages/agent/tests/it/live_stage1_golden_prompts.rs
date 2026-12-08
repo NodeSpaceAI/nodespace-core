@@ -856,13 +856,12 @@ fn words(text: &str) -> Vec<String> {
 /// the same thing to retrieval, with "named" read as "called" and "add" as
 /// "create".
 ///
-/// Each pair asks for the same write and names the record the same way. With
-/// the skill names seeded on 2026-12-07, every rep of two cases changed only
-/// by them once the type was named: "create a task called '…'" became "create
-/// a task named '…'", and "add a task to rotate the staging API keys" / "pull
-/// up my notes on the auth redesign" became "create a task to …" / "pull up
-/// notes on auth redesign". The decision, the type and the record were the
-/// same in both arms.
+/// Each pair asks for the same write and names the record the same way. Once
+/// a type is named, Stage 1 writes either word of a pair: "create a task
+/// named '…'" for "create a task called '…'", and "create a task to …" /
+/// "pull up notes on auth redesign" for "add a task to rotate the staging API
+/// keys" / "pull up my notes on the auth redesign". The decision, the type
+/// and the record are the same in both arms.
 fn content_words(queries: &[String]) -> Vec<Vec<String>> {
     const DROPPED: [&str; 5] = ["a", "an", "the", "that", "my"];
     queries

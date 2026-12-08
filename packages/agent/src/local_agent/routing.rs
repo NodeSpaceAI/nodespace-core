@@ -423,7 +423,7 @@ pub fn asks_what_the_workspace_holds(message: &str) -> bool {
 /// we have on sync", "please find the decisions about pricing") and asks for
 /// no write. Whether what it lists is a record type is the caller's to say:
 /// "list open conflicts" has the same shape.
-pub fn lists_a_named_type(message: &str) -> bool {
+pub fn asks_only_to_list(message: &str) -> bool {
     let lowered = message.to_lowercase();
     let words: Vec<&str> = lowered
         .split(|c: char| !c.is_alphanumeric())
@@ -576,20 +576,23 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// A message that is only a greeting or thanks ([`is_only_a_greeting`]) asks
 /// for nothing, so a lookup or a clarification Stage 1 makes of it is dropped
 /// and the turn goes on unrouted, as it does when Stage 1 calls no routing
-/// tool. What Stage 1 does with "hi" moves with the skill names in its prompt:
+/// tool. The loop reads the blended decision this way only on a chat's first
+/// message, so a greeting later in a chat is decided on the blended view. What Stage 1 does with "hi" moves with the skill names in its prompt:
 /// measured on the locked model, it called no routing tool with one seeded
 /// list and, with the next, asked whether the user meant to review old
 /// documentation or start a technical process.
 ///
 /// A bare request to list or find records of a type the message names
-/// ([`lists_a_named_type`]) is a lookup too, decided the same way. Stage 1
+/// ([`asks_only_to_list`]) is a lookup too, decided the same way. Stage 1
 /// writes the same query for it as for a list of something that is not a
 /// record: measured on the locked model, "list the specs we have on sync"
 /// came back as `route_query("list the specs on sync")`, exactly as "list
 /// open conflicts" comes back as a query, and retrieval then led the turn
-/// with Conflict Journal. Conflicts are not a record type, so the type the
-/// message names is what tells the two apart. `names_a_type` is whether the
-/// message names one (the type line of Stage 1's prompt is not empty).
+/// with Conflict Journal. Conflicts are not a record type, so whether the
+/// message names a type is what tells the two apart. `names_a_type` is
+/// whether it names one anywhere (the type line of Stage 1's prompt is not
+/// empty), not whether the type is what is listed: "list open conflicts on
+/// the spec" is a lookup too, which costs a read-only turn at most.
 pub fn decision_on_the_message_alone(
     message: &str,
     names_a_type: bool,
@@ -598,7 +601,7 @@ pub fn decision_on_the_message_alone(
     match decision {
         Some(RouteDecision::Query(_))
             if asks_what_the_workspace_holds(message)
-                || (names_a_type && lists_a_named_type(message)) =>
+                || (names_a_type && asks_only_to_list(message)) =>
         {
             let topic = message.trim().trim_end_matches(['?', '？']).trim_end();
             Some(RouteDecision::Lookup(topic.to_string()))
@@ -4212,7 +4215,7 @@ mod tests {
             "Please find the decisions about pricing",
             "show me my tasks",
         ] {
-            assert!(lists_a_named_type(message), "{message:?}");
+            assert!(asks_only_to_list(message), "{message:?}");
             assert_eq!(
                 decision_on_the_message_alone(message, true, query("x")),
                 Some(RouteDecision::Lookup(message.to_string())),
@@ -4235,7 +4238,7 @@ mod tests {
             "add a spec for sync",
             "the specs on sync",
         ] {
-            assert!(!lists_a_named_type(message), "{message:?}");
+            assert!(!asks_only_to_list(message), "{message:?}");
             assert_eq!(
                 decision_on_the_message_alone(message, true, query("x")),
                 query("x"),
