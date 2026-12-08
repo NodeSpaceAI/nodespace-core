@@ -554,6 +554,32 @@ fn repair_parsed_tool_arguments(args: &mut serde_json::Value) {
     repair_leaked_special_token_keys(args);
     repair_spliced_object_values(args);
     repair_scalar_in_operator_values(args);
+    repair_arrays_of_empty_objects(args);
+}
+
+/// Remove a top-level argument whose value is a non-empty array holding only
+/// empty objects (`"add_relationships": [{}]`).
+///
+/// An empty object names nothing for any tool, so the argument asks for
+/// nothing, and the tool refuses it for the fields an item needs. On the
+/// locked model, the `update_schema` rename the user had agreed to carried
+/// `add_relationships: [{}]` beside `rename_fields` in every rep, and the call
+/// was refused for the missing relationship fields before anything about the
+/// rename was checked. An array with any non-empty item is left exactly as
+/// sent, so a call that half-filled an item still gets the refusal that names
+/// what it lacks.
+fn repair_arrays_of_empty_objects(args: &mut serde_json::Value) {
+    let Some(object) = args.as_object_mut() else {
+        return;
+    };
+    object.retain(|_, value| {
+        !value.as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item.as_object().is_some_and(serde_json::Map::is_empty))
+        })
+    });
 }
 
 /// Strip literal quote characters that the model wrapped around its own JSON
@@ -5629,16 +5655,21 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                         repair_parsed_tool_arguments(&mut args);
 
                         // A display name that is exactly one offered type's
-                        // name is that type; see `resolve_display_name`.
-                        if let Some((parameter, id)) =
-                            offered_types.as_deref().and_then(|offered| {
-                                super::tools::resolve_display_name(
-                                    &tc.function_name,
-                                    &args,
-                                    offered,
-                                )
-                            })
-                        {
+                        // name is that type; see `resolve_display_name`. A
+                        // turn with no offered set resolves against the types
+                        // its retrieval carried: an id is matched exactly, so
+                        // `node_type: "Incident"` searched a type that holds
+                        // nothing, measured three times in three on "delete
+                        // the resolved incidents", and the model told the
+                        // user there was nothing to delete.
+                        let known_types = offered_types
+                            .clone()
+                            .unwrap_or_else(|| decisions::schema_candidates(&routed.candidates));
+                        if let Some((parameter, id)) = super::tools::resolve_display_name(
+                            &tc.function_name,
+                            &args,
+                            &known_types,
+                        ) {
                             let sent = args[parameter].as_str().unwrap_or_default().to_string();
                             let id = id.to_string();
                             args[parameter] = serde_json::json!(id);
@@ -6721,8 +6752,11 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                 Ok(mut alone) => {
                     outcome.usage.prompt_tokens += alone.usage.prompt_tokens;
                     outcome.usage.completion_tokens += alone.usage.completion_tokens;
-                    alone.decision =
-                        routing::decision_on_the_message_alone(message_alone, alone.decision);
+                    alone.decision = routing::decision_on_the_message_alone(
+                        message_alone,
+                        !type_names.is_empty(),
+                        alone.decision,
+                    );
                     if matches!(alone.decision, Some(RouteDecision::Lookup(_))) {
                         stage1 = Some(alone);
                     }
@@ -6754,8 +6788,11 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                     outcome.usage.prompt_tokens += blended.usage.prompt_tokens;
                     outcome.usage.completion_tokens += blended.usage.completion_tokens;
                     if first_message {
-                        blended.decision =
-                            routing::decision_on_the_message_alone(message_alone, blended.decision);
+                        blended.decision = routing::decision_on_the_message_alone(
+                            message_alone,
+                            !type_names.is_empty(),
+                            blended.decision,
+                        );
                     }
                     blended
                 }
@@ -6985,7 +7022,7 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                     .max(NAMED_PROCEDURE_MIN_SCORE);
                 vec![procedure]
             }
-            None => routing::select_candidates(merged),
+            None => routing::select_candidates_naming(merged, &type_names),
         };
         let merged =
             routing::with_pinned_skills(selected, &session.pinned_skills, &retrieved_scores);
@@ -8730,6 +8767,37 @@ mod tests {
         let described = describe_unsurfaced_failures(&[&long]);
         assert!(described.ends_with("x…"), "{described}");
         assert!(described.chars().count() < 260, "{described}");
+    }
+
+    #[test]
+    fn an_argument_of_only_empty_objects_is_removed() {
+        // The reported call: the stray relationship goes, the rename stays.
+        let mut args = json!({
+            "schema_id": "ticket",
+            "add_relationships": [{}],
+            "rename_fields": [{"from": "state", "to": "status"}]
+        });
+        repair_parsed_tool_arguments(&mut args);
+        assert_eq!(
+            args,
+            json!({
+                "schema_id": "ticket",
+                "rename_fields": [{"from": "state", "to": "status"}]
+            })
+        );
+
+        // An item with anything in it keeps the array whole, and an empty
+        // array, a nested array or a scalar is left as sent.
+        for sent in [
+            json!({"add_relationships": [{}, {"name": "owner"}]}),
+            json!({"add_fields": []}),
+            json!({"field_values": {"tags": [{}]}}),
+            json!({"filters": "[{}]"}),
+        ] {
+            let mut args = sent.clone();
+            repair_parsed_tool_arguments(&mut args);
+            assert_eq!(args, sent);
+        }
     }
 
     // -- unusable_arguments ------------------------------------------------
@@ -21062,6 +21130,34 @@ mod tests {
             );
             assert_eq!(executed, ["create_node"], "{case}: the call should run");
             assert!(!result.tool_calls_made[0].is_error, "{case}");
+        }
+    }
+
+    /// A turn with no offered set still reads a type's display name as the
+    /// type, when it is one its retrieval carried: ids are matched exactly,
+    /// so "Retainer Invoice" would otherwise search a type that holds
+    /// nothing. A name no retrieved type has is sent as it was.
+    #[tokio::test]
+    async fn a_display_name_of_a_retrieved_type_runs_as_that_type_on_an_open_turn() {
+        for (named, sent) in [
+            ("Retainer Invoice", "retainer_invoice"),
+            ("retainer invoice", "retainer_invoice"),
+            ("Album", "Album"),
+        ] {
+            let (_, executed, result) = run_typed_turn(
+                vec![billing_candidate(false)],
+                false,
+                "search_nodes",
+                json!({"query": "", "node_type": named}),
+            )
+            .await;
+
+            assert_eq!(executed, ["search_nodes"], "'{named}' should have run");
+            assert_eq!(
+                result.tool_calls_made[0].args["node_type"],
+                json!(sent),
+                "'{named}'"
+            );
         }
     }
 

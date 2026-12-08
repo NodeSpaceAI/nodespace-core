@@ -66,17 +66,70 @@ pub const RETRIEVAL_FETCH: usize = RETRIEVAL_TOP_K + 1;
 /// write skill's place.
 ///
 /// The procedure lane (ADR-038) adds the best procedure after those, outside
-/// the bound: it takes no place from a tool skill.
+/// the bound: it takes no place from a tool skill. Only a procedure about the
+/// turn's types is added ([`procedure_fits_the_turn`]); `named_types` are the
+/// types the message names, as Stage 1's prompt lists them.
 ///
 /// `ranked` must be sorted by score, descending, as `agent_loop`'s `route`
 /// leaves it.
-pub fn select_candidates(ranked: Vec<SkillCandidate>) -> Vec<SkillCandidate> {
+pub fn select_candidates_naming(
+    ranked: Vec<SkillCandidate>,
+    named_types: &[String],
+) -> Vec<SkillCandidate> {
     let (procedures, ranked): (Vec<_>, Vec<_>) = ranked
         .into_iter()
         .partition(|c| c.role == SkillRole::Procedure);
     let mut chosen = select_tool_candidates(ranked);
-    chosen.extend(procedures.into_iter().take(1));
+    let in_play = type_ids(chosen.iter());
+    chosen.extend(
+        procedures
+            .into_iter()
+            .filter(|p| procedure_fits_the_turn(p, &in_play, named_types))
+            .take(1),
+    );
     chosen
+}
+
+/// [`select_candidates_naming`] for a message that names no type.
+pub fn select_candidates(ranked: Vec<SkillCandidate>) -> Vec<SkillCandidate> {
+    select_candidates_naming(ranked, &[])
+}
+
+/// Whether `procedure` may join a turn whose tool skills carry the types
+/// `in_play` and whose message names `named_types`: it links to no schema,
+/// the turn carries no type, or one of the types it links to is in play or
+/// named. Names are compared as schema ids are normalised, so "Feature Spec"
+/// is `feature-spec`.
+///
+/// A procedure linked to its types is written for records of those types,
+/// and its rules hold for them alone. Retrieval places one on a request about
+/// another type when the words are close: measured on the locked embedding
+/// model, "delete the resolved incidents" ranked Editing an Issue (0.925)
+/// above Node Deletion (0.904), and its rules beside Node Deletion's ("an
+/// issue is cancelled, not deleted", "ask the user first") left the locked
+/// model asking for ids and calling no tool, three times in three. With the
+/// turn's types read off the tool skills (here only `incident`), the
+/// procedure is not offered and the deletion searches and acts. No wording
+/// of its `use_for` or `not_for` moved its score by more than 0.008.
+///
+/// The tool skills' types alone are not enough: a skill that links to none
+/// carries retrieval's guess, the type the query names or the first few of
+/// the user's own. In the routing eval, "Add a spec for offline sync that's
+/// due for sign-off next Friday" carried only the user's `feature-spec`, and
+/// Writing a Spec, linked to `spec`, the type the message names, was dropped.
+fn procedure_fits_the_turn(
+    procedure: &SkillCandidate,
+    in_play: &[String],
+    named_types: &[String],
+) -> bool {
+    if !procedure.schemas_linked || in_play.is_empty() {
+        return true;
+    }
+    let normalize = nodespace_core::services::normalize_schema_id;
+    let named: Vec<String> = named_types.iter().map(|t| normalize(t)).collect();
+    type_ids(std::iter::once(procedure))
+        .iter()
+        .any(|t| in_play.contains(t) || named.contains(&normalize(t)))
 }
 
 /// [`select_candidates`] over the tool lane alone.
@@ -366,6 +419,22 @@ pub fn asks_what_the_workspace_holds(message: &str) -> bool {
         }
 }
 
+/// Whether `message` opens with a verb that lists or finds ("list the specs
+/// we have on sync", "please find the decisions about pricing") and asks for
+/// no write. Whether what it lists is a record type is the caller's to say:
+/// "list open conflicts" has the same shape.
+pub fn asks_only_to_list(message: &str) -> bool {
+    let lowered = message.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let (_, rest) = split_request_opening(&words);
+    rest.first()
+        .is_some_and(|first| ["find", "list", "show", "search", "look", "locate"].contains(first))
+        && !asks_for_a_write(&words)
+}
+
 /// How a message opens before the words it asks with.
 struct RequestOpening {
     /// "tell me" or "let me know": a question is being put.
@@ -503,17 +572,85 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// [`asks_what_the_workspace_holds`] is a lookup, of the message itself. Every
 /// other decision stands, a clarification and a split included. (A message
 /// settled this way is not put to Stage 1 at all: [`lookup_without_stage1`].)
+///
+/// A message that is only a greeting or thanks ([`is_only_a_greeting`]) asks
+/// for nothing, so a lookup or a clarification Stage 1 makes of it is dropped
+/// and the turn goes on unrouted, as it does when Stage 1 calls no routing
+/// tool. The loop reads the blended decision this way only on a chat's first
+/// message, so a greeting later in a chat is decided on the blended view.
+/// What Stage 1 does with "hi" moves with the skill names in its prompt:
+/// measured on the locked model, it called no routing tool with one seeded
+/// list and, with the next, asked whether the user meant to review old
+/// documentation or start a technical process.
+///
+/// A bare request to list or find records of a type the message names
+/// ([`asks_only_to_list`]) is a lookup too, decided the same way. Stage 1
+/// writes the same query for it as for a list of something that is not a
+/// record: measured on the locked model, "list the specs we have on sync"
+/// came back as `route_query("list the specs on sync")`, exactly as "list
+/// open conflicts" comes back as a query, and retrieval then led the turn
+/// with Conflict Journal. Conflicts are not a record type, so whether the
+/// message names a type is what tells the two apart. `names_a_type` is
+/// whether it names one anywhere (the type line of Stage 1's prompt is not
+/// empty), not whether the type is what is listed: "list open conflicts on
+/// the spec" is a lookup too, which costs a read-only turn at most.
 pub fn decision_on_the_message_alone(
     message: &str,
+    names_a_type: bool,
     decision: Option<RouteDecision>,
 ) -> Option<RouteDecision> {
     match decision {
-        Some(RouteDecision::Query(_)) if asks_what_the_workspace_holds(message) => {
+        Some(RouteDecision::Query(_))
+            if asks_what_the_workspace_holds(message)
+                || (names_a_type && asks_only_to_list(message)) =>
+        {
             let topic = message.trim().trim_end_matches(['?', '？']).trim_end();
             Some(RouteDecision::Lookup(topic.to_string()))
         }
+        Some(RouteDecision::Lookup(_) | RouteDecision::Clarify { .. })
+            if is_only_a_greeting(message) =>
+        {
+            None
+        }
         other => other,
     }
+}
+
+/// Whether every word of `message` is a greeting, a thanks or a word that goes
+/// with one ("hi", "thanks, that helps", "good morning"), and at least one is
+/// a greeting or a thanks.
+///
+/// English only, and a closed list. Words that agree to something ("ok",
+/// "yes", "sure", "great") are left out: after the assistant offers to do
+/// something they are the go-ahead, and are routed as Stage 1 routes them.
+pub fn is_only_a_greeting(message: &str) -> bool {
+    const GREETING: [&str; 13] = [
+        "hi",
+        "hello",
+        "hey",
+        "thanks",
+        "thank",
+        "thx",
+        "ty",
+        "cheers",
+        "bye",
+        "goodbye",
+        "morning",
+        "afternoon",
+        "evening",
+    ];
+    const WITH_A_GREETING: [&str; 10] = [
+        "there", "you", "good", "that", "this", "helps", "helped", "so", "very", "much",
+    ];
+    let lowered = message.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| GREETING.contains(w))
+        && words
+            .iter()
+            .all(|w| GREETING.contains(w) || WITH_A_GREETING.contains(w))
 }
 
 /// The lookup a message is decided to be without asking Stage 1, when the
@@ -555,7 +692,7 @@ pub fn lookup_without_stage1(
     if asks_for_a_write(&words) {
         return None;
     }
-    match decision_on_the_message_alone(message, Some(RouteDecision::Query(String::new()))) {
+    match decision_on_the_message_alone(message, false, Some(RouteDecision::Query(String::new()))) {
         decided @ Some(RouteDecision::Lookup(_)) => decided,
         _ => None,
     }
@@ -2385,6 +2522,123 @@ mod tests {
         }
     }
 
+    /// `c` carrying `types` in its schema metadata, linked or as retrieval's
+    /// fallback.
+    fn with_types(mut c: SkillCandidate, types: &[&str], linked: bool) -> SkillCandidate {
+        c.schema_metadata = json!(types
+            .iter()
+            .map(|t| json!({"type_id": t, "fields": []}))
+            .collect::<Vec<_>>());
+        c.schemas_linked = linked;
+        c
+    }
+
+    fn typed_procedure(name: &str, score: f32, types: &[&str]) -> SkillCandidate {
+        let mut p = with_types(
+            candidate(name, score, &["search_nodes", "update_node"]),
+            types,
+            !types.is_empty(),
+        );
+        p.role = SkillRole::Procedure;
+        p
+    }
+
+    #[test]
+    fn a_procedure_about_other_types_is_not_offered() {
+        // The measured case: retrieval ranks the issue procedure first on a
+        // request to delete incidents, and the tool skills carry `incident`.
+        let names =
+            |judged: Vec<SkillCandidate>| judged.into_iter().map(|c| c.name).collect::<Vec<_>>();
+        let tools = || {
+            vec![
+                with_types(
+                    candidate("Node Deletion", 0.904, &["search_nodes", "delete_node"]),
+                    &["incident"],
+                    false,
+                ),
+                with_types(
+                    candidate("Conflict Journal", 0.853, &["list_conflicts"]),
+                    &["incident"],
+                    false,
+                ),
+            ]
+        };
+        let mut ranked = vec![typed_procedure(
+            "Editing an Issue",
+            0.925,
+            &["issue", "checkbox", "header", "text", "person"],
+        )];
+        ranked.extend(tools());
+        assert_eq!(
+            names(select_candidates(ranked.clone())),
+            ["Node Deletion", "Conflict Journal"]
+        );
+
+        // The next procedure that fits takes the lane.
+        ranked.push(typed_procedure("Recording a Decision", 0.7, &[]));
+        assert_eq!(
+            names(select_candidates(ranked)),
+            ["Node Deletion", "Conflict Journal", "Recording a Decision"]
+        );
+
+        // A procedure linked to a type in play is offered, and so is any
+        // procedure on a turn whose tool skills carry no type.
+        let mut issue_turn = vec![typed_procedure(
+            "Editing an Issue",
+            0.95,
+            &["issue", "person"],
+        )];
+        issue_turn.push(with_types(
+            candidate("Graph Editing", 0.85, &["update_node"]),
+            &["issue"],
+            false,
+        ));
+        assert_eq!(
+            names(select_candidates(issue_turn)),
+            ["Graph Editing", "Editing an Issue"]
+        );
+        // A type the message names counts as in play: the tool skills carry
+        // retrieval's guess (`feature-spec`), and the message names `spec`.
+        let spec_turn = || {
+            vec![
+                typed_procedure("Writing a Spec", 0.95, &["spec"]),
+                with_types(
+                    candidate("Node Creation", 0.85, &["create_node"]),
+                    &["feature-spec"],
+                    false,
+                ),
+            ]
+        };
+        assert_eq!(names(select_candidates(spec_turn())), ["Node Creation"]);
+        assert_eq!(
+            names(select_candidates_naming(spec_turn(), &["spec".to_string()])),
+            ["Node Creation", "Writing a Spec"]
+        );
+        // Named by its display name, compared as an id.
+        assert_eq!(
+            names(select_candidates_naming(
+                vec![
+                    typed_procedure("Editing an Issue", 0.95, &["feature-spec"]),
+                    with_types(
+                        candidate("Node Creation", 0.85, &["create_node"]),
+                        &["incident"],
+                        false,
+                    ),
+                ],
+                &["Feature Spec".to_string()],
+            )),
+            ["Node Creation", "Editing an Issue"]
+        );
+        let untyped = vec![
+            typed_procedure("Editing an Issue", 0.95, &["issue"]),
+            candidate("Graph Editing", 0.85, &["update_node"]),
+        ];
+        assert_eq!(
+            names(select_candidates(untyped)),
+            ["Graph Editing", "Editing an Issue"]
+        );
+    }
+
     #[test]
     fn a_lookup_keeps_the_read_only_candidates_in_their_order() {
         let kept = read_only_candidates(
@@ -3846,10 +4100,63 @@ mod tests {
     }
 
     #[test]
+    fn a_greeting_on_its_own_is_not_routed() {
+        for message in [
+            "hi",
+            "Hello there!",
+            "thanks, that helps",
+            "Thank you so much",
+            "good morning",
+        ] {
+            assert!(is_only_a_greeting(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(
+                    message,
+                    false,
+                    Some(RouteDecision::Clarify {
+                        question: "What do you mean?".to_string(),
+                        options: Vec::new(),
+                    }),
+                ),
+                None,
+                "{message:?}"
+            );
+            assert_eq!(
+                decision_on_the_message_alone(
+                    message,
+                    false,
+                    Some(RouteDecision::Lookup("x".to_string()))
+                ),
+                None,
+                "{message:?}"
+            );
+        }
+        // Agreement, a request beside the greeting, or nothing at all.
+        for message in [
+            "ok",
+            "yes",
+            "great",
+            "hi, add a task to call the bank",
+            "thanks, now delete it",
+            "",
+            "?",
+        ] {
+            assert!(!is_only_a_greeting(message), "{message:?}");
+        }
+        // A query for a greeting stands: the loop runs it as it would any.
+        let query = Some(RouteDecision::Query("greet".to_string()));
+        assert_eq!(
+            decision_on_the_message_alone("hi", false, query.clone()),
+            query
+        );
+    }
+
+    #[test]
     fn a_query_for_a_question_about_the_workspace_is_a_lookup_of_the_message() {
         assert_eq!(
             decision_on_the_message_alone(
                 " How do we onboard a new reviewer? ",
+                false,
                 Some(RouteDecision::Query("onboard a new reviewer".to_string())),
             ),
             Some(RouteDecision::Lookup(
@@ -3862,7 +4169,7 @@ mod tests {
     fn every_other_decision_on_the_message_alone_stands() {
         let query = Some(RouteDecision::Query("describe your own skills".to_string()));
         assert_eq!(
-            decision_on_the_message_alone("Which skills do you have?", query.clone()),
+            decision_on_the_message_alone("Which skills do you have?", false, query.clone()),
             query,
             "a question about the assistant stays a query"
         );
@@ -3870,6 +4177,7 @@ mod tests {
         assert_eq!(
             decision_on_the_message_alone(
                 "Could you add Harbour as a planning cycle?",
+                false,
                 write.clone()
             ),
             write,
@@ -3877,7 +4185,7 @@ mod tests {
         );
         let lookup = Some(RouteDecision::Lookup("the merge gate".to_string()));
         assert_eq!(
-            decision_on_the_message_alone("What is the merge gate?", lookup.clone()),
+            decision_on_the_message_alone("What is the merge gate?", false, lookup.clone()),
             lookup
         );
         let split = Some(RouteDecision::Multi(vec![
@@ -3885,19 +4193,59 @@ mod tests {
             "find notes on rate limiting".to_string(),
         ]));
         assert_eq!(
-            decision_on_the_message_alone("How do we do both?", split.clone()),
+            decision_on_the_message_alone("How do we do both?", false, split.clone()),
             split
         );
         assert_eq!(
-            decision_on_the_message_alone("How do we do it?", None),
+            decision_on_the_message_alone("How do we do it?", false, None),
             None
         );
         let suggestion = Some(RouteDecision::Query("add a task".to_string()));
         assert_eq!(
-            decision_on_the_message_alone("How about a task for that?", suggestion.clone()),
+            decision_on_the_message_alone("How about a task for that?", false, suggestion.clone()),
             suggestion,
             "a suggestion that opens with a question word stays a query"
         );
+    }
+
+    #[test]
+    fn a_list_of_a_named_type_is_a_lookup_of_the_message() {
+        let query = |q: &str| Some(RouteDecision::Query(q.to_string()));
+        for message in [
+            "list the specs we have on sync",
+            "Please find the decisions about pricing",
+            "show me my tasks",
+        ] {
+            assert!(asks_only_to_list(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(message, true, query("x")),
+                Some(RouteDecision::Lookup(message.to_string())),
+                "{message:?}"
+            );
+        }
+        // The same shape about something that is not a record type stays the
+        // query Stage 1 wrote: the caller says whether the message names one.
+        assert_eq!(
+            decision_on_the_message_alone(
+                "list open conflicts",
+                false,
+                query("list open conflicts")
+            ),
+            query("list open conflicts")
+        );
+        // A write beside the list, or no list verb, is not a lookup.
+        for message in [
+            "list the specs and delete the old ones",
+            "add a spec for sync",
+            "the specs on sync",
+        ] {
+            assert!(!asks_only_to_list(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(message, true, query("x")),
+                query("x"),
+                "{message:?}"
+            );
+        }
     }
 
     #[test]

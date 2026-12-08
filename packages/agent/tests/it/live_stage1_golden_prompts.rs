@@ -75,7 +75,8 @@ fn load_engine() -> LlamaChatInferenceEngine {
 /// reformulated query verbatim, not just the decision.
 async fn run_stage1(engine: &LlamaChatInferenceEngine, message: &str) -> Option<RouteDecision> {
     let generated = run_stage1_with_history(engine, &[], message).await;
-    let decision = decision_on_the_message_alone(message, generated.clone());
+    let names_a_type = !stage1_type_names([], message).is_empty();
+    let decision = decision_on_the_message_alone(message, names_a_type, generated.clone());
     if decision != generated {
         println!("STAGE1 {message:?}: generated {generated:?}, read as {decision:?}");
     }
@@ -851,16 +852,29 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// The words of each query that carry the request: every word but the
-/// articles and "that", which a query can gain or lose and still say the same
-/// thing to retrieval.
+/// articles, "that" and "my", which a query can gain or lose and still say
+/// the same thing to retrieval, with "named" read as "called" and "add" as
+/// "create".
+///
+/// Each pair asks for the same write and names the record the same way. Once
+/// a type is named, Stage 1 writes either word of a pair: "create a task
+/// named '…'" for "create a task called '…'", and "create a task to …" /
+/// "pull up notes on auth redesign" for "add a task to rotate the staging API
+/// keys" / "pull up my notes on the auth redesign". The decision, the type
+/// and the record are the same in both arms.
 fn content_words(queries: &[String]) -> Vec<Vec<String>> {
-    const DROPPED: [&str; 4] = ["a", "an", "the", "that"];
+    const DROPPED: [&str; 5] = ["a", "an", "the", "that", "my"];
     queries
         .iter()
         .map(|query| {
             words(query)
                 .into_iter()
                 .filter(|w| !DROPPED.contains(&w.as_str()))
+                .map(|w| match w.as_str() {
+                    "named" => "called".to_string(),
+                    "add" => "create".to_string(),
+                    _ => w,
+                })
                 .collect()
         })
         .collect()
