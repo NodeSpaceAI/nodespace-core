@@ -1635,6 +1635,8 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         autoFocus?: boolean;
         inheritHeaderLevel?: number;
         isInitialPlaceholder?: boolean;
+        /** Keep the UI state of nodes this viewer already shows (a refresh). */
+        keepUiState?: boolean;
       }
     ): void {
       // NOTE: We no longer cleanup unpersisted nodes here
@@ -1674,6 +1676,7 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
         const skipPersistence = defaults.isInitialPlaceholder && isPlaceholder;
 
         sharedNodeStore.setNode(node, source, skipPersistence);
+        if (options?.keepUiState && _uiState[node.id]) continue;
         _uiState[node.id] = createDefaultUIState(node.id, {
           expanded: defaults.expanded,
           autoFocus: defaults.autoFocus,

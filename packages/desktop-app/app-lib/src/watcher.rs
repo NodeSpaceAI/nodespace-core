@@ -267,8 +267,9 @@ async fn stream_once<R: Runtime>(
     grpc_client: &GrpcClient,
     last_open: &std::sync::Mutex<Option<u64>>,
 ) -> Result<()> {
-    // Read before opening: a switch that lands while the stream opens bumps
-    // the generation again, so the next stream does not count as a reopen.
+    // Read before opening. A switch that lands between this read and the open
+    // makes the new database's first stream count as a reopen; that costs one
+    // extra re-read and misses nothing.
     let generation = *grpc_client.subscribe_active_database().borrow();
     let database_id = grpc_client.active_database_id().await;
     // The subscription must carry this window's client id so the daemon knows

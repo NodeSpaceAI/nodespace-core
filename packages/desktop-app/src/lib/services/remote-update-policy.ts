@@ -87,12 +87,16 @@ export function decideRemoteUpdate(
 
   // A snapshot older than the one held is stale whoever is editing: a tree
   // read or a fetch that was served before a newer one it resolved after.
+  // Versions order snapshots within one lifetime of a node: a node deleted and
+  // created again under the same id (a date node, a schema) starts over at
+  // version 1 with a new creation time, and is taken.
   if (
     isDatabaseSource &&
     existingNode &&
     typeof incoming.version === 'number' &&
     typeof existingNode.version === 'number' &&
-    incoming.version < existingNode.version
+    incoming.version < existingNode.version &&
+    incoming.createdAt === existingNode.createdAt
   ) {
     return { apply: false, notifyConflict: false };
   }

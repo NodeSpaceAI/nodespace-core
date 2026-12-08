@@ -7,6 +7,7 @@
  */
 
 import { createLogger } from '$lib/utils/logger';
+import { stampChange } from './event-catch-up';
 
 const log = createLogger('PendingOps');
 
@@ -74,6 +75,9 @@ export function trackMoveOperation(
   move.promise = operation.finally(() => {
     log.debug(`Move completed for ${label}`);
     for (const key of keys) {
+      // The daemon sends this window no event for its own move; a tree read
+      // in flight leaves the moved node where the move put it.
+      stampChange('edge', key);
       const moves = pendingMoves.get(key);
       moves?.delete(move);
       if (moves?.size === 0) pendingMoves.delete(key);

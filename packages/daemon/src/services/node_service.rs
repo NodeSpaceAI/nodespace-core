@@ -8749,7 +8749,10 @@ mod tests {
         // stream unpolled while a burst is written makes it fall behind.
         let mut stream = watch_as(&svc, None).await;
 
-        let burst: Vec<_> = (0..4200)
+        // More events than the channel holds, so the subscriber must lag.
+        let burst_size =
+            nodespace_core::services::node_service::DOMAIN_EVENT_CHANNEL_CAPACITY + 100;
+        let burst: Vec<_> = (0..burst_size)
             .map(|i| {
                 nodespace_core::models::Node::new(
                     "text".to_string(),

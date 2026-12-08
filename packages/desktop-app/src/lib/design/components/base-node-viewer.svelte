@@ -430,7 +430,9 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         nodeManager.initializeNodes(allNodes, {
           expanded: true,
           autoFocus: false,
-          inheritHeaderLevel: 0
+          inheritHeaderLevel: 0,
+          // A refresh of an open page keeps what the person expanded or collapsed.
+          keepUiState: forceRefresh
         });
       }
 
