@@ -44,9 +44,9 @@ The pragmatic-code-reviewer agent will need to gather the following information:
 
 ## Your Task
 
-**OBJECTIVE:** Launch the **pragmatic-code-reviewer** agent using the Task tool to comprehensively review the complete diff above. The agent should perform the code review and reply back to you with the completed code review report. Your final reply to the user must contain the markdown report and nothing else.
+**OBJECTIVE:** Launch the **pragmatic-code-reviewer** agent using the Task tool to comprehensively review the complete diff above. The agent should perform the code review and reply back to you with the completed code review report. Give the markdown report to the user, then carry on as "After the Review" below says.
 
-**CRITICAL: The pragmatic-code-reviewer agent MUST NOT merge the PR.** The agent's sole responsibility is to provide the code review report. Merging is a separate decision that the user will make after reviewing the findings.
+**CRITICAL: The pragmatic-code-reviewer agent MUST NOT merge the PR.** The agent's sole responsibility is to provide the code review report. The review agent reports; what happens next is up to you ("After the Review" below).
 
 The pragmatic-code-reviewer agent should perform a comprehensive code review focusing on:
 
@@ -164,9 +164,18 @@ After completing the review, **AUTOMATICALLY POST TO GITHUB PR**:
 - Future re-reviews to compare against previous findings
 - Proper tracking of the review iteration cycle
 
+## After the Review
+
+When you own the pull request, do not stop at the report and do not wait to be asked:
+
+- **Changes requested, or any finding to address**: run `/address-review` yourself, in this same turn.
+- **No re-review needed**: follow "Merging" in AGENTS.md.
+
+Stop and say so only if a finding needs the user's decision or the user has said to hold. When the user asked for a review of a pull request you do not own, report and stop.
+
 ## Critical Constraints
 
-**DO NOT MERGE THE PR.** The reviewer agent's job ends with providing the review report and posting it to GitHub. Do not run `gh pr merge`, `git merge`, or any other merge commands. The user will decide whether and when to merge based on the review findings.
+**THE REVIEWER AGENT DOES NOT MERGE.** Its job ends with providing the review report and posting it to GitHub. It runs no `gh pr merge`, `git merge` or any other merge command.
 
 **DO NOT CREATE LOCAL FILES.** Do not create markdown files, review documents, or any other files in the repository. All review output goes to GitHub PR comments only. The PR and its comments are the source of truth.
 
