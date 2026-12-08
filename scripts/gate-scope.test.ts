@@ -37,7 +37,7 @@ describe("classify", () => {
     expect(classify([file]).rust).toBe(true);
   });
 
-  test("the nextest config runs Rust only, the one tier that reads it", () => {
+  test("the nextest config runs the Rust tier (and scripts with it), not every tier", () => {
     expect(classify([".config/nextest.toml"])).toEqual({ fullReason: null, ...NONE, rust: true, scripts: true });
   });
 

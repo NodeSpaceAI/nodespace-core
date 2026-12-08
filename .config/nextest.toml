@@ -4,9 +4,10 @@
 # A test that hangs is ended after a bounded time and reported as a failure by
 # its name, so it cannot hold the machine slot and the merge queue until a
 # person notices. nextest prints SLOW at each 60s period and ends the test at
-# `terminate-after` periods. The slowest tests run under 80s even in a loaded
-# gate, so 5 minutes is far above any of them and far below the gate's
-# 20-minute Rust stage.
+# `terminate-after` periods. The slowest tests of a default run finish under
+# 80s even in a loaded gate, so 5 minutes is far above any of them and far below
+# the gate's 20-minute Rust stage. A test that is slow by design gets an
+# override below instead of a higher default.
 
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -16,3 +17,10 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [[profile.default.overrides]]
 filter = "test(=skill_md_generation::checked_in_skill_md_is_up_to_date)"
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The `RUN_LONG_TESTS=1` tests (`bun run rust:test:long`) build 20k-30k node
+# trees: 90-390s each depending on load. Without the variable they return at
+# once, so the bound matters only when they run.
+[[profile.default.overrides]]
+filter = "test(/^db::sqlite_store::nodes::large_subtree_chunking_tests::/) | test(/^services::node_service::hierarchy::tree_size_limit_tests::/)"
+slow-timeout = { period = "60s", terminate-after = 15 }
