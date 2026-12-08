@@ -931,14 +931,15 @@ mod tests {
         }
 
         /// Make a `codex` binary that waits, the only agent a launch can use
-        /// here, and the only place the manager looks for one.
+        /// here, and the only place the manager looks for one. The session's
+        /// `PATH` is that folder alone, so `sleep` is named by its full path.
         #[cfg(unix)]
         fn ready_agent(&self) {
             use std::os::unix::fs::PermissionsExt;
             let bin = self._tmp.path().join("bin");
             std::fs::create_dir(&bin).unwrap();
             let codex = bin.join("codex");
-            std::fs::write(&codex, "#!/bin/sh\nexec sleep 30\n").unwrap();
+            std::fs::write(&codex, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
             self.manager.set_agent_search_path(bin.into_os_string());
         }
@@ -1144,17 +1145,32 @@ mod tests {
         let issue = f.node("issue", "Fix it", json!({})).await;
         f.link(&project, "tasks", &issue).await;
 
-        let launched = f.launch(None, None, Some(&issue)).await.unwrap();
+        let launched = within(
+            "LaunchSession to return",
+            f.launch(None, None, Some(&issue)),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             std::fs::canonicalize(&launched.working_dir).unwrap(),
             std::fs::canonicalize(&folder).unwrap()
         );
-        f.handler
-            .terminate_session(Request::new(TerminateSessionRequest {
-                session_id: launched.session_id,
-            }))
+        within(
+            "TerminateSession to see the agent exit",
+            f.handler
+                .terminate_session(Request::new(TerminateSessionRequest {
+                    session_id: launched.session_id,
+                })),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Await `wait` for at most 30 seconds, failing with what it was for.
+    async fn within<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(30), wait)
             .await
-            .unwrap();
+            .unwrap_or_else(|_| panic!("timed out after 30s waiting for {what}"))
     }
 
     /// The whole RPC refuses an issue with no software project, and a folder

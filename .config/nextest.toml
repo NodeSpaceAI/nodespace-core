@@ -1,0 +1,18 @@
+# nextest reads this for every run: `rust:test`, `test:changed`'s Rust tier
+# and the merge gate all use the default profile.
+#
+# A test that hangs is ended after a bounded time and reported as a failure by
+# its name, so it cannot hold the machine slot and the merge queue until a
+# person notices. nextest prints SLOW at each 60s period and ends the test at
+# `terminate-after` periods. The slowest tests run under 80s even in a loaded
+# gate, so 5 minutes is far above any of them and far below the gate's
+# 20-minute Rust stage.
+
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# `cargo run`s the SKILL.md generator, which waits on the cargo build lock while
+# other crates compile: up to 213s seen in a loaded gate.
+[[profile.default.overrides]]
+filter = "test(=skill_md_generation::checked_in_skill_md_is_up_to_date)"
+slow-timeout = { period = "60s", terminate-after = 10 }

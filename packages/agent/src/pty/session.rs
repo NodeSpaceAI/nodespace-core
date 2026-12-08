@@ -630,7 +630,10 @@ fn spawn_exit_watcher_task(
         // The reader never sends a value; this returns when its sender drops
         // (`Disconnected`) or when the bound passes (`Timeout`).
         let _ = reader_done.recv_timeout(drain_bound);
-        let _ = exit_tx.send(Some(status));
+        // `send_replace`, not `send`: `send` drops the value when no receiver
+        // exists, and a child that exits before the manager subscribes would
+        // then look alive forever, so `terminate` would wait on it for good.
+        exit_tx.send_replace(Some(status));
     });
 }
 
@@ -760,6 +763,37 @@ mod tests {
             Duration::from_millis(100),
         );
         let status = await_exit(&mut exit_rx, Duration::from_secs(5)).await;
+        assert!(status.success);
+    }
+
+    /// A child that exits before anyone subscribes still has its exit kept:
+    /// a later subscriber (the manager's prune task, `terminate`) sees it. A
+    /// lost exit leaves `terminate` waiting for a child that is already gone.
+    #[tokio::test]
+    async fn exit_published_with_no_subscriber_is_kept_for_a_later_one() {
+        let (exit_tx, exit_rx) = watch::channel::<Option<ExitStatus>>(None);
+        drop(exit_rx);
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        drop(done_tx);
+        let watched = exit_tx.clone();
+        spawn_exit_watcher_task(
+            Box::new(ImmediateChild),
+            exit_tx,
+            done_rx,
+            Duration::from_secs(30),
+        );
+
+        // The watcher drops its sender once it has published: only `watched`
+        // is left. No receiver exists at any point before then.
+        timeout(Duration::from_secs(5), async {
+            while watched.sender_count() > 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the exit watcher finished within 5s");
+        let mut later = watched.subscribe();
+        let status = await_exit(&mut later, Duration::from_secs(1)).await;
         assert!(status.success);
     }
 

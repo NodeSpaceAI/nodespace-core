@@ -37,6 +37,10 @@ describe("classify", () => {
     expect(classify([file]).rust).toBe(true);
   });
 
+  test("the nextest config runs Rust only, the one tier that reads it", () => {
+    expect(classify([".config/nextest.toml"])).toEqual({ fullReason: null, ...NONE, rust: true, scripts: true });
+  });
+
   test("a skill change runs the skill tier and Rust, whose tests read the skill's files", () => {
     expect(classify(["packages/skill/SKILL.md"])).toEqual({
       fullReason: null,
