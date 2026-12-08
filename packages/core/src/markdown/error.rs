@@ -33,6 +33,12 @@ pub enum MarkdownError {
     /// explanation (e.g. the existing schema's rendered definition); `id` is
     /// the exact, structured signal.
     AlreadyExists { id: String, message: String },
+    /// The change was not applied because it needs the user's agreement:
+    /// saved queries or active plays depend on what it changes, and the call
+    /// did not carry `force`. A separate variant so a caller can tell this
+    /// refusal from every other one without reading its text; it reads as an
+    /// `InvalidParams` everywhere else.
+    NeedsAgreement(String),
 }
 
 impl MarkdownError {
@@ -48,6 +54,11 @@ impl MarkdownError {
             id: id.into(),
             message: message.into(),
         }
+    }
+
+    /// Construct a `NeedsAgreement` error.
+    pub fn needs_agreement(message: impl Into<String>) -> Self {
+        MarkdownError::NeedsAgreement(message.into())
     }
 
     /// Construct an `Internal` error.
@@ -69,6 +80,7 @@ impl MarkdownError {
     pub fn message(&self) -> &str {
         match self {
             MarkdownError::InvalidParams(m)
+            | MarkdownError::NeedsAgreement(m)
             | MarkdownError::NotFound(m)
             | MarkdownError::CreationFailed(m)
             | MarkdownError::Internal(m) => m,
@@ -80,7 +92,9 @@ impl MarkdownError {
 impl fmt::Display for MarkdownError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MarkdownError::InvalidParams(m) => write!(f, "invalid params: {m}"),
+            MarkdownError::InvalidParams(m) | MarkdownError::NeedsAgreement(m) => {
+                write!(f, "invalid params: {m}")
+            }
             MarkdownError::NotFound(m) => write!(f, "not found: {m}"),
             MarkdownError::CreationFailed(m) => write!(f, "node creation failed: {m}"),
             MarkdownError::Internal(m) => write!(f, "{m}"),

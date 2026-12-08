@@ -3614,7 +3614,7 @@ async fn update_schema_as(
         message.push_str(
             " Tell the user what is affected and, once they agree, repeat the call with force=true.",
         );
-        return Err(MarkdownError::invalid_params(message));
+        return Err(MarkdownError::needs_agreement(message));
     }
 
     let affected_names: Option<Vec<String>> = if !affected.is_empty() {

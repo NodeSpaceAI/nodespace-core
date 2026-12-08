@@ -1203,6 +1203,65 @@ fn is_unread_schema_hold(record: &ToolExecutionRecord) -> bool {
         && record.result.get("code").and_then(|v| v.as_str()) == Some(SCHEMA_UNREAD_ERROR)
 }
 
+/// Error code carried by an `update_schema` that was not applied because it
+/// needs the user's agreement: saved queries or active plays depend on what it
+/// changes ([`nodespace_core::markdown::MarkdownError::NeedsAgreement`]).
+pub const SCHEMA_AGREEMENT_CODE: &str = "needs_agreement";
+
+/// The change an `update_schema` call asks for: its arguments without
+/// `force`. Taken after a display name is resolved to its id, so "Ticket" and
+/// `ticket` are one change.
+pub fn schema_change_identity(args: &serde_json::Value) -> serde_json::Value {
+    let mut change = args.clone();
+    if let Some(object) = change.as_object_mut() {
+        object.remove("force");
+    }
+    change
+}
+
+/// The schema changes these executions refused for the user's agreement, as
+/// [`schema_change_identity`] gives them. A caller that keeps a conversation
+/// hands them to the next turn's session
+/// ([`LocalAgentService::set_session_agreements_asked`]): agreement is the
+/// user's next message, so a refusal counts for that turn only.
+pub fn schema_agreements_asked(executions: &[ToolExecutionRecord]) -> Vec<serde_json::Value> {
+    let mut asked: Vec<serde_json::Value> = Vec::new();
+    for record in executions {
+        if record.name == "update_schema"
+            && record.is_error
+            && record.result.get("code").and_then(|v| v.as_str()) == Some(SCHEMA_AGREEMENT_CODE)
+        {
+            let change = schema_change_identity(&record.args);
+            if !asked.contains(&change) {
+                asked.push(change);
+            }
+        }
+    }
+    asked
+}
+
+/// Drop `force` from an `update_schema` call that does not repeat a change an
+/// earlier turn refused for the user's agreement. Returns whether it was
+/// dropped.
+///
+/// The refusal names the saved queries and plays the change breaks, so the
+/// user hears them before anything is written; a model may send `force` with
+/// its first call, before there is anything to agree to. Only an earlier
+/// turn's refusal counts: one from this turn has not reached the user, and a
+/// model that repeats it at once with `force` would agree for them.
+fn drop_force_not_yet_agreed(args: &mut serde_json::Value, agreed: &[serde_json::Value]) -> bool {
+    if args.get("force").and_then(|v| v.as_bool()) != Some(true) {
+        return false;
+    }
+    if agreed.contains(&schema_change_identity(args)) {
+        return false;
+    }
+    if let Some(object) = args.as_object_mut() {
+        object.remove("force");
+    }
+    true
+}
+
 /// The current definition of a built-in type, handed back in place of the
 /// first `update_schema` that adds a field to it when the turn has not read
 /// that schema.
@@ -3691,6 +3750,7 @@ impl AgentSession {
             dynamic_context: None,
             system_prompt_override: None,
             prior_writes: Vec::new(),
+            agreements_asked: Vec::new(),
             routing_disabled: false,
             mentioned_entities: Vec::new(),
             prior_turns: Vec::new(),
@@ -5676,6 +5736,19 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                             resolved_type = Some((sent, id));
                         }
 
+                        // After the type is resolved, so a refused change and
+                        // its repeat compare on the schema's id.
+                        if tc.function_name == "update_schema"
+                            && drop_force_not_yet_agreed(&mut args, &session.agreements_asked)
+                        {
+                            tracing::debug!(
+                                session_id = %session.id,
+                                iteration = iteration,
+                                "update_schema force held: no earlier turn asked the user \
+                                 to agree to this change"
+                            );
+                        }
+
                         if let Some((question, options)) = &stage2_clarify {
                             // A well-formed route_clarify call is present
                             // SOMEWHERE in this iteration's calls (see the
@@ -7462,6 +7535,19 @@ impl<E: ChatInferenceEngine + ?Sized + 'static, T: AgentToolExecutor + ?Sized + 
         let mut sessions = self.sessions.write().await;
         if let Some(session) = sessions.get_mut(session_id) {
             session.prior_writes = prior_writes;
+        }
+    }
+
+    /// Seed the schema changes the previous turn refused for the user's
+    /// agreement ([`schema_agreements_asked`] of that turn's executions).
+    pub async fn set_session_agreements_asked(
+        &self,
+        session_id: &str,
+        agreements_asked: Vec<serde_json::Value>,
+    ) {
+        let mut sessions = self.sessions.write().await;
+        if let Some(session) = sessions.get_mut(session_id) {
+            session.agreements_asked = agreements_asked;
         }
     }
 
@@ -18042,6 +18128,218 @@ mod tests {
                 .any(|c| c == "update_task_status"),
             "idempotent updates must not be blocked by the cross-turn guard"
         );
+    }
+
+    /// Refuses an `update_schema` without `force` for the user's agreement,
+    /// as the tool does when saved queries depend on the change, and applies
+    /// it with `force`. Records the arguments each call arrived with.
+    struct AgreementExecutor {
+        inner: MockToolExecutor,
+        calls: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    }
+
+    impl AgreementExecutor {
+        fn new() -> Self {
+            Self {
+                inner: MockToolExecutor::new().with_tool(
+                    "update_schema",
+                    json!({"type": "object", "properties": {
+                        "schema_id": {"type": "string"},
+                        "force": {"type": "boolean"}
+                    }}),
+                    json!({}),
+                ),
+                calls: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentToolExecutor for AgreementExecutor {
+        async fn available_tools(&self) -> Result<Vec<ToolDefinition>, ToolError> {
+            self.inner.available_tools().await
+        }
+
+        async fn execute(
+            &self,
+            name: &str,
+            args: serde_json::Value,
+        ) -> Result<ToolResult, ToolError> {
+            self.calls.lock().unwrap().push(args.clone());
+            let forced = args.get("force").and_then(|v| v.as_bool()) == Some(true);
+            Ok(ToolResult {
+                tool_call_id: String::new(),
+                name: name.to_string(),
+                result: if forced {
+                    json!({"updated": true})
+                } else {
+                    json!({
+                        "error": "invalid params: Not applied: this change would leave saved query \"Open tickets\" naming a field that is gone.",
+                        "code": SCHEMA_AGREEMENT_CODE,
+                    })
+                },
+                is_error: !forced,
+            })
+        }
+    }
+
+    const RENAME_STATE: &str =
+        r#"{"schema_id":"ticket","rename_fields":[{"from":"state","to":"status"}],"force":true}"#;
+
+    /// Run one turn on a session of its own, seeded with `agreements_asked`
+    /// as the daemon seeds it, where the model sends `args` to
+    /// `update_schema`. Returns the arguments the tool received and the
+    /// changes the turn refused for agreement.
+    async fn schema_turn(
+        args: &str,
+        agreements_asked: Vec<serde_json::Value>,
+    ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let engine = Arc::new(MockEngine::tool_then_text("update_schema", args, "Done."));
+        let executor = Arc::new(AgreementExecutor::new());
+        let calls = Arc::clone(&executor.calls);
+        let agent_loop = LocalAgentLoop::new(engine, executor);
+        let mut session = new_session();
+        session.agreements_asked = agreements_asked;
+        let result = agent_loop
+            .run_turn(
+                &mut session,
+                "Yes, go ahead",
+                |_| {},
+                |_| {},
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn should succeed");
+        let received = calls.lock().unwrap().clone();
+        (received, schema_agreements_asked(&result.tool_calls_made))
+    }
+
+    /// A change refused for agreement in one turn applies when the next turn,
+    /// on a new session as the daemon builds one, repeats it with `force`.
+    #[tokio::test]
+    async fn a_change_refused_in_one_turn_applies_with_force_in_the_next() {
+        let (first, asked) = schema_turn(RENAME_STATE, Vec::new()).await;
+        assert_eq!(first.len(), 1);
+        assert_eq!(
+            first[0].get("force"),
+            None,
+            "force sent before the user heard the refusal must be dropped"
+        );
+        assert_eq!(
+            asked,
+            vec![
+                json!({"schema_id": "ticket", "rename_fields": [{"from": "state", "to": "status"}]})
+            ]
+        );
+
+        let (second, asked_again) = schema_turn(RENAME_STATE, asked).await;
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].get("force"), Some(&json!(true)));
+        assert!(
+            asked_again.is_empty(),
+            "an applied change asks nothing more"
+        );
+    }
+
+    /// Agreement covers the change the user was told about, not the schema:
+    /// a different change to it, sent with `force`, is refused again.
+    #[tokio::test]
+    async fn agreement_to_one_change_does_not_cover_another_to_the_same_schema() {
+        let (_, asked) = schema_turn(RENAME_STATE, Vec::new()).await;
+        let other = r#"{"schema_id":"ticket","remove_fields":["state"],"force":true}"#;
+        let (received, asked_again) = schema_turn(other, asked).await;
+        assert_eq!(received[0].get("force"), None);
+        assert_eq!(
+            asked_again.len(),
+            1,
+            "the other change is asked about itself"
+        );
+    }
+
+    /// A refusal in this turn has not reached the user, so a repeat of the
+    /// change with `force` in the same turn is refused too.
+    #[tokio::test]
+    async fn a_refusal_is_not_agreed_to_within_its_own_turn() {
+        let call = |id: &str, args: &str| {
+            vec![
+                StreamingChunk::ToolCallStart {
+                    id: id.to_string(),
+                    name: "update_schema".to_string(),
+                    provider_extra: None,
+                },
+                StreamingChunk::ToolCallArgs {
+                    id: id.to_string(),
+                    args_json: args.to_string(),
+                },
+                StreamingChunk::Done {
+                    usage: InferenceUsage {
+                        prompt_tokens: 20,
+                        completion_tokens: 10,
+                    },
+                },
+            ]
+        };
+        let without_force =
+            r#"{"schema_id":"ticket","rename_fields":[{"from":"state","to":"status"}]}"#;
+        let engine = Arc::new(MockEngine::new(vec![
+            call("tc_1", without_force),
+            call("tc_2", RENAME_STATE),
+            vec![
+                StreamingChunk::Token {
+                    text: "Done.".to_string(),
+                },
+                StreamingChunk::Done {
+                    usage: InferenceUsage {
+                        prompt_tokens: 30,
+                        completion_tokens: 15,
+                    },
+                },
+            ],
+        ]));
+        let executor = Arc::new(AgreementExecutor::new());
+        let calls = Arc::clone(&executor.calls);
+        let agent_loop = LocalAgentLoop::new(engine, executor);
+        let mut session = new_session();
+        agent_loop
+            .run_turn(
+                &mut session,
+                "Yes, go ahead",
+                |_| {},
+                |_| {},
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn should succeed");
+        let received = calls.lock().unwrap().clone();
+        assert_eq!(received.len(), 2, "both calls reach the tool: {received:?}");
+        assert!(
+            received.iter().all(|a| a.get("force").is_none()),
+            "{received:?}"
+        );
+    }
+
+    /// Only the agreement code marks a refusal to agree to; other
+    /// `update_schema` failures and other tools ask nothing.
+    #[test]
+    fn only_a_refusal_with_the_agreement_code_is_asked() {
+        let record = |name: &str, code: Option<&str>| ToolExecutionRecord {
+            name: name.to_string(),
+            args: json!({"schema_id": "ticket", "force": true}),
+            result: match code {
+                Some(c) => json!({"error": "Not applied", "code": c}),
+                None => json!({"error": "Not applied"}),
+            },
+            is_error: true,
+            tool_call_id: String::new(),
+            duration_ms: 0,
+        };
+        let asked = schema_agreements_asked(&[
+            record("update_schema", Some(SCHEMA_AGREEMENT_CODE)),
+            record("update_schema", Some(SCHEMA_UNREAD_ERROR)),
+            record("update_schema", None),
+            record("create_schema", Some(SCHEMA_AGREEMENT_CODE)),
+        ]);
+        assert_eq!(asked, vec![json!({"schema_id": "ticket"})]);
     }
 
     /// A session with no prior writes — every caller that does not persist

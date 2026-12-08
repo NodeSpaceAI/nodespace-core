@@ -4416,7 +4416,9 @@ fn service_error_to_status(err: NodeServiceError) -> Status {
 fn markdown_error_to_status(err: nodespace_core::markdown::MarkdownError) -> Status {
     use nodespace_core::markdown::MarkdownError;
     match err {
-        MarkdownError::InvalidParams(msg) => Status::invalid_argument(msg),
+        MarkdownError::InvalidParams(msg) | MarkdownError::NeedsAgreement(msg) => {
+            Status::invalid_argument(msg)
+        }
         MarkdownError::NotFound(msg) => Status::not_found(msg),
         MarkdownError::CreationFailed(msg) => Status::internal(msg),
         MarkdownError::Internal(msg) => Status::internal(msg),
