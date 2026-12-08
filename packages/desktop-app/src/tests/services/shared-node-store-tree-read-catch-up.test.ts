@@ -218,8 +218,15 @@ describe('SharedNodeStore tree read', () => {
     expect(store.getNode('b')).toBeUndefined();
     expect(structureTree.getChildren('page')).toEqual(['a']);
 
+    // A read that began before the delete and lands after it settled.
+    getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+    const second = store.loadChildrenTree('page');
     finishDelete();
     await store.flushAllPendingSaves(3000);
+    serve(before);
+    await second;
+
+    expect(store.getNode('b')).toBeUndefined();
     expect(structureTree.getChildren('page')).toEqual(['a']);
   });
 

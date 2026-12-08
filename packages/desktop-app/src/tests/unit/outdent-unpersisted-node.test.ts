@@ -31,7 +31,7 @@ import { focusManager } from '$lib/services/focus-manager.svelte';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
-import type { Node } from '$lib/types';
+import type { Node, NodeWithChildren } from '$lib/types';
 
 function makeNode(id: string, version = 1): Node {
   return {
@@ -386,5 +386,38 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
 
     expect(moveNodeSpy).not.toHaveBeenCalled();
     expect(createParentsFor('child')).toEqual(['grandparent']);
+  });
+
+  it('a tree read served before the outdent leaves the transferred siblings where it put them', async () => {
+    addPersistedNode('grandparent', null, 1);
+    addPersistedNode('parent', 'grandparent', 1);
+    addPersistedNode('child', 'parent', 1);
+    addPersistedNode('after', 'parent', 2);
+    const node = (id: string, children: unknown[] = [], siblingOrder = 1) => ({
+      ...makeNode(id),
+      siblingOrder,
+      children
+    });
+    // The database as it was before the outdent.
+    const before = {
+      ...makeNode('grandparent'),
+      children: [node('parent', [node('child', [], 1), node('after', [], 2)])]
+    } as unknown as NodeWithChildren;
+    vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
+    let serve: (tree: NodeWithChildren) => void = () => {};
+    vi.spyOn(backendAdapter, 'getChildrenTree').mockReturnValueOnce(
+      new Promise((resolve) => (serve = resolve))
+    );
+    const read = sharedNodeStore.loadChildrenTree('grandparent');
+
+    expect(await service.outdentNode('child')).toBe(true);
+    await settle();
+    expect(childTransfers()).toEqual([['child', ['after']]]);
+
+    serve(before);
+    await read;
+
+    expect(structureTree.getChildren('parent')).toEqual([]);
+    expect(structureTree.getChildren('child')).toEqual(['after']);
   });
 });
