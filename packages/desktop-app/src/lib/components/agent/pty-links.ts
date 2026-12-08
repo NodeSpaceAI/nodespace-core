@@ -96,9 +96,10 @@ function cellsOf(line: IBufferLine, cols: number, cell: IBufferCell): LineCell[]
 
 /**
  * How many soft-wrapped rows either side of the hovered one are read. A node
- * link is under 60 characters, so two rows reach one that starts or ends on a
- * neighbour at any usable width, and a long wrapped line (minified JSON, a
- * base64 blob) costs a few rows on hover, not all of them.
+ * link is under 60 characters, so at 30 columns or more two rows reach one
+ * that starts or ends on a neighbour; narrower, a link that spans more rows is
+ * not found from its middle ones. A long wrapped line (minified JSON, a base64
+ * blob) costs a few rows on hover, not all of them.
  */
 const ROWS_AROUND = 2;
 
