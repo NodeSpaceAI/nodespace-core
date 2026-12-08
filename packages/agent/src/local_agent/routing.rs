@@ -577,7 +577,8 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// for nothing, so a lookup or a clarification Stage 1 makes of it is dropped
 /// and the turn goes on unrouted, as it does when Stage 1 calls no routing
 /// tool. The loop reads the blended decision this way only on a chat's first
-/// message, so a greeting later in a chat is decided on the blended view. What Stage 1 does with "hi" moves with the skill names in its prompt:
+/// message, so a greeting later in a chat is decided on the blended view.
+/// What Stage 1 does with "hi" moves with the skill names in its prompt:
 /// measured on the locked model, it called no routing tool with one seeded
 /// list and, with the next, asked whether the user meant to review old
 /// documentation or start a technical process.
