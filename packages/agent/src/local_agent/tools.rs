@@ -7455,14 +7455,11 @@ impl GraphToolExecutor {
                 tool: "get_node_context".to_string(),
                 reason: e.to_string(),
             })?;
-        let body_read = match BodyRead::from_args(
-            params.depth,
-            params.no_children,
-            params.format.as_deref(),
-        ) {
-            Ok(body_read) => body_read,
-            Err(reason) => return Ok(error_result(tool_call_id, "get_node_context", &reason)),
-        };
+        let body_read =
+            match BodyRead::from_args(params.depth, params.no_children, params.format.as_deref()) {
+                Ok(body_read) => body_read,
+                Err(reason) => return Ok(error_result(tool_call_id, "get_node_context", &reason)),
+            };
         let ns = self.node_service()?;
 
         let context = match node_context_ops::read_node_context(
@@ -7532,14 +7529,11 @@ impl GraphToolExecutor {
         tool_call_id: &str,
         params: RunQueryParams,
     ) -> Result<ToolResult, ToolError> {
-        let body_read = match BodyRead::from_args(
-            params.depth,
-            params.no_children,
-            params.format.as_deref(),
-        ) {
-            Ok(body_read) => body_read,
-            Err(reason) => return Ok(error_result(tool_call_id, "run_query", &reason)),
-        };
+        let body_read =
+            match BodyRead::from_args(params.depth, params.no_children, params.format.as_deref()) {
+                Ok(body_read) => body_read,
+                Err(reason) => return Ok(error_result(tool_call_id, "run_query", &reason)),
+            };
         let ns = self.node_service()?;
         let failed = |e| ops_error_to_tool(e, "run_query");
 
@@ -7574,14 +7568,14 @@ impl GraphToolExecutor {
         )
         .await
         {
-                Ok(context) => context,
-                // A context path a schema declares that no longer resolves: the
-                // message names the schema to repair.
-                Err(e @ OpsError::InvalidParams(_)) => {
-                    return Ok(error_result(tool_call_id, "run_query", &e.to_string()));
-                }
-                Err(e) => return Err(failed(e)),
-            };
+            Ok(context) => context,
+            // A context path a schema declares that no longer resolves: the
+            // message names the schema to repair.
+            Err(e @ OpsError::InvalidParams(_)) => {
+                return Ok(error_result(tool_call_id, "run_query", &e.to_string()));
+            }
+            Err(e) => return Err(failed(e)),
+        };
 
         let mut items = Vec::with_capacity(context.items.len());
         for item in context.items {

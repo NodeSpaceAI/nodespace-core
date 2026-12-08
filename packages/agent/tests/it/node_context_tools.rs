@@ -541,7 +541,10 @@ async fn get_node_context_returns_the_body_with_every_section_and_criterion() {
         "- [ ] An empty sheet is skipped",
         "Not yet tested.",
     ] {
-        assert!(markdown.contains(expected), "{expected} missing: {markdown}");
+        assert!(
+            markdown.contains(expected),
+            "{expected} missing: {markdown}"
+        );
     }
     let second_version = ns.get_node(&second).await.unwrap().unwrap().version;
     assert!(
