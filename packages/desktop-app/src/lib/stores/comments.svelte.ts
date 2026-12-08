@@ -130,6 +130,9 @@ export class CommentsStore {
 
   /** Read a root's comments again. A failure shows them as unavailable. */
   async refresh(rootId: string): Promise<void> {
+    // A root no viewer shows is not read back into the store, e.g. after a write
+    // that finished once its last viewer had closed.
+    if (!this.viewerCounts.has(rootId)) return;
     const read = ++this.readCounter;
     this.latestRead.set(rootId, read);
     try {

@@ -224,6 +224,23 @@ describe('CommentsStore', () => {
     expect(mockGetRootComments.mock.calls.map((c) => c[0]).sort()).toEqual(['page', 'task']);
   });
 
+  it('does not read a root back in after a write that finishes once nobody shows it', async () => {
+    const detach = store.attach('root');
+    await settle();
+    let finish: (n: Node) => void = () => {};
+    mockCreateComment.mockReturnValue(new Promise((r) => (finish = r)));
+    mockGetRootComments.mockClear();
+
+    const write = store.addComment('root', 'root', 'Late');
+    detach();
+    finish(node('c9'));
+    await write;
+    await settle();
+
+    expect(mockGetRootComments).not.toHaveBeenCalled();
+    expect(store.get('root')).toBeUndefined();
+  });
+
   it('keeps one panel per pane and root, opening on the root when toggled', () => {
     store.togglePanel('pane-1', 'root');
     expect(store.panel('pane-1', 'root')).toEqual({
