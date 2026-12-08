@@ -17,7 +17,10 @@ use nodespace_core::playbook::core_plays::{
     TASK_CRITERIA_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::schema::handle_create_schema;
-use nodespace_core::services::{NewNodeLink, NewRelationship, NodeService, NodeServiceError};
+use nodespace_core::services::{
+    CreateNodeParams, InsertPositionOwned, NewNodeLink, NewRelationship, NodeService,
+    NodeServiceError,
+};
 use nodespace_core::PlaybookEngine;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -1285,17 +1288,6 @@ impl Harness {
         status: &str,
         issues: &[&str],
     ) -> Result<String, NodeServiceError> {
-        let links = issues
-            .iter()
-            .map(|issue| NewNodeLink {
-                relationship: NewRelationship {
-                    name: "decisions".to_string(),
-                    target_id: issue.to_string(),
-                    edge_data: json!({}),
-                },
-                new_node_is_target: true,
-            })
-            .collect();
         self.service
             .create_node_in_collections(
                 Node::new(
@@ -1304,9 +1296,35 @@ impl Harness {
                     json!({ "decision_status": status }),
                 ),
                 Vec::new(),
-                links,
+                decision_links(issues),
             )
             .await
+    }
+
+    /// [`Self::try_create_decision`] placed under `parent` in the same
+    /// create: the parented path a create with a parent takes.
+    async fn try_create_decision_under(
+        &self,
+        parent: &str,
+        status: &str,
+        issues: &[&str],
+    ) -> Result<String, NodeServiceError> {
+        self.service
+            .create_placed_node_in_collections(
+                CreateNodeParams {
+                    id: None,
+                    node_type: "decision".to_string(),
+                    content: "A decision".to_string(),
+                    parent_id: Some(parent.to_string()),
+                    position: InsertPositionOwned::End,
+                    properties: json!({ "decision_status": status }),
+                    lifecycle_status: None,
+                },
+                Vec::new(),
+                decision_links(issues),
+            )
+            .await
+            .map(|(id, _)| id)
     }
 
     /// How many decisions exist.
@@ -1317,6 +1335,52 @@ impl Harness {
             .await?
             .len())
     }
+}
+
+/// Links from each of `issues` to a decision being created, through the
+/// issue's `decisions` relationship.
+fn decision_links(issues: &[&str]) -> Vec<NewNodeLink> {
+    issues
+        .iter()
+        .map(|issue| NewNodeLink {
+            relationship: NewRelationship {
+                name: "decisions".to_string(),
+                target_id: issue.to_string(),
+                edge_data: json!({}),
+            },
+            new_node_is_target: true,
+        })
+        .collect()
+}
+
+/// A decision created under a parent is held to the same rules, read once
+/// its parent edge and links are in place.
+#[tokio::test]
+async fn a_decision_created_under_a_parent_is_held_to_the_status_rules() -> Result<()> {
+    let h = Harness::start().await?;
+    let parent = h.create("text", json!({})).await?;
+    let open = h.create("issue", json!({ "status": "open" })).await?;
+
+    assert_rejected(
+        h.try_create_decision_under(&parent, "accepted", &[]).await,
+        CANNOT_BE_CREATED_ACCEPTED,
+        "creating an accepted decision under a parent with nothing linked",
+    );
+    assert_rejected(
+        h.try_create_decision_under(&parent, "in_effect", &[&open])
+            .await,
+        CANNOT_BE_CREATED_IN_EFFECT,
+        "creating a decision in effect under a parent with an open issue linked",
+    );
+    let decision = h
+        .try_create_decision_under(&parent, "accepted", &[&open])
+        .await?;
+    assert_eq!(
+        h.field(&decision, "decision", "decision_status").await?,
+        Some(json!("accepted"))
+    );
+    h.stop().await;
+    Ok(())
 }
 
 /// A decision created already accepted is held to the acceptance rule, which

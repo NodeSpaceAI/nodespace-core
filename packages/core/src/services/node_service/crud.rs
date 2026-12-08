@@ -611,11 +611,8 @@ impl NodeService {
                     service_for_tx
                         .create_new_relationships_in_tx(tx, &created.id, &links)
                         .await?;
-                    // The creation's invariant rules run once the links the
-                    // same call makes have landed, so a rule reads the node as
-                    // it will commit.
                     service_for_tx
-                        .dispatch_invariant_rules_in_tx(tx, &created)
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
                         .await?;
                     Ok(created.id)
                 })
@@ -818,11 +815,13 @@ impl NodeService {
     /// WITHOUT invariant-rule dispatch — returns the fully-resolved `Node`
     /// (normalized properties/title/etc. applied) rather than just its id,
     /// so a caller needing it (both callers do) never has to re-read it back
-    /// through the transaction a second time. The only callers are
-    /// `create_node_in_tx` itself and the invariant-rule action executor
-    /// (`playbook::actions::execute_create_node_in_tx`) — see
-    /// `create_node_in_tx`'s doc for why an invariant action's own
-    /// `create_node` must not recurse into dispatch.
+    /// through the transaction a second time. The invariant-rule action
+    /// executor (`playbook::actions::execute_create_node_in_tx`) calls it so
+    /// an invariant action's own `create_node` never recurses into dispatch
+    /// (see `create_node_in_tx`'s doc). A create that writes edges in the
+    /// same call inserts through `insert_node_in_tx` instead and runs the
+    /// rules itself once the edges land
+    /// ([`Self::dispatch_creation_rules_after_edges_in_tx`]).
     ///
     /// `is_root` must come from the caller: a node being inserted has no
     /// parent edge yet — a composed parent-edge write runs after this, in
@@ -1037,10 +1036,8 @@ impl NodeService {
                         service_for_tx
                             .create_new_relationships_in_tx(tx, &created.id, &links)
                             .await?;
-                        // As in `create_node_in_collections`: the rules read
-                        // the node with its parent edge and links in place.
                         service_for_tx
-                            .dispatch_invariant_rules_in_tx(tx, &created)
+                            .dispatch_creation_rules_after_edges_in_tx(tx, &created)
                             .await?;
                         Ok((created.id, Some(placement)))
                     })
@@ -1080,18 +1077,35 @@ impl NodeService {
         tx: &NodeServiceTx<'_>,
         params: CreateNodeParams,
     ) -> Result<String, NodeServiceError> {
+        let created = self.insert_node_with_parent_in_tx(tx, params).await?;
+        self.dispatch_creation_rules_after_edges_in_tx(tx, &created)
+            .await?;
+        Ok(created.id)
+    }
+
+    /// [`Self::create_node_with_parent_in_tx`] without its creation rules: the
+    /// node and its parent edge, for a caller that writes more edges and then
+    /// runs the rules itself
+    /// ([`Self::dispatch_creation_rules_after_edges_in_tx`]).
+    pub(crate) async fn insert_node_with_parent_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        params: CreateNodeParams,
+    ) -> Result<Node, NodeServiceError> {
         let (node, parent, _node_type) = self.prepare_create_node_with_parent(params).await?;
 
         if let Some((parent_id, _)) = &parent {
             self.ensure_date_exists_in_tx(tx, parent_id).await?;
         }
-        let created_id = self.create_node_in_tx(tx, node, parent.is_none()).await?;
+        let created = self
+            .insert_node_in_tx(tx, node, parent.is_none(), CreateAs::Ordinary)
+            .await?;
         if let Some((parent_id, position)) = parent {
-            self.create_parent_edge_in_tx(tx, &created_id, &parent_id, position.as_ref())
+            self.create_parent_edge_in_tx(tx, &created.id, &parent_id, position.as_ref())
                 .await?;
         }
 
-        Ok(created_id)
+        Ok(created)
     }
 
     /// Create a schema node with its fields on it, in the caller's

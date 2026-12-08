@@ -327,6 +327,10 @@ fn on_creation(
         "on": "node_created",
         "select": { "target_type": target_type },
     });
+    debug_assert_eq!(
+        rule["actions"][0]["action_type"], "reject",
+        "on_creation replaces the message of a rule whose first action is its reject"
+    );
     rule["actions"][0]["params"]["message"] = json!(message);
     rule
 }
@@ -396,10 +400,10 @@ pub fn decision_acceptance_rules() -> serde_json::Value {
         "reject-creating-a-decision-accepted-without-open-work",
         "Refuse to create a decision as accepted when no unfinished issue is linked to it",
         "This decision was not created: it cannot be created as accepted unless an issue that \
-         carries it out, and is not finished, is linked to it in the same create. Nothing was \
-         created. Create it as proposed and link the issue later, or link the issue as you \
-         create it (`--relationship issues=<issue id>`). A decision that is already built or a \
-         rule in force is created as in_effect.",
+         carries it out, and is not finished, is linked to it in the same create (the issue's \
+         decisions link). Create it as proposed and accept it once the issue is linked, or \
+         link the issue as you create it. A decision that is already built or a rule in \
+         force is created as in_effect.",
     );
     json!([change, creation])
 }
@@ -438,8 +442,8 @@ pub fn decision_in_effect_rules() -> serde_json::Value {
         "reject-creating-a-decision-in-effect-with-open-work",
         "Refuse to create a decision as in effect while an issue linked to it is unfinished",
         "This decision was not created: it cannot be created as in_effect while an issue \
-         linked to it in the same create is not finished. Nothing was created. Create it as \
-         accepted with that issue linked, or finish the issue first.",
+         linked to it in the same create is not finished. Create it as accepted with that \
+         issue linked, or finish the issue first.",
     );
     json!([change, creation])
 }

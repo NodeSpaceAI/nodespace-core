@@ -2751,7 +2751,8 @@ impl NodeService {
         let (node_id, skipped) = self
             .with_transaction(move |tx| {
                 Box::pin(async move {
-                    let node_id = service.create_node_with_parent_in_tx(tx, params).await?;
+                    let created = service.insert_node_with_parent_in_tx(tx, params).await?;
+                    let node_id = created.id.clone();
                     let mut skipped = Vec::new();
                     for (index, relationship) in relationships.into_iter().enumerate() {
                         let target =
@@ -2771,6 +2772,10 @@ impl NodeService {
                             )
                             .await?;
                     }
+                    // The rules read the node with its relationships in place.
+                    service
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                        .await?;
                     Ok((node_id, skipped))
                 })
             })
