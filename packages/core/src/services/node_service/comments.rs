@@ -11,37 +11,9 @@
 use super::crud::CreateAs;
 use super::*;
 use crate::models::schema::CREATED_BY_RELATIONSHIP;
-use crate::models::{CommentRange, CoreNodeType, NodeReference};
+use crate::models::{CommentRange, CommentTarget, CommentThread, CoreNodeType, NodeReference};
 use crate::utils::QuoteSearch;
 use std::collections::HashMap;
-
-/// A comment on a node, as [`NodeService::get_comments`] returns it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CommentThread {
-    pub comment: Node,
-    /// The part of the node's text the comment covers; `None` for a comment
-    /// on the whole node.
-    pub range: Option<CommentRange>,
-    /// Where the comment's highlight is drawn in the node's displayed text
-    /// as it is now, worked out on this read and never stored: `None` for a
-    /// comment on the whole node, and for a range comment whose highlight is
-    /// lost.
-    pub highlight: Option<CommentRange>,
-    /// Its replies, in order.
-    pub replies: Vec<Node>,
-    /// Who wrote the comment and each reply: the person its `created_by`
-    /// names, keyed by the comment's or the reply's id. One with no author,
-    /// as in a database that records none, is absent.
-    pub authors: HashMap<String, NodeReference>,
-}
-
-impl CommentThread {
-    /// Whether this is a range comment whose text can no longer be found in
-    /// the node: shown among the whole-node comments with its quote.
-    pub fn highlight_lost(&self) -> bool {
-        self.range.is_some() && self.highlight.is_none()
-    }
-}
 
 /// How many comments are on a node and how many replies they have, as
 /// [`NodeService::count_comments`] returns it.
@@ -242,17 +214,64 @@ impl NodeService {
             .get_comments_on(node_id)
             .await
             .map_err(NodeServiceError::from_store)?;
+        self.threads_of(
+            comments
+                .into_iter()
+                .map(|(comment, edge)| (comment, node_id.to_string(), edge))
+                .collect(),
+        )
+        .await
+    }
+
+    /// The comments on `root_id` and on every node under it, each naming the
+    /// node it is on, with its range and its replies in order: what a page
+    /// shows of its comments. They come in outline order: those on `root_id`
+    /// first, then those on each node under it depth first in sibling order;
+    /// on one node, range comments before whole-node ones, then oldest
+    /// first, then by id. The subtree is read in one query; nothing is
+    /// written.
+    pub async fn get_root_comments(
+        &self,
+        root_id: &str,
+    ) -> Result<Vec<CommentThread>, NodeServiceError> {
+        let comments = self
+            .store
+            .get_comments_under(root_id)
+            .await
+            .map_err(NodeServiceError::from_store)?;
+        self.threads_of(comments).await
+    }
+
+    /// The thread of each comment, given with the node it is on and its
+    /// `comment_on` edge's fields: its range, where that is drawn now, its
+    /// replies and who wrote each. A target's displayed text is read once,
+    /// at its first range comment.
+    async fn threads_of(
+        &self,
+        comments: Vec<(Node, String, serde_json::Value)>,
+    ) -> Result<Vec<CommentThread>, NodeServiceError> {
+        let comment_ids: Vec<String> = comments.iter().map(|(c, _, _)| c.id.clone()).collect();
+        let mut replies = self
+            .store
+            .get_children_of(&comment_ids)
+            .await
+            .map_err(NodeServiceError::from_store)?;
         let mut threads = Vec::with_capacity(comments.len());
-        let mut shown = Shown::Unread;
-        for (comment, edge) in comments {
+        let mut shown: HashMap<String, Shown> = HashMap::new();
+        for (comment, target_id, edge) in comments {
             let range = comment_range(&comment.id, edge)?;
             let highlight = match &range {
-                Some(range) => self.resolve(node_id, &mut shown, range).await?,
+                Some(range) => {
+                    let target_shown = shown.entry(target_id.clone()).or_insert(Shown::Unread);
+                    self.resolve(&target_id, target_shown, range).await?
+                }
                 None => None,
             };
-            let replies = self.get_children(&comment.id).await?;
+            let replies = replies.remove(&comment.id).unwrap_or_default();
             threads.push(CommentThread {
+                highlight_lost: range.is_some() && highlight.is_none(),
                 comment,
+                target_id,
                 range,
                 highlight,
                 replies,
@@ -462,6 +481,54 @@ impl NodeService {
             "Node '{id}' is a '{}' node, not a comment or a reply",
             node.node_type
         )))
+    }
+
+    /// The comment `id` is, or the comment `id` replies to, with the node
+    /// that comment is on: where a link to a comment or a reply leads.
+    /// Refused when `id` does not exist or is neither.
+    pub async fn get_comment_target(&self, id: &str) -> Result<CommentTarget, NodeServiceError> {
+        let node = self
+            .get_node(id)
+            .await?
+            .ok_or_else(|| NodeServiceError::node_not_found(id))?;
+        let comment_id = if self
+            .type_is_a(&node.node_type, CoreNodeType::Comment)
+            .await?
+        {
+            node.id
+        } else if self
+            .type_is_a(&node.node_type, CoreNodeType::CommentReply)
+            .await?
+        {
+            self.get_parent(id)
+                .await?
+                .ok_or_else(|| {
+                    NodeServiceError::query_failed(format!("Reply '{id}' is under no comment"))
+                })?
+                .id
+        } else {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Node '{id}' is a '{}' node, not a comment or a reply",
+                node.node_type
+            )));
+        };
+        let target_id = self
+            .store
+            .get_edge_targets_by_source(
+                std::slice::from_ref(&comment_id),
+                crate::models::COMMENT_ON,
+            )
+            .await
+            .map_err(NodeServiceError::from_store)?
+            .remove(&comment_id)
+            .and_then(|targets| targets.into_iter().next())
+            .ok_or_else(|| {
+                NodeServiceError::query_failed(format!("Comment '{comment_id}' is on no node"))
+            })?;
+        Ok(CommentTarget {
+            comment_id,
+            target_id,
+        })
     }
 }
 
@@ -688,6 +755,242 @@ mod tests {
         assert!(ranged_thread.replies.is_empty());
         // A comment is a root.
         assert!(svc.get_parent(&whole).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_roots_comments_are_those_on_it_and_on_every_node_under_it() {
+        let (svc, _tmp) = service().await;
+        let root = text(&svc, "the page", None).await;
+        let child = text(&svc, "a child", Some(&root)).await;
+        let grandchild = text(&svc, "the quick fox", Some(&child)).await;
+        let other = text(&svc, "another page", None).await;
+        let other_child = text(&svc, "its child", Some(&other)).await;
+
+        let on_grandchild = svc
+            .create_comment(&grandchild, "on a word", Some(range(4, 9, "quick")))
+            .await
+            .unwrap();
+        let on_root = svc
+            .create_comment(&root, "on the page", None)
+            .await
+            .unwrap();
+        let on_child = svc
+            .create_comment(&child, "on the child", None)
+            .await
+            .unwrap();
+        svc.create_comment(&other, "elsewhere", None).await.unwrap();
+        svc.create_comment(&other_child, "elsewhere too", None)
+            .await
+            .unwrap();
+        let first = svc.reply_to_comment(&on_grandchild, "first").await.unwrap();
+        let second = svc
+            .reply_to_comment(&on_grandchild, "second")
+            .await
+            .unwrap();
+
+        let threads = svc.get_root_comments(&root).await.unwrap();
+        let thread = |id: &str| threads.iter().find(|t| t.comment.id == id).unwrap();
+
+        assert_eq!(
+            comment_ids(&threads),
+            vec![on_root.clone(), on_child.clone(), on_grandchild.clone()],
+            "only the comments on the root and the nodes under it, in outline order"
+        );
+        assert_eq!(thread(&on_root).target_id, root);
+        assert_eq!(thread(&on_child).target_id, child);
+        assert_eq!(thread(&on_grandchild).target_id, grandchild);
+        assert_eq!(
+            thread(&on_grandchild)
+                .replies
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![first.as_str(), second.as_str()]
+        );
+        assert_eq!(thread(&on_grandchild).range, Some(range(4, 9, "quick")));
+        assert_eq!(thread(&on_grandchild).highlight, Some(range(4, 9, "quick")));
+
+        // The same threads the per-node read gives, each naming its node.
+        for node in [&root, &child, &grandchild] {
+            let on_node = svc.get_comments(node).await.unwrap();
+            assert!(on_node.iter().all(|t| &t.target_id == node));
+            for per_node in on_node {
+                assert_eq!(thread(&per_node.comment.id), &per_node);
+            }
+        }
+
+        // A node under a page reads only its own subtree's comments, and a
+        // reply has none under it.
+        assert_eq!(
+            comment_ids(&svc.get_root_comments(&child).await.unwrap()),
+            vec![on_child.clone(), on_grandchild.clone()]
+        );
+        assert!(svc.get_root_comments(&first).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_comment_on_a_page_carries_all_its_replies_in_order() {
+        let (svc, _tmp) = service().await;
+        let root = text(&svc, "the page", None).await;
+        let child = text(&svc, "a child", Some(&root)).await;
+        let mut expected: HashMap<String, Vec<String>> = HashMap::new();
+        for (target, replies) in [(&root, 3), (&root, 0), (&child, 2), (&child, 1)] {
+            let comment = svc.create_comment(target, "a note", None).await.unwrap();
+            let mut ids = Vec::new();
+            for n in 0..replies {
+                ids.push(
+                    svc.reply_to_comment(&comment, &format!("reply {n}"))
+                        .await
+                        .unwrap(),
+                );
+            }
+            expected.insert(comment, ids);
+        }
+
+        let threads = svc.get_root_comments(&root).await.unwrap();
+        assert_eq!(threads.len(), 4);
+        for thread in &threads {
+            let replies: Vec<String> = thread.replies.iter().map(|r| r.id.clone()).collect();
+            assert_eq!(replies, expected[&thread.comment.id]);
+            let one_by_one: Vec<String> = svc
+                .get_children(&thread.comment.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect();
+            assert_eq!(
+                replies, one_by_one,
+                "the order a node's children are read in"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_roots_comments_come_in_outline_order_and_range_comments_first_on_a_node() {
+        let (svc, _tmp) = service().await;
+        let root = text(&svc, "the page", None).await;
+        // The second child is made first; the first child is made after it
+        // and placed before it, so sibling order differs from creation order.
+        let second_child = text(&svc, "second child", Some(&root)).await;
+        let first_child = svc
+            .create_node_with_parent(CreateNodeParams {
+                id: None,
+                node_type: "text".to_string(),
+                content: "first child".to_string(),
+                parent_id: Some(root.clone()),
+                position: crate::services::InsertPositionOwned::Beginning,
+                properties: json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap();
+        let grandchild = text(&svc, "under the first", Some(&first_child)).await;
+        assert_eq!(
+            svc.get_children(&root)
+                .await
+                .unwrap()
+                .iter()
+                .map(|n| n.id.clone())
+                .collect::<Vec<_>>(),
+            vec![first_child.clone(), second_child.clone()],
+            "the later-made child is first among its siblings"
+        );
+
+        // The oldest comment is on the last node in the outline.
+        let on_second = svc
+            .create_comment(&second_child, "oldest", None)
+            .await
+            .unwrap();
+        let on_grandchild = svc
+            .create_comment(&grandchild, "on the grandchild", None)
+            .await
+            .unwrap();
+        let first_whole = svc
+            .create_comment(&first_child, "whole, older", None)
+            .await
+            .unwrap();
+        let on_root = svc
+            .create_comment(&root, "on the page", None)
+            .await
+            .unwrap();
+        // Apart in time, so the two whole-node comments' order is by age.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let second_whole = svc
+            .create_comment(&first_child, "whole, newer", None)
+            .await
+            .unwrap();
+        let ranged = svc
+            .create_comment_by_quote(&first_child, "on a word", "child")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            comment_ids(&svc.get_root_comments(&root).await.unwrap()),
+            vec![
+                on_root,
+                // On one node: range comments first, then oldest first.
+                ranged,
+                first_whole,
+                second_whole,
+                // Depth first: the first child's child before the second child.
+                on_grandchild,
+                on_second,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_comment_or_a_reply_leads_to_the_comment_and_the_node_it_is_on() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "commented on", None).await;
+        let comment = svc.create_comment(&target, "a note", None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, "a reply").await.unwrap();
+        let expected = CommentTarget {
+            comment_id: comment.clone(),
+            target_id: target.clone(),
+        };
+
+        assert_eq!(svc.get_comment_target(&comment).await.unwrap(), expected);
+        assert_eq!(svc.get_comment_target(&reply).await.unwrap(), expected);
+        assert!(matches!(
+            svc.get_comment_target(&target).await,
+            Err(NodeServiceError::InvalidUpdate(_))
+        ));
+        assert!(matches!(
+            svc.get_comment_target("00000000-0000-0000-0000-000000000000")
+                .await,
+            Err(NodeServiceError::NodeNotFound { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn each_highlight_under_a_root_is_drawn_in_its_own_nodes_text() {
+        let (svc, _tmp) = service().await;
+        let root = text(&svc, "the quick fox", None).await;
+        let child = text(&svc, "a slow quick dog", Some(&root)).await;
+        svc.create_comment_by_quote(&root, "x", "quick")
+            .await
+            .unwrap();
+        svc.create_comment_by_quote(&child, "y", "quick")
+            .await
+            .unwrap();
+        svc.create_comment_by_quote(&child, "z", "dog")
+            .await
+            .unwrap();
+
+        let threads = svc.get_root_comments(&root).await.unwrap();
+        let highlight = |target: &str, quote: &str| {
+            threads
+                .iter()
+                .find(|t| t.target_id == target && t.range.as_ref().unwrap().quote == quote)
+                .unwrap()
+                .highlight
+                .clone()
+        };
+        assert_eq!(highlight(&root, "quick"), Some(range(4, 9, "quick")));
+        assert_eq!(highlight(&child, "quick"), Some(range(7, 12, "quick")));
+        assert_eq!(highlight(&child, "dog"), Some(range(13, 16, "dog")));
     }
 
     /// An author that answers one person for every database.
@@ -1610,7 +1913,7 @@ mod tests {
         // The same range a selection of that text in the app stores.
         assert_eq!(threads[0].range, Some(range(9, 21, "new importer")));
         assert_eq!(threads[0].highlight, Some(range(9, 21, "new importer")));
-        assert!(!threads[0].highlight_lost());
+        assert!(!threads[0].highlight_lost);
     }
 
     #[tokio::test]
@@ -1705,9 +2008,9 @@ mod tests {
         // Gone, or repeated away from the range: lost.
         set_content(&svc, &target, "the slow fox").await;
         let thread = svc.get_comments(&target).await.unwrap().remove(0);
-        assert!(thread.highlight_lost());
+        assert!(thread.highlight_lost);
         set_content(&svc, &target, "a quick, quick fox").await;
-        assert!(svc.get_comments(&target).await.unwrap()[0].highlight_lost());
+        assert!(svc.get_comments(&target).await.unwrap()[0].highlight_lost);
         assert_eq!(
             svc.count_comments(&target).await.unwrap().lost_highlights,
             1
@@ -1776,6 +2079,7 @@ mod tests {
         let edge_before = svc.store().get_comments_on(&target).await.unwrap();
 
         svc.get_comments(&target).await.unwrap();
+        svc.get_root_comments(&target).await.unwrap();
         svc.get_highlights(&target).await.unwrap();
         svc.count_comments(&target).await.unwrap();
 

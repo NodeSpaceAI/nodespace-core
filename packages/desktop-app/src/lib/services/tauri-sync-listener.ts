@@ -45,6 +45,7 @@ import { isActiveDatabaseEvent } from '$lib/stores/database.svelte';
 import { collectionsState } from '$lib/stores/collections.svelte';
 import { notifyRelationshipChanged } from './relationship-changes';
 import { notifyWatchCatchUp, stampChange } from './event-catch-up';
+import { commentsStore } from '$lib/stores/comments.svelte';
 
 const log = createLogger('TauriSync');
 
@@ -391,7 +392,8 @@ function flushPendingHasChildOps(): void {
 function loadAttachedSubtree(parentId: string, childId: string): void {
   // A later op in the same burst may have moved it on.
   if (structureTree.getParent(childId) !== parentId) return;
-  const parentHeld = sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
+  const parentHeld =
+    sharedNodeStore.hasNode(parentId) || structureTree.getParent(parentId) !== null;
   // A node whose children are in the tree has been read already.
   if (!parentHeld || structureTree.hasChildren(childId)) return;
   sharedNodeStore
@@ -434,6 +436,9 @@ function applyTypedEdgeChange(relationshipType: string, fromId: string, toId: st
   }
 }
 
+/** Unsubscribes the comments store from this window's own deletes; set while initialized. */
+let stopCommentsOnDelete: (() => void) | null = null;
+
 /**
  * Initialize Tauri real-time synchronization event listeners
  *
@@ -450,6 +455,12 @@ export async function initializeTauriSyncListeners(): Promise<void> {
   }
 
   log.info('Initializing Tauri real-time sync listeners');
+
+  // Deleting a node deletes the comments on it and its descendants, and a merge moves
+  // them to the node merged into. This window's own deletes are not echoed back as
+  // events, so the shown comments are read again (coalesced across a burst of deletes).
+  stopCommentsOnDelete?.();
+  stopCommentsOnDelete = sharedNodeStore.onNodeDeletePersisted(() => commentsStore.refreshAll());
 
   // Clear any coalescer state (and stale in-flight timers) from a prior init.
   resetNodeFetchCoalescer();
@@ -483,6 +494,9 @@ export async function initializeTauriSyncListeners(): Promise<void> {
         scheduleSavedQueryRefresh();
       }
 
+      // A comment added by another client is shown by the viewers of its node's root.
+      commentsStore.noteCommentEvent(event.payload.id, event.payload.nodeType);
+
       // Fetch full node data since the node might be in the current view.
       // Bursts are coalesced into one render per chunk.
       enqueueNodeFetch(event.payload.id);
@@ -492,6 +506,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       const nodeId = event.payload.id;
       log.debug(`node:updated received`, { nodeId });
+      commentsStore.noteCommentEvent(nodeId, event.payload.nodeType);
       enqueueNodeFetch(nodeId);
     });
 
@@ -501,6 +516,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       // A read in flight must neither restore the node nor place it again.
       stampChange('node', event.payload.id);
       stampChange('edge', event.payload.id);
+      commentsStore.noteNodeDeleted(event.payload.id);
       // Evict any coalesced re-fetch first so a delete racing an upsert in the
       // same window can't be clobbered by the queued fetch re-adding the node.
       cancelPendingNodeFetch(event.payload.id);
@@ -596,6 +612,8 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       // Open viewers re-read their pages (and each page's backlinks with
       // them), and relationship fields re-read their node's edges.
       notifyWatchCatchUp();
+      // Comment events may be missing too: the shown comments are read again.
+      commentsStore.refreshAll();
       // The sidebars list nodes and memberships whose events may be missing.
       scheduleCollectionRefresh(collectionsState.state.selectedCollectionId ?? undefined);
       scheduleSchemaRefresh();

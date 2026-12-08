@@ -47,6 +47,7 @@ vi.mock('$lib/services/backend-adapter', () => ({
     createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
     updateNode: vi.fn().mockResolvedValue(null),
     deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
+    deleteMergedNode: vi.fn().mockResolvedValue({ existed: true, deleted_count: 1 }),
     getChildren: vi.fn().mockResolvedValue([]),
     getChildrenTree: vi.fn().mockResolvedValue(null),
     getDescendants: vi.fn().mockResolvedValue([]),
@@ -1266,6 +1267,19 @@ describe('ReactiveNodeService - Combine Nodes', () => {
     expect(events.nodeDeleted).toHaveBeenCalledWith('node-2');
   });
 
+  it('deletes the merged node as a merge into the previous node, so its comments move there', () => {
+    const store = SharedNodeStore.getInstance();
+    const merged = vi.spyOn(store, 'deleteMergedNode');
+    const plain = vi.spyOn(store, 'deleteNode');
+
+    service.combineNodes('node-2', 'node-1');
+
+    expect(merged).toHaveBeenCalledWith('node-2', 'node-1', expect.anything(), ['node-1']);
+    expect(plain).not.toHaveBeenCalledWith('node-2', expect.anything(), expect.anything(), expect.anything());
+    merged.mockRestore();
+    plain.mockRestore();
+  });
+
   it('fires hierarchyChanged event', () => {
     service.combineNodes('node-2', 'node-1');
 
@@ -1917,7 +1931,7 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
             if (to) childrenOf.set(to, [...(childrenOf.get(to) ?? []), moving]);
           })
       );
-      const deleteSpy = vi.spyOn(_sharedNodeStore, 'deleteNode');
+      const deleteSpy = vi.spyOn(_sharedNodeStore, 'deleteMergedNode');
       spies.push(deleteSpy);
       return { deleteSpy, childrenOf };
     }

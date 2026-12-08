@@ -1272,9 +1272,9 @@ async fn written_comment(ns: &NodeService, id: &str, tool: &str) -> Result<Value
 /// Every comment on a node, oldest first, each with who wrote it, the text it
 /// is on and its replies: what `get_node` with `comments` adds, as
 /// `nodespace node get --comments --json` gives it.
-fn comment_threads_json(threads: &[nodespace_core::services::CommentThread]) -> Value {
+fn comment_threads_json(threads: &[nodespace_core::models::CommentThread]) -> Value {
     let with_author = |node: &nodespace_core::models::Node,
-                       thread: &nodespace_core::services::CommentThread| {
+                       thread: &nodespace_core::models::CommentThread| {
         let mut value = comment_summary(node);
         value["author"] = thread.authors.get(&node.id).map_or(
             Value::Null,
@@ -1287,7 +1287,7 @@ fn comment_threads_json(threads: &[nodespace_core::services::CommentThread]) -> 
         .map(|thread| {
             let mut value = with_author(&thread.comment, thread);
             value["quote"] = json!(thread.range.as_ref().map(|range| &range.quote));
-            value["highlight_lost"] = json!(thread.highlight_lost());
+            value["highlight_lost"] = json!(thread.highlight_lost);
             value["replies"] = thread
                 .replies
                 .iter()

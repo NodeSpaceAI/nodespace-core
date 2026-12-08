@@ -108,6 +108,14 @@ pub struct DeleteNodeInput {
 }
 
 #[derive(Debug)]
+pub struct DeleteMergedNodeInput {
+    pub node_id: String,
+    pub version: Option<i64>,
+    /// The node it was merged into, which takes its comments.
+    pub survivor_id: String,
+}
+
+#[derive(Debug)]
 pub struct DeleteNodeOutput {
     pub node_id: String,
     pub existed: bool,
@@ -884,6 +892,37 @@ pub async fn delete_node(
 
     let result = node_service.delete_node(&input.node_id, version).await?;
 
+    Ok(DeleteNodeOutput {
+        node_id: input.node_id,
+        existed: result.existed,
+        deleted_count: result.deleted_count,
+    })
+}
+
+/// Delete a node merged into `survivor_id`, moving its comments there, at
+/// `version` or else its current version. A node already gone is reported
+/// with `existed: false` rather than refused; a missing survivor is
+/// [`OpsError::NotFound`].
+pub async fn delete_merged_node(
+    node_service: &Arc<NodeService>,
+    input: DeleteMergedNodeInput,
+) -> Result<DeleteNodeOutput, OpsError> {
+    let version = match input.version {
+        Some(v) => v,
+        None => match node_service.get_node(&input.node_id).await? {
+            Some(node) => node.version,
+            None => {
+                return Ok(DeleteNodeOutput {
+                    node_id: input.node_id,
+                    existed: false,
+                    deleted_count: 0,
+                })
+            }
+        },
+    };
+    let result = node_service
+        .delete_merged_node(&input.node_id, version, &input.survivor_id)
+        .await?;
     Ok(DeleteNodeOutput {
         node_id: input.node_id,
         existed: result.existed,

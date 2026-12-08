@@ -1,0 +1,230 @@
+/**
+ * The Comments panel and its threads: the panel lists a root's comments grouped by
+ * node, says when they are unavailable without showing a count, and adds a comment on
+ * the node it is open on; a thread shows an author only when one is recorded, asks
+ * before deleting and says how many replies go with the comment, and replies one level
+ * deep.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
+
+vi.mock('$lib/utils/logger', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
+}));
+
+import type { CommentThread, Node } from '$lib/types';
+
+const mockGetRootComments = vi.fn<(rootId: string) => Promise<CommentThread[]>>();
+const mockCreateComment = vi.fn<(targetId: string, content: string) => Promise<Node>>();
+const mockReply = vi.fn<(commentId: string, content: string) => Promise<Node>>();
+const mockDelete = vi.fn<(id: string, version: number) => Promise<unknown>>();
+const mockEdit = vi.fn<(id: string, content: string, version: number) => Promise<Node>>();
+vi.mock('$lib/services/backend-adapter', () => ({
+  backendAdapter: {
+    getRootComments: (rootId: string) => mockGetRootComments(rootId),
+    createComment: (targetId: string, content: string) => mockCreateComment(targetId, content),
+    replyToComment: (commentId: string, content: string) => mockReply(commentId, content),
+    deleteComment: (id: string, version: number) => mockDelete(id, version),
+    editComment: (id: string, content: string, version: number) => mockEdit(id, content, version)
+  }
+}));
+
+import CommentsPanel from '$lib/components/comments/comments-panel.svelte';
+import { commentsStore } from '$lib/stores/comments.svelte';
+
+function node(id: string, nodeType: string, content: string, version = 1): Node {
+  return {
+    id,
+    nodeType,
+    content,
+    version,
+    createdAt: '2026-12-01T10:00:00Z',
+    modifiedAt: '2026-12-01T10:00:00Z',
+    properties: {},
+    lifecycleStatus: 'active'
+  };
+}
+
+function thread(
+  id: string,
+  targetId: string,
+  content: string,
+  replies: Node[] = [],
+  authors: CommentThread['authors'] = {}
+): CommentThread {
+  return {
+    comment: node(id, 'comment', content, 3),
+    targetId,
+    range: null,
+    highlight: null,
+    highlightLost: false,
+    replies,
+    authors
+  };
+}
+
+let detach: (() => void) | null = null;
+
+async function openPanel(threads: CommentThread[] | Error, targetId = 'root') {
+  if (threads instanceof Error) mockGetRootComments.mockRejectedValue(threads);
+  else mockGetRootComments.mockResolvedValue(threads);
+  detach = commentsStore.attach('root');
+  await waitFor(() => expect(commentsStore.get('root')?.status).not.toBe('loading'));
+  return render(CommentsPanel, {
+    props: { rootId: 'root', paneId: 'pane', targetId, activeCommentId: null }
+  });
+}
+
+describe('CommentsPanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    detach?.();
+    detach = null;
+  });
+
+  it('groups threads by the node they are on, in the order given, with the total', async () => {
+    const { container, getByText } = await openPanel([
+      thread('c1', 'root', 'On the root', [node('r1', 'comment-reply', 'Agreed')]),
+      thread('c2', 'child', 'On the child')
+    ]);
+
+    const groups = [...container.querySelectorAll('[data-comment-group]')];
+    expect(groups.map((g) => g.getAttribute('data-comment-group'))).toEqual(['root', 'child']);
+    expect(container.querySelector('.comments-panel__count')?.textContent).toBe('3');
+    getByText('Agreed');
+  });
+
+  it("separates the root's comments from its descendants' when there are both", async () => {
+    const { container } = await openPanel([
+      thread('c1', 'root', 'On the root'),
+      thread('c2', 'child', 'On the child'),
+      thread('c3', 'grandchild', 'On the grandchild')
+    ]);
+
+    const list = container.querySelector('[data-comments-list]') as HTMLElement;
+    const order = [...list.children].map(
+      (el) =>
+        el.getAttribute('data-comment-group') ??
+        (el.hasAttribute('data-comments-separator') ? '---' : '?')
+    );
+    expect(order).toEqual(['root', '---', 'child', 'grandchild']);
+  });
+
+  it.each([
+    ['only the root', [thread('c1', 'root', 'On the root')]],
+    ['only descendants', [thread('c2', 'child', 'One'), thread('c3', 'other', 'Two')]]
+  ])('shows no separator when there are %s comments', async (_case, threads) => {
+    const { container } = await openPanel(threads);
+
+    expect(container.querySelector('[data-comments-separator]')).toBeNull();
+  });
+
+  it('says comments are unavailable when the daemon cannot be reached, with no count', async () => {
+    const { container, getByText } = await openPanel(new Error('unreachable'));
+
+    getByText(/Comments are unavailable/);
+    expect(container.querySelector('.comments-panel__count')).toBeNull();
+    expect(container.querySelector('[data-comments-composer]')).toBeNull();
+  });
+
+  it('adds a comment on the node it is open on', async () => {
+    const { getByLabelText, getByRole } = await openPanel([], 'child');
+    mockCreateComment.mockResolvedValue(node('c9', 'comment', 'New'));
+
+    await fireEvent.input(getByLabelText('New comment'), { target: { value: 'New' } });
+    await fireEvent.click(getByRole('button', { name: 'Comment' }));
+
+    await waitFor(() => expect(mockCreateComment).toHaveBeenCalledWith('child', 'New'));
+  });
+
+  it('shows an author only when one is recorded', async () => {
+    const { container, getByText } = await openPanel([
+      thread('c1', 'root', 'Signed', [], {
+        c1: { id: 'p1', title: 'Ada Lovelace', nodeType: 'person' }
+      }),
+      thread('c2', 'root', 'Unsigned')
+    ]);
+
+    getByText('Ada Lovelace');
+    const unsigned = container.querySelector('[data-comment-id="c2"]');
+    expect(unsigned?.querySelector('.comment__author')).toBeNull();
+  });
+
+  it('asks before deleting, says how many replies go, and deletes at the shown version', async () => {
+    const { container, getByText, getByRole } = await openPanel([
+      thread('c1', 'root', 'Parent', [
+        node('r1', 'comment-reply', 'One'),
+        node('r2', 'comment-reply', 'Two')
+      ])
+    ]);
+    mockDelete.mockResolvedValue({ id: 'c1', deletedCount: 3 });
+
+    const comment = container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+    await fireEvent.click(comment.querySelector('[aria-label="Delete"]') as HTMLElement);
+    getByText('Delete this comment and its 2 replies?');
+    expect(mockDelete).not.toHaveBeenCalled();
+
+    const confirm = getByRole('alert');
+    await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('c1', 3));
+  });
+
+  it('saves an edit at the version shown, and a cancelled edit writes nothing', async () => {
+    const { container, getByRole } = await openPanel([thread('c1', 'root', 'Before')]);
+    mockEdit.mockResolvedValue(node('c1', 'comment', 'After', 4));
+    const comment = () => container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'Changed my mind' }
+    });
+    await fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    expect(mockEdit).not.toHaveBeenCalled();
+    expect(comment().querySelector('textarea')).toBeNull();
+
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'After' }
+    });
+    await fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockEdit).toHaveBeenCalledWith('c1', 'After', 3));
+  });
+
+  it('says an edit failed, keeps the text, and reads the comments again', async () => {
+    const { container, getByRole, findByRole } = await openPanel([thread('c1', 'root', 'Before')]);
+    mockEdit.mockRejectedValue(new Error('VERSION_CONFLICT'));
+    const comment = () => container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    await fireEvent.input(within(comment()).getByLabelText('Edit comment'), {
+      target: { value: 'After' }
+    });
+    mockGetRootComments.mockClear();
+
+    await fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    expect((await findByRole('alert')).textContent).toContain('Could not save the edit');
+    expect((within(comment()).getByLabelText('Edit comment') as HTMLTextAreaElement).value).toBe(
+      'After'
+    );
+    await waitFor(() => expect(mockGetRootComments).toHaveBeenCalledWith('root'));
+  });
+
+  it('offers one Reply per thread, and none on a reply', async () => {
+    const { getAllByRole, getByLabelText, getByRole } = await openPanel([
+      thread('c1', 'root', 'Parent', [node('r1', 'comment-reply', 'One')])
+    ]);
+    expect(getAllByRole('button', { name: 'Reply' })).toHaveLength(1);
+    mockReply.mockResolvedValue(node('r2', 'comment-reply', 'Two'));
+
+    await fireEvent.click(getByRole('button', { name: 'Reply' }));
+    await fireEvent.input(getByLabelText('Reply'), { target: { value: 'Two' } });
+    await fireEvent.click(getByRole('button', { name: 'Reply' }));
+
+    await waitFor(() => expect(mockReply).toHaveBeenCalledWith('c1', 'Two'));
+  });
+});

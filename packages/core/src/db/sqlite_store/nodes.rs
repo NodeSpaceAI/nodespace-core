@@ -394,6 +394,80 @@ ORDER BY node_id"#,
     )
 }
 
+/// The comments on `?1` and on each of its `has_child` descendants, each
+/// row the comment's node columns followed by the id of the node it is on,
+/// that node's outline path and the comment's `comment_on` edge fields.
+///
+/// The outline path is carried down the walk: a JSON array holding, for
+/// each step from `?1` down to the node, the child's sibling order on its
+/// `has_child` edge and its id, so comparing two paths step by step puts a
+/// node after its ancestors and among its siblings in their stored order,
+/// as the outline shows it. `?1` itself has the empty path. A node already
+/// on the path is not walked again, so the walk ends even over a
+/// `has_child` cycle.
+///
+/// The walk takes no path through a comment: a comment is a root, so no
+/// `has_child` edge leads to it and its replies are never reached as part
+/// of the subtree. `CROSS JOIN` keeps the walked row outside, so each step
+/// finds a node's children through an index led by `in_node` and the
+/// comments on a node through `idx_rel_out`, never by scanning every edge of
+/// a type.
+fn comments_under_sql() -> String {
+    format!(
+        r#"WITH RECURSIVE subtree(node_id, path) AS (
+    SELECT ?1, json('[]')
+    UNION ALL
+    SELECT r.out_node,
+           json_insert(s.path, '$[#]',
+               json_array(json_extract(r.properties, '$.order'), r.out_node))
+    FROM subtree s CROSS JOIN relationship r
+        ON r.in_node = s.node_id AND r.relationship_type = 'has_child'
+    WHERE r.out_node != ?1 AND instr(s.path, json_quote(r.out_node)) = 0
+)
+SELECT n.*, r.out_node AS comment_target_id, s.path AS comment_target_path,
+       r.properties AS comment_on_properties
+FROM subtree s CROSS JOIN relationship r
+    ON r.out_node = s.node_id AND r.relationship_type = '{comment_on}'
+JOIN node n ON n.id = r.in_node
+WHERE {is_comment}"#,
+        comment_on = crate::models::COMMENT_ON,
+        is_comment =
+            crate::db::schema::is_a_sql("n.node_type", &[crate::models::CoreNodeType::Comment]),
+    )
+}
+
+/// The `has_child` children of each id in the JSON array `?1`, each row the
+/// child's node columns followed by its parent's id, in sibling order as
+/// `get_children` sorts it. `CROSS JOIN` keeps the id list outside, so each
+/// parent's children are found through an index led by `in_node`, never by
+/// scanning every `has_child` edge.
+const CHILDREN_OF_SQL: &str = "SELECT n.*, r.in_node AS child_parent_id \
+     FROM json_each(?1) p CROSS JOIN relationship r \
+         ON r.in_node = p.value AND r.relationship_type = 'has_child' \
+     JOIN node n ON n.id = r.out_node \
+     ORDER BY json_extract(r.properties, '$.order') ASC";
+
+/// One step of a node's outline path: the sibling order its `has_child`
+/// edge stores, absent when it stores none, and the node's id.
+type OutlineStep = (Option<f64>, String);
+
+/// How outline path `a` compares with `b`, step by step: by sibling order,
+/// an absent order before any number as `get_children` sorts it, then by
+/// id; a node before the nodes under it.
+fn cmp_outline(a: &[OutlineStep], b: &[OutlineStep]) -> std::cmp::Ordering {
+    for ((a_order, a_id), (b_order, b_id)) in a.iter().zip(b) {
+        let by_order = match (a_order, b_order) {
+            (Some(a), Some(b)) => a.total_cmp(b),
+            (a, b) => a.is_some().cmp(&b.is_some()),
+        };
+        let step = by_order.then_with(|| a_id.cmp(b_id));
+        if step.is_ne() {
+            return step;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 /// Why the comments on `from_id` cannot move to `to_id`, when they cannot:
 /// `to_id` is a node whose type takes no comments. `None` when `from_id` has
 /// no comments, or `to_id` takes them or does not exist (a write naming a
@@ -1939,6 +2013,50 @@ impl SqliteStore {
         Ok(comments)
     }
 
+    /// The comments on `root_id` and on every `has_child` descendant of it,
+    /// read in one query, each with the id of the node it is on and its
+    /// `comment_on` edge's stored fields, in outline order: the comments on
+    /// `root_id` first, then those on each node under it as the outline
+    /// lists them, depth first in sibling order. On one node, range comments
+    /// come before whole-node ones, then oldest first, then by id.
+    pub async fn get_comments_under(&self, root_id: &str) -> Result<Vec<(Node, String, Value)>> {
+        let conn = self.read().await?;
+        let mut rows = conn
+            .query(&comments_under_sql(), libsql::params![root_id.to_string()])
+            .await
+            .context("Failed to read the comments under a node")?;
+        let mut comments = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let node = Self::row_to_node(&row)?;
+            let columns = row.column_count();
+            let target_id: String = row
+                .get(columns - 3)
+                .context("Failed to read the node a comment is on")?;
+            let path: String = row
+                .get(columns - 2)
+                .context("Failed to read the outline path of a commented node")?;
+            let path: Vec<OutlineStep> = serde_json::from_str(&path)
+                .context("A commented node's outline path is not a list of orders and ids")?;
+            let edge: String = row
+                .get(columns - 1)
+                .context("Failed to read a comment's comment_on fields")?;
+            let edge: Value = serde_json::from_str(&edge)
+                .context("A comment's comment_on fields are not JSON")?;
+            comments.push((path, node, target_id, edge));
+        }
+        let whole_node = |edge: &Value| edge.as_object().is_none_or(|fields| fields.is_empty());
+        comments.sort_by(|(a_path, a, _, a_edge), (b_path, b, _, b_edge)| {
+            cmp_outline(a_path, b_path)
+                .then_with(|| whole_node(a_edge).cmp(&whole_node(b_edge)))
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(comments
+            .into_iter()
+            .map(|(_, node, target_id, edge)| (node, target_id, edge))
+            .collect())
+    }
+
     /// How many comments are on `node_id`, and how many replies those
     /// comments have, read without their text.
     pub async fn count_comments_on(&self, node_id: &str) -> Result<(u64, u64)> {
@@ -3205,6 +3323,34 @@ impl SqliteStore {
             nodes.push(Self::row_to_node(&row)?);
         }
         Ok(nodes)
+    }
+
+    /// The children of each of `parent_ids`, keyed by parent, each list in
+    /// the order [`Self::get_children`] gives it, read in one query. A parent
+    /// with no children has no entry.
+    pub async fn get_children_of(
+        &self,
+        parent_ids: &[String],
+    ) -> Result<HashMap<String, Vec<Node>>> {
+        let mut children: HashMap<String, Vec<Node>> = HashMap::new();
+        if parent_ids.is_empty() {
+            return Ok(children);
+        }
+        let ids_json = serde_json::to_string(parent_ids).context("Failed to encode ids")?;
+        let mut rows = self
+            .read()
+            .await?
+            .query(CHILDREN_OF_SQL, libsql::params![ids_json])
+            .await
+            .context("Failed to get the children of several nodes")?;
+        while let Some(row) = rows.next().await? {
+            let node = Self::row_to_node(&row)?;
+            let parent_id: String = row
+                .get(row.column_count() - 1)
+                .context("Failed to read a child's parent")?;
+            children.entry(parent_id).or_default().push(node);
+        }
+        Ok(children)
     }
 
     pub async fn get_roots(
@@ -5376,6 +5522,74 @@ mod comment_thread_plan_tests {
         assert!(
             !detail.contains("idx_rel_type"),
             "the comment-thread walk must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
+    }
+
+    /// A page's comments are read by walking its subtree, so each step must
+    /// find a node's children through an index led by `in_node` and the
+    /// comments on it through `idx_rel_out`, never by scanning every edge of
+    /// a type.
+    #[tokio::test]
+    async fn the_comments_under_walk_does_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {}", comments_under_sql()),
+                libsql::params!["x".to_string()],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?; // (id, parent, notused, detail)
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("(in_node=?") && detail.contains("idx_rel_out"),
+            "the walk must find children by in_node and comments through idx_rel_out; \
+             plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "the comments-under walk must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
+    }
+
+    /// A page's replies are read for all its comments at once, so each
+    /// comment's replies must be found through an index led by `in_node`,
+    /// never by scanning every `has_child` edge.
+    #[tokio::test]
+    async fn the_children_of_several_nodes_do_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {CHILDREN_OF_SQL}"),
+                libsql::params!["[\"x\",\"y\"]".to_string()],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?; // (id, parent, notused, detail)
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("(in_node=?"),
+            "each parent's children must be found by in_node; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "the children read must not scan idx_rel_type; plan was: {detail}"
         );
         Ok(())
     }

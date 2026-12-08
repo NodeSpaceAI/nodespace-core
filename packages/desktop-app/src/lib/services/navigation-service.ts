@@ -33,6 +33,7 @@ import {
   LOADING_TAB_TITLE
 } from '$lib/stores/navigation.svelte';
 import { sharedNodeStore } from './shared-node-store.svelte';
+import { commentsStore } from '$lib/stores/comments.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import type { Node } from '$lib/types';
@@ -345,9 +346,28 @@ export class NavigationService {
     navNodeType: string;
     navTitle: string;
     isNonRoot: boolean;
+    /** Set when the link was to a comment or a reply: the panel opens on it. */
+    comment: { commentId: string; targetId: string } | null;
   } | null> {
-    const target = await this.resolveNodeTarget(nodeId);
+    let target = await this.resolveNodeTarget(nodeId);
     if (!target) return null;
+
+    // A comment is never a page of its own: open the node it is on, with the
+    // Comments panel open at it and the comment marked.
+    let comment: { commentId: string; targetId: string } | null = null;
+    if (isA(target.nodeType, 'comment') || isA(target.nodeType, 'comment-reply')) {
+      const { backendAdapter } = await import('./backend-adapter');
+      let link: { commentId: string; targetId: string };
+      try {
+        link = await backendAdapter.getCommentTarget(target.nodeId);
+      } catch (error) {
+        log.error(`Cannot open comment ${target.nodeId}: its node is not known`, error);
+        return null;
+      }
+      comment = link;
+      target = await this.resolveNodeTarget(link.targetId);
+      if (!target) return null;
+    }
 
     // A node whose type its parent's viewer owns (a chat message) is never a
     // page of its own: open its parent chat and scroll to it.
@@ -363,7 +383,8 @@ export class NavigationService {
         navNodeId: parentTarget.nodeId,
         navNodeType: parentTarget.nodeType,
         navTitle: parentTarget.title,
-        isNonRoot: true
+        isNonRoot: true,
+        comment
       };
     }
 
@@ -383,7 +404,16 @@ export class NavigationService {
       }
     }
 
-    return { target, navNodeId, navNodeType, navTitle, isNonRoot };
+    return { target, navNodeId, navNodeType, navTitle, isNonRoot, comment };
+  }
+
+  /** After following a link to a comment, open the pane's Comments panel on it. */
+  private openCommentPanel(
+    paneId: string,
+    rootId: string,
+    comment: { commentId: string; targetId: string } | null
+  ): void {
+    if (comment) commentsStore.openPanel(paneId, rootId, comment.targetId, comment.commentId);
   }
 
   /**
@@ -405,7 +435,7 @@ export class NavigationService {
     const resolved = await this.resolveWithNavigationAncestor(nodeId);
     if (!resolved) return;
 
-    const { target, navNodeId, navNodeType, navTitle, isNonRoot } = resolved;
+    const { target, navNodeId, navNodeType, navTitle, isNonRoot, comment } = resolved;
 
     const currentState = navigationStore.state;
 
@@ -425,6 +455,7 @@ export class NavigationService {
       };
 
       addTab(newTab, makeTabActive);
+      this.openCommentPanel(targetPaneId, navNodeId, comment);
 
       // Scroll to child after new tab renders
       if (isNonRoot) {
@@ -437,6 +468,8 @@ export class NavigationService {
     const activeTabId = currentState.activeTabIds[currentState.activePaneId];
     const activeTab = currentState.tabs.find((t) => t.id === activeTabId);
     const currentViewNodeId = activeTab?.content?.nodeId;
+
+    this.openCommentPanel(currentState.activePaneId, navNodeId, comment);
 
     // Check if we're already viewing the ancestor node
     if (isNonRoot && currentViewNodeId === navNodeId) {
@@ -573,7 +606,7 @@ export class NavigationService {
     const resolved = await this.resolveWithNavigationAncestor(nodeId);
     if (!resolved) return;
 
-    const { target, navNodeId, navNodeType, navTitle, isNonRoot } = resolved;
+    const { target, navNodeId, navNodeType, navTitle, isNonRoot, comment } = resolved;
 
     const currentState = navigationStore.state;
     // Use provided source pane, or fall back to active pane
@@ -605,6 +638,7 @@ export class NavigationService {
 
       addTab(newTab);
       setActivePane(newPane.id);
+      this.openCommentPanel(newPane.id, navNodeId, comment);
     } else {
       // Two panes exist - open in the OTHER pane (not the active one)
       const otherPane = currentState.panes.find((p) => p.id !== currentPaneId);
@@ -631,6 +665,7 @@ export class NavigationService {
 
       addTab(newTab);
       setActivePane(otherPane.id);
+      this.openCommentPanel(otherPane.id, navNodeId, comment);
     }
 
     // Scroll to child after the other pane renders

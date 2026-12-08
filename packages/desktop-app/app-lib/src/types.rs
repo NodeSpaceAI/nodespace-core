@@ -9,12 +9,13 @@
 
 pub use nodespace_types::{
     node_to_typed_value, nodes_to_typed_values, AiChatAcpNode, AiChatMessageNode, AiChatNativeNode,
-    AiChatPtyNode, CollectionNodeUpdate, DatabaseSettingsNodeUpdate, DecisionNodeUpdate,
-    DeleteResult, EdgeField, EnumValue, IssueNodeUpdate, Node, NodeQuery, NodeReference,
-    NodeUpdate, OrderBy, PersonNodeUpdate, PlayNodeUpdate, Priority, ProjectNodeUpdate,
-    QueryNodeUpdate, RelationshipCardinality, RelationshipDirection, SchemaField, SchemaNode,
-    SchemaProtectionLevel, SchemaRelationship, SkillNodeUpdate, SoftwareProjectNodeUpdate,
-    SpecNodeUpdate, TaskNode, TaskNodeUpdate, TaskStatus, ValidationError,
+    AiChatPtyNode, CollectionNodeUpdate, CommentRange, CommentTarget, CommentThread,
+    DatabaseSettingsNodeUpdate, DecisionNodeUpdate, DeleteResult, DeletedComment, EdgeField,
+    EnumValue, IssueNodeUpdate, Node, NodeQuery, NodeReference, NodeUpdate, OrderBy,
+    PersonNodeUpdate, PlayNodeUpdate, Priority, ProjectNodeUpdate, QueryNodeUpdate,
+    RelationshipCardinality, RelationshipDirection, SchemaField, SchemaNode, SchemaProtectionLevel,
+    SchemaRelationship, SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate, TaskNode,
+    TaskNodeUpdate, TaskStatus, ValidationError,
 };
 
 use serde::{Deserialize, Serialize};

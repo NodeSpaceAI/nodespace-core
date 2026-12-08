@@ -245,7 +245,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.updateTaskNode('task-1', { status: 'done' }, viewerSource);
 
       // Wait for async persistence to attempt
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 10));
 
       // Should have tracked the error
       const errors = store.getTestErrors();
@@ -275,7 +275,12 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.setNode(mockNode, viewerSource);
 
       store.updateNode(mockNode.id, { content: 'Edit 1' }, viewerSource, { skipPersistence: true });
-      store.updateNode(mockNode.id, { content: 'Edit 2' }, { type: 'viewer', viewerId: 'viewer-2' }, { skipPersistence: true });
+      store.updateNode(
+        mockNode.id,
+        { content: 'Edit 2' },
+        { type: 'viewer', viewerId: 'viewer-2' },
+        { skipPersistence: true }
+      );
 
       // Last write wins
       expect(store.getNode(mockNode.id)?.content).toBe('Edit 2');
@@ -285,6 +290,70 @@ describe('SharedNodeStore - Extended Coverage', () => {
   // ========================================================================
   // Delete Node - Dependency Handling
   // ========================================================================
+
+  describe('a delete reaching the daemon', () => {
+    it('deletes a merged node as a merge into its survivor, then tells the listeners', async () => {
+      const merged = vi
+        .spyOn(backendAdapter, 'deleteMergedNode')
+        .mockResolvedValue({ existed: true, deleted_count: 1 });
+      const plain = vi.spyOn(backendAdapter, 'deleteNode');
+      const listener = vi.fn();
+      store.onNodeDeletePersisted(listener);
+      store.setNode(mockNode, databaseSource);
+
+      store.deleteMergedNode(mockNode.id, 'survivor', viewerSource);
+      await store.flushAllPending();
+
+      expect(merged).toHaveBeenCalledWith(mockNode.id, 1, 'survivor');
+      expect(plain).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledWith(mockNode.id);
+    });
+
+    it('tells the listeners after a plain delete, and stops once unsubscribed', async () => {
+      vi.spyOn(backendAdapter, 'deleteNode').mockResolvedValue({ existed: true, deleted_count: 1 });
+      const listener = vi.fn();
+      const stop = store.onNodeDeletePersisted(listener);
+      const other = { ...mockNode, id: 'test-node-2' };
+      store.setNode(mockNode, databaseSource);
+      store.setNode(other, databaseSource);
+
+      store.deleteNode(mockNode.id, viewerSource);
+      await store.flushAllPending();
+      stop();
+      store.deleteNode(other.id, viewerSource);
+      await store.flushAllPending();
+
+      expect(listener.mock.calls).toEqual([[mockNode.id]]);
+    });
+
+    it('keeps a delete that reached the daemon a success when a listener throws', async () => {
+      vi.spyOn(backendAdapter, 'deleteNode').mockResolvedValue({ existed: true, deleted_count: 1 });
+      const after = vi.fn();
+      store.onNodeDeletePersisted(() => {
+        throw new Error('listener broke');
+      });
+      store.onNodeDeletePersisted(after);
+      store.setNode(mockNode, databaseSource);
+
+      store.deleteNode(mockNode.id, viewerSource);
+      await store.flushAllPending();
+
+      expect(store.getTestErrors()).toEqual([]);
+      expect(after).toHaveBeenCalledWith(mockNode.id);
+    });
+
+    it('tells no listener when the daemon refuses the delete', async () => {
+      vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValue(new Error('refused'));
+      const listener = vi.fn();
+      store.onNodeDeletePersisted(listener);
+      store.setNode(mockNode, databaseSource);
+
+      store.deleteNode(mockNode.id, viewerSource);
+      await store.flushAllPending().catch(() => {});
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+  });
 
   describe('deleteNode - Dependencies', () => {
     it('should handle deletion with dependencies', () => {
@@ -325,7 +394,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       } as Node & { insertPosition?: { type: string; siblingId?: string } };
 
       store.setNode(refNode, viewerSource);
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 10));
 
       store.setNode(newNode, viewerSource);
 
@@ -344,25 +413,31 @@ describe('SharedNodeStore - Extended Coverage', () => {
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValue(
         new Error('NodeNotFound: Node does not exist')
       );
-      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: mockNode.id, placement: null });
+      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({
+        id: mockNode.id,
+        placement: null
+      });
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({ ...mockNode, version: 1 });
 
       // Simulate node marked as persisted but not in DB
       store.setNode(mockNode, databaseSource);
       store.setNode(mockNode, viewerSource); // Try to update (will fail, fall back to create)
 
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       expect(store.hasNode(mockNode.id)).toBe(true);
     });
 
     it('should handle setNode with success', async () => {
-      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: mockNode.id, placement: null });
+      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({
+        id: mockNode.id,
+        placement: null
+      });
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({ ...mockNode, version: 1 });
 
       store.setNode(mockNode, viewerSource);
 
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Verify node was created
       expect(store.hasNode(mockNode.id)).toBe(true);
@@ -377,7 +452,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.setNode(mockNode, databaseSource); // Mark as persisted
       store.setNode(mockNode, viewerSource); // Try update (will succeed)
 
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Verify node exists
       expect(store.hasNode(mockNode.id)).toBe(true);
@@ -401,7 +476,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.updateNode(mockNode.id, { content: 'Updated' }, viewerSource);
 
       // Wait for async operations to complete
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Verify update was applied
       expect(store.getNode(mockNode.id)?.content).toBe('Updated');
@@ -419,7 +494,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       // Update task node (will use plugin updater if registered)
       store.updateNode('task-1', { content: 'Updated task' }, viewerSource);
 
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 10));
 
       expect(store.getNode('task-1')?.content).toBe('Updated task');
     });
@@ -484,7 +559,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.addToBatch('race-node', { content: '> Updated' });
       store.commitBatch('race-node');
 
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
       expect(store.getNode('race-node')?.content).toBe('> Updated');
     });
@@ -514,14 +589,17 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.addToBatch('exists-node', { content: '> Updated' });
       store.commitBatch('exists-node');
 
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
       expect(store.getNode('exists-node')?.content).toBe('> Updated');
     });
 
     it('should handle batch CREATE with proper error recovery', async () => {
       // Mock successful creation to avoid unhandled rejections
-      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: 'error-node', placement: null });
+      vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({
+        id: 'error-node',
+        placement: null
+      });
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({ ...mockNode, version: 1 });
 
       const node = { ...mockNode, id: 'error-node', nodeType: 'quote-block', content: '> Test' };
@@ -532,7 +610,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.commitBatch('error-node');
 
       // Wait for async batch persistence
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 200));
 
       // Verify batch was processed successfully
       expect(store.getNode('error-node')?.content).toBe('> Updated');
@@ -571,7 +649,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       let callCount = 0;
       vi.spyOn(backendAdapter, 'getNode').mockImplementation(async () => {
         callCount++;
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 50));
         return { ...mockNode, version: 5 };
       });
 
@@ -638,7 +716,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.updateNode(mockNode.id, { content: 'Updated' }, viewerSource);
 
       // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Verify update was applied
       expect(store.getNode(mockNode.id)?.content).toBe('Updated');
@@ -654,7 +732,7 @@ describe('SharedNodeStore - Extended Coverage', () => {
       store.updateNode(mockNode.id, { content: 'Update' }, viewerSource);
 
       // Wait for async persistence to complete
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
 
       // Verify update was applied
       expect(store.getNode(mockNode.id)?.content).toBe('Update');
@@ -758,7 +836,10 @@ describe('SharedNodeStore - Extended Coverage', () => {
 
       it('replaces the previous mentionedIn list rather than appending', async () => {
         store.setNode(
-          { ...targetNode, mentionedIn: [{ id: 'stale-source', title: 'Stale', nodeType: 'text' }] },
+          {
+            ...targetNode,
+            mentionedIn: [{ id: 'stale-source', title: 'Stale', nodeType: 'text' }]
+          },
           databaseSource
         );
 
@@ -769,14 +850,19 @@ describe('SharedNodeStore - Extended Coverage', () => {
         await store.refreshMentionedIn(targetNode.id);
 
         const updated = store.getNode(targetNode.id);
-        expect(updated?.mentionedIn).toEqual([{ id: 'fresh-source', title: 'Fresh', nodeType: 'text' }]);
+        expect(updated?.mentionedIn).toEqual([
+          { id: 'fresh-source', title: 'Fresh', nodeType: 'text' }
+        ]);
       });
     });
 
     describe('loadChildrenTree', () => {
       it('fetches backlinks in parallel with the tree and attaches them to a freshly-fetched parent', async () => {
         const parentNode: Node = { ...targetNode, id: 'parent-not-cached' };
-        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({ ...parentNode, children: [] });
+        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({
+          ...parentNode,
+          children: []
+        });
         vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([
           { id: 'source-node-1', title: 'Source node', nodeType: 'text' }
         ]);
@@ -792,7 +878,10 @@ describe('SharedNodeStore - Extended Coverage', () => {
         const parentNode: Node = { ...targetNode, id: 'parent-already-cached', content: 'kept' };
         store.setNode(parentNode, databaseSource);
 
-        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({ ...parentNode, children: [] });
+        vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({
+          ...parentNode,
+          children: []
+        });
         vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([
           { id: 'source-node-1', title: 'Source node', nodeType: 'text' }
         ]);

@@ -89,10 +89,16 @@ const log = createLogger('SharedNodeStore');
  * newly created or updated node — so subscribers that fold incoming nodes into
  * a view must skip it (see `isStoreEviction`).
  */
-export const STORE_CLEARED_SOURCE = Object.freeze({ type: 'database', reason: 'store-cleared' } as const);
+export const STORE_CLEARED_SOURCE = Object.freeze({
+  type: 'database',
+  reason: 'store-cleared'
+} as const);
 
 /** Source reported for each node `restore()` puts back from a snapshot. */
-export const STORE_RESTORED_SOURCE = Object.freeze({ type: 'database', reason: 'store-restored' } as const);
+export const STORE_RESTORED_SOURCE = Object.freeze({
+  type: 'database',
+  reason: 'store-restored'
+} as const);
 
 /** Whether a subscription notification reports a node evicted by `clearAll()`. */
 export function isStoreEviction(source: UpdateSource): boolean {
@@ -869,11 +875,7 @@ const TYPED_UPDATERS: Record<
   project: (nodeId, version, payload) =>
     backendAdapter.updateProjectNode(nodeId, version, payload as ProjectNodeUpdate),
   'software-project': (nodeId, version, payload) =>
-    backendAdapter.updateSoftwareProjectNode(
-      nodeId,
-      version,
-      payload as SoftwareProjectNodeUpdate
-    ),
+    backendAdapter.updateSoftwareProjectNode(nodeId, version, payload as SoftwareProjectNodeUpdate),
   collection: (nodeId, version, payload) =>
     backendAdapter.updateCollectionNode(nodeId, version, payload as CollectionNodeUpdate),
   spec: (nodeId, version, payload) =>
@@ -924,6 +926,20 @@ export class SharedNodeStore {
   // Track which nodes have been persisted to database
   // Avoids querying database on every update to check existence
   private persistedNodeIds = new Set<string>();
+
+  /** Called after a node's delete has reached the daemon (see `onNodeDeletePersisted`). */
+  private readonly deletePersistedListeners = new Set<(nodeId: string) => void>();
+
+  /**
+   * Run `listener` each time a node's delete, or a merge's delete, has reached the
+   * daemon. This window's own writes are not echoed back as events, so state kept
+   * outside this store that the daemon changes along with a delete (what the daemon
+   * deletes or moves with the node) is told here. Returns the unsubscribe.
+   */
+  onNodeDeletePersisted(listener: (nodeId: string) => void): () => void {
+    this.deletePersistedListeners.add(listener);
+    return () => this.deletePersistedListeners.delete(listener);
+  }
 
   // NOTE: childrenCache and parentsCache REMOVED
   // Hierarchy is now managed by ReactiveStructureTree (domain events)
@@ -1236,10 +1252,7 @@ export class SharedNodeStore {
    * stays fully dormant until navigation actually starts reporting real tab
    * state, rather than evicting nodes no caller ever declared "open".
    */
-  private isReachable(
-    nodeId: string,
-    anchorAncestors: ReadonlySet<string>
-  ): boolean {
+  private isReachable(nodeId: string, anchorAncestors: ReadonlySet<string>): boolean {
     if (!this.hasOpenDocumentReport) return true;
     if (this.pinnedNodeRefCounts.has(nodeId)) return true;
     if (!structureTree) return true;
@@ -1352,7 +1365,9 @@ export class SharedNodeStore {
   }
 
   private hasPendingWrite(nodeId: string): boolean {
-    return PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId);
+    return (
+      PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId)
+    );
   }
 
   /**
@@ -1889,7 +1904,11 @@ export class SharedNodeStore {
 
     // A held placeholder is not in the backend yet: edits stay local until the
     // node is complete enough to be created.
-    if (!options.isComputedField && source.type !== 'database' && this.unsavedPlaceholders.has(nodeId)) {
+    if (
+      !options.isComputedField &&
+      source.type !== 'database' &&
+      this.unsavedPlaceholders.has(nodeId)
+    ) {
       this.applyUnsavedPlaceholderUpdate(nodeId, changes, source, options);
       return;
     }
@@ -2014,7 +2033,11 @@ export class SharedNodeStore {
           : mergeProperties(existingNode.properties, changes.properties)
         : existingNode.properties;
       const promotedFields = changes.properties
-        ? promoteTypedFields(changes.nodeType ?? existingNode.nodeType, changes.properties, mergedProperties)
+        ? promoteTypedFields(
+            changes.nodeType ?? existingNode.nodeType,
+            changes.properties,
+            mergedProperties
+          )
         : {};
       const updatedNode: Node = {
         ...existingNode,
@@ -2320,10 +2343,7 @@ export class SharedNodeStore {
                         if (key === 'content' || key === 'properties' || key === 'version') {
                           continue;
                         }
-                        if (
-                          changedFields.includes(key) ||
-                          localRec[key] === currentRec[key]
-                        ) {
+                        if (changedFields.includes(key) || localRec[key] === currentRec[key]) {
                           scopedFields[key] = value;
                         }
                       }
@@ -3273,6 +3293,31 @@ export class SharedNodeStore {
     dependencies: string[] = [],
     onRefused?: () => void
   ): void {
+    this.removeNode(nodeId, source, skipPersistence, dependencies, onRefused, null);
+  }
+
+  /**
+   * Delete a node the editor merged into `survivorId` (Backspace at its start), as
+   * `deleteNode` does, except that the daemon moves the merged node's comments to the
+   * survivor in the same transaction (`deleteMergedNode`).
+   */
+  deleteMergedNode(
+    nodeId: string,
+    survivorId: string,
+    source: UpdateSource,
+    dependencies: string[] = []
+  ): void {
+    this.removeNode(nodeId, source, false, dependencies, undefined, { survivorId });
+  }
+
+  private removeNode(
+    nodeId: string,
+    source: UpdateSource,
+    skipPersistence: boolean,
+    dependencies: string[],
+    onRefused: (() => void) | undefined,
+    merge: { survivorId: string } | null
+  ): void {
     // Cancel any active batch before deletion
     this.cancelBatch(nodeId);
 
@@ -3331,7 +3376,11 @@ export class SharedNodeStore {
               // Get current version for optimistic concurrency control
               // Note: node has already been removed from this.nodes, so we use the captured node variable
               const currentVersion = node.version ?? 1;
-              await backendAdapter.deleteNode(nodeId, currentVersion);
+              if (merge) {
+                await backendAdapter.deleteMergedNode(nodeId, currentVersion, merge.survivorId);
+              } else {
+                await backendAdapter.deleteNode(nodeId, currentVersion);
+              }
               // A tree read in flight neither restores the node nor places it.
               stampChange('edge', nodeId);
             } catch (dbError) {
@@ -3380,6 +3429,15 @@ export class SharedNodeStore {
 
               throw error; // Re-throw to mark operation as failed in coordinator
             }
+            // Only a delete that reached the daemon gets here: the catch above re-throws.
+            // A listener's own failure is logged and never marks the delete as failed.
+            for (const listener of this.deletePersistedListeners) {
+              try {
+                listener(nodeId);
+              } catch (listenerError) {
+                log.error(`A delete listener failed for ${nodeId}:`, listenerError);
+              }
+            }
           },
           {
             mode: 'immediate',
@@ -3417,11 +3475,11 @@ export class SharedNodeStore {
           // server.
           //
           // PlayRuleRejected audit: this closure's only backend call is
-          // `backendAdapter.deleteNode` (above). A synchronous invariant
+          // `backendAdapter.deleteNode` or `deleteMergedNode` (above). A synchronous invariant
           // rule's `reject` action only ever fires from `create_node`'s and
           // `update_node`'s write paths (see `dispatch_invariant_rules_in_tx`/
           // `dispatch_invariant_rules_for_update_in_tx`, the only two
-          // callers) — `delete_node` never runs that dispatch, so a
+          // callers) — neither delete runs that dispatch, so a
           // PlayRuleRejected error is structurally unreachable here. No
           // branch needed; this generic write-failure fallback (and the
           // SUBTREE_ACCESS_DENIED branch above it) already cover every
@@ -3645,8 +3703,7 @@ export class SharedNodeStore {
       // A synchronous invariant rule vetoed the write. Nothing changed
       // server-side, so only the rule's own message needs surfacing.
       log.warn(
-        `Play rule rejected update for ${nodeType} node ${nodeId}: ` +
-          dbError.conflictData.message
+        `Play rule rejected update for ${nodeType} node ${nodeId}: ` + dbError.conflictData.message
       );
       conflictNotifications.add({
         nodeId,
@@ -3860,9 +3917,7 @@ export class SharedNodeStore {
     }
 
     if (existingNode.nodeType !== nodeType) {
-      log.warn(
-        `Typed ${nodeType} update called on a ${existingNode.nodeType} node: ${nodeId}`
-      );
+      log.warn(`Typed ${nodeType} update called on a ${existingNode.nodeType} node: ${nodeId}`);
       return;
     }
 
@@ -4136,10 +4191,7 @@ export class SharedNodeStore {
 
       // Helper to recursively process NodeWithChildren and collect nodes + edges
       // OPTIMIZED: Collects all nodes first, then batch adds them
-      const processNode = (
-        child: import('$lib/types').ChildTreeNode,
-        nodeParentId: string
-      ) => {
+      const processNode = (child: import('$lib/types').ChildTreeNode, nodeParentId: string) => {
         // Extract Node fields (the nesting and the edge's key are not the node's)
         const { children, siblingOrder, ...nodeFields } = child;
         const node: Node = nodeFields as Node;

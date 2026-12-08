@@ -36,7 +36,13 @@ import type {
   TaskNode,
   TaskNodeUpdate
 } from '$lib/types';
-import type { DeleteResult, NodeQuery } from '$lib/types/generated';
+import type {
+  CommentTarget,
+  CommentThread,
+  DeleteResult,
+  DeletedComment,
+  NodeQuery
+} from '$lib/types/generated';
 import type { SchemaNode } from '$lib/types/schema-node';
 import type { QueryFilter, SortConfig } from '$lib/types/query';
 import type { CreateRelationshipResult, RawNodeRelationships } from './relationship-grouping';
@@ -179,6 +185,24 @@ export interface BackendAdapter {
     update: DatabaseSettingsNodeUpdate
   ): Promise<DatabaseSettingsNode>;
   deleteNode(id: string, version: number): Promise<DeleteResult>;
+  /**
+   * Delete a node merged into `survivorId` (Backspace at its start), moving its comments
+   * to the survivor in the same transaction. Otherwise the same as `deleteNode`.
+   */
+  deleteMergedNode(id: string, version: number, survivorId: string): Promise<DeleteResult>;
+
+  // Comments: read only through the nodes they are on, never through the node tree.
+  /** Every comment under a root node: on the root and on each of its descendants. */
+  getRootComments(rootId: string): Promise<CommentThread[]>;
+  /** Add a comment on a whole node. */
+  createComment(targetId: string, content: string): Promise<Node>;
+  replyToComment(commentId: string, content: string): Promise<Node>;
+  /** Replace a comment's or a reply's text; refused when `version` is no longer current. */
+  editComment(id: string, content: string, version: number): Promise<Node>;
+  /** Delete a comment with its replies, or one reply. */
+  deleteComment(id: string, version: number): Promise<DeletedComment>;
+  /** The comment a comment or a reply belongs to, and the node that comment is on. */
+  getCommentTarget(id: string): Promise<CommentTarget>;
 
   // Hierarchy
   getChildren(parentId: string): Promise<Node[]>;

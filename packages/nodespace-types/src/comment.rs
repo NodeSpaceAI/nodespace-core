@@ -6,7 +6,11 @@
 //! node and a node never gains a comment through the generic relationship
 //! path.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::{Node, NodeReference};
 
 /// The relationship from a comment to the node it is on.
 pub const COMMENT_ON: &str = "comment_on";
@@ -24,4 +28,51 @@ pub struct CommentRange {
     pub start: u64,
     pub end: u64,
     pub quote: String,
+}
+
+/// A comment with its replies, as the app reads a page's comments: the
+/// comment, the node it is on, its range and where that is drawn now, and
+/// who wrote the comment and each reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CommentThread {
+    pub comment: Node,
+    /// The node the comment is on.
+    pub target_id: String,
+    /// The part of the node's text the comment covers; empty for a comment
+    /// on the whole node.
+    pub range: Option<CommentRange>,
+    /// Where the range is drawn in the node's displayed text as it is now;
+    /// empty for a comment on the whole node and for a range comment whose
+    /// highlight is lost.
+    pub highlight: Option<CommentRange>,
+    /// A range comment whose quote can no longer be found in the node: shown
+    /// among the whole-node comments with its quote.
+    pub highlight_lost: bool,
+    /// Its replies, in order.
+    pub replies: Vec<Node>,
+    /// Who wrote the comment and each reply, keyed by the comment's or the
+    /// reply's id. One with no recorded author is absent.
+    pub authors: HashMap<String, NodeReference>,
+}
+
+/// Where a link to a comment or a reply leads: the comment it is, or the
+/// comment it replies to, and the node that comment is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CommentTarget {
+    pub comment_id: String,
+    pub target_id: String,
+}
+
+/// What deleting a comment or a reply removed: the comment with its
+/// replies, or the one reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedComment {
+    pub id: String,
+    pub deleted_count: u64,
 }

@@ -235,6 +235,11 @@ export default [
         ResizeObserver: 'readonly',
         TextEncoder: 'readonly',
         TextDecoder: 'readonly',
+        cancelAnimationFrame: 'readonly',
+        CSS: 'readonly',
+        DOMRect: 'readonly',
+        SVGSVGElement: 'readonly',
+        SVGPathElement: 'readonly',
         // Vite `define` compile-time constant (see vite.config.js)
         __APP_VERSION__: 'readonly',
       }

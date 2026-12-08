@@ -192,6 +192,9 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         AiChatPendingDeleteEdge,
         // comments
         CommentRange,
+        CommentTarget,
+        CommentThread,
+        DeletedComment,
         AiChatTurnOutcome,
         AiChatMessageRole,
         AiChatPartKind,
