@@ -1,6 +1,6 @@
 # NodeSpace Development Agent Guide
 
-This guide holds what an agent needs to start and the rules the NodeSpace standards do not hold. The standards are skills in the NodeSpace workspace, attached to the `nodespace-core` project: **"NodeSpace Core standards"** is the entry point and names the skill to read for each kind of work, on top of **"NodeSpace engineering standards"**. Read them by title: `nodespace search "NodeSpace Core standards"` (or `nodespace node query --type skill --title-contains "NodeSpace Core standards"`), then `nodespace node export <id>`. Where this guide and a standard differ, the standard wins, except for "Merging" below, which only this guide holds.
+This guide holds what an agent needs to start and the rules the NodeSpace standards do not hold. The standards are skills in the NodeSpace workspace, attached to the `nodespace-core` project: **"NodeSpace Core standards"** is the entry point and names the skill to read for each kind of work, on top of **"NodeSpace engineering standards"**. Read each by title with `nodespace skill get "NodeSpace Core standards"`, or find the one that applies with `nodespace skill find "<what you are about to do>"`. Where this guide and a standard differ, the standard wins, except for "Merging" below, which only this guide holds.
 
 ## CRITICAL: Existing Data Is Kept - No Migration or Compatibility Code
 
