@@ -3150,7 +3150,7 @@
   },
   "seeded": {
     "1da5e58f-64e4-414e-ab36-029da3931b09": {
-      "configVersion": "f08b85ec202c822c49538c96f9721688ab1c932e4d616d01cd7224f0658ff23f",
+      "configVersion": "e5129487a181c67da0bca5a5485688230726678ac88fcf61e3dfc646964969c3",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Require linked issues to be finished before a decision is in effect",
       "nodeType": "play",
@@ -3220,7 +3220,7 @@
       "tier": "system"
     },
     "9fa3608f-d872-4dff-b721-0c984c00d29c": {
-      "configVersion": "58b7c3747bf51d1e85cfc978618c3acb0566720f4fe05c8a722eedb7d1195fd1",
+      "configVersion": "8d3e82ee31927625aada6ec1f6005f0c3c185e01823b427bb60969f74ec95a91",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Require a linked open issue before accepting a decision",
       "nodeType": "play",

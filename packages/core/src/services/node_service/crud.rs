@@ -590,11 +590,11 @@ impl NodeService {
         };
 
         // All schema/behavior validation, normalization, title computation,
-        // play-rule validation, the actual insert, and — new here —
-        // synchronous invariant-rule dispatch (ADR-060 §1) happen inside
-        // `create_node_in_tx`'s pipeline, run inside one transaction via
-        // `with_transaction`. An invariant action failure fails this whole
-        // call: the node is not created.
+        // play-rule validation and the insert happen in `insert_node_in_tx`,
+        // and synchronous invariant-rule dispatch (ADR-060 §1) runs once the
+        // node's collections and links have landed, all inside one
+        // transaction via `with_transaction`. An invariant action failure
+        // fails this whole call: the node is not created.
         let service = self.clone();
         let service_for_tx = service.clone();
         let node_for_tx = node.clone();
@@ -602,16 +602,22 @@ impl NodeService {
         let created_id = service
             .with_transaction(move |tx| {
                 Box::pin(async move {
-                    let created_id = service_for_tx
-                        .create_node_in_tx(tx, node_for_tx, true)
+                    let created = service_for_tx
+                        .insert_node_in_tx(tx, node_for_tx, true, CreateAs::Ordinary)
                         .await?;
                     service_for_tx
-                        .join_collections_in_tx(tx, &created_id, &collection_ids)
+                        .join_collections_in_tx(tx, &created.id, &collection_ids)
                         .await?;
                     service_for_tx
-                        .create_new_relationships_in_tx(tx, &created_id, &links)
+                        .create_new_relationships_in_tx(tx, &created.id, &links)
                         .await?;
-                    Ok(created_id)
+                    // The creation's invariant rules run once the links the
+                    // same call makes have landed, so a rule reads the node as
+                    // it will commit.
+                    service_for_tx
+                        .dispatch_invariant_rules_in_tx(tx, &created)
+                        .await?;
+                    Ok(created.id)
                 })
             })
             .await?;
@@ -1014,22 +1020,29 @@ impl NodeService {
                         service_for_tx
                             .ensure_date_exists_in_tx(tx, &parent_id)
                             .await?;
-                        let created_id = service_for_tx.create_node_in_tx(tx, node, false).await?;
+                        let created = service_for_tx
+                            .insert_node_in_tx(tx, node, false, CreateAs::Ordinary)
+                            .await?;
                         let placement = service_for_tx
                             .create_parent_edge_in_tx(
                                 tx,
-                                &created_id,
+                                &created.id,
                                 &parent_id,
                                 position.as_ref(),
                             )
                             .await?;
                         service_for_tx
-                            .join_collections_in_tx(tx, &created_id, &collection_ids)
+                            .join_collections_in_tx(tx, &created.id, &collection_ids)
                             .await?;
                         service_for_tx
-                            .create_new_relationships_in_tx(tx, &created_id, &links)
+                            .create_new_relationships_in_tx(tx, &created.id, &links)
                             .await?;
-                        Ok((created_id, Some(placement)))
+                        // As in `create_node_in_collections`: the rules read
+                        // the node with its parent edge and links in place.
+                        service_for_tx
+                            .dispatch_invariant_rules_in_tx(tx, &created)
+                            .await?;
+                        Ok((created.id, Some(placement)))
                     })
                 })
                 .await?
@@ -1898,7 +1911,12 @@ impl NodeService {
             self.validate_templated_content(&updated).await?;
         }
         let title_update = if content_changed || node_type_changed || properties_changed {
-            Some(self.compute_title(&updated, None).await?)
+            // Rootness is read on `tx`, where a node created in the same
+            // transaction already has its parent edge.
+            Some(
+                self.compute_title_on(Some(tx.store_tx()), &updated, None)
+                    .await?,
+            )
         } else {
             None
         };
@@ -2204,7 +2222,12 @@ impl NodeService {
             self.validate_templated_content(&updated).await?;
         }
         let title_update = if content_changed || node_type_changed || properties_changed {
-            let new_title = self.compute_title(&updated, None).await?;
+            // Rootness is read on the write's transaction: a node created in
+            // the same transaction has its parent edge there and not yet in
+            // the committed graph.
+            let new_title = self
+                .compute_title_on(tx.map(NodeServiceTx::store_tx), &updated, None)
+                .await?;
             Some(new_title)
         } else {
             None
@@ -4732,6 +4755,17 @@ impl NodeService {
         node: &Node,
         is_root: Option<bool>,
     ) -> Result<Option<String>, NodeServiceError> {
+        self.compute_title_on(None, node, is_root).await
+    }
+
+    /// [`Self::compute_title`], looking rootness up on `tx` when one is
+    /// given, so a write sees the parent edge it has made and not committed.
+    pub(crate) async fn compute_title_on(
+        &self,
+        tx: Option<&crate::db::Tx<'_>>,
+        node: &Node,
+        is_root: Option<bool>,
+    ) -> Result<Option<String>, NodeServiceError> {
         let schema = self.title_schema(&node.node_type).await;
         let rootness_matters = schema
             .as_ref()
@@ -4740,12 +4774,12 @@ impl NodeService {
             && !self.is_always_titled(&node.node_type).await?;
         let is_root = match is_root {
             Some(v) => v,
-            None if rootness_matters => self
-                .store
-                .get_parent_id(&node.id)
-                .await
-                .map_err(NodeServiceError::from_store)?
-                .is_none(),
+            None if rootness_matters => match tx {
+                Some(tx) => crate::db::SqliteStore::get_parent_id_in_tx(tx, &node.id).await,
+                None => self.store.get_parent_id(&node.id).await,
+            }
+            .map_err(NodeServiceError::from_store)?
+            .is_none(),
             None => false,
         };
         self.derive_title(node, is_root, schema.as_ref(), None)

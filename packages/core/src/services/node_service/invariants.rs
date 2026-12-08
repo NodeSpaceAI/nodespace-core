@@ -1,7 +1,10 @@
 //! Synchronous, pre-commit invariant-rule dispatch (ADR-060 §1).
 //!
 //! Called from `crud.rs`'s `create_node_in_tx` after the node row lands on
-//! the open transaction but before `with_transaction` commits it. Looks up
+//! the open transaction but before `with_transaction` commits it, or, for a
+//! create that links the node or files it in the same call
+//! (`create_node_in_collections`, `create_placed_node_in_collections`), once
+//! those edges have landed too. Looks up
 //! any `RuleClass::Invariant` rules whose trigger matches the node just
 //! created, evaluates their conditions, and runs their actions through the
 //! transaction-scoped executor (`playbook::actions::execute_actions_in_tx`).
@@ -30,15 +33,21 @@
 //! sync-applied event, `handle_event`'s repair-and-log branch has) — so an
 //! invariant rule is never run twice.
 //!
+//! A write's rules read the graph through the write's own transaction
+//! ([`GraphResolver::reading_through`](crate::playbook::graph_resolver::GraphResolver)),
+//! so a condition sees what the write has made so far and not yet
+//! committed. A create that links the node in the same call is checked once
+//! its links, collections and parent edge are in place, so a rule reads the
+//! node as it will commit: a decision created as accepted with an open issue
+//! linked in the same call passes the acceptance rule.
+//!
 //! One scope note for `create_node_with_parent`/`create_node_with_parent_in_tx`
 //! composed creates specifically: this dispatch runs from inside
-//! `create_node_in_tx`, called BEFORE the parent/collection edge is added in
-//! that composition. A condition that inspects the trigger node's
-//! parent/collection relationship therefore always sees it as absent at
-//! evaluation time, for every node created this way — not a bug (nothing
-//! about "same-graph scope", ADR-060 §2, promises a not-yet-created edge is
-//! visible), but worth naming: it is a real constraint on what an invariant
-//! rule can usefully condition on for a node created with a parent.
+//! `create_node_in_tx`, called BEFORE the parent edge is added in that
+//! composition. A condition that inspects the trigger node's parent therefore
+//! sees it as absent for a node created this way: a real constraint on what
+//! an invariant rule can usefully condition on for a node created with a
+//! parent through that path.
 
 use super::*;
 use crate::playbook::types::{NodeEventType, RelEventType, RuleClass, TriggerKey};
@@ -429,6 +438,11 @@ impl NodeService {
                     &rule_ref.rule,
                     None,
                 ));
+            // A write's rules read the graph as the write will commit it: the
+            // node and the links the same call has made so far.
+            if let InvariantRun::Write(tx) = run {
+                resolver = resolver.reading_through(tx.store_tx());
+            }
             let condition_result = crate::playbook::cel::evaluate_conditions_at_scope(
                 &rule_ref.rule.conditions,
                 node,

@@ -17,7 +17,7 @@ use nodespace_core::playbook::core_plays::{
     TASK_CRITERIA_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::schema::handle_create_schema;
-use nodespace_core::services::{NodeService, NodeServiceError};
+use nodespace_core::services::{NewNodeLink, NewRelationship, NodeService, NodeServiceError};
 use nodespace_core::PlaybookEngine;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -1188,6 +1188,8 @@ async fn a_superseded_decision_cannot_be_reinstated() -> Result<()> {
 
 const CANNOT_BE_ACCEPTED: &str = "cannot be accepted until an issue";
 const CANNOT_BE_IN_EFFECT: &str = "cannot be put in effect while an issue";
+const CANNOT_BE_CREATED_ACCEPTED: &str = "cannot be created as accepted unless an issue";
+const CANNOT_BE_CREATED_IN_EFFECT: &str = "cannot be created as in_effect while an issue";
 
 /// A decision is accepted only while an issue linked to it is open. A spec
 /// linking the decision (the other relationship named `decisions`) does not
@@ -1270,6 +1272,122 @@ async fn a_decision_goes_in_effect_only_when_its_linked_work_is_finished() -> Re
     let more = h.create("issue", json!({})).await?;
     h.link(&more, "decisions", &decision).await?;
     h.set(&decision, json!({ "decision_status": "accepted" }))
+        .await?;
+    h.stop().await;
+    Ok(())
+}
+
+impl Harness {
+    /// Create a decision with `status`, linked in the same create from each
+    /// of `issues` through the issue's `decisions` relationship.
+    async fn try_create_decision(
+        &self,
+        status: &str,
+        issues: &[&str],
+    ) -> Result<String, NodeServiceError> {
+        let links = issues
+            .iter()
+            .map(|issue| NewNodeLink {
+                relationship: NewRelationship {
+                    name: "decisions".to_string(),
+                    target_id: issue.to_string(),
+                    edge_data: json!({}),
+                },
+                new_node_is_target: true,
+            })
+            .collect();
+        self.service
+            .create_node_in_collections(
+                Node::new(
+                    "decision".to_string(),
+                    "A decision".to_string(),
+                    json!({ "decision_status": status }),
+                ),
+                Vec::new(),
+                links,
+            )
+            .await
+    }
+
+    /// How many decisions exist.
+    async fn decision_count(&self) -> Result<usize> {
+        Ok(self.service.query_nodes_by_type("decision", true).await?.len())
+    }
+}
+
+/// A decision created already accepted is held to the acceptance rule, which
+/// reads the issues the same create links.
+#[tokio::test]
+async fn a_decision_is_created_accepted_only_with_an_open_linked_issue() -> Result<()> {
+    let h = Harness::start().await?;
+    let before = h.decision_count().await?;
+
+    assert_rejected(
+        h.try_create_decision("accepted", &[]).await,
+        CANNOT_BE_CREATED_ACCEPTED,
+        "creating an accepted decision with nothing linked",
+    );
+    let done = h.create("issue", json!({ "status": "done" })).await?;
+    assert_rejected(
+        h.try_create_decision("accepted", &[&done]).await,
+        CANNOT_BE_CREATED_ACCEPTED,
+        "creating an accepted decision whose only issue is done",
+    );
+    assert_eq!(
+        h.decision_count().await?,
+        before,
+        "a refused create leaves nothing behind"
+    );
+
+    let open = h.create("issue", json!({ "status": "open" })).await?;
+    let decision = h.try_create_decision("accepted", &[&done, &open]).await?;
+    assert_eq!(
+        h.field(&decision, "decision", "decision_status").await?,
+        Some(json!("accepted"))
+    );
+    h.stop().await;
+    Ok(())
+}
+
+/// A decision created already in effect is held to the in-effect rule, which
+/// reads the issues the same create links. A standing rule with nothing
+/// linked is created in effect.
+#[tokio::test]
+async fn a_decision_is_created_in_effect_only_when_its_linked_work_is_finished() -> Result<()> {
+    let h = Harness::start().await?;
+
+    h.try_create_decision("in_effect", &[]).await?;
+
+    let open = h.create("issue", json!({ "status": "open" })).await?;
+    let done = h.create("issue", json!({ "status": "done" })).await?;
+    assert_rejected(
+        h.try_create_decision("in_effect", &[&done, &open]).await,
+        CANNOT_BE_CREATED_IN_EFFECT,
+        "creating a decision in effect while a linked issue is open",
+    );
+    h.try_create_decision("in_effect", &[&done]).await?;
+    h.stop().await;
+    Ok(())
+}
+
+/// A decision created proposed is not checked, and moves on through the
+/// status rules as before.
+#[tokio::test]
+async fn a_decision_created_proposed_moves_on_through_the_status_rules() -> Result<()> {
+    let h = Harness::start().await?;
+    let decision = h.try_create_decision("proposed", &[]).await?;
+    assert_rejected(
+        h.set(&decision, json!({ "decision_status": "accepted" }))
+            .await,
+        CANNOT_BE_ACCEPTED,
+        "accepting a decision with nothing linked",
+    );
+    let issue = h.create("issue", json!({ "status": "open" })).await?;
+    h.link(&issue, "decisions", &decision).await?;
+    h.set(&decision, json!({ "decision_status": "accepted" }))
+        .await?;
+    h.set_status(&issue, "done").await?;
+    h.set(&decision, json!({ "decision_status": "in_effect" }))
         .await?;
     h.stop().await;
     Ok(())

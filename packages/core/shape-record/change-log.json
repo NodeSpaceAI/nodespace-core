@@ -565,6 +565,23 @@
         "editedUsersAffected": false,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "decision-status-checked-on-create",
+      "after": "0.3.15",
+      "covers": [
+        "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.configVersion",
+        "seeded.9fa3608f-d872-4dff-b721-0c984c00d29c.configVersion"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The two decision status Plays each gain a rule that fires when a decision is created: one refuses creating a decision as accepted with no unfinished issue linked, the other refuses creating one as in effect while a linked issue is unfinished. Each reads the issues the same create links. A Play nobody edited is replaced on open; a user who edited one keeps the edit and the shipped change is recorded for them to decide on. A decision that already exists is not re-checked.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }
