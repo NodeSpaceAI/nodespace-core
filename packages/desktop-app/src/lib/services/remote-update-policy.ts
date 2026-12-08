@@ -85,6 +85,18 @@ export function decideRemoteUpdate(
   const isDatabaseSource = source.type === 'database';
   const isActivelyEdited = editingState.isFocused || editingState.hasPending;
 
+  // A snapshot older than the one held is stale whoever is editing: a tree
+  // read or a fetch that was served before a newer one it resolved after.
+  if (
+    isDatabaseSource &&
+    existingNode &&
+    typeof incoming.version === 'number' &&
+    typeof existingNode.version === 'number' &&
+    incoming.version < existingNode.version
+  ) {
+    return { apply: false, notifyConflict: false };
+  }
+
   if (!isDatabaseSource || !existingNode || !isActivelyEdited) {
     return { apply: true };
   }

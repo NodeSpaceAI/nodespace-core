@@ -475,6 +475,12 @@ impl GrpcClient {
         self.db_generation.send_modify(|g| *g = g.wrapping_add(1));
     }
 
+    /// The database the routed clients target, or `None` for the daemon's
+    /// default database.
+    pub async fn active_database_id(&self) -> Option<String> {
+        self.inner.read().await.active_database_id.clone()
+    }
+
     /// Subscribe to active-database switches. The value is an opaque generation
     /// counter bumped on every [`set_active_database`]; the node-event watcher
     /// awaits changes to re-open its `WatchNodes` stream against the new

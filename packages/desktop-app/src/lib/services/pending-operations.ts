@@ -87,6 +87,11 @@ export function trackMoveOperation(
   return move.promise;
 }
 
+/** Whether a move of `nodeId` is still in flight. */
+export function hasPendingMove(nodeId: string): boolean {
+  return (pendingMoves.get(nodeId)?.size ?? 0) > 0;
+}
+
 /**
  * The pending moves of `nodeId` that the write with persistence sequence
  * `writeSequence` must wait for, or undefined when there are none.

@@ -42,7 +42,9 @@ import { normalizeNodeData } from './node-normalize';
 import { savedQueriesData } from '$lib/stores/saved-queries.svelte';
 import { playsData } from '$lib/stores/plays.svelte';
 import { isActiveDatabaseEvent } from '$lib/stores/database.svelte';
+import { collectionsState } from '$lib/stores/collections.svelte';
 import { notifyRelationshipChanged } from './relationship-changes';
+import { notifyWatchCatchUp, stampChange } from './event-catch-up';
 
 const log = createLogger('TauriSync');
 
@@ -103,6 +105,7 @@ function resetNodeFetchCoalescer(): void {
 
 /** Queue a node id for the next coalesced flush . */
 function enqueueNodeFetch(nodeId: string): void {
+  stampChange('node', nodeId);
   pendingNodeIds.set(nodeId, sharedNodeStore.currentEpoch());
   if (coalesceTimer !== null) return;
   coalesceTimer = setTimeout(runNodeFlush, REPLAY_COALESCE_WINDOW_MS);
@@ -321,6 +324,9 @@ function resetRelationshipCoalescer(): void {
  *  order is preserved so interleaved creates/deletes of the same edge resolve
  *  the same way they would applied one-by-one. */
 function enqueueHasChildOp(op: Omit<HasChildOp, 'epoch'>): void {
+  // The child is the id a tree read keys an edge by: it adds, moves or prunes
+  // the child's edge, so a read in flight leaves this child as the event sets it.
+  stampChange('edge', op.childId);
   pendingHasChildOps.push({ ...op, epoch: sharedNodeStore.currentEpoch() });
   if (relationshipCoalesceTimer !== null) return;
   relationshipCoalesceTimer = setTimeout(flushPendingHasChildOps, REPLAY_COALESCE_WINDOW_MS);
@@ -407,6 +413,28 @@ function stripNodePrefix(id: string): string {
 }
 
 /**
+ * Apply a created, updated or deleted edge that is not `has_child`: report it
+ * to the surfaces showing either end, and refresh what the edge type feeds.
+ */
+function applyTypedEdgeChange(relationshipType: string, fromId: string, toId: string): void {
+  const from = stripNodePrefix(fromId);
+  const to = stripNodePrefix(toId);
+  notifyRelationshipChanged(from, to);
+  if (relationshipType === 'member_of') {
+    // Membership changed: refresh the collections sidebar, and the selected
+    // collection's members when it is the one changed. Ids are bare, as
+    // `state.selectedCollectionId` holds them.
+    scheduleCollectionRefresh(to);
+  } else if (relationshipType === 'mentions') {
+    // The target's backlinks are a resource of their own, not carried on the
+    // node payload, so they are refetched for the target alone.
+    sharedNodeStore
+      .refreshMentionedIn(to)
+      .catch((err) => log.error(`Failed to refresh mentionedIn for ${to}:`, err));
+  }
+}
+
+/**
  * Initialize Tauri real-time synchronization event listeners
  *
  * Registers listeners for backend node and relationship events and applies
@@ -470,6 +498,9 @@ export async function initializeTauriSyncListeners(): Promise<void> {
     await listen<NodeEventData>('node:deleted', (event) => {
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       log.debug(`Node deleted: ${event.payload.id}`);
+      // A read in flight must neither restore the node nor place it again.
+      stampChange('node', event.payload.id);
+      stampChange('edge', event.payload.id);
       // Evict any coalesced re-fetch first so a delete racing an upsert in the
       // same window can't be clobbered by the queued fetch re-adding the node.
       cancelPendingNodeFetch(event.payload.id);
@@ -505,11 +536,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       const rel = event.payload;
       log.debug(`Relationship created: ${rel.relationshipType} (${rel.fromId} -> ${rel.toId})`);
-      if (rel.relationshipType !== 'has_child') {
-        notifyRelationshipChanged(stripNodePrefix(rel.fromId), stripNodePrefix(rel.toId));
-      }
 
-      // Handle different relationship types
       if (rel.relationshipType === 'has_child') {
         // Coalesce a burst into one tree batch.
         enqueueHasChildOp({
@@ -518,29 +545,8 @@ export async function initializeTauriSyncListeners(): Promise<void> {
           childId: stripNodePrefix(rel.toId),
           order: (rel.properties as { order?: unknown } | undefined)?.order
         });
-      } else if (rel.relationshipType === 'member_of') {
-        // Collection membership changed - refresh collections sidebar.
-        // `scheduleCollectionRefresh` compares the passed id against
-        // `state.selectedCollectionId`, which is keyed by bare ids
-        // elsewhere in the app — strip the `node:` prefix the
-        // serialization contract requires.
-        const toId = stripNodePrefix(rel.toId);
-        log.debug(`Member added: ${rel.fromId} to collection ${toId}`);
-        scheduleCollectionRefresh(toId);
-      } else if (rel.relationshipType === 'mentions') {
-        // Mention relationship created - target node's backlinks need refresh.
-        // mentionedIn is a separate, independently-fetched resource (not carried
-        // on the node payload) — refetch it directly for the target rather than
-        // reloading the whole tree. Bare-id keyspace, same rationale as
-        // `member_of` above.
-        const toId = stripNodePrefix(rel.toId);
-        log.debug(`Mention created: ${stripNodePrefix(rel.fromId)} mentions ${toId}`);
-        sharedNodeStore
-          .refreshMentionedIn(toId)
-          .catch((err) => log.error(`Failed to refresh mentionedIn for ${toId}:`, err));
       } else {
-        // Custom relationship type
-        log.debug(`Custom relationship created: ${rel.relationshipType}`);
+        applyTypedEdgeChange(rel.relationshipType, rel.fromId, rel.toId);
       }
     });
 
@@ -555,6 +561,10 @@ export async function initializeTauriSyncListeners(): Promise<void> {
           childId: stripNodePrefix(rel.toId),
           order: rel.properties?.order
         });
+      } else {
+        // An edge's properties changed (a relationship field's value, a
+        // membership's order): the surfaces showing either end re-read it.
+        applyTypedEdgeChange(rel.relationshipType, rel.fromId, rel.toId);
       }
     });
 
@@ -562,9 +572,6 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
       const { id, fromId, toId, relationshipType } = event.payload;
       log.debug(`Relationship deleted: ${relationshipType} (${id}) from ${fromId} to ${toId}`);
-      if (relationshipType !== 'has_child') {
-        notifyRelationshipChanged(stripNodePrefix(fromId), stripNodePrefix(toId));
-      }
 
       if (relationshipType === 'has_child') {
         enqueueHasChildOp({
@@ -573,22 +580,28 @@ export async function initializeTauriSyncListeners(): Promise<void> {
           childId: stripNodePrefix(toId),
           order: undefined
         });
-      } else if (relationshipType === 'member_of') {
-        // Collection membership removed - refresh collections sidebar.
-        // Bare-id keyspace, same rationale as `relationship:created`
-        // above.
-        const bareToId = stripNodePrefix(toId);
-        log.debug(`Member removed from collection: ${id}`);
-        scheduleCollectionRefresh(bareToId);
-      } else if (relationshipType === 'mentions') {
-        // Mention relationship deleted - target node's backlinks need refresh.
-        // Same rationale as the created branch above.
-        const bareToId = stripNodePrefix(toId);
-        log.debug(`Mention deleted: ${id} (${stripNodePrefix(fromId)} -> ${bareToId})`);
-        sharedNodeStore
-          .refreshMentionedIn(bareToId)
-          .catch((err) => log.error(`Failed to refresh mentionedIn for ${bareToId}:`, err));
+      } else {
+        applyTypedEdgeChange(relationshipType, fromId, toId);
       }
+    });
+
+    // The watch stream reopened on the same database: the previous stream
+    // ended (an error, or the daemon ended it because this window fell
+    // behind), so events may have been missed. Mark the cache possibly stale
+    // and have every open viewer re-read what it shows.
+    await listen<{ databaseId?: string }>('watch:resubscribed', (event) => {
+      if (!isActiveDatabaseEvent(event.payload.databaseId)) return;
+      log.info('Watch stream reopened; re-reading open pages');
+      sharedNodeStore.markPossiblyStaleAfterReconnect();
+      // Open viewers re-read their pages (and each page's backlinks with
+      // them), and relationship fields re-read their node's edges.
+      notifyWatchCatchUp();
+      // The sidebars list nodes and memberships whose events may be missing.
+      scheduleCollectionRefresh(collectionsState.state.selectedCollectionId ?? undefined);
+      scheduleSchemaRefresh();
+      scheduleAiChatRefresh();
+      scheduleSavedQueryRefresh();
+      schedulePlayRefresh();
     });
 
     log.info('Real-time sync listeners initialized successfully');

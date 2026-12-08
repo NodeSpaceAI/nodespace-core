@@ -32,6 +32,10 @@
 //!   `info` and makes no further attempts until the active database changes.
 //! - Re-opens the stream immediately when the active database is switched, so
 //!   it streams the newly-selected database's events.
+//! - When a stream opens again on the same database, emits
+//!   `watch:resubscribed` once it is open. The previous stream ended, by an
+//!   error or because the daemon ended it when this subscriber fell behind,
+//!   so events may have been missed; the frontend re-reads what it shows.
 //! - Exits cleanly when the supplied cancellation token is cancelled.
 
 use std::time::Duration;
@@ -109,7 +113,28 @@ pub async fn run<R: Runtime>(
     // Bumped on every active-database switch (ADR-053) — a change interrupts the
     // current stream so we re-open against the newly-selected database.
     let db_changed = grpc_client.subscribe_active_database();
-    watch_loop(db_changed, cancel_token, || stream_once(&app, &grpc_client)).await
+    let last_open = std::sync::Mutex::new(None);
+    watch_loop(db_changed, cancel_token, || {
+        stream_once(&app, &grpc_client, &last_open)
+    })
+    .await
+}
+
+/// Record that a stream opened on the database of generation `generation`,
+/// and say whether it is a reopen on the same database as the last stream,
+/// which may have missed events. The first stream, and the first after a
+/// database switch, are not: the frontend reads a newly-active database whole.
+fn reopened_on_same_database(last_open: &std::sync::Mutex<Option<u64>>, generation: u64) -> bool {
+    let mut last = last_open.lock().unwrap_or_else(|e| e.into_inner());
+    last.replace(generation) == Some(generation)
+}
+
+/// Frontend payload for `watch:resubscribed`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ResubscribedPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database_id: Option<String>,
 }
 
 /// What the watcher does before its next attempt, given how the last one ended.
@@ -237,7 +262,15 @@ where
 /// until the stream ends or errors. The client carries the active database's
 /// routing header, so the daemon serves only that database's events. Returns
 /// `Ok(())` on clean stream end, `Err` on transport or stream error.
-async fn stream_once<R: Runtime>(app: &AppHandle<R>, grpc_client: &GrpcClient) -> Result<()> {
+async fn stream_once<R: Runtime>(
+    app: &AppHandle<R>,
+    grpc_client: &GrpcClient,
+    last_open: &std::sync::Mutex<Option<u64>>,
+) -> Result<()> {
+    // Read before opening: a switch that lands while the stream opens bumps
+    // the generation again, so the next stream does not count as a reopen.
+    let generation = *grpc_client.subscribe_active_database().borrow();
+    let database_id = grpc_client.active_database_id().await;
     // The subscription must carry this window's client id so the daemon knows
     // which writes are this window's own (made via `echo_suppressed_client`)
     // and drops only those echoes.
@@ -250,6 +283,19 @@ async fn stream_once<R: Runtime>(app: &AppHandle<R>, grpc_client: &GrpcClient) -
         .into_inner();
 
     info!("WatchNodes stream open");
+
+    // Signalled only now that the new stream is open, so a write that lands
+    // after the frontend starts its re-read also arrives as an event.
+    if reopened_on_same_database(last_open, generation) {
+        info!("WatchNodes reopened; asking the frontend to re-read open pages");
+        let target = database_id.clone();
+        emit_routed(
+            app,
+            "watch:resubscribed",
+            ResubscribedPayload { database_id },
+            target.as_deref(),
+        );
+    }
 
     while let Some(item) = stream.next().await {
         let event = item.context("WatchNodes stream returned an error item")?;
@@ -428,6 +474,24 @@ mod tests {
     fn other_failure() -> anyhow::Error {
         anyhow::Error::new(tonic::Status::unavailable("daemon restarting"))
             .context("failed to open WatchNodes stream")
+    }
+
+    #[test]
+    fn only_a_reopen_on_the_same_database_asks_for_a_re_read() {
+        let last_open = std::sync::Mutex::new(None);
+        assert!(
+            !reopened_on_same_database(&last_open, 0),
+            "the first stream has missed nothing"
+        );
+        assert!(
+            reopened_on_same_database(&last_open, 0),
+            "a stream reopened on the same database may have missed events"
+        );
+        assert!(
+            !reopened_on_same_database(&last_open, 1),
+            "the first stream after a database switch reads that database whole"
+        );
+        assert!(reopened_on_same_database(&last_open, 1));
     }
 
     #[test]

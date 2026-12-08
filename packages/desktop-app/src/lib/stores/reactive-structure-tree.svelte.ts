@@ -376,6 +376,45 @@ export class ReactiveStructureTree {
   }
 
   /**
+   * Apply a tree read: the complete child lists of `parentsRead`, as the
+   * daemon held them. Adds and updates the read's edges, and removes a cached
+   * edge under a parent read that the read does not hold, so the tree matches
+   * the database under those parents. `keep(childId)` names a child the read
+   * must leave as it is: one an event changed while the read was in flight,
+   * or one with a local change the daemon has not confirmed.
+   */
+  applyTreeRead(
+    relationships: Array<{ parentId: string; childId: string; order: number }>,
+    parentsRead: Iterable<string>,
+    keep: (childId: string) => boolean
+  ) {
+    const readChildren = new Map<string, Set<string>>();
+    for (const parentId of parentsRead) readChildren.set(parentId, new Set());
+    for (const rel of relationships) {
+      readChildren.get(rel.parentId)?.add(rel.childId);
+      if (!keep(rel.childId)) this.addChildInternal(rel);
+    }
+
+    for (const [parentId, childIds] of readChildren) {
+      const cached = this.children.get(parentId);
+      if (!cached) continue;
+      const kept = cached.filter((c) => childIds.has(c.nodeId) || keep(c.nodeId));
+      if (kept.length === cached.length) continue;
+      for (const c of cached) {
+        if (!kept.includes(c) && this.parentIndex.get(c.nodeId) === parentId) {
+          this.parentIndex.delete(c.nodeId);
+        }
+      }
+      if (kept.length === 0) {
+        this.children.delete(parentId);
+      } else {
+        this.children.set(parentId, kept);
+      }
+    }
+    this.notifyChange();
+  }
+
+  /**
    * Move a child from one parent to another in-memory
    *
    * @param oldParentId - The current parent ID (null if root)

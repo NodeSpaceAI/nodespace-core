@@ -3,12 +3,14 @@ import { initializeTauriSyncListeners } from '$lib/services/tauri-sync-listener'
 import { SharedNodeStore, sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { onRelationshipChanged } from '$lib/services/relationship-changes';
+import { onWatchCatchUp, resetEventCatchUp } from '$lib/services/event-catch-up';
 import type { Node, NodeWithChildren } from '$lib/types';
 import type { SchemaNode } from '$lib/types/schema-node';
 import * as backendAdapterModule from '$lib/services/backend-adapter';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
 import { schemasStore } from '$lib/stores/schemas.svelte';
+import { collectionsData } from '$lib/stores/collections.svelte';
 import { savedQueriesData } from '$lib/stores/saved-queries.svelte';
 import { playsData } from '$lib/stores/plays.svelte';
 import {
@@ -766,9 +768,33 @@ describe('TauriSyncListener', () => {
 
     it('does not report hierarchy edges', () => {
       emitTauriEvent('relationship:created', { ...edge('has_child'), properties: { order: 1 } });
+      emitTauriEvent('relationship:updated', { ...edge('has_child'), properties: { order: 2 } });
       emitTauriEvent('relationship:deleted', edge('has_child'));
 
       expect(changes).toEqual([]);
+    });
+
+    it('reports an updated typed edge by bare ids', () => {
+      emitTauriEvent('relationship:updated', { ...edge('assigned_to'), properties: { note: 'x' } });
+
+      expect(changes).toEqual([['a', 'b']]);
+    });
+
+    it('refreshes the target backlinks when a mention edge is updated', () => {
+      const refresh = vi.spyOn(sharedNodeStore, 'refreshMentionedIn').mockResolvedValue();
+
+      emitTauriEvent('relationship:updated', { ...edge('mentions'), properties: {} });
+
+      expect(refresh).toHaveBeenCalledWith('b');
+    });
+
+    it('reloads the collections when a membership edge is updated', async () => {
+      const load = vi.spyOn(collectionsData, 'loadCollections').mockResolvedValue();
+
+      emitTauriEvent('relationship:updated', { ...edge('member_of'), properties: { order: 2 } });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+
+      expect(load).toHaveBeenCalled();
     });
   });
 
@@ -1687,6 +1713,109 @@ describe('TauriSyncListener', () => {
       await settleCoalescer();
 
       expect(reads).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Catching up after missed events', () => {
+    const page = (children: NodeWithChildren['children']): NodeWithChildren =>
+      ({ ...createTestNode('page'), children }) as NodeWithChildren;
+    const at = (id: string, siblingOrder: number) => ({ ...createTestNode(id), siblingOrder });
+
+    beforeEach(async () => {
+      resetEventCatchUp();
+      vi.spyOn(backendAdapterModule.backendAdapter, 'getMentioningContainers').mockResolvedValue(
+        []
+      );
+      await initializeTauriSyncListeners();
+    });
+
+    afterEach(() => {
+      resetEventCatchUp();
+    });
+
+    it('re-reads open pages when the watch stream reopens', () => {
+      sharedNodeStore.setNode(createTestNode('page'), { type: 'database', reason: 'seed' }, true);
+      const catchUp = vi.fn();
+      onWatchCatchUp(catchUp);
+
+      emitTauriEvent('watch:resubscribed', {});
+
+      expect(catchUp).toHaveBeenCalledTimes(1);
+      expect(sharedNodeStore.isPossiblyStale('page')).toBe(true);
+    });
+
+    it('reloads the sidebars when the watch stream reopens', async () => {
+      const loads = [
+        vi.spyOn(collectionsData, 'loadCollections').mockResolvedValue(),
+        vi.spyOn(schemasStore, 'loadSchemas').mockResolvedValue(),
+        vi.spyOn(aiChatsData, 'loadAiChats').mockResolvedValue(),
+        vi.spyOn(savedQueriesData, 'loadSavedQueries').mockResolvedValue(),
+        vi.spyOn(playsData, 'loadPlays').mockResolvedValue()
+      ];
+
+      emitTauriEvent('watch:resubscribed', {});
+      await new Promise((resolve) => setTimeout(resolve, 350));
+
+      for (const load of loads) expect(load).toHaveBeenCalled();
+    });
+
+    it('a read served before a move does not put the moved node back', async () => {
+      const getTree = vi.spyOn(backendAdapterModule.backendAdapter, 'getChildrenTree');
+      const before = page([at('a', 1), at('b', 2)]);
+      getTree.mockResolvedValueOnce(before);
+      await sharedNodeStore.loadChildrenTree('page');
+
+      let serve: (t: NodeWithChildren) => void = () => {};
+      getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+      const read = sharedNodeStore.loadChildrenTree('page');
+
+      // Another client moves b under a while the read is in flight.
+      emitTauriEvent('relationship:deleted', {
+        id: 'r1',
+        fromId: 'page',
+        toId: 'b',
+        relationshipType: 'has_child'
+      });
+      emitTauriEvent('relationship:created', {
+        id: 'r2',
+        fromId: 'a',
+        toId: 'b',
+        relationshipType: 'has_child',
+        properties: { order: 1 }
+      });
+      await settleCoalescer();
+
+      serve(before);
+      await read;
+
+      expect(structureTree.getChildren('page')).toEqual(['a']);
+      expect(structureTree.getChildren('a')).toEqual(['b']);
+    });
+
+    it('a read served before a delete does not restore the deleted node', async () => {
+      const getTree = vi.spyOn(backendAdapterModule.backendAdapter, 'getChildrenTree');
+      const before = page([at('a', 1), at('b', 2)]);
+      getTree.mockResolvedValueOnce(before);
+      await sharedNodeStore.loadChildrenTree('page');
+
+      let serve: (t: NodeWithChildren) => void = () => {};
+      getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+      const read = sharedNodeStore.loadChildrenTree('page');
+
+      emitTauriEvent('node:deleted', { id: 'b', nodeType: 'text' });
+      emitTauriEvent('relationship:deleted', {
+        id: 'r1',
+        fromId: 'page',
+        toId: 'b',
+        relationshipType: 'has_child'
+      });
+      await settleCoalescer();
+
+      serve(before);
+      await read;
+
+      expect(sharedNodeStore.getNode('b')).toBeUndefined();
+      expect(structureTree.getChildren('page')).toEqual(['a']);
     });
   });
 });

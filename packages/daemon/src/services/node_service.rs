@@ -3385,13 +3385,14 @@ impl GrpcNodeService for NodeServiceImpl {
                         }
                     }
                     Err(RecvError::Lagged(skipped)) => {
-                        // The broadcast channel ring buffer overflowed. A slow
-                        // client missed `skipped` events. Log and continue —
-                        // dropping the stream on lag would be worse than the
-                        // client briefly being out of sync, and `Lagged` is
-                        // observable from the broadcast layer (not a bug).
-                        tracing::warn!(skipped, "WatchNodes subscriber lagged; some events dropped");
-                        continue;
+                        // The broadcast channel ring buffer overflowed and this
+                        // subscriber missed `skipped` events. End the stream:
+                        // a client learns it has a gap only when its stream
+                        // ends, and it catches up by resubscribing and
+                        // re-reading what it shows. Carrying on would leave it
+                        // out of step with no way to know.
+                        tracing::warn!(skipped, "WatchNodes subscriber lagged; ending the stream so the client re-reads");
+                        break;
                     }
                     Err(RecvError::Closed) => break,
                 }
@@ -8734,6 +8735,37 @@ mod tests {
         assert!(
             next.is_none(),
             "a cancelled shutdown token must end the WatchNodes stream cleanly (no more items)"
+        );
+    }
+
+    /// A subscriber that falls behind the bounded event channel has missed
+    /// events. Its stream ends, so the client resubscribes and re-reads what it
+    /// shows; a stream that carried on would leave it out of step with nothing
+    /// to tell it so.
+    #[tokio::test]
+    async fn watch_nodes_stream_ends_when_the_subscriber_lags() {
+        let (svc, _tmp) = make_service().await;
+        // The subscription is taken when the stream is opened, so leaving the
+        // stream unpolled while a burst is written makes it fall behind.
+        let mut stream = watch_as(&svc, None).await;
+
+        let burst: Vec<_> = (0..4200)
+            .map(|i| {
+                nodespace_core::models::Node::new(
+                    "text".to_string(),
+                    format!("n{i}"),
+                    serde_json::json!({}),
+                )
+            })
+            .collect();
+        svc.node_service().bulk_create(burst).await.unwrap();
+
+        let next = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+            .await
+            .expect("a lagged stream must end, not carry on as though nothing was missed");
+        assert!(
+            next.is_none(),
+            "a lagged stream must end so the client resubscribes and re-reads"
         );
     }
 
