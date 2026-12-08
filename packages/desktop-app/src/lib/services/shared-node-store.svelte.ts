@@ -24,7 +24,7 @@ import { isVersionConflict, isSubtreeAccessDenied, isPlayRuleRejected } from '$l
 import { showSubtreeAccessDenied } from './subtree-access-denied.svelte';
 import { isValidDateId } from '$lib/types/date-node';
 import { createLogger } from '$lib/utils/logger';
-import { hasPendingMove, movesAheadOfWrite } from './pending-operations';
+import { hasPendingEdgeWrite, movesAheadOfWrite } from './pending-operations';
 import { beginRead, changedSince, endRead, stampChange } from './event-catch-up';
 import { onDaemonReconnect } from './daemon-status';
 import { focusManager } from './focus-manager.svelte';
@@ -373,6 +373,10 @@ export class SimplePersistenceCoordinator {
         }
 
         await op();
+        // The daemon sends this window no event for its own writes, so a tree
+        // read in flight learns of one here and leaves the node's data as this
+        // write left it. Writes that change an edge stamp it themselves.
+        stampChange('node', nodeId);
         coordLog.debug(`[op#${opId}] executeOperation() completed for ${shortNodeId}`);
         onDone();
       } catch (error) {
@@ -381,11 +385,6 @@ export class SimplePersistenceCoordinator {
         onError(err);
       } finally {
         this.pendingOperations.delete(nodeId);
-        // The daemon sends this window no event for its own writes, so a tree
-        // read in flight learns of one here: it leaves the node and its edge
-        // as this write left them.
-        stampChange('node', nodeId);
-        stampChange('edge', nodeId);
 
         // Check for a queued operation BEFORE handing over or clearing
         // executingOperations so that hasPending() returns true with no gap.
@@ -1703,6 +1702,8 @@ export class SharedNodeStore {
     input: import('$lib/services/backend-adapter').CreateNodeInput
   ): Promise<void> {
     const { id, placement } = await backendAdapter.createNode(this.withTypedFields(input));
+    // A tree read in flight leaves the new node's edge as this create placed it.
+    stampChange('edge', id);
     if (placement && structureTree) {
       applyChildPlacement(structureTree, id, placement);
     }
@@ -3331,6 +3332,8 @@ export class SharedNodeStore {
               // Note: node has already been removed from this.nodes, so we use the captured node variable
               const currentVersion = node.version ?? 1;
               await backendAdapter.deleteNode(nodeId, currentVersion);
+              // A tree read in flight neither restores the node nor places it.
+              stampChange('edge', nodeId);
             } catch (dbError) {
               const error = dbError instanceof Error ? dbError : new Error(String(dbError));
 
@@ -4191,7 +4194,7 @@ export class SharedNodeStore {
         [parentId, ...allNodes.map((node) => node.id)],
         (childId) =>
           changedSince(ticket, 'edge', childId) ||
-          hasPendingMove(childId) ||
+          hasPendingEdgeWrite(childId) ||
           coordinator.hasPending(childId),
         (childId) => !this.persistedNodeIds.has(childId)
       );

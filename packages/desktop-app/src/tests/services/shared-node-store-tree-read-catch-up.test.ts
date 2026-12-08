@@ -9,7 +9,7 @@ import {
   SharedNodeStore,
   SimplePersistenceCoordinator
 } from '../../lib/services/shared-node-store.svelte';
-import { trackMoveOperation } from '../../lib/services/pending-operations';
+import { trackEdgeWrite, trackMoveOperation } from '../../lib/services/pending-operations';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { structureTree } from '../../lib/stores/reactive-structure-tree.svelte';
 import { resetEventCatchUp, stampChange } from '../../lib/services/event-catch-up';
@@ -32,6 +32,8 @@ const child = (node: Node, siblingOrder: number, children: ChildTreeNode[] = [])
 
 const tree = (parent: Node, children: ChildTreeNode[]): NodeWithChildren =>
   ({ ...parent, children }) as NodeWithChildren;
+
+const viewer = { type: 'viewer', viewerId: 'catch-up-test' } as const;
 
 describe('SharedNodeStore tree read', () => {
   let store: SharedNodeStore;
@@ -156,24 +158,102 @@ describe('SharedNodeStore tree read', () => {
     getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
     const read = store.loadChildrenTree('page');
 
-    // The create: the edge is added at once, and the write settles before the
-    // read lands. The daemon sends this window no event for it.
-    store.setNode(makeNode('mine'), { type: 'database', reason: 'create-reply' }, true);
+    // The create settles before the read lands; the daemon sends this window
+    // no event for it.
+    vi.spyOn(backendAdapter, 'createNode').mockResolvedValueOnce({ id: 'mine', placement: null });
     structureTree.addChild({ parentId: 'page', childId: 'mine', order: 2 });
-    let finishWrite: () => void = () => {};
-    const write = SimplePersistenceCoordinator.getInstance().persist(
-      'mine',
-      () => new Promise<void>((resolve) => (finishWrite = resolve)),
-      { mode: 'immediate' }
-    );
-    await Promise.resolve();
-    finishWrite();
-    await write.promise;
+    store.setNode(makeNode('mine'), viewer);
+    await store.flushAllPendingSaves(3000);
 
     serve(tree(makeNode('page'), [child(makeNode('a'), 1)]));
     await read;
 
     expect(structureTree.getChildren('page')).toEqual(['a', 'mine']);
+  });
+
+  it('still corrects a node whose content this window saved during the read', async () => {
+    const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
+    getTree.mockResolvedValueOnce(
+      tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)])
+    );
+    await store.loadChildrenTree('page');
+
+    let serve: (t: NodeWithChildren) => void = () => {};
+    getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+    const read = store.loadChildrenTree('page');
+
+    // A content save of b settles mid-read. Another window moved b off the
+    // page while this one was disconnected; the read must still remove it.
+    const save = SimplePersistenceCoordinator.getInstance().persist('b', async () => {}, {
+      mode: 'immediate'
+    });
+    await save.promise;
+
+    serve(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    await read;
+
+    expect(structureTree.getChildren('page')).toEqual(['a']);
+  });
+
+  it('does not restore a node this window is deleting', async () => {
+    const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
+    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    getTree.mockResolvedValueOnce(before);
+    await store.loadChildrenTree('page');
+
+    let serve: (t: NodeWithChildren) => void = () => {};
+    getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+    const read = store.loadChildrenTree('page');
+
+    let finishDelete: () => void = () => {};
+    vi.spyOn(backendAdapter, 'deleteNode').mockReturnValueOnce(
+      new Promise((resolve) => (finishDelete = () => resolve({ existed: true, deleted_count: 1 })))
+    );
+    structureTree.removeChild({ parentId: 'page', childId: 'b', order: 0 });
+    store.deleteNode('b', viewer);
+
+    serve(before);
+    await read;
+
+    expect(store.getNode('b')).toBeUndefined();
+    expect(structureTree.getChildren('page')).toEqual(['a']);
+
+    finishDelete();
+    await store.flushAllPendingSaves(3000);
+    expect(structureTree.getChildren('page')).toEqual(['a']);
+  });
+
+  it('leaves the children a transfer moved while the read was in flight', async () => {
+    const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
+    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    getTree.mockResolvedValueOnce(before);
+    await store.loadChildrenTree('page');
+
+    let serve: (t: NodeWithChildren) => void = () => {};
+    getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+    const read = store.loadChildrenTree('page');
+
+    // Enter in an expanded parent or an outdent hands b to a.
+    structureTree.moveInMemoryRelationship('page', 'a', 'b', 1);
+    let finishTransfer: () => void = () => {};
+    const transfer = new Promise<void>((resolve) => (finishTransfer = resolve));
+    trackEdgeWrite(['b'], transfer);
+
+    // Lands while the transfer is in flight, and again after it settled.
+    serve(before);
+    await read;
+    expect(structureTree.getChildren('a')).toEqual(['b']);
+
+    getTree.mockReturnValueOnce(new Promise((resolve) => (serve = resolve)));
+    const second = store.loadChildrenTree('page');
+    finishTransfer();
+    await transfer;
+    await Promise.resolve();
+    serve(before);
+    await second;
+
+    expect(structureTree.getChildren('page')).toEqual(['a']);
+    expect(structureTree.getChildren('a')).toEqual(['b']);
   });
 
   it('leaves a node where this window moved it while the read was in flight', async () => {
@@ -236,18 +316,17 @@ describe('SharedNodeStore tree read', () => {
     expect(store.getNode('b')).toBeUndefined();
   });
 
-  it('takes a node created again under its id at a lower version', async () => {
+  it('keeps a newer node when an older snapshot carries another creation time', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('d', 5, 'old'), 1)]));
+    // A node this window created holds its own clock's creation time.
+    const local = { ...makeNode('d', 5, 'newer'), createdAt: new Date().toISOString() };
+    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(local, 1)]));
     await store.loadChildrenTree('page');
 
-    // d was deleted and created again (the delete event was missed): a new
-    // lifetime starts over at version 1.
-    const recreated = { ...makeNode('d', 1, 'new'), createdAt: '2027-01-01T00:00:00.000Z' };
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(recreated, 1)]));
+    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('d', 4, 'older'), 1)]));
     await store.loadChildrenTree('page');
 
-    expect(store.getNode('d')?.content).toBe('new');
+    expect(store.getNode('d')?.content).toBe('newer');
   });
 
   it('starts a fresh read after a reconnect instead of joining one served before it', async () => {
