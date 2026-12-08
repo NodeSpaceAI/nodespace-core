@@ -1,1 +1,1 @@
-Call get_node with the issue's id and format "markdown": it returns the checklist with the evidence written under each item.
+The body get_node_context or run_query with with_context returned holds the checklist with the evidence written under each item: read it there, without another call.

@@ -378,6 +378,14 @@ struct RunQueryParams {
     pub limit: Option<usize>,
     #[serde(default)]
     pub with_context: bool,
+    /// How each item's body is read with `with_context`, as get_node_context
+    /// takes them.
+    #[serde(default)]
+    pub depth: Option<u64>,
+    #[serde(default)]
+    pub no_children: bool,
+    #[serde(default)]
+    pub format: Option<String>,
 }
 
 /// Parameters for the get_node_context tool
@@ -390,6 +398,71 @@ struct GetNodeContextParams {
     pub paths: Vec<nodespace_core::services::RelationshipPath>,
     #[serde(default)]
     pub version_only: bool,
+    #[serde(default)]
+    pub depth: Option<u64>,
+    #[serde(default)]
+    pub no_children: bool,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+/// The form a context read returns a node's body in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyFormat {
+    /// The node and its body as markdown, each node's id and version in an
+    /// HTML comment above it.
+    Markdown,
+    /// The body as nested nodes under `children`.
+    Json,
+}
+
+/// How a context read returns a node's body: how many levels, and in what
+/// form. A depth of 0 leaves the body out.
+#[derive(Debug, Clone, Copy)]
+struct BodyRead {
+    depth: usize,
+    format: BodyFormat,
+}
+
+impl BodyRead {
+    /// The body read `depth`, `no_children` and `format` ask for, as
+    /// `nodespace node get` reads them from `--depth`, `--no-children` and
+    /// `--format`; a refusal is the message the model reads.
+    fn from_args(
+        depth: Option<u64>,
+        no_children: bool,
+        format: Option<&str>,
+    ) -> Result<Self, String> {
+        let max = node_context_ops::MAX_BODY_DEPTH;
+        let depth = match (depth, no_children) {
+            (Some(_), true) => {
+                return Err("'depth' and 'no_children' cannot both be given: \
+                            'no_children' leaves the body out."
+                    .to_string())
+            }
+            (None, true) => 0,
+            (None, false) => node_context_ops::DEFAULT_BODY_DEPTH,
+            (Some(depth), false) => match usize::try_from(depth) {
+                Ok(depth) if (1..=max).contains(&depth) => depth,
+                _ => {
+                    return Err(format!(
+                        "'depth' is {depth}; it takes 1 to {max}. To leave the body out, \
+                         set 'no_children' instead."
+                    ))
+                }
+            },
+        };
+        let format = match format {
+            None | Some("markdown") => BodyFormat::Markdown,
+            Some("json") => BodyFormat::Json,
+            Some(other) => {
+                return Err(format!(
+                    "'format' is \"{other}\"; it takes \"markdown\" or \"json\"."
+                ))
+            }
+        };
+        Ok(Self { depth, format })
+    }
 }
 
 /// Parameters for the delete_relationship tool
@@ -442,6 +515,12 @@ const BODY_TRUNCATE_FULL: usize = 2000;
 /// cut is set well past a realistic document and not at the search-result
 /// limit, which would drop the last sections and the criteria.
 const NODE_MARKDOWN_TRUNCATE: usize = 16_000;
+
+/// The most characters of body one `run_query` with context returns across
+/// its items. Each item's body is read whole up to [`NODE_MARKDOWN_TRUNCATE`],
+/// and fifty of them would fill a local model's context many times over, so
+/// the bodies after this are left out and the result says so.
+const RUN_QUERY_BODY_BUDGET: usize = 2 * NODE_MARKDOWN_TRUNCATE;
 
 /// How many of the definitions that name a schema's fields a schema read
 /// lists. The rest are counted, so a type used everywhere does not fill the
@@ -1277,6 +1356,73 @@ async fn context_paths_summary(
         groups.push(group);
     }
     Ok(groups)
+}
+
+/// A context read's node with its body put on it, under `body`, in the form
+/// asked for. The body holds the node's checkbox items, so the node's own
+/// `checkboxes` list is dropped rather than returned twice; a read with no
+/// body keeps it.
+fn put_body(
+    summary: &mut Value,
+    body: Option<node_context_ops::NodeBody>,
+    format: BodyFormat,
+    depth: usize,
+) {
+    let Some(body) = body else {
+        return;
+    };
+    if let Some(row) = summary.as_object_mut() {
+        row.remove("checkboxes");
+    }
+    let mut value = match format {
+        BodyFormat::Markdown => {
+            json!({ "markdown": truncate(&body.markdown, NODE_MARKDOWN_TRUNCATE) })
+        }
+        BodyFormat::Json => json!({ "children": body_nodes_json(&body.children) }),
+    };
+    value["node_count"] = json!(body.node_count);
+    // A cut body is said to be one, so a node missing from it is not read
+    // as a node that does not exist.
+    if format == BodyFormat::Markdown && body.markdown.chars().count() > NODE_MARKDOWN_TRUNCATE {
+        value["truncated"] = json!(format!(
+            "The markdown was cut at {NODE_MARKDOWN_TRUNCATE} characters, so the nodes after \
+             the cut are missing from it. Read again with format \"json\", or with a smaller \
+             'depth'."
+        ));
+    }
+    if body.depth_reached {
+        value["depth_reached"] = json!(format!(
+            "Nodes more than {depth} levels below this one were left out; read again with \
+             a larger 'depth' to see them."
+        ));
+    }
+    if body.limit_reached {
+        value["limit_reached"] = json!(format!(
+            "The body holds more than {} nodes; these are the first of them, in document order.",
+            node_context_ops::MAX_BODY_NODES
+        ));
+    }
+    summary["body"] = value;
+}
+
+/// Body nodes as nested rows: each with its id, type, content and
+/// `node_version`, and its own children under it.
+fn body_nodes_json(nodes: &[node_context_ops::BodyNode]) -> Vec<Value> {
+    nodes
+        .iter()
+        .map(|child| {
+            let mut row = json!({
+                "id": node_uri(&child.node.id),
+                "type": child.node.node_type,
+                "content": truncate(&child.node.content, BODY_TRUNCATE_FULL),
+                "node_version": child.node.version,
+            });
+            if !child.children.is_empty() {
+                row["children"] = json!(body_nodes_json(&child.children));
+            }
+            row
+        })
+        .collect()
 }
 
 /// `resolve_query`'s answer for the one node a request resolved to, built from
@@ -2990,9 +3136,10 @@ fn def_run_query() -> ToolDefinition {
             saved query has that title: run the one you want by its id. A 'skills' entry in \
             the result is a procedure attached to the query: follow it when working on the \
             nodes returned. Set 'with_context' to get each node as get_node_context returns \
-            it, in one call: use it to pick up the next piece of work from a queue. Read-only."
+            it, in one call, each with its body: use it to pick up the next piece of work from \
+            a queue. Read-only."
             .into(),
-        parameters_schema: json!({
+        parameters_schema: with_body_read_properties(json!({
             "type": "object",
             "properties": {
                 "query": {
@@ -3010,31 +3157,61 @@ fn def_run_query() -> ToolDefinition {
                 },
                 "with_context": {
                     "type": "boolean",
-                    "description": "Set true to return each node under 'items' with what governs it: the related nodes its type's context paths reach, its checkbox items, its 'node_version' for a write that names the version read, the ids of the skills that apply to it, and a 'version' to compare later with get_node_context. Each skill is listed once, under 'skills'. At most 50 items come back."
+                    "description": "Set true to return each node under 'items' with its body and what governs it: the related nodes its type's context paths reach, its 'node_version' for a write that names the version read, the ids of the skills that apply to it, and a 'version' to compare later with get_node_context. Each skill is listed once, under 'skills'. At most 50 items come back; pair it with a small 'limit', since the bodies after the first few are left out when they grow large."
                 }
             },
             "required": ["query"]
-        }),
+        })),
     }
+}
+
+/// `schema` with the properties that say how a context read returns a node's
+/// body added to it: the same on get_node_context and on run_query with
+/// context.
+fn with_body_read_properties(mut schema: Value) -> Value {
+    let properties = &mut schema["properties"];
+    properties["depth"] = json!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": node_context_ops::MAX_BODY_DEPTH,
+        "description": format!(
+            "How many levels of the node's body to return: 1 is its direct children. Omit for {}, \
+             enough for a document's sections and checklists. A body cut by it says so.",
+            node_context_ops::DEFAULT_BODY_DEPTH
+        )
+    });
+    properties["no_children"] = json!({
+        "type": "boolean",
+        "description": "Set true to leave the body out: the node, what governs it and its checkbox items alone. Not with 'depth'."
+    });
+    properties["format"] = json!({
+        "type": "string",
+        "enum": ["markdown", "json"],
+        "description": "The body's form. \"markdown\" (the default): the node and its body as one markdown text, each node's id and version in an HTML comment above it. \"json\": the body as nested nodes under 'children', each with its id, type, content and node_version."
+    });
+    schema
 }
 
 fn def_get_node_context() -> ToolDefinition {
     ToolDefinition {
         name: "get_node_context".into(),
-        description: "Read one node together with what governs it: the related nodes its type's \
-            context paths reach, and the skills that apply to it. 'paths' names more to follow \
-            from the node; each returned node comes with its fields and its checkbox items. A \
-            node and each checkbox item carry 'node_version': pass it as 'version' to a write \
-            that must not land on a node changed since this read. A \
+        description: "Read one node with its body and what governs it: the related nodes its \
+            type's context paths reach, and the skills that apply to it. The node's body is \
+            the nodes under it, under 'body': a task's sections and every acceptance criterion \
+            under its Acceptance Criteria heading, a spec's sections, a document's paragraphs. \
+            'paths' names more to follow from the node; each node a path reaches comes with \
+            its fields and its checkbox items. Every node returned carries 'node_version' (in \
+            markdown, the 'v' in the comment above it): pass it as 'version' to a write that \
+            must not land on a node changed since this read. A \
             skill in 'skills' is a procedure or a standard: it is attached to a node listed \
             under 'attached_to', or to a saved query the node currently matches, listed under \
             'matched_queries'. Follow it when working on the node. 'version' changes when the \
-            node, a returned node or one of those skills changes: read again with \
-            'version_only' to learn whether anything moved. The node carries \
+            node, a node in its body, a returned node or one of those skills changes: read \
+            again with 'version_only' to learn whether anything moved. The node carries \
             'comment_count', never the comments' text: read them with get_node and \
             comments=true. Use get_node for a node on its own. Read-only."
             .into(),
-        parameters_schema: json!({
+        parameters_schema: with_body_read_properties(json!({
             "type": "object",
             "properties": {
                 "id": {
@@ -3051,11 +3228,11 @@ fn def_get_node_context() -> ToolDefinition {
                 },
                 "version_only": {
                     "type": "boolean",
-                    "description": "Set true to get the read's 'version' and nothing else, to compare with the version an earlier read returned. Pass the same 'paths' as that earlier read: a read with other paths has another version."
+                    "description": "Set true to get the read's 'version' and nothing else, to compare with the version an earlier read returned. Pass the same 'paths', 'depth' and 'no_children' as that earlier read: a read with others has another version."
                 }
             },
             "required": ["id"]
-        }),
+        })),
     }
 }
 
@@ -7216,6 +7393,14 @@ impl GraphToolExecutor {
         if params.with_context {
             return self.run_query_with_context(tool_call_id, params).await;
         }
+        if params.depth.is_some() || params.no_children || params.format.is_some() {
+            return Ok(error_result(
+                tool_call_id,
+                "run_query",
+                "'depth', 'no_children' and 'format' say how each node's body is read, and \
+                 apply only with 'with_context' true.",
+            ));
+        }
         let ns = self.node_service()?;
 
         let query_ops::SavedQueryOutput {
@@ -7283,6 +7468,11 @@ impl GraphToolExecutor {
                 tool: "get_node_context".to_string(),
                 reason: e.to_string(),
             })?;
+        let body_read =
+            match BodyRead::from_args(params.depth, params.no_children, params.format.as_deref()) {
+                Ok(body_read) => body_read,
+                Err(reason) => return Ok(error_result(tool_call_id, "get_node_context", &reason)),
+            };
         let ns = self.node_service()?;
 
         let context = match node_context_ops::read_node_context(
@@ -7290,9 +7480,7 @@ impl GraphToolExecutor {
             node_context_ops::NodeContextInput {
                 node_id: node_id_arg(&params.id),
                 paths: params.paths,
-                // The tool returns each node with its checkbox items, not
-                // its whole body.
-                body_depth: 0,
+                body_depth: body_read.depth,
             },
         )
         .await
@@ -7324,6 +7512,7 @@ impl GraphToolExecutor {
             .map_err(|e| ops_error_to_tool(e, "get_node_context"))?;
         // The count only: the comments are read with get_node.
         node["comment_count"] = comment_count_json(&context.comments);
+        put_body(&mut node, context.body, body_read.format, body_read.depth);
         let paths = context_paths_summary(&ns, context.paths)
             .await
             .map_err(|e| ops_error_to_tool(e, "get_node_context"))?;
@@ -7353,6 +7542,11 @@ impl GraphToolExecutor {
         tool_call_id: &str,
         params: RunQueryParams,
     ) -> Result<ToolResult, ToolError> {
+        let body_read =
+            match BodyRead::from_args(params.depth, params.no_children, params.format.as_deref()) {
+                Ok(body_read) => body_read,
+                Err(reason) => return Ok(error_result(tool_call_id, "run_query", &reason)),
+            };
         let ns = self.node_service()?;
         let failed = |e| ops_error_to_tool(e, "run_query");
 
@@ -7378,21 +7572,49 @@ impl GraphToolExecutor {
         let limit = run.limit;
         let unresolved = run.unresolved;
 
-        let context =
-            match node_context_ops::read_node_contexts(&ns, run.nodes, &run.query_id, &[], 0).await
-            {
-                Ok(context) => context,
-                // A context path a schema declares that no longer resolves: the
-                // message names the schema to repair.
-                Err(e @ OpsError::InvalidParams(_)) => {
-                    return Ok(error_result(tool_call_id, "run_query", &e.to_string()));
-                }
-                Err(e) => return Err(failed(e)),
-            };
+        let context = match node_context_ops::read_node_contexts(
+            &ns,
+            run.nodes,
+            &run.query_id,
+            &[],
+            body_read.depth,
+        )
+        .await
+        {
+            Ok(context) => context,
+            // A context path a schema declares that no longer resolves: the
+            // message names the schema to repair.
+            Err(e @ OpsError::InvalidParams(_)) => {
+                return Ok(error_result(tool_call_id, "run_query", &e.to_string()));
+            }
+            Err(e) => return Err(failed(e)),
+        };
 
         let mut items = Vec::with_capacity(context.items.len());
+        // The characters of body returned so far, and the first item whose
+        // body was left out to keep the result within the budget.
+        let mut body_chars = 0;
+        let mut first_without_body: Option<usize> = None;
         for item in context.items {
             let mut row = context_node_summary(&ns, item.node).await.map_err(failed)?;
+            // The body is put on a copy, kept only when it fits: an item left
+            // without its body is a read with no body, and keeps its own
+            // checkbox items.
+            let mut with_body = row.clone();
+            put_body(&mut with_body, item.body, body_read.format, body_read.depth);
+            if let Some(body) = with_body.get("body") {
+                let chars = body.to_string().chars().count();
+                // The first item always keeps its body: it is the one a
+                // queue hands over.
+                if first_without_body.is_some()
+                    || (!items.is_empty() && body_chars + chars > RUN_QUERY_BODY_BUDGET)
+                {
+                    first_without_body.get_or_insert(items.len());
+                } else {
+                    body_chars += chars;
+                    row = with_body;
+                }
+            }
             row["paths"] = json!(context_paths_summary(&ns, item.paths)
                 .await
                 .map_err(failed)?);
@@ -7424,6 +7646,13 @@ impl GraphToolExecutor {
             result["limit_reached"] = json!(format!(
                 "These are the first {limit} matches; the saved query may match more. \
                  Do not report {limit} as the total."
+            ));
+        }
+        if let Some(index) = first_without_body {
+            result["bodies_left_out"] = json!(format!(
+                "The bodies of the items from item {} on were left out to keep the result \
+                 small. Read one with get_node_context, or run again with a smaller 'limit'.",
+                index + 1
             ));
         }
         note_permitted_unresolved(&mut result, unresolved);

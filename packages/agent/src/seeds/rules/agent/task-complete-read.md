@@ -1,1 +1,1 @@
-Call get_node with the issue's id and format "markdown": its checklist is the body's "- [ ]" lines, under its Acceptance Criteria heading or directly under it, and an item that starts "- [x] " is checked.
+Call get_node_context with the issue's id: its checklist is the "- [ ]" lines of its body, under its Acceptance Criteria heading or directly under it, and an item that starts "- [x] " is checked.
