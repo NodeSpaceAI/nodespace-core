@@ -49,13 +49,17 @@
     return node?.closest<HTMLElement>('.node-container') ?? null;
   }
 
-  /** Where the bracket goes, in the node area's content coordinates. */
+  /**
+   * Where the bracket goes, in the node area's content coordinates: around the rows,
+   * ending at their right edge, so the area's padding beyond it is the gutter the
+   * connector lines cross at an angle.
+   */
   function bracketBox(first: HTMLElement, last: HTMLElement) {
     const area = nodeArea.getBoundingClientRect();
-    const top = first.getBoundingClientRect().top - area.top + nodeArea.scrollTop;
+    const firstBox = first.getBoundingClientRect();
+    const top = firstBox.top - area.top + nodeArea.scrollTop;
     const bottom = last.getBoundingClientRect().bottom - area.top + nodeArea.scrollTop;
-    const left = first.getBoundingClientRect().left - area.left;
-    return { top, bottom, left, right: nodeArea.clientWidth };
+    return { top, bottom, left: firstBox.left - area.left, right: firstBox.right - area.left };
   }
 
   /** The element the lines end on: the node's comments, or the composer when it has none. */
