@@ -10,11 +10,8 @@
   import DatabaseRequiresExtension from '$lib/components/database-requires-extension.svelte';
   import StatusBar from '$lib/components/status-bar.svelte';
   import { statusBar } from '$lib/stores/status-bar.svelte';
-  import {
-    handleDeepLinkRequest,
-    DEEP_LINK_EVENT,
-    type DeepLinkRequest
-  } from '$lib/services/deep-link-handler';
+  import { DEEP_LINK_EVENT, type DeepLinkRequest } from '$lib/services/deep-link-handler';
+  import { openDeepLinkRequest } from '$lib/services/open-node-link';
   import ThemeProvider from '$lib/design/components/theme-provider.svelte';
   import NodeServiceContext from '$lib/contexts/node-service-context.svelte';
   import { initializeTheme } from '$lib/design/theme';
@@ -335,22 +332,9 @@
       // Rust validates it, stashes a request and pings this listener; the request
       // is pulled (and so consumed) on each ping and once after registering, for
       // a link that arrived before the listener existed.
-      const runDeepLink = (request: DeepLinkRequest | null) =>
-        handleDeepLinkRequest(request, {
-          lookupNode: async (id) => {
-            const { getNavigationService } = await import('$lib/services/navigation-service');
-            return getNavigationService().lookupNodeTarget(id);
-          },
-          openInNewTab: (id) => {
-            import('$lib/services/navigation-service').then(({ getNavigationService }) => {
-              getNavigationService().navigateToNode(id, true);
-            });
-          },
-          showError: (message) => statusBar.error(message)
-        });
       const pullDeepLink = async () => {
         try {
-          runDeepLink(await invoke<DeepLinkRequest | null>('take_pending_deep_link'));
+          openDeepLinkRequest(await invoke<DeepLinkRequest | null>('take_pending_deep_link'));
         } catch (err) {
           log.error('Failed to read pending deep link:', err);
         }

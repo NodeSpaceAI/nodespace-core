@@ -306,12 +306,7 @@ It searches one node's own content: not its properties (use `node update --prope
 
 ### Comments on a node
 
-A comment is a note on a node, kept apart from its
-content, and a reply answers one comment. `node get` prints a `comments:` line
-with the count, never the text; fetch them when what people said matters.
-Commenting never changes the node, but changes a `node get` read's version.
-A `--quote` is text as it reads, without markdown, found exactly once; when
-the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
+A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count, never the text; fetch them when what people said matters. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
 
 ```bash
 nodespace node get <id> --comments                   # every comment, oldest first, with authors and replies

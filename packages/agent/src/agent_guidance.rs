@@ -22,6 +22,7 @@
 #[cfg(test)]
 mod tests {
     use crate::prompt_assembler::GUIDANCE_SEEDS;
+    use crate::skill_rules::{resolve_includes, RuleForm};
 
     /// The body of the resident section titled `title`.
     fn section(title: &str) -> &'static str {
@@ -113,7 +114,6 @@ mod tests {
     /// shipped `SKILL.md` takes its own form of the rule from too.
     #[test]
     fn node_reference_format_specifies_markdown_link() {
-        use crate::skill_rules::{resolve_includes, RuleForm};
         let raw = section("Response Formatting Rules");
         assert!(raw.contains("<!-- include: node-reference-link -->"));
         let rules = resolve_includes(raw, RuleForm::Agent);

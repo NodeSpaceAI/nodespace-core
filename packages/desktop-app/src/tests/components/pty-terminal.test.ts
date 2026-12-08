@@ -19,8 +19,13 @@ vi.mock('$lib/services/tauri-commands', () => ({
 }));
 
 const terminalWrite = vi.fn();
+const registerLinkProvider = vi.fn();
+let terminalOptions: { linkHandler?: { allowNonHttpProtocols?: boolean } } = {};
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
+    constructor(options: typeof terminalOptions) {
+      terminalOptions = options;
+    }
     cols = 80;
     rows = 24;
     write = terminalWrite;
@@ -29,8 +34,12 @@ vi.mock('@xterm/xterm', () => ({
     open = vi.fn();
     onData = vi.fn();
     dispose = vi.fn();
+    registerLinkProvider = registerLinkProvider;
+    buffer = { active: { getLine: vi.fn() } };
   }
 }));
+
+vi.mock('$lib/services/open-node-link', () => ({ openNodeLink: vi.fn() }));
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
@@ -71,6 +80,14 @@ describe('PtyTerminal', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('opens nodespace links: a hyperlink handler and a provider for printed URLs', async () => {
+    registerLinkProvider.mockClear();
+    await mountAndGetOutputHandler('links');
+
+    expect(terminalOptions.linkHandler?.allowNonHttpProtocols).toBe(true);
+    expect(registerLinkProvider).toHaveBeenCalledTimes(1);
   });
 
   it('writes ordinary output bytes straight to the terminal', async () => {

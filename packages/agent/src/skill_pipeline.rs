@@ -1619,7 +1619,9 @@ mod tests {
     /// reaches the local agent in its tool form and an agent outside the app
     /// in its CLI form. A rule a resident guidance section includes, such as
     /// `node-reference-link`, reaches the local agent in every turn, and an
-    /// agent outside the app through its region of the shipped `SKILL.md`.
+    /// agent outside the app through its region of the shipped `SKILL.md`;
+    /// that region is a `GeneratedRegion` in `packages/cli/examples/
+    /// gen_skill_md.rs`, which a guidance-only rule needs as well.
     ///
     /// Schema rules have their own check,
     /// `schema_rules_are_wired_or_explicitly_excluded`, which also allows the
