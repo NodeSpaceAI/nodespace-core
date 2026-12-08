@@ -46,29 +46,30 @@ export interface LineCell {
 }
 
 /**
- * The links in a terminal line, as xterm links on row `y` (1-based) that call
- * `open` with the node id. Columns come from the cells, not the text, so a wide
- * character before a link does not shift its range.
+ * The links in a run of terminal rows that make one logical line (a line the
+ * terminal soft-wrapped spans several rows), as xterm links that call `open`
+ * with the node id. `rows[0]` is buffer row `firstY` (1-based), and a link may
+ * start on one row and end on the next. Positions come from the cells, not the
+ * text, so a wide character before a link does not shift its range.
  */
-export function linksInCells(
-  cells: readonly LineCell[],
-  y: number,
+export function linksInRows(
+  rows: readonly (readonly LineCell[])[],
+  firstY: number,
   open: (nodeId: string) => void
 ): ILink[] {
   let text = '';
-  const columnOf: number[] = [];
-  cells.forEach((cell, column) => {
-    // The second half of a wide character has width 0 and no text of its own.
-    if (cell.width === 0) return;
-    const chars = cell.chars || ' ';
-    for (let i = 0; i < chars.length; i++) columnOf.push(column);
-    text += chars;
+  const positionOf: { x: number; y: number }[] = [];
+  rows.forEach((cells, row) => {
+    cells.forEach((cell, column) => {
+      // The second half of a wide character has width 0 and no text of its own.
+      if (cell.width === 0) return;
+      const chars = cell.chars || ' ';
+      for (let i = 0; i < chars.length; i++) positionOf.push({ x: column + 1, y: firstY + row });
+      text += chars;
+    });
   });
   return findNodeLinks(text).map((link) => ({
-    range: {
-      start: { x: columnOf[link.start] + 1, y },
-      end: { x: columnOf[link.end - 1] + 1, y }
-    },
+    range: { start: positionOf[link.start], end: positionOf[link.end - 1] },
     text: link.url,
     activate: () => open(link.nodeId)
   }));
@@ -83,23 +84,39 @@ function cellsOf(line: IBufferLine): LineCell[] {
   return cells;
 }
 
-/** Finds the `nodespace://` URLs printed as text in the terminal's lines. */
+/**
+ * Finds the `nodespace://` URLs printed as text in the terminal. A row the
+ * terminal soft-wrapped is read with the rows it continues and that continue
+ * it, so a URL broken across them is still found. A line the program broke
+ * itself, with a newline, is two lines, and a URL split that way is not a link.
+ */
 export function nodeLinkProvider(
   getLine: (index: number) => IBufferLine | undefined,
   open: (nodeId: string) => void
 ): ILinkProvider {
   return {
     provideLinks(y, callback) {
-      const line = getLine(y - 1);
-      const links = line ? linksInCells(cellsOf(line), y, open) : [];
+      // `y` is 1-based; the buffer is indexed from 0.
+      let first = y - 1;
+      while (first > 0 && getLine(first)?.isWrapped) first--;
+      const rows: LineCell[][] = [];
+      for (let index = first; ; index++) {
+        const line = getLine(index);
+        if (!line || (index > first && !line.isWrapped)) break;
+        rows.push(cellsOf(line));
+      }
+      const links = linksInRows(rows, first + 1, open).filter(
+        (link) => link.range.start.y <= y && link.range.end.y >= y
+      );
       callback(links.length > 0 ? links : undefined);
     }
   };
 }
 
 /**
- * Opens an OSC 8 hyperlink: a `nodespace://` link in the app, a web link in
- * the browser, and nothing else.
+ * Opens an OSC 8 hyperlink: a `nodespace://` link in the app on a click, a web
+ * link in the browser only on Cmd- or Ctrl-click, since its visible text, which
+ * an agent wrote, can hide where it goes, and nothing else.
  */
 export function hyperlinkHandler(
   open: (nodeId: string) => void,
@@ -107,11 +124,11 @@ export function hyperlinkHandler(
 ): ILinkHandler {
   return {
     allowNonHttpProtocols: true,
-    activate(_event, uri) {
+    activate(event, uri) {
       const nodeId = parseExternalNodespaceUrl(uri);
       if (nodeId) {
         open(nodeId);
-      } else if (isExternalUrl(uri)) {
+      } else if (isExternalUrl(uri) && (event.metaKey || event.ctrlKey)) {
         openUrl(uri).catch(onError);
       }
     }
