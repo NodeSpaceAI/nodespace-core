@@ -13,7 +13,7 @@ vi.mock('$lib/utils/external-links', async (importOriginal) => ({
   openUrl: (url: string) => openUrl(url)
 }));
 
-import type { IBufferLine, ILink } from '@xterm/xterm';
+import type { IBufferLine, ILink, Terminal } from '@xterm/xterm';
 import {
   findNodeLinks,
   hyperlinkHandler,
@@ -70,18 +70,40 @@ describe('linksInRows', () => {
   });
 });
 
-/** A buffer line for `text`, one cell per character. */
+const COLS = 40;
+
+/** A buffer line for `text`, one cell per character, padded to the width. */
 function bufferLine(text: string, isWrapped: boolean): IBufferLine {
+  const padded = text.padEnd(COLS, ' ');
   return {
     isWrapped,
-    length: text.length,
-    getCell: (x: number) => ({ getChars: () => text[x] ?? '', getWidth: () => 1 })
+    length: padded.length,
+    getCell: (x: number) => ({ getChars: () => padded[x] ?? '', getWidth: () => 1 })
   } as unknown as IBufferLine;
 }
 
-function provide(lines: IBufferLine[], y: number): ILink[] {
+/** Rows as the terminal would wrap `text` at {@link COLS}: the first row starts the line. */
+function wrapped(text: string): IBufferLine[] {
+  const rows: IBufferLine[] = [];
+  for (let i = 0; i < text.length; i += COLS) rows.push(bufferLine(text.slice(i, i + COLS), i > 0));
+  return rows;
+}
+
+function provide(lines: IBufferLine[], y: number, read: number[] = []): ILink[] {
+  const terminal = {
+    cols: COLS,
+    buffer: {
+      active: {
+        getLine: (index: number) => {
+          read.push(index);
+          return lines[index];
+        },
+        getNullCell: () => ({})
+      }
+    }
+  } as unknown as Pick<Terminal, 'cols' | 'buffer'>;
   let found: ILink[] = [];
-  nodeLinkProvider((index) => lines[index], vi.fn()).provideLinks(y, (links) => {
+  nodeLinkProvider(terminal, vi.fn()).provideLinks(y, (links) => {
     found = links ?? [];
   });
   return found;
@@ -89,19 +111,43 @@ function provide(lines: IBufferLine[], y: number): ILink[] {
 
 describe('nodeLinkProvider', () => {
   it('reads row y (1-based) from buffer index y - 1', () => {
-    const lines = [bufferLine('nothing here', false), bufferLine(`nodespace://${ID}`, false)];
+    const lines = [bufferLine('nothing here', false), bufferLine('nodespace://2026-12-08', false)];
     expect(provide(lines, 1)).toEqual([]);
     expect(provide(lines, 2).map((l) => l.range.start)).toEqual([{ x: 1, y: 2 }]);
   });
 
   it('finds a URL the terminal wrapped across two rows, from either row', () => {
     const url = `nodespace://${ID}`;
-    const lines = [bufferLine(`Open Login (${url.slice(0, 20)}`, false), bufferLine(`${url.slice(20)}) now`, true)];
+    const lines = wrapped(`${'x'.repeat(COLS - 20)}${url} now`);
     for (const y of [1, 2]) {
       const [link] = provide(lines, y);
       expect(link.text).toBe(url);
-      expect(link.range).toEqual({ start: { x: 13, y: 1 }, end: { x: url.length - 20, y: 2 } });
+      expect(link.range).toEqual({ start: { x: COLS - 19, y: 1 }, end: { x: url.length - 20, y: 2 } });
     }
+  });
+
+  it('gives each row only the links that touch it', () => {
+    const one = 'nodespace://2026-12-07';
+    const two = 'nodespace://2026-12-08';
+    const lines = wrapped(`${one.padEnd(COLS, ' ')}${two}`);
+    expect(provide(lines, 1).map((l) => l.text)).toEqual([one]);
+    expect(provide(lines, 2).map((l) => l.text)).toEqual([two]);
+  });
+
+  it('reads only the two rows either side of the hovered one on a long wrapped line', () => {
+    const lines = wrapped('x'.repeat(COLS * 100));
+    const read: number[] = [];
+    provide(lines, 50, read);
+    expect(Math.min(...read)).toBe(47);
+    expect(Math.max(...read)).toBe(51);
+  });
+
+  it('reads no cell past the terminal width', () => {
+    const url = `nodespace://${ID}`;
+    const row = bufferLine(url.slice(0, COLS), false);
+    const stale = { isWrapped: false, length: COLS + 5, getCell: row.getCell } as unknown as IBufferLine;
+    const lines = [stale, bufferLine(url.slice(COLS), true)];
+    expect(provide(lines, 1).map((l) => l.text)).toEqual([url]);
   });
 
   it('does not join a line the program broke itself', () => {

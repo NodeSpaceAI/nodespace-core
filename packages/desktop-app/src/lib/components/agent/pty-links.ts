@@ -9,7 +9,14 @@
  * accepts become links: terminal output is text a program wrote, as untrusted
  * as a link from outside the app.
  */
-import type { IBufferLine, ILink, ILinkHandler, ILinkProvider } from '@xterm/xterm';
+import type {
+  IBufferCell,
+  IBufferLine,
+  ILink,
+  ILinkHandler,
+  ILinkProvider,
+  Terminal
+} from '@xterm/xterm';
 import { isExternalUrl, openUrl, parseExternalNodespaceUrl } from '$lib/utils/external-links';
 
 /** A `nodespace://` link found in a line of text. */
@@ -75,35 +82,50 @@ export function linksInRows(
   }));
 }
 
-function cellsOf(line: IBufferLine): LineCell[] {
+/** The cells of `line` up to the terminal's width, read through one reused cell. */
+function cellsOf(line: IBufferLine, cols: number, cell: IBufferCell): LineCell[] {
   const cells: LineCell[] = [];
-  for (let x = 0; x < line.length; x++) {
-    const cell = line.getCell(x);
-    cells.push({ chars: cell?.getChars() ?? '', width: cell?.getWidth() ?? 1 });
+  // A line can be longer than the terminal is wide (a narrowed screen that
+  // was not reflowed); what lies past the edge is not on screen.
+  for (let x = 0; x < Math.min(line.length, cols); x++) {
+    const read = line.getCell(x, cell);
+    cells.push({ chars: read?.getChars() ?? '', width: read?.getWidth() ?? 1 });
   }
   return cells;
 }
 
 /**
+ * How many soft-wrapped rows either side of the hovered one are read. A node
+ * link is under 60 characters, so two rows reach one that starts or ends on a
+ * neighbour at any usable width, and a long wrapped line (minified JSON, a
+ * base64 blob) costs a few rows on hover, not all of them.
+ */
+const ROWS_AROUND = 2;
+
+/**
  * Finds the `nodespace://` URLs printed as text in the terminal. A row the
- * terminal soft-wrapped is read with the rows it continues and that continue
- * it, so a URL broken across them is still found. A line the program broke
- * itself, with a newline, is two lines, and a URL split that way is not a link.
+ * terminal soft-wrapped is read with up to {@link ROWS_AROUND} rows it
+ * continues and that continue it, so a URL broken across them is still found.
+ * A line the program broke itself, with a newline (as a harness that wraps its
+ * own output does), is two lines, and a URL split that way is not a link.
  */
 export function nodeLinkProvider(
-  getLine: (index: number) => IBufferLine | undefined,
+  terminal: Pick<Terminal, 'cols' | 'buffer'>,
   open: (nodeId: string) => void
 ): ILinkProvider {
   return {
     provideLinks(y, callback) {
+      const buffer = terminal.buffer.active;
+      const cell = buffer.getNullCell();
       // `y` is 1-based; the buffer is indexed from 0.
-      let first = y - 1;
-      while (first > 0 && getLine(first)?.isWrapped) first--;
+      const row = y - 1;
+      let first = row;
+      while (first > row - ROWS_AROUND && first > 0 && buffer.getLine(first)?.isWrapped) first--;
       const rows: LineCell[][] = [];
-      for (let index = first; ; index++) {
-        const line = getLine(index);
+      for (let index = first; index <= row + ROWS_AROUND; index++) {
+        const line = buffer.getLine(index);
         if (!line || (index > first && !line.isWrapped)) break;
-        rows.push(cellsOf(line));
+        rows.push(cellsOf(line, terminal.cols, cell));
       }
       const links = linksInRows(rows, first + 1, open).filter(
         (link) => link.range.start.y <= y && link.range.end.y >= y

@@ -35,9 +35,7 @@
       // or printed as its URL and found by the link provider below.
       linkHandler: hyperlinkHandler(openNodeLink, (e) => log.warn('opening a link failed', e)),
     });
-    terminal.registerLinkProvider(
-      nodeLinkProvider((index) => terminal.buffer.active.getLine(index), openNodeLink)
-    );
+    terminal.registerLinkProvider(nodeLinkProvider(terminal, openNodeLink));
 
     fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
