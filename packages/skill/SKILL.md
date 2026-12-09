@@ -116,6 +116,12 @@ More instructions live there than this file carries, of two kinds. One fetch ret
 
 **A failed fetch is not a failed task.** If the fetch fails, or nothing matches, `nodespace skill list` still lists the skills, and the command reference below is enough to carry on. Tell the user the graph's instructions were not available for that step.
 
+## Naming a Record to the User
+
+<!-- BEGIN GENERATED: node-reference-link (see packages/agent/src/seeds/rules/skill-md/node-reference-link.md) -->
+**Name a record as a link.** When you mention a record to the user, write a markdown link to its id, `[Title](nodespace://<id>)`, with the title and id a command returned: `[Login times out](nodespace://4f2a9c1e-…)`, never in backticks. Clicked, it opens the record in the NodeSpace desktop app. The link is for the user: a command takes the plain id (`nodespace node get 4f2a9c1e-…`), never the link. Where markdown is not rendered, write the title and then the bare link: `Login times out (nodespace://4f2a9c1e-…)`. Where no desktop app can open it (the user runs only the CLI, or you work on a machine other than theirs, such as a server over SSH), give the title and the plain id instead.
+<!-- END GENERATED: node-reference-link -->
+
 ## Command Reference
 
 The complete command reference — every command, flag, argument shape, and output
@@ -187,20 +193,8 @@ you fetched. Attach one with `nodespace relationship create --from <skill-id>
 --type attached_to --to <node-id>`; `relationship delete` with the same
 arguments detaches it.
 
-**Comments on a node.** A comment is a note on a node, kept apart from its
-content, and a reply answers one comment. `node get` prints a `comments:` line
-with the count, never the text; fetch them when what people said matters.
-Commenting never changes the node, but changes a `node get` read's version.
-A `--quote` is text as it reads, without markdown, found exactly once; when
-the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
-
-```bash
-nodespace node get <id> --comments                   # every comment, oldest first, with authors and replies
-nodespace comment add <node-id> --content "..." [--quote "text"]  # on the whole node, or on that text
-nodespace comment reply <comment-id> --content "..." # a reply; a reply cannot be replied to
-nodespace comment edit <id> --content "..."          # a comment or a reply; --version <n> as for a node
-nodespace comment delete <id>                        # a comment goes with its replies; a reply alone
-```
+**Comments on a node** are kept apart from its content: `references/cli.md`
+(*Comments on a node*) has the commands.
 
 **Noticing that your work moved.** Keep the `version` of the read you work
 from. `nodespace node get <id> --version-only`, with the same `--follow`,

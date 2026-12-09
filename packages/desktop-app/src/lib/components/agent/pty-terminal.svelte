@@ -6,6 +6,8 @@
   import { ptyWriteInput, ptyResizeTerminal } from '$lib/services/tauri-commands';
   import { createLogger } from '$lib/utils/logger';
   import { formatDroppedNotice } from './pty-output';
+  import { hyperlinkHandler, nodeLinkProvider } from './pty-links';
+  import { openNodeLink } from '$lib/services/open-node-link';
 
   const log = createLogger('PtyTerminal');
 
@@ -29,7 +31,11 @@
         cursor: 'hsl(210 100% 70%)',
         selectionBackground: 'hsl(210 100% 50% / 0.3)',
       },
+      // A record an agent names opens in the app: drawn as a hyperlink here,
+      // or printed as its URL and found by the link provider below.
+      linkHandler: hyperlinkHandler(openNodeLink, (e) => log.warn('opening a link failed', e)),
     });
+    terminal.registerLinkProvider(nodeLinkProvider(terminal, openNodeLink));
 
     fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);

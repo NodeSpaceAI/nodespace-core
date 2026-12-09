@@ -304,6 +304,18 @@ It searches one node's own content: not its properties (use `node update --prope
 
 **Output:** Updated node JSON.
 
+### Comments on a node
+
+A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count, never the text; fetch them when what people said matters. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
+
+```bash
+nodespace node get <id> --comments                   # every comment, oldest first, with authors and replies
+nodespace comment add <node-id> --content "..." [--quote "text"]  # on the whole node, or on that text
+nodespace comment reply <comment-id> --content "..." # a reply; a reply cannot be replied to
+nodespace comment edit <id> --content "..."          # a comment or a reply; --version <n> as for a node
+nodespace comment delete <id>                        # a comment goes with its replies; a reply alone
+```
+
 ### The current person
 
 The user is a person node. `nodespace whoami` prints the current person: the person node of whoever is using the database, with its `id`, `name` and `email`. Use that `id` wherever the user means themselves ("assign it to me", "my tasks"), and reach them in a query with `"anchor":"current_person"`.
