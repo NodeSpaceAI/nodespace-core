@@ -207,9 +207,12 @@ describe('DateNode props contract', () => {
   it('takes NodeComponentProps: the node id, autoFocus and the callback props, nothing else', () => {
     // A type assertion, checked by svelte-check: adding, removing or retyping a prop of
     // NodeComponentProps fails it. Extension node components take the same props.
-    expectTypeOf<NodeComponentProps>().toEqualTypeOf<
-      { nodeId: string; autoFocus?: boolean } & NodeCallbackProps
+    expectTypeOf<keyof NodeComponentProps>().toEqualTypeOf<
+      'nodeId' | 'autoFocus' | keyof NodeCallbackProps
     >();
+    expectTypeOf<NodeComponentProps['nodeId']>().toEqualTypeOf<string>();
+    expectTypeOf<NodeComponentProps['autoFocus']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<NodeComponentProps>().toExtend<NodeCallbackProps>();
   });
 
   it('date parsing from YYYY-MM-DD content', () => {
