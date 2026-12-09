@@ -1,16 +1,16 @@
 //! The seed tables, taken together.
 //!
-//! Every node NodeSpace seeds is defined by a table row with a fixed literal
-//! UUID (ADR-086 §10): agent guidance, the built-in skills and tools, and the
-//! core plays. A seeded node's identity is its id, so the ids must be real node
-//! ids and no two rows anywhere may share one. The tables live in two crates;
-//! this is the one place that sees them all.
+//! Every node NodeSpace seeds is defined with a fixed literal UUID (ADR-086
+//! §10): agent guidance, tools and core plays by a table row, and a built-in
+//! skill by its file. A seeded node's identity is its id, so the ids must be
+//! real node ids and no two seeds anywhere may share one. The seeds live in two
+//! crates; this is the one place that sees them all.
 
 use std::collections::HashMap;
 
 use nodespace_agent::local_agent::tools::Tool;
 use nodespace_agent::prompt_assembler::{PromptAssembler, GUIDANCE_SEEDS};
-use nodespace_agent::skill_pipeline::{seed_skill_nodes, seed_tool_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{seed_skill_nodes, seed_tool_nodes, skill_seeds};
 use nodespace_core::playbook::core_plays::CORE_PLAY_IDS;
 use nodespace_core::services::node_service::is_valid_node_id;
 
@@ -24,7 +24,7 @@ fn every_seed_id() -> Vec<(String, String)> {
     for seed in GUIDANCE_SEEDS {
         push("agent guidance", seed.title, seed.id);
     }
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         push("skills", seed.title, seed.id);
     }
     for tool in Tool::ALL {
@@ -82,7 +82,7 @@ fn the_seed_functions_yield_their_tables_in_order() {
     );
     assert_eq!(
         ids(seed_skill_nodes()),
-        SKILL_SEEDS.iter().map(|s| s.id).collect::<Vec<_>>()
+        skill_seeds().iter().map(|s| s.id).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(seed_tool_nodes()),

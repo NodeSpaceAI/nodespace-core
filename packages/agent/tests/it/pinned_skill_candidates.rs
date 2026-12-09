@@ -7,8 +7,8 @@ use std::sync::Arc;
 use nodespace_agent::local_agent::routing;
 use nodespace_agent::local_agent::tools::pinned_skill_candidates;
 use nodespace_agent::skill_pipeline::{
-    link_seeded_skills, seed_skill_nodes, seed_tool_nodes, PLAY_AUTHORING_SKILL_ID,
-    SCHEMA_CHANGING_SKILL_ID, SKILL_SEEDS,
+    link_seeded_skills, seed_skill_nodes, seed_tool_nodes, skill_seeds, PLAY_AUTHORING_SKILL_ID,
+    SCHEMA_CHANGING_SKILL_ID,
 };
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
@@ -89,10 +89,10 @@ async fn only_the_skills_among_the_pinned_ids_are_candidates() {
         ))
         .await
         .expect("the note must create");
-    let other = SKILL_SEEDS
+    let other = skill_seeds()
         .iter()
-        .find(|seed| seed.id != PLAY_AUTHORING_SKILL_ID)
-        .expect("another built-in skill");
+        .find(|seed| seed.id != PLAY_AUTHORING_SKILL_ID && seed.applies_to.is_empty())
+        .expect("another built-in skill, linked to no schema");
 
     let candidates = pinned_skill_candidates(
         &service,

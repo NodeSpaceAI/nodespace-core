@@ -1,3 +1,36 @@
+---
+# Attached to "Ready to merge", the stage that precedes a release.
+# It runs no pipeline: what lands a change stays the team's own.
+# Adapted from `shipping-and-launch` (addyosmani/agent-skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c20
+title: Shipping a Change
+use_for: >-
+  Ship a reviewed code change to its users in stages with a rollback plan, and
+  record how the launch went. Use when asked to ship, release, launch or roll
+  out a code change.
+tools:
+  - get_node_context
+  - get_node
+  - create_node
+  - update_node
+  - route_clarify
+max_iterations: 24
+# A plain to-do renamed or rescheduled is a change too, and
+# "rename the to-do to buy oat milk" ranked this skill above every
+# tool skill until its `not_for` named one.
+not_for: >-
+  Rename, reschedule or change a plain to-do or task. Write or change a skill
+  or an instruction.
+applies_to:
+  - issue
+  - checkbox
+  - text
+offered_for:
+  - issue
+attached_to:
+  - Ready to merge
+role: procedure
+---
 This is the procedure for getting a finished change to the people who use it, safely, and knowing afterwards that it worked. It starts where the review ends. What lands a change, and what runs to release it, is the team's own: this procedure runs no pipeline and names none. The commands and tools are the project's standards, attached to its project as skills. When the change is not finished, use Implementing an Issue.
 
 STEP 1, READ WHAT THE CHANGE WAS FOR: read the issue, its spec and the spec's criteria, and the project's standards. <!-- include: task-complete-read --> The pre-release checklist is drawn from those criteria and not invented here: each criterion the change was built to meet, and each thing the standards require before a release.

@@ -1,3 +1,22 @@
+---
+# Covers only `get_workflow_state` — the one Play/Playbook operation that
+# needs its own tool (list/logs/enable/disable all reduce to `search_nodes`/
+# `update_node`, which the model already reaches through other skills, per
+# ADR-035's capability-parity clause).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c09
+title: Play Workflow State
+use_for: >-
+  Check why a Play automation rule hasn't fired for a node, or what conditions
+  are still unmet, by evaluating that node against every active Play rule that
+  could apply to it. Use when the user asks why an automation, rule, or
+  workflow hasn't triggered, or wants to know what's missing before it will.
+tools:
+  - get_workflow_state
+  - search_semantic
+  - search_nodes
+max_iterations: 3
+role: tool
+---
 This skill answers "why hasn't this Play rule fired?" or "what's still missing before it will?" for a node governed by NodeSpace's Play automation system (trigger → conditions → actions).
 
 <!-- include: play-workflow-call -->: it evaluates every active Play rule whose trigger could apply to that node's type against the node's current state, and reports each rule's conditions as one of: satisfied, not yet met (a real, schema-declared relationship or field that just doesn't have a value yet — normal, the Play stays active), or unresolvable (the condition references something that isn't a declared field or relationship on the node's schema at all — almost certainly a typo in how the Play was authored, and will never resolve no matter what the graph looks like).

@@ -1,3 +1,34 @@
+---
+# Attached to nothing: a defect typed in by hand arrives with no
+# reproduction and no cause, which is what the procedure supplies
+# before the work is shaped. Adapted from
+# `diagnosing-bugs` (mattpocock/skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1c
+title: Diagnosing a Bug
+use_for: >-
+  Explain why a program fails: reproduce the failure, narrow it to the
+  smallest failing case, and find its root cause by testing one hypothesis at
+  a time. Use when the user asks why something crashes, what is causing a
+  failure or regression, or to track down a root cause.
+tools:
+  - search_nodes
+  - get_node
+  - get_node_context
+  - create_node
+  - create_relationship
+  - create_task
+  - route_clarify
+max_iterations: 24
+not_for: File or record a bug report as an issue.
+applies_to:
+  - issue
+  - spec
+  - decision
+  - checkbox
+  - header
+  - text
+role: procedure
+---
 This is the procedure for a defect whose cause nobody has found. It ends in evidence, not in a guess: a reproduction, a cause, and a regression test that was seen to fail before the fix. When the report is already understood and only needs writing down as work, use Creating an Issue instead. When what is unclear is what the user wants rather than why something fails, use Asking the User.
 
 STEP 1, LOOK FOR WHAT IS ALREADY KNOWN: <!-- include: task-create-find-built --> <!-- include: decision-find-first --> A bug already recorded is worked there and not recorded again, and a decision that says the behaviour is intended is the answer: tell the user what it says and stop unless they want it reopened.

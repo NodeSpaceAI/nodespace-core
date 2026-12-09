@@ -1,4 +1,4 @@
-//! The rules the seeded skills ([`crate::skill_pipeline::SKILL_SEEDS`]) are
+//! The rules the seeded skills ([`crate::skill_pipeline::skill_seeds()`]) are
 //! built from, each stated once per audience.
 //!
 //! A seeded skill is read by two audiences. The in-app local agent acts

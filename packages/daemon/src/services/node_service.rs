@@ -1192,8 +1192,8 @@ impl GrpcNodeService for NodeServiceImpl {
             return Ok(Response::new(ResetSeedNodeResponse::default()));
         };
 
-        // Links ship with a built-in skill's table row, so only a skill has
-        // any to reset.
+        // Links ship with a built-in skill's file, so only a skill has any to
+        // reset.
         let shipped_links = if req.reset_links {
             Some(shipped_links_for(&template.id).map_err(|status| *status)?)
         } else {
@@ -9815,7 +9815,7 @@ mod tests {
     /// the stored body, which names the in-app agent's tools.
     #[test]
     fn an_unmodified_built_in_skill_is_served_in_its_cli_form() {
-        let seed = nodespace_agent::skill_pipeline::SKILL_SEEDS
+        let seed = nodespace_agent::skill_pipeline::skill_seeds()
             .iter()
             .find(|s| s.title == "Node Deletion")
             .expect("Node Deletion is seeded");
@@ -9843,7 +9843,7 @@ mod tests {
     /// rewrite and for a paragraph added beneath the seed's own.
     #[test]
     fn a_user_changed_built_in_skill_is_served_as_stored() {
-        let seed = &nodespace_agent::skill_pipeline::SKILL_SEEDS[0];
+        let seed = &nodespace_agent::skill_pipeline::skill_seeds()[0];
         let entry = skill_guidance_entry(fetched_skill(seed.id, "Our own procedure."));
         assert_eq!(entry.instructions, "Our own procedure.");
 
@@ -9873,7 +9873,7 @@ mod tests {
     /// included.
     #[test]
     fn a_listed_skill_carries_no_instructions() {
-        let seed = &nodespace_agent::skill_pipeline::SKILL_SEEDS[0];
+        let seed = &nodespace_agent::skill_pipeline::skill_seeds()[0];
         let mut listed = fetched_skill(seed.id, "");
         listed.confidence = None;
         let entry = skill_guidance_entry(listed);

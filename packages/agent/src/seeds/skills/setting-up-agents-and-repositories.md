@@ -1,3 +1,34 @@
+---
+# Applies to the software project: linking a checkout to its project
+# is the step that writes to the graph, and the coding plugins find
+# the project by its repository link. The other steps install or
+# configure on the user's machine, which the local agent cannot do,
+# so its rule forms hand the user the command to run. Reaching
+# NodeSpace the first time is not here: an agent cannot fetch a
+# skill before it reaches NodeSpace.
+#
+# The title names no "NodeSpace": skill search is cosine over the
+# title and description, and that word in the title drew "put this
+# document into NodeSpace" from Bulk Import. The description leads
+# with linking a repository, which a procedure otherwise lost to
+# Researching in its lane.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c23
+title: Setting Up Agents and Repositories
+use_for: >-
+  Link a code repository to its software project, and set NodeSpace up for the
+  user's agents: see which coding agents have the NodeSpace skill and install
+  it, connect a desktop chat app, and choose the default database.
+tools:
+  - search_nodes
+  - get_node
+  - update_node
+  - create_node
+  - route_clarify
+max_iterations: 12
+applies_to:
+  - software-project
+role: procedure
+---
 Use this once NodeSpace can be reached, when the user wants it set up for their agents: which coding agents have the NodeSpace skill, a desktop chat app connected, the default database, or a code checkout linked to its software project. Reaching NodeSpace for the first time is not part of it: the app's first launch does that.
 
 Do the steps the user asked for, in this order. When they asked to set NodeSpace up in general, go through all of them.

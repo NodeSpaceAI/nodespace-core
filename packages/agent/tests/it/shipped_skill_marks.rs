@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use nodespace_agent::skill_pipeline::{link_seeded_skills, seed_skill_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{link_seeded_skills, seed_skill_nodes, skill_seeds};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
 use nodespace_core::models::{SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED};
@@ -47,7 +47,7 @@ async fn seed_skills(ns: &NodeService) {
     ns.seed_nodes_from_templates(groups).await.unwrap();
 }
 
-/// What a daemon does to the skill table on every open.
+/// What a daemon does to the built-in skills on every open.
 async fn open(ns: &NodeService) {
     seed_skills(ns).await;
     link_seeded_skills(ns).await.unwrap();
@@ -62,7 +62,7 @@ async fn marked_links(ns: &NodeService) -> BTreeSet<(String, String)> {
         .unwrap();
     let mut marked = BTreeSet::new();
     for (skill_id, targets) in flagged {
-        let title = SKILL_SEEDS
+        let title = skill_seeds()
             .iter()
             .find(|seed| seed.id == skill_id)
             .map(|seed| seed.title.to_string())
@@ -82,29 +82,29 @@ fn expected() -> BTreeSet<(String, String)> {
 }
 
 fn seed(title: &str) -> &'static nodespace_agent::skill_pipeline::SkillSeed {
-    SKILL_SEEDS
+    skill_seeds()
         .iter()
         .find(|seed| seed.title == title)
         .unwrap_or_else(|| panic!("{title} is not a built-in skill"))
 }
 
-/// The table marks exactly the links the spec lists, each one a link the row
+/// The skill files mark exactly the links the spec lists, each one a link the file
 /// makes. No shipped skill is marked for task.
 #[test]
-fn the_table_marks_the_links_the_spec_lists() {
-    let mut in_table = BTreeSet::new();
-    for row in SKILL_SEEDS {
-        for target in row.offered_for {
+fn the_skill_files_mark_the_links_the_spec_lists() {
+    let mut in_files = BTreeSet::new();
+    for seed in skill_seeds() {
+        for target in seed.offered_for {
             assert!(
-                row.applies_to.contains(target),
+                seed.applies_to.contains(target),
                 "{} is marked for {target} but not linked to it",
-                row.title
+                seed.title
             );
-            in_table.insert((row.title.to_string(), target.to_string()));
+            in_files.insert((seed.title.to_string(), target.to_string()));
         }
     }
-    assert_eq!(in_table, expected());
-    assert!(!in_table.iter().any(|(_, ty)| ty == "task"));
+    assert_eq!(in_files, expected());
+    assert!(!in_files.iter().any(|(_, ty)| ty == "task"));
 }
 
 /// A new database carries the marks the spec lists and no other, however many
@@ -129,14 +129,14 @@ async fn an_existing_database_gets_the_marks_on_open() {
     // The links as an earlier build made them: every one unmarked. One also
     // carries a value of its own, such as another build's edge field.
     let writing = seed("Writing a Spec");
-    for row in SKILL_SEEDS {
-        for target in row.applies_to {
-            let edge = if row.id == writing.id && *target == "spec" {
+    for seed in skill_seeds() {
+        for target in seed.applies_to {
+            let edge = if seed.id == writing.id && *target == "spec" {
                 json!({ "weight": 3 })
             } else {
                 json!({})
             };
-            ns.create_relationship(row.id, SKILL_APPLIES_TO, target, edge)
+            ns.create_relationship(seed.id, SKILL_APPLIES_TO, target, edge)
                 .await
                 .unwrap();
         }

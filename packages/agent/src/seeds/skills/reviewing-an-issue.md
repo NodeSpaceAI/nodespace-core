@@ -1,3 +1,42 @@
+---
+# The procedure of the "Awaiting review" queue, for whoever works
+# it, and never the session that implemented the issue. Adapted from
+# `code-review` (mattpocock/skills, MIT), the review triage of
+# OneRedOak/claude-code-workflows (MIT) and the plan-completion
+# audit of garrytan/gstack (MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c11
+title: Reviewing an Issue
+use_for: >-
+  Review an issue that is awaiting review: check the pull request and the
+  evidence against the issue's checklist and the project's standards, record
+  each finding and the review's outcome, and approve it or send it back. Use
+  when the user asks for a review of finished work, or to work the review
+  queue.
+tools:
+  - run_query
+  - get_node_context
+  - get_node
+  - update_task_status
+  - update_node
+  - create_node
+  - route_clarify
+# The reads, a note, a section and its items, and per finding a
+# write and a decision.
+max_iterations: 40
+# Separates it from Recording a Decision in the procedure lane on a
+# request to point an issue at a decision; the matrix holds it.
+not_for: Link or point one record at another.
+applies_to:
+  - issue
+  - checkbox
+  - header
+  - text
+offered_for:
+  - issue
+attached_to:
+  - Awaiting review
+role: procedure
+---
 This is the whole procedure for reviewing an issue that is waiting for review, from taking it to recording the outcome. The work itself is the implementer's: do not finish, fix or extend what you are reviewing. The findings you record are addressed by the session that implemented the issue.
 
 STEP 1, TAKE AN ISSUE AWAITING REVIEW: <!-- include: task-review-take --> When the user names an issue, read that one. <!-- include: task-context-read -->

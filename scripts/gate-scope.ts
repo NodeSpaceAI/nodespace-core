@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // Decides which test tiers a change reaches, for `bun run test:changed`
-// (scripts/test-changed.ts, ADR-047).
+// (scripts/test-changed.ts, ADR-047). The merge gate (scripts/test-gate.ts)
+// is unscoped except for one class of change, a seeded skill's text alone
+// (isSeedSkillTextOnly), which it narrows the same way.
 //
 // Running the whole pyramid for a one-line Svelte change pays for compiling
 // and testing the entire Rust workspace. Scoping is safe only if it is
@@ -32,9 +34,46 @@ export interface GateScope {
   skill: boolean;
   /** Tests of the tooling under scripts/. */
   scripts: boolean;
+  /**
+   * When set, the Rust tier is only these crates' tests (nextest `-p`), with
+   * none of its workspace checks: the change reaches nothing else in Rust.
+   * Null runs the whole tier.
+   */
+  rustCrates: readonly string[] | null;
 }
 
-const ALL: Omit<GateScope, "fullReason"> = { frontend: true, rust: true, skill: true, scripts: true };
+const ALL: Omit<GateScope, "fullReason"> = { frontend: true, rust: true, skill: true, scripts: true, rustCrates: null };
+
+/**
+ * The seeded skills: one Markdown file each, its front matter and body, which
+ * nodespace-agent compiles in as data (`skill_pipeline.rs`). Nothing that does
+ * not link that crate reads them.
+ */
+export const SEED_SKILL_DIR = "packages/agent/src/seeds/skills/";
+
+/**
+ * The crates whose tests a seeded skill's text reaches: nodespace-agent and
+ * every crate that links it. The app crates reach it only through a spawned
+ * daemon, which the merge gate's Tauri-seam tests run. A test in
+ * scripts/gate-scope.test.ts holds this list to the workspace's dependency
+ * graph.
+ */
+export const AGENT_CRATES: readonly string[] = ["nodespace-agent", "nodespace-daemon", "nodespace-cli"];
+
+/**
+ * True when every changed file is a seeded skill's Markdown. Such a change
+ * cannot reach the frontend, the scripts or skill package tests, clippy (no
+ * code changed), the SKILL.md, generated-TypeScript, node types or shape
+ * checks (none reads a skill seed), or the tests of a crate that does not link
+ * nodespace-agent. It can reach the tests of the crates that do, and the
+ * Tauri-seam tests, whose daemon seeds the skills when it opens a database.
+ */
+export function isSeedSkillTextOnly(files: string[]): boolean {
+  return (
+    files.length > 0 &&
+    files.every((f) => f.startsWith(SEED_SKILL_DIR) && f.endsWith(".md") && !f.slice(SEED_SKILL_DIR.length).includes("/"))
+  );
+}
 
 /** Crates of the Rust workspace, whole directories: fixtures and SQL count. */
 const RUST_DIRS = [
@@ -108,11 +147,24 @@ function isInert(file: string): boolean {
 }
 
 /**
+ * The merge gate's `--base=<commit>`: the commit its stack sits on, which it
+ * diffs against for isSeedSkillTextOnly. Null when absent or not a commit id,
+ * which runs the full gate.
+ */
+export function parseBase(argv: string[]): string | null {
+  const base = argv.find((a) => a.startsWith("--base="))?.slice("--base=".length) ?? "";
+  return /^[0-9a-f]{7,64}$/.test(base) ? base : null;
+}
+
+/**
  * Maps changed files to the tiers they can reach. Pure, for testing. An empty
  * diff reaches none: main already passed the merge gate as it stands.
  */
 export function classify(files: string[]): GateScope {
-  const scope: GateScope = { fullReason: null, frontend: false, rust: false, skill: false, scripts: false };
+  if (isSeedSkillTextOnly(files)) {
+    return { fullReason: null, frontend: false, rust: true, skill: false, scripts: false, rustCrates: AGENT_CRATES };
+  }
+  const scope: GateScope = { fullReason: null, frontend: false, rust: false, skill: false, scripts: false, rustCrates: null };
   for (const file of files) {
     const gateFile = GATE_FILES.find((g) => (g.endsWith("/") ? file.startsWith(g) : file === g));
     if (gateFile !== undefined) {
@@ -176,7 +228,10 @@ export async function gateScope(): Promise<GateScope> {
 
 export function describeScope(scope: GateScope): string {
   if (scope.fullReason !== null) return `every tier — ${scope.fullReason}`;
-  const on = (Object.keys(ALL) as (keyof typeof ALL)[]).filter((k) => scope[k]);
-  const off = (Object.keys(ALL) as (keyof typeof ALL)[]).filter((k) => !scope[k]);
+  const tiers = ["frontend", "rust", "skill", "scripts"] as const;
+  const named = (k: (typeof tiers)[number]) =>
+    k === "rust" && scope.rustCrates !== null ? `rust (${scope.rustCrates.join(", ")} only)` : k;
+  const on = tiers.filter((k) => scope[k]).map(named);
+  const off = tiers.filter((k) => !scope[k]);
   return `scoped to this branch's changes — running: ${on.join(", ") || "nothing"}; skipping: ${off.join(", ") || "nothing"} (${FULL_ENV_VAR}=1 runs everything)`;
 }

@@ -17,7 +17,7 @@
 //!
 //! ## Why enumeration is dynamic
 //!
-//! Coverage is computed by walking `Cli::command()` and `SKILL_SEEDS` at test
+//! Coverage is computed by walking `Cli::command()` and `skill_seeds()` at test
 //! time, not by comparing against a hand-maintained list of names. A
 //! checked-in list is itself a second representation that drifts, and it fails
 //! in the worst direction — silently, by omission. This mirrors the existing
@@ -274,14 +274,14 @@ fn cited_commands(text: &str) -> Vec<Vec<String>> {
 /// mistake the fetched text cannot recover from, and nothing else ties a rule
 /// fragment's wording to the parser.
 ///
-/// The list of skills comes from the seed table, so a skill added later is
+/// The list of skills comes from the skill files, so a skill added later is
 /// checked with no change here.
 #[test]
 fn every_seeded_skill_is_served_in_real_cli_commands() {
     let cli = Cli::command();
     let mut problems = Vec::new();
 
-    for seed in nodespace_agent::skill_pipeline::SKILL_SEEDS {
+    for seed in nodespace_agent::skill_pipeline::skill_seeds() {
         let commands = cited_commands(&seed.external_body());
         if commands.is_empty() {
             problems.push(format!("{}: names no `nodespace` command", seed.title));

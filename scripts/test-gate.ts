@@ -15,7 +15,11 @@
  *   full pyramid — every unit tier, workspace clippy, the daemon build, the
  *   SKILL.md, generated-TypeScript and node types sheet drift checks and
  *   the Tauri-seam tests — unscoped, on the PR rebased onto current main.
- *   The only automated test run a change gets.
+ *   The only automated test run a change gets. One exception: given
+ *   `--base=<commit>` (merge-pr.ts passes the commit the stack sits on), a
+ *   stack that changes only seeded skills' text runs lint, the tests of the
+ *   crates that link nodespace-agent and the Tauri-seam tests, which is all
+ *   that text can reach (gate-scope.ts isSeedSkillTextOnly).
  *
  * The merge gate holds the machine slot (gate-lock.ts) from its first compile
  * until it exits. Tests starve into timeouts on correct code when another
@@ -40,11 +44,14 @@
  * non-executable diffs (see CLAUDE.md).
  */
 
+import { $ } from "bun";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, SEED_SKILL_DIR } from "./gate-scope";
 import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, registerLockRelease } from "./gate-lock";
 import { SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
 import {
+  crateTests,
   createLogDir,
   GATE_INFRA_EXIT,
   killActiveStages,
@@ -64,6 +71,23 @@ export function parseMode(argv: string[]): GateMode {
 
 const mode = parseMode(process.argv.slice(2));
 const merge = mode === "merge";
+
+/**
+ * True when the stack changes nothing but seeded skills' text (gate-scope.ts),
+ * so the merge gate runs only what that text can reach. Anything that stops the
+ * diff from being read runs the full gate.
+ */
+async function seedSkillTextOnly(): Promise<boolean> {
+  const base = parseBase(process.argv.slice(2));
+  if (!merge || base === null) return false;
+  try {
+    const diff = await $`git diff --name-only --no-renames ${base} HEAD`.quiet().text();
+    return isSeedSkillTextOnly(diff.split("\n").map((f) => f.trim()).filter((f) => f !== ""));
+  } catch {
+    return false;
+  }
+}
+const seedTextOnly = await seedSkillTextOnly();
 
 const MINUTE = 60_000;
 
@@ -163,9 +187,11 @@ if (merge && process.env[DISABLE_ENV_VAR]) {
 }
 
 console.log(
-  merge
-    ? "\n▶ Merge gate: full pyramid on the rebased PR."
-    : "\n▶ Push check: lint only. Tests run once, before merge: bun run merge <PR#>"
+  !merge
+    ? "\n▶ Push check: lint only. Tests run once, before merge: bun run merge <PR#>"
+    : seedTextOnly
+      ? `\n▶ Merge gate: the stack changes only seeded skills' text (${SEED_SKILL_DIR}), so it runs lint, the ${AGENT_CRATES.join(", ")} tests and the Tauri-seam tests.`
+      : "\n▶ Merge gate: full pyramid on the rebased PR."
 );
 console.log(`  stage logs: ${logDir}\n`);
 
@@ -299,52 +325,69 @@ if (refusal !== null) {
 
 const daemonBinary = `${process.cwd()}/target/debug/${process.platform === "win32" ? "nodespaced.exe" : "nodespaced"}`;
 
+const daemonBuild: StageSpec = {
+  label: "compile nodespaced and the Tauri-seam test binary",
+  command: `cargo build --bin nodespaced && cargo test -p nodespace-app-lib --test it --no-run`,
+  timeoutMs: 45 * MINUTE,
+};
+
 await run(TIERS.skillInstaller);
 
-// Two lanes at once: the Rust builds, and the tiers that need no Rust build.
-// One after the other, the frontend, scripts and skill tiers (~90s) waited on
-// a compile they never read. Their tests carry no wall-clock assertions
-// (those run at release time), so sharing the cores slows them, not breaks
-// them. The skill installer above goes first because the skill tier and the
-// Rust tests both read its output.
-await Promise.all([
-  (async () => {
-    // First in this lane: it builds one small crate, so a Rust wire-type change
-    // without its regenerated TypeScript fails here in seconds. In this lane
-    // because cargo allows one build in a target directory at a time.
-    await run(TIERS.typesCheck);
-    // The built-in shape record: the snapshot regenerated from this build
-    // against the committed one, and the change log against the difference
-    // from the last release (ADR-104). Builds nodespace-core's example, so it
-    // sits in this lane with the other cargo builds.
-    await run(TIERS.shapeCheck);
-    // Before the test binaries: clippy only checks, so a lint error fails here
-    // without waiting for the full compile. In this lane because it builds in
-    // the same target directory, and so under the machine slot.
-    await run(TIERS.rustLint);
-    await run({ label: "compile Rust test binaries", command: "bun run rust:test:build", timeoutMs: 60 * MINUTE });
-    await run({
-      label: "compile nodespaced and the Tauri-seam test binary",
-      command: `cargo build --bin nodespaced && cargo test -p nodespace-app-lib --test it --no-run`,
-      timeoutMs: 45 * MINUTE,
-    });
-    // SKILL.md drift check (generated sections vs. the CLI definitions). After
-    // the daemon build so its `cargo run --example` reuses that dev-profile
-    // dependency tree.
-    await run({ label: "skill:check (SKILL.md drift)", command: "bun run skill:check", timeoutMs: 20 * MINUTE });
-    // After the daemon build for the same reason: its example links the
-    // nodespace-core that build already compiled.
-    await run(TIERS.nodeTypesCheck);
-  })(),
-  (async () => {
-    await run(TIERS.frontend);
-    await run(TIERS.scripts);
-    await run(TIERS.skill);
-  })(),
-]);
+if (seedTextOnly) {
+  // A seeded skill's text alone (gate-scope.ts isSeedSkillTextOnly). What it
+  // can reach: the tests of the crates that link nodespace-agent, and the
+  // Tauri-seam tests below, whose daemon seeds the skills on open. What it
+  // cannot, and so is not run: clippy (no code changed); the generated
+  // TypeScript, shape, node types and SKILL.md checks (none reads a skill
+  // seed); every other crate's tests and the app crates' unit tests (none
+  // links nodespace-agent); and the frontend, browser, scripts and skill
+  // package tiers (none reads a Rust crate's sources). The skill installer
+  // above stays: the CLI's tests read its output.
+  await run(crateTests(AGENT_CRATES, true));
+  await run(daemonBuild);
+  await run(crateTests(AGENT_CRATES));
+} else {
+  // Two lanes at once: the Rust builds, and the tiers that need no Rust build.
+  // One after the other, the frontend, scripts and skill tiers (~90s) waited on
+  // a compile they never read. Their tests carry no wall-clock assertions
+  // (those run at release time), so sharing the cores slows them, not breaks
+  // them. The skill installer above goes first because the skill tier and the
+  // Rust tests both read its output.
+  await Promise.all([
+    (async () => {
+      // First in this lane: it builds one small crate, so a Rust wire-type change
+      // without its regenerated TypeScript fails here in seconds. In this lane
+      // because cargo allows one build in a target directory at a time.
+      await run(TIERS.typesCheck);
+      // The built-in shape record: the snapshot regenerated from this build
+      // against the committed one, and the change log against the difference
+      // from the last release (ADR-104). Builds nodespace-core's example, so it
+      // sits in this lane with the other cargo builds.
+      await run(TIERS.shapeCheck);
+      // Before the test binaries: clippy only checks, so a lint error fails here
+      // without waiting for the full compile. In this lane because it builds in
+      // the same target directory, and so under the machine slot.
+      await run(TIERS.rustLint);
+      await run({ label: "compile Rust test binaries", command: "bun run rust:test:build", timeoutMs: 60 * MINUTE });
+      await run(daemonBuild);
+      // SKILL.md drift check (generated sections vs. the CLI definitions). After
+      // the daemon build so its `cargo run --example` reuses that dev-profile
+      // dependency tree.
+      await run({ label: "skill:check (SKILL.md drift)", command: "bun run skill:check", timeoutMs: 20 * MINUTE });
+      // After the daemon build for the same reason: its example links the
+      // nodespace-core that build already compiled.
+      await run(TIERS.nodeTypesCheck);
+    })(),
+    (async () => {
+      await run(TIERS.frontend);
+      await run(TIERS.scripts);
+      await run(TIERS.skill);
+    })(),
+  ]);
 
-await run(TIERS.rust);
-await run(TIERS.browser);
+  await run(TIERS.rust);
+  await run(TIERS.browser);
+}
 // --test it: the crate's integration-test binary (tests/it/), and only it. This
 // crate's `src/` unit tests are in-process, need no daemon binary, and run
 // headless in ~2s at full parallelism, so `rust:test` (above) runs them

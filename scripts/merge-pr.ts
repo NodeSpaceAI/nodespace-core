@@ -447,7 +447,9 @@ async function runGate(cwd: string, mainSha: string): Promise<{ verdict: "passed
     }
     return { verdict: stackAtFault ? "failed" : "infra", tail: `bun install failed:\n${output}` };
   }
-  const proc = Bun.spawn(["bun", "run", "scripts/test-gate.ts", "--mode=merge"], {
+  // The base lets the gate see a stack of seeded skills' text alone, which it
+  // narrows to what that text can reach (test-gate.ts).
+  const proc = Bun.spawn(["bun", "run", "scripts/test-gate.ts", "--mode=merge", `--base=${mainSha}`], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

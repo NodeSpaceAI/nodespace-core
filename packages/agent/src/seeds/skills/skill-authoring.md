@@ -1,3 +1,32 @@
+---
+# Authoring a Skill (ADR-093 §2)
+#
+# The sibling of Play Authoring: what a skill can be, a `use_for`
+# that will be found, the body's shape, when to link a schema, and
+# looking for an existing skill first.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c14
+title: Authoring a Skill
+use_for: >-
+  Write or change a skill: an instruction, a procedure or a convention the
+  agent finds and follows later. Use when the user wants to save how something
+  is done, teach the agent a procedure or a team rule, or change what a skill
+  says.
+tools:
+  - search_skills
+  - create_node
+  - update_node
+  - create_relationship
+  - update_relationship
+  - search_nodes
+  - get_node
+max_iterations: 8
+applies_to:
+  - skill
+  - text
+offered_for:
+  - skill
+role: procedure
+---
 A skill is any instruction worth writing down once: a procedure, a convention, a policy, a how-to. An agent finds it by what it is for when a request matches, or is handed it with the work it is attached to. It is not tied to a type and not scoped to a project.
 
 LOOK FOR AN EXISTING SKILL FIRST: <!-- include: skill-authoring-find-first --> Two skills for one situation compete, and an agent may be given the stale one.

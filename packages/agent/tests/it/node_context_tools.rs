@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use nodespace_agent::local_agent::tools::{GraphToolExecutor, Tool};
-use nodespace_agent::skill_pipeline::{seed_tool_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{seed_tool_nodes, skill_seeds};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::{
@@ -734,7 +734,9 @@ fn both_tools_are_registered_seeded_and_offered() {
         assert_eq!(seeded.root_properties["cli_command"], command);
 
         assert!(
-            SKILL_SEEDS.iter().any(|skill| skill.tools.contains(&name)),
+            skill_seeds()
+                .iter()
+                .any(|skill| skill.tools.contains(&name)),
             "no seeded skill offers {name}, so the built-in agent could never call it"
         );
     }

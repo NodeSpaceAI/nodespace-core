@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use nodespace_agent::local_agent::tools::GraphToolExecutor;
 use nodespace_agent::skill_pipeline::{
-    link_seeded_skills, seed_skill_nodes, seed_tool_nodes, shipped_attached_to_for,
-    ASKING_THE_USER_SKILL_ID, IMPLEMENTING_AN_ISSUE_SKILL_ID, SKILL_SEEDS,
+    link_seeded_skills, seed_skill_nodes, seed_tool_nodes, shipped_attached_to_for, skill_seeds,
+    ANSWERING_A_QUESTION_SKILL_ID, ASKING_THE_USER_SKILL_ID, IMPLEMENTING_AN_ISSUE_SKILL_ID,
 };
 use nodespace_agent::skill_rules::{rule_text, RuleForm};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
@@ -389,10 +389,10 @@ async fn the_procedures_are_seeded_with_their_links() {
         SETTING_UP,
     ];
     for title in titles {
-        let seed = SKILL_SEEDS
+        let seed = skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
-            .unwrap_or_else(|| panic!("{title} is not in the seed table"));
+            .unwrap_or_else(|| panic!("{title} is not a built-in skill"));
         assert!(uuid::Uuid::parse_str(seed.id).is_ok(), "{title}");
 
         let node = h.ns.get_node(seed.id).await.unwrap().expect(title);
@@ -425,7 +425,7 @@ async fn the_procedures_are_seeded_with_their_links() {
     }
 
     let attached = |title: &str| {
-        SKILL_SEEDS
+        skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
             .unwrap()
@@ -472,7 +472,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         "Deprecating and Migrating",
         "Shipping a Change",
     ];
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         if !attached_titles.contains(&seed.title) {
             assert!(seed.attached_to.is_empty(), "{}", seed.title);
         }
@@ -485,14 +485,14 @@ async fn the_procedures_are_seeded_with_their_links() {
 #[test]
 fn every_planning_skill_arrives_with_the_work() {
     let body = |title: &str| {
-        SKILL_SEEDS
+        skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
-            .unwrap_or_else(|| panic!("{title} is not in the seed table"))
+            .unwrap_or_else(|| panic!("{title} is not a built-in skill"))
             .body
     };
     let attached = |title: &str| {
-        !SKILL_SEEDS
+        !skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
             .unwrap()
@@ -568,7 +568,10 @@ fn the_planning_skills_name_no_harness_tracker_or_link() {
         "setup-matt",
     ];
     for title in planning {
-        let seed = SKILL_SEEDS.iter().find(|seed| seed.title == title).unwrap();
+        let seed = skill_seeds()
+            .iter()
+            .find(|seed| seed.title == title)
+            .unwrap();
         // What each audience reads: the rules are rendered into both forms.
         for (form, text) in [
             ("agent", seed.template().markdown_content),
@@ -605,7 +608,7 @@ fn the_planning_skills_name_no_harness_tracker_or_link() {
     }
 
     // The splitting steps name the relationships the tools write.
-    let splitting = SKILL_SEEDS
+    let splitting = skill_seeds()
         .iter()
         .find(|seed| seed.title == "Splitting a Spec into Issues")
         .unwrap();
@@ -1771,7 +1774,7 @@ async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
 #[test]
 fn the_decision_guidance_states_the_two_status_paths() {
     let rendered = |title: &str| {
-        let seed = SKILL_SEEDS.iter().find(|s| s.title == title).unwrap();
+        let seed = skill_seeds().iter().find(|s| s.title == title).unwrap();
         [seed.template().markdown_content, seed.external_body()]
     };
 
@@ -1850,7 +1853,11 @@ fn a_question_with_no_named_owner_goes_to_created_by_or_the_user() {
         assert!(text.contains("ask the user who owes the answer"), "{text}");
         assert!(!text.contains("creator"), "{text}");
     }
-    let skill = include_str!("../../src/seeds/skills/answering-a-question.md");
+    let skill = skill_seeds()
+        .iter()
+        .find(|seed| seed.id == ANSWERING_A_QUESTION_SKILL_ID)
+        .expect("Answering a Question is seeded")
+        .body;
     assert!(skill.contains("created_by"), "{skill}");
     assert!(skill.contains("ask the user who owes it"), "{skill}");
     assert!(!skill.contains("creator"), "{skill}");
@@ -1863,7 +1870,7 @@ fn a_question_with_no_named_owner_goes_to_created_by_or_the_user() {
 fn no_skill_searches_by_meaning_for_a_type_that_is_not_embedded() {
     let behaviors = NodeBehaviorRegistry::new();
     let mut searched = 0;
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         let body = seed.external_body();
         for command in body.split("`nodespace search \"").skip(1) {
             let command = command.split('`').next().unwrap();
@@ -1937,7 +1944,7 @@ async fn the_decision_status_calls_pass_the_rules_in_the_order_the_guidance_give
 #[test]
 fn the_delivery_procedures_state_what_they_are_held_to() {
     let rendered = |title: &str| {
-        let seed = SKILL_SEEDS.iter().find(|s| s.title == title).unwrap();
+        let seed = skill_seeds().iter().find(|s| s.title == title).unwrap();
         [seed.template().markdown_content, seed.external_body()]
     };
 
@@ -2390,7 +2397,7 @@ fn a_skill_names_only_tools_in_its_list() {
 
     let mut lacking = Vec::new();
     let mut still_lacking = Vec::new();
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         let body = seed.template().markdown_content;
         for tool in Tool::ALL {
             if names_identifier(&body, tool.name()) && !seed.tools.contains(&tool.name()) {
@@ -2414,7 +2421,10 @@ fn a_skill_names_only_tools_in_its_list() {
     }
     // The two skills that run a recipe list the search tool it calls.
     for title in [IMPLEMENTING, ANSWERING] {
-        let seed = SKILL_SEEDS.iter().find(|seed| seed.title == title).unwrap();
+        let seed = skill_seeds()
+            .iter()
+            .find(|seed| seed.title == title)
+            .unwrap();
         assert!(seed.tools.contains(&"search_nodes"), "{title}");
         assert!(
             seed.template().markdown_content.contains("search_nodes"),
@@ -2430,7 +2440,7 @@ fn a_skill_names_only_tools_in_its_list() {
 /// each is told to give the user the command.
 #[test]
 fn authoring_a_skill_says_how_to_restore_a_built_in_skill() {
-    let seed = SKILL_SEEDS
+    let seed = skill_seeds()
         .iter()
         .find(|seed| seed.title == "Authoring a Skill")
         .unwrap();
@@ -2473,7 +2483,7 @@ fn authoring_a_skill_says_how_to_restore_a_built_in_skill() {
 /// installs, configures or writes waits for the user's yes.
 #[test]
 fn setting_up_asks_before_every_install_or_configuration() {
-    let seed = SKILL_SEEDS
+    let seed = skill_seeds()
         .iter()
         .find(|seed| seed.title == SETTING_UP)
         .unwrap();

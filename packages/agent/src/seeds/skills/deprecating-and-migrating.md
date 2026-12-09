@@ -1,3 +1,32 @@
+---
+# Attached to "Specs by status": the sequence it writes is a spec's
+# to carry, and Splitting a Spec into Issues, attached there too,
+# slices it. Adapted from `deprecation-and-migration`
+# (addyosmani/agent-skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1f
+title: Deprecating and Migrating
+use_for: >-
+  Deprecate, phase out or sunset an old API, data format or feature in
+  software that has users: find who still uses it, move them to its
+  replacement in stages, then remove it, with a rollback for every step.
+tools:
+  - search_nodes
+  - get_node
+  - create_node
+  - create_relationship
+  - route_clarify
+max_iterations: 16
+not_for: >-
+  Supersede a recorded decision, or merge or delete a record. Ask which tasks
+  or records depend on something.
+applies_to:
+  - decision
+  - spec
+  - text
+attached_to:
+  - Specs by status
+role: procedure
+---
 This is the procedure for retiring something that exists: code, an interface, a data shape or a feature. Whether anything depends on it decides everything after it, so that comes first. The work itself is sliced by Splitting a Spec into Issues, which this procedure feeds and does not restate. When nothing is being retired, only changed in place with no old form left behind, use Writing a Spec.
 
 STEP 1, DOES IT HAVE USERS: ask this first, with Asking the User for what only the user knows, and look up what you can: the callers in the code, the records that use the shape, the people or systems that rely on it. <!-- include: ask-look-up --> A user is anything that would break or lose data when it goes: another module, a stored record, a person's habit, a system outside the project. Record the answer as a decision before any removal is planned, following Recording a Decision: <!-- include: decision-find-first --> <!-- include: decision-create --> No removal is planned until that decision exists.

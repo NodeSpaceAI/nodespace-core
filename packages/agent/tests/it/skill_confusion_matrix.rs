@@ -26,7 +26,7 @@
 //!   - `current.tsv`: the scores of the seeded texts as they are. Rewrite it
 //!     with `UPDATE_GOLDEN=1` after changing any `use_for` or `not_for`, and
 //!     read the diff. `current.sha256` is a digest of the text it was recorded
-//!     from, which a test in the gate holds the seed table to.
+//!     from, which a test in the gate holds the skill files to.
 //!
 //! `current.tsv` is recorded on the default embedding configuration, which is
 //! Metal on a Mac, and never with `NODESPACE_FORCE_CPU` or
@@ -915,7 +915,11 @@ fn seed_text_digest() -> String {
         hasher.update(text.as_bytes());
         hasher.update([0]);
     };
-    for template in seed_skill_nodes() {
+    // By id, so the digest is of the text alone and not of the order the
+    // skill files are read in.
+    let mut templates = seed_skill_nodes();
+    templates.sort_by(|a, b| a.id.cmp(&b.id));
+    for template in templates {
         let fields = SkillFields::from_properties(&template.root_properties)
             .expect("seed decodes as a skill");
         part(&template.title);
