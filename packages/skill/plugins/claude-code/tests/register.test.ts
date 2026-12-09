@@ -24,7 +24,10 @@ type World = {
   governing: Node[]
   attached: Skill[]
   isContextFailing: boolean
-  isListFailing: boolean
+  /** How `skill list` fails, when it does: as each cause reaches the plugin. */
+  listFailure: 'missing' | 'exit' | 'timeout' | 'unparsed' | null
+  /** The timeout each `nodespace` command was run with, by its first two words. */
+  timeouts: Record<string, number | undefined>
   /** The chat node the launched session is a view onto, as a report answers it. */
   chatNode: string | null
   isReportFailing: boolean
@@ -58,7 +61,8 @@ function world(over: Partial<World> = {}): World {
     governing: [{ id: 'spec1', version: 2, title: 'Gauge spec' }],
     attached: [],
     isContextFailing: false,
-    isListFailing: false,
+    listFailure: null,
+    timeouts: {},
     chatNode: 'c1',
     isReportFailing: false,
     calls: [],
@@ -125,8 +129,16 @@ function answer(w: World, argv: readonly string[]) {
   }
 
   if (args[0] === 'skill') {
-    if (w.isListFailing) {
-      return failed('skill search is not ready')
+    if (w.listFailure === 'missing') {
+      throw new Error('spawn nodespace ENOENT')
+    }
+
+    if (w.listFailure === 'exit') {
+      return { ...failed('Error: Could not route to database main-db\nCaused by: no such database'), exitCode: 2 }
+    }
+
+    if (w.listFailure === 'unparsed') {
+      return ok('Skills in the graph:\n- Implementing a task')
     }
 
     return ok({ provenance: 'graph-fetched', version: w.listVersion, skills: w.skills })
@@ -229,6 +241,14 @@ function host(on: On, w: World, env: Record<string, string> = {}, toolText = '')
     }
 
     w.calls.push([...e.argv])
+    w.timeouts[e.argv.filter(arg => !arg.startsWith('-')).slice(1, 3).join(' ')] = e.init?.timeoutMs
+
+    // A command still running at its timeout: the engine stops it and rejects
+    // once the time is up.
+    if (w.listFailure === 'timeout' && e.argv.includes('skill')) {
+      await clock.advance(e.init?.timeoutMs ?? 0)
+      throw new Error('timed out')
+    }
 
     return { value: answer(w, e.argv) }
   })
@@ -738,17 +758,44 @@ describe('the skill list on each prompt', () => {
     expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('- Implementing a task:')
   })
 
-  test('a list that could not be read is said so, not shown as empty', async ($, on) => {
-    const w = world({ isListFailing: true })
+  // Each cause gives its own line, so a session that lost its list says why.
+  for (const [listFailure, line] of [
+    ['missing', '(the skill list could not be read: the nodespace command was not found. `nodespace skill list` lists it)'],
+    [
+      'exit',
+      '(the skill list could not be read: `nodespace skill list` exited with code 2: Error: Could not route to database main-db. `nodespace skill list` lists it)',
+    ],
+    [
+      'timeout',
+      '(the skill list could not be read: `nodespace skill list` did not answer within 15 seconds. `nodespace skill list` lists it)',
+    ],
+    [
+      'unparsed',
+      '(the skill list could not be read: `nodespace skill list` printed no JSON with a skills list. `nodespace skill list` lists it)',
+    ],
+  ] as const) {
+    test(`a list that could not be read (${listFailure}) is said so with its cause, not shown as empty`, async ($, on) => {
+      const w = world({ listFailure })
+
+      host(on, w)
+      await $.session.start(START)
+
+      const { sections } = await $.prompt.compose(COMPOSE)
+      const section = sections.find(s => s.id === 'nodespace:context')?.text ?? ''
+
+      expect(section.split('\n')).toContain(line)
+      expect(section).not.toContain('holds no skills')
+    })
+  }
+
+  test('the list read at session start waits longer than the other commands', async ($, on) => {
+    const w = world()
 
     host(on, w)
     await $.session.start(START)
 
-    const { sections } = await $.prompt.compose(COMPOSE)
-    const section = sections.find(s => s.id === 'nodespace:context')?.text ?? ''
-
-    expect(section).toContain('(the skill list could not be read')
-    expect(section).not.toContain('holds no skills')
+    expect(w.timeouts['skill list']).toBe(15_000)
+    expect(w.timeouts.diagnostics).toBe(5000)
   })
 
   test('a listing is not a fetch', async ($, on) => {
