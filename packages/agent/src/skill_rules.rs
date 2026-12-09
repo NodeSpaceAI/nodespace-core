@@ -929,6 +929,7 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("skill-authoring-create"),
     procedure_rule!("skill-authoring-link"),
     procedure_rule!("skill-authoring-edit"),
+    procedure_rule!("skill-authoring-reset"),
     // Setting Up Agents and Repositories
     procedure_rule!("setup-ask-first"),
     procedure_rule!("setup-agents-status"),

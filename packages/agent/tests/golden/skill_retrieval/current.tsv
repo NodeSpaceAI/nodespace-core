@@ -172,6 +172,7 @@ write a skill for how we cut releases	Authoring a Skill	First	1	1.030	Authoring 
 save this procedure so the agent follows it next time	Authoring a Skill	First	1	0.945	Authoring a Skill	0.945	Graph Editing	+0.059	Graph Editing
 teach the agent our naming conventions	Authoring a Skill	First	1	0.949	Authoring a Skill	0.949	Schema Creation	+0.144	Schema Creation
 update the release skill to mention the changelog	Authoring a Skill	First	1	0.987	Authoring a Skill	0.987	Graph Editing	+0.032	Graph Editing
+undo my changes to the built-in research skill	Authoring a Skill	First	1	0.913	Authoring a Skill	0.913	Research & Search	+0.020	Research & Search
 file a bug: the export button does nothing	Creating an Issue	Window	1	0.878	Creating an Issue	0.878	Bulk Import	+0.051	Bulk Import
 record a chore to upgrade the build tooling	Creating an Issue	Window	1	0.944	Creating an Issue	0.944	Graph Editing	+0.009	Graph Editing
 ask Priya to confirm the API rate limit before I finish the SDK docs	Answering a Question	Window	-	-	Researching	0.847	Researching	-	Schema Creation

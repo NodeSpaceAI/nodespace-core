@@ -529,6 +529,10 @@ const CASES: &[Case] = &[
         "update the release skill to mention the changelog",
         "Authoring a Skill",
     ),
+    first(
+        "undo my changes to the built-in research skill",
+        "Authoring a Skill",
+    ),
     // Creating an Issue: work found outside a spec, and the questions waiting
     // on the user.
     window(
