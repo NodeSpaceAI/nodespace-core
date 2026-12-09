@@ -1176,7 +1176,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // that score or lets this skill take "mark the export issue done"
         // from Completing an Issue. "or keeps going wrong" keeps "find out
         // why the sync keeps dropping edits" with Diagnosing a Bug, which
-        // holds it by 0.002.
+        // holds it by a narrow margin.
         not_for: Some("It won't let me mark an issue done. Rename or change a plain to-do. Find out why something fails or keeps going wrong. Pick up, continue or close out an issue. Write requirements or a spec."),
         applies_to: &[
             CoreNodeType::Issue.as_str(),
