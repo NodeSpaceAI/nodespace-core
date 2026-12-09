@@ -134,6 +134,12 @@ describe('the registered hook command', () => {
   }
 
   /** What the fake `nodespace` answers from: files a test rewrites between events. */
+  /** The session's claim of t1 at version 3, journaled under its id as the CLI does for its own write. */
+  function journalClaim(): void {
+    mkdirSync(join(TMP, '.nodespace', 'journals'), { recursive: true });
+    writeFileSync(join(TMP, '.nodespace', 'journals', 'abc-123.jsonl'), `${JSON.stringify({ node_id: 't1', version: 3 })}\n`);
+  }
+
   function set(name: string, content: string): void {
     writeFileSync(join(world, name), content);
   }
@@ -221,6 +227,7 @@ describe('the registered hook command', () => {
 
   it('refuses the next call once the task it holds changed under the session, until the user speaks', () => {
     begin();
+    journalClaim();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
 
     set('item', item(4, 'c2'));
@@ -256,6 +263,7 @@ describe('the registered hook command', () => {
 
   it('refuses nothing in a conversation whose prompt hook never ran, which could not lift it', () => {
     // Codex runs the hooks the user has trusted and skips the rest.
+    journalClaim();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -318,6 +326,7 @@ describe('the registered hook command', () => {
 
   it('continues a resumed thread from its saved state, and starts one with none', () => {
     begin();
+    journalClaim();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -340,6 +349,7 @@ describe('the registered hook command', () => {
 
   it('does not prune the thread it is continuing, however long it was idle', () => {
     begin();
+    journalClaim();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');

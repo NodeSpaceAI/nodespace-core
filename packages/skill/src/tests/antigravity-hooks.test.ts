@@ -189,6 +189,12 @@ describe('the registered hook command', () => {
   }
 
   /** What the fake `nodespace` answers from: files a test rewrites between events. */
+  /** The session's claim of t1 at version 3, journaled under its id as the CLI does for its own write. */
+  function journalClaim(): void {
+    mkdirSync(join(TMP, '.nodespace', 'journals'), { recursive: true });
+    writeFileSync(join(TMP, '.nodespace', 'journals', 'abc-123.jsonl'), `${JSON.stringify({ node_id: 't1', version: 3 })}\n`);
+  }
+
   function set(name: string, content: string): void {
     writeFileSync(join(world, name), content);
   }
@@ -297,6 +303,7 @@ describe('the registered hook command', () => {
   it('allows a call the session has no reason to refuse, and refuses once the task it holds changed under it, until the user speaks', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
+    journalClaim();
     expect(fire('PostToolUse', shell('nodespace node set-status t1 in_progress'))).toEqual({});
 
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
@@ -390,6 +397,7 @@ describe('the registered hook command', () => {
   it('continues a resumed conversation from its saved state, and starts one with none', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
+    journalClaim();
     fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -456,6 +464,7 @@ describe('the registered hook command', () => {
   it('still refuses when its state cannot be written', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
+    journalClaim();
     fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -471,6 +480,7 @@ describe('the registered hook command', () => {
   it('does not take a call with no invocation number for a user message', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
+    journalClaim();
     fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');

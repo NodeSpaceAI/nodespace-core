@@ -156,8 +156,10 @@ The session holds an item, the one it is working on, only when one of its own
 commands claims it: `nodespace node set-status <id> in_progress`, or an
 assignment, `nodespace relationship create --from <person> --type tasks --to <id>`.
 A read never holds an item, nor does a launch or a queue run. The plugin reads
-the item after the command, so a status move that was refused or a dry run
-holds nothing. A held item stays watched whatever else the session reads, and a
+the item after a status move and counts it only when the session's write
+journal holds the version it read, so a move that was refused, one another
+actor made first, or a dry run holds and releases nothing. Every claim and
+status move in one shell line counts, in order. A held item stays watched whatever else the session reads, and a
 claim of another item moves the hold there. The hold ends when the session's
 own `set-status` moves the item to `in_review`, `ready_to_merge`, `done` or
 `cancelled`, or when the session ends; the item is then watched as one read.

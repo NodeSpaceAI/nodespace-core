@@ -266,6 +266,13 @@ const prompt = (text: string) => ({ text, wait: false, origin: { kind: 'composer
 const bash = (command: string) => ({ tool: 'Bash', command }) as const
 /** The session's own claim of t1: it starts work on it. The fake item is already at `in_progress`. */
 const CLAIM = bash('nodespace node set-status t1 in_progress')
+
+/** Runs the claim, journaled at the item's version as the CLI does for the session's own write. */
+function claiming(w: World) {
+  wrote(w, 't1', w.item?.version ?? 0)
+
+  return CLAIM
+}
 const nodespaceCalls = (w: World) => w.calls.filter(argv => argv[0] === 'nodespace')
 
 describe('session start', () => {
@@ -958,7 +965,7 @@ describe('the watched item', () => {
 
     await $.session.start(START)
     await $.tool.call(bash('nodespace node get t1'))
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -1020,7 +1027,7 @@ describe('the watched item', () => {
       const { clock, seen } = host(on, w)
 
       await $.session.start(START)
-      await $.tool.call(CLAIM)
+      await $.tool.call(claiming(w))
 
       seen.onTool = () => write(w, 4, 'in_progress')
       await $.tool.call(bash(command))
@@ -1071,7 +1078,7 @@ describe('the watched item', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     // The session's write lands as version 4, and another process writes 5
     // before the next check: the journal holds 4 only.
@@ -1095,7 +1102,7 @@ describe('the watched item', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     wrote(w, 'other', 4)
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
@@ -1169,7 +1176,7 @@ describe('the watched item', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     w.item = null
     await clock.advance(60_000)
@@ -1239,7 +1246,7 @@ describe('the watched item', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -1264,7 +1271,7 @@ describe('the watched item', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     w.item = {
       id: 't1',
@@ -1382,6 +1389,7 @@ describe('the item the session holds: the one its own command claimed, not the o
 
       await $.session.start(START)
       await $.tool.call(bash('nodespace node get t1'))
+      wrote(w, 't1', 3)
       await $.tool.call(bash(command))
 
       w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
@@ -1413,6 +1421,60 @@ describe('the item the session holds: the one its own command claimed, not the o
     })
   }
 
+  // Another agent claimed the item first, so this session's move is refused at a stale
+  // version and writes nothing: the item is in progress, but not by this session's hand.
+  test('a refused claim of an item someone else already set to in_progress holds nothing', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    opened(w)
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'in_progress' } }
+    w.contextVersion = 'c4'
+    await $.tool.call(bash('nodespace node set-status t1 in_progress --version 3'))
+
+    w.item = { id: 't1', version: 5, title: 'Add the gauge', properties: { status: 'in_review' } }
+    w.contextVersion = 'c5'
+    await clock.advance(60_000)
+
+    const ran = await $.tool.call(bash('ls'))
+
+    expect(ran.deny).toBeUndefined()
+    expect(ran.context?.[0]).toContain('(t1) changed since it was read')
+  })
+
+  test('a move to review that another actor made does not let the held item go', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(claiming(w))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'in_review' } }
+    w.contextVersion = 'c4'
+    await $.tool.call(bash('nodespace node set-status t1 in_review --version 2'))
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('every claim and status move in one line is settled, in order', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    wrote(w, 't1', 3)
+    await $.tool.call(bash('nodespace node set-status t1 in_progress && nodespace node set-status t2 in_review'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c4'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
   test('a status move that did not take holds nothing', async ($, on) => {
     const w = world()
     const { clock } = host(on, w)
@@ -1436,7 +1498,7 @@ describe('the item the session holds: the one its own command claimed, not the o
       const { clock, seen } = host(on, w)
 
       await $.session.start(START)
-      await $.tool.call(CLAIM)
+      await $.tool.call(claiming(w))
 
       seen.onTool = () => write(w, 4, status)
       await $.tool.call(bash(`nodespace node set-status t1 ${status}`))
@@ -1458,7 +1520,7 @@ describe('the item the session holds: the one its own command claimed, not the o
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     seen.onTool = () => write(w, 4, 'changes_requested')
     await $.tool.call(bash('nodespace node set-status t1 changes_requested'))
@@ -1476,7 +1538,7 @@ describe('the item the session holds: the one its own command claimed, not the o
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
 
     seen.onTool = () => {
       write(w, 4, 'changes_requested')
@@ -1495,7 +1557,7 @@ describe('the item the session holds: the one its own command claimed, not the o
     const { clock } = host(on, w, {}, '1 item(s):\n\n--- item 1 (context version n) ---\nid:              t2\ntype:            task')
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
     await $.tool.call(bash('nodespace node get t2'))
     await $.tool.call(bash('nodespace query run "Ready" --with-context --limit 1'))
 
@@ -1511,7 +1573,7 @@ describe('the item the session holds: the one its own command claimed, not the o
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(CLAIM)
+    await $.tool.call(claiming(w))
     await $.tool.call(bash('nodespace relationship create --from p1 --type tasks --to t2'))
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }

@@ -570,8 +570,9 @@ const ASSIGNING_RELATIONSHIP = 'tasks'
 /**
  * A command that claims an item or moves its status: `node set-status <id>
  * <status>`, or an assignment, `relationship create --type tasks --to <id>`.
- * What a status move did is judged from the item's status read after it ran,
- * so one that was refused holds nothing; an assignment holds the item it names.
+ * A status move counts only when the CLI's journal shows the session wrote the
+ * version read after it, so a move that was refused, or one another actor
+ * made, holds and releases nothing; an assignment holds the item it names.
  */
 type Claim = { id: string; kind: 'status' | 'assign' }
 
@@ -1180,7 +1181,8 @@ export function createSession(
    * What the session's own claim or status move did, judged from the item's
    * status read after it: `in_progress`, or an assignment, holds it; a status
    * past `in_progress` lets the held item go, and it is watched from then on as
-   * an item read. Any other status leaves a held item held. An item already
+   * an item read. Any other status leaves a held item held. A status move is
+   * the session's own only when its journal holds the version read. An item already
    * watched keeps the baseline it had: the journal says which of the changes
    * since were the session's own, and a change someone else made just before
    * this read is still reported.
@@ -1191,6 +1193,16 @@ export function createSession(
 
     if (!read) {
       return
+    }
+
+    // A status move the session did not write (refused, or made by someone
+    // else first) says nothing about what this session holds.
+    if (claim.kind === 'status') {
+      const own = await readJournal()
+
+      if (own === null || !own.get(read.id)?.has(read.nodeVersion)) {
+        return
+      }
     }
 
     const status = statusOf(read)
@@ -1382,10 +1394,10 @@ export function createSession(
         }
 
         // The item the session watches: the latest read, by the rule of
-        // `adopts`; and the latest claim or status move, by `claimOf`.
+        // `adopts`; then each claim or status move, in order, by `claimOf`.
         let target: Target | null = null
         let isPickUp = false
-        let claim: Claim | null = null
+        const claims: Claim[] = []
 
         for (const words of invocations) {
           const queued = singleQueueItem(words, output)
@@ -1399,7 +1411,11 @@ export function createSession(
             isPickUp = false
           }
 
-          claim = claimOf(words) ?? claim
+          const claimed = claimOf(words)
+
+          if (claimed) {
+            claims.push(claimed)
+          }
         }
 
         const read = target ? await readItem(target, isPickUp ? 'queue' : 'read') : null
@@ -1410,8 +1426,8 @@ export function createSession(
           lastCheckedAt = host.now()
         }
 
-        if (claim) {
-          await settleClaim(claim)
+        for (const claimed of claims) {
+          await settleClaim(claimed)
         }
       }),
   }
