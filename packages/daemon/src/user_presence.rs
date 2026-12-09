@@ -42,7 +42,13 @@
 //! owns, and never an async worker), inside an autorelease pool.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// Tokio's clock, so the tests can pause and advance it; outside a paused test
+// it reads the system's monotonic clock, as `std::time::Instant` does. `Open`
+// reads it when dropped on a `spawn_blocking` thread, which has the runtime
+// entered and so reads the same clock; a bare `std::thread` would not.
+use tokio::time::Instant;
 
 /// How long the person has to answer before the dialog is closed.
 pub const ANSWER_LIMIT: Duration = Duration::from_secs(60);
@@ -952,9 +958,35 @@ mod tests {
         }
     }
 
+    /// Asks once more and says whether the check was shown: `false` when it
+    /// was refused unshown because the quiet time is still on.
+    async fn shown(presence: &UserPresence, reason: &str) -> bool {
+        match presence.confirm(reason.into()).await {
+            Err(PresenceRefusal::CoolingDown) => false,
+            Err(PresenceRefusal::Busy) => panic!("no other dialog is open"),
+            _ => true,
+        }
+    }
+
+    /// Asserts the next dialog is kept back until exactly `wait` has passed
+    /// and shown once it has. Run on a paused clock, which moves only when
+    /// the test advances it, so a busy machine cannot change the outcome.
+    async fn kept_back_for(presence: &UserPresence, wait: Duration, reason: &str) {
+        tokio::time::advance(wait - Duration::from_millis(1)).await;
+        assert!(
+            !shown(presence, reason).await,
+            "{reason} was shown before {wait:?} had passed"
+        );
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(
+            shown(presence, reason).await,
+            "{reason} was still kept back after {wait:?}"
+        );
+    }
+
     /// After a dialog that was not confirmed, none is shown for the cooldown;
     /// one that could not be shown keeps nothing back.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_cancelled_dialog_keeps_the_next_one_back_for_the_cooldown() {
         let fake = FakePresence::new(Answer::No);
         let presence = UserPresence::new(fake.clone());
@@ -968,15 +1000,8 @@ mod tests {
         );
         assert_eq!(fake.asked(), ["first"]);
         // The cooldown ends.
-        let fake = FakePresence::new(Answer::No);
-        let short = UserPresence::with_timing(fake.clone(), quick(20, 0));
-        let _ = short.confirm("a".into()).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        assert_eq!(
-            short.confirm("b".into()).await,
-            Err(PresenceRefusal::NotConfirmed)
-        );
-        assert_eq!(fake.asked(), ["a", "b"]);
+        kept_back_for(&presence, COOLDOWN, "third").await;
+        assert_eq!(fake.asked(), ["first", "third"]);
         let fake = FakePresence::new(Answer::Unavailable);
         let presence = UserPresence::new(fake.clone());
         let _ = presence.confirm("a".into()).await;
@@ -987,34 +1012,27 @@ mod tests {
     /// Each further dialog that is not confirmed keeps the next one back
     /// twice as long, up to the cap: a program cannot keep the person
     /// clicking.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn repeated_cancelled_dialogs_keep_the_next_one_back_longer_each_time() {
         let fake = FakePresence::new(Answer::No);
+        // A first cooldown of 40 ms, capped at four times that.
         let presence = UserPresence::with_timing(fake.clone(), quick(40, 0));
-        let _ = presence.confirm("a".into()).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        let _ = presence.confirm("b".into()).await;
-        // The second cooldown is 80 ms: still on after 60.
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(
-            presence.confirm("c".into()).await,
-            Err(PresenceRefusal::CoolingDown)
-        );
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        let _ = presence.confirm("d".into()).await;
-        assert_eq!(fake.asked(), ["a", "b", "d"]);
-        // Capped at four times the first.
-        let mut state = State::default();
-        for _ in 0..10 {
-            state.ended(false, quick(40, 0));
+        assert!(shown(&presence, "a").await);
+        kept_back_for(&presence, Duration::from_millis(40), "b").await;
+        kept_back_for(&presence, Duration::from_millis(80), "c").await;
+        kept_back_for(&presence, Duration::from_millis(160), "d").await;
+        // Twice 160 ms would be 320: the cap holds it at 160, and it stays
+        // there past the point where the doubling stops growing (17 dialogs).
+        for _ in 0..20 {
+            kept_back_for(&presence, Duration::from_millis(160), "more").await;
         }
-        let wait = state.quiet_until.unwrap() - Instant::now();
-        assert!(wait <= Duration::from_millis(160), "{wait:?}");
+        assert_eq!(fake.asked().len(), 24);
+        assert_eq!(fake.asked()[..4], ["a", "b", "c", "d"]);
     }
 
     /// Right after a confirmed dialog no new one is shown for a moment, so a
     /// program cannot slip its request in behind the person's own.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_confirmed_dialog_keeps_the_next_one_back_for_a_moment() {
         let fake = FakePresence::new(Answer::Yes);
         let presence = UserPresence::new(fake.clone());
@@ -1024,11 +1042,8 @@ mod tests {
             Err(PresenceRefusal::CoolingDown)
         );
         assert_eq!(fake.asked(), ["mine"]);
-        let fake = FakePresence::new(Answer::Yes);
-        let short = UserPresence::with_timing(fake.clone(), quick(20, 20));
-        let _ = short.confirm("a".into()).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        assert_eq!(short.confirm("b".into()).await, Ok(()));
+        kept_back_for(&presence, AFTER_CONFIRMED, "next").await;
+        assert_eq!(fake.asked(), ["mine", "next"]);
     }
 
     /// A refusal the person may not have caused says that something else on
