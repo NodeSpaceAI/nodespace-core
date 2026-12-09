@@ -14,6 +14,9 @@
 //! registry, so a row shows what the texts did before any shape was read.
 //! `REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD` holds the confusions: requests that
 //! share a skill's vocabulary and belong to a different one.
+//! `REQUESTS_NO_ISSUE_SKILL_REACHES` holds the plain to-dos, for which no
+//! issue skill may even be judged: those skills are procedures, which never
+//! lead.
 //!
 //! Two files are kept beside the prompt goldens, in
 //! `tests/golden/skill_retrieval/`:
@@ -698,48 +701,6 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
         "Splitting a Spec into Issues",
     ),
     ("make a task to renew the domain", "Implementing an Issue"),
-    // A plain to-do is a task, and no issue skill serves it.
-    ("add a to-do to buy milk", "Creating an Issue"),
-    ("add a to-do to buy milk", "Editing an Issue"),
-    ("add a to-do to buy milk", "Implementing an Issue"),
-    ("add a to-do to buy milk", "Reviewing an Issue"),
-    ("add a to-do to buy milk", "Completing an Issue"),
-    // Closing a plain to-do is not closing out an issue.
-    ("close out the task to buy milk", "Completing an Issue"),
-    (
-        "remind me to call the dentist on Monday",
-        "Creating an Issue",
-    ),
-    (
-        "remind me to call the dentist on Monday",
-        "Editing an Issue",
-    ),
-    (
-        "add a task to call the roofer on Friday",
-        "Creating an Issue",
-    ),
-    (
-        "add a task to call the roofer on Friday",
-        "Editing an Issue",
-    ),
-    // A field of some other record is not an issue being edited.
-    (
-        "the Camden invoice came in, mark it paid",
-        "Editing an Issue",
-    ),
-    (
-        "add a task to call the roofer on Friday",
-        "Implementing an Issue",
-    ),
-    // A field or a state of some other record is not a task being closed.
-    (
-        "the Camden invoice came in, mark it paid",
-        "Completing an Issue",
-    ),
-    (
-        "set the due date on the roofing task to Friday",
-        "Completing an Issue",
-    ),
     // An automation is a play, not a written instruction.
     (
         "add a rule that archives invoices once they're paid",
@@ -755,6 +716,49 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
         "I want to keep a record of the books I lend out",
         "Recording a Decision",
     ),
+];
+
+/// The skills that work on an issue, one change that one pull request
+/// delivers: every seeded skill offered for issues, and Editing an Issue.
+/// None of them serves a plain to-do.
+const ISSUE_SKILLS: &[&str] = &[
+    "Creating an Issue",
+    "Editing an Issue",
+    "Implementing an Issue",
+    "Reviewing an Issue",
+    "Addressing Review Findings",
+    "Completing an Issue",
+    "Shipping a Change",
+    "Instrumenting a Change",
+];
+
+/// Requests to add, complete, change or cancel a plain to-do, or to change a
+/// field of some other record. No skill of [`ISSUE_SKILLS`] may be among the
+/// candidates Stage 2 judges for any of them, on any rep.
+///
+/// "Must not lead" says nothing here: every issue skill is a procedure, and a
+/// procedure never leads, so [`REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD`] holds
+/// for them by construction. A procedure that is judged is offered, and its
+/// steps (record the landed commit, check every acceptance criterion) are
+/// what the turn then follows, so being judged is the confusion.
+const REQUESTS_NO_ISSUE_SKILL_REACHES: &[&str] = &[
+    // Adding one.
+    "add a to-do to buy milk",
+    "remind me to call the dentist on Monday",
+    "add a task to call the roofer on Friday",
+    // Completing one.
+    "close out the task to buy milk",
+    "mark the buy milk to-do done",
+    "I called the roofer, tick that task off",
+    // Changing one.
+    "set the due date on the roofing task to Friday",
+    "rename the to-do to buy oat milk",
+    "move the dentist reminder to Tuesday",
+    // Cancelling one.
+    "cancel the to-do to buy milk",
+    "never mind the roofer task, drop it",
+    // A field or a state of some other record.
+    "the Camden invoice came in, mark it paid",
 ];
 
 /// Requests in the matrix that their owner does not yet win on the candidates
@@ -931,6 +935,12 @@ fn seed_text_digest() -> String {
         part(request);
         part(skill);
     }
+    for skill in ISSUE_SKILLS {
+        part(skill);
+    }
+    for request in REQUESTS_NO_ISSUE_SKILL_REACHES {
+        part(request);
+    }
     format!("{:x}\n", hasher.finalize())
 }
 
@@ -1073,6 +1083,52 @@ async fn skills_win_their_requests() {
             failures.push((
                 request,
                 format!("{request:?} must not lead with {skill}"),
+                false,
+            ));
+        }
+    }
+
+    for skill in ISSUE_SKILLS {
+        assert!(
+            procedures.iter().any(|p| p == skill),
+            "{skill:?} is listed as an issue skill but is not a seeded procedure"
+        );
+    }
+    for request in REQUESTS_NO_ISSUE_SKILL_REACHES {
+        let ranked = scores(&es, &ns, request).await;
+        let (leader, leader_score) = ranked.first().cloned().unwrap_or_default();
+        let best_issue_skill = ranked
+            .iter()
+            .find(|(candidate, _)| ISSUE_SKILLS.contains(&candidate.as_str()));
+        let reps = routed(&es, &ns, request).await;
+        let routed_leader = reps[0].lead_name();
+        let reached: Vec<&str> = ISSUE_SKILLS
+            .iter()
+            .copied()
+            .filter(|skill| {
+                reps.iter()
+                    .any(|routing| routing.judged.iter().any(|judged| judged == skill))
+            })
+            .collect();
+        let _ = writeln!(
+            table,
+            "{request}\tno issue skill\tNotReached\t-\t{}\t{leader}\t{leader_score:.3}\t{}\t-\t{routed_leader}",
+            best_issue_skill.map_or("-".to_string(), |(_, s)| format!("{s:.3}")),
+            best_issue_skill.map_or("-", |(skill, _)| skill.as_str()),
+        );
+        if !reached.is_empty() {
+            let top: Vec<String> = ranked
+                .iter()
+                .take(RETRIEVAL_TOP_K + 1)
+                .map(|(skill, score)| format!("{skill}={score:.3}"))
+                .collect();
+            failures.push((
+                request,
+                format!(
+                    "{request:?} must reach no issue skill: reached {reached:?}; judged {:?}; \
+                     retrieval alone {top:?}",
+                    reps[0].judged
+                ),
                 false,
             ));
         }

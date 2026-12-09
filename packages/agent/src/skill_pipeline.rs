@@ -1138,13 +1138,20 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // What the rules on `done` ask for, and what each rejection means,
         // and the commit that landed recorded before it. It ticks nothing:
         // an item is ticked by whoever met it.
+        //
+        // Its `not_for` opens with the plain to-do. "close out the task to
+        // buy milk" ranks this skill above every tool skill on retrieval
+        // alone (0.859), so the procedure lane offers it; the penalty applies
+        // only when a request is nearer the `not_for` than the `use_for`, and
+        // the same sentence placed last, or reworded as an errand or a
+        // reminder, left the score where it was.
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
         title: "Completing an Issue",
         use_for: "Close out an issue whose pull request has merged: record the commit that landed and mark it done, and resolve an issue that cannot be marked done because a blocker or an open item stops it. Use when the user wants an issue closed out, or it won't let them mark an issue done.",
         tools: &["get_node_context", "update_task_status", "update_node", "get_node", "search_nodes"],
         // A read, the commit, the status, and a repair.
         max_iterations: 5,
-        not_for: Some("File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
+        not_for: Some("Close out or tick off a plain to-do or task that is not an issue. File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
         applies_to: &[CoreNodeType::Issue.as_str(), CoreNodeType::Checkbox.as_str()],
         offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
@@ -1163,7 +1170,14 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         tools: &["search_nodes", "get_node", "get_node_context", "update_node", "create_node", "create_relationship", "update_task_status", "route_clarify"],
         // A find, a read, the change, and a repair.
         max_iterations: 8,
-        not_for: Some("It won't let me mark an issue done. Pick up, continue or close out an issue. Write requirements or a spec. Find out why something fails."),
+        // Its `not_for` is ordered as measured. "rename the to-do to buy oat
+        // milk" ranks this skill above every tool skill unless the plain
+        // to-do is named, and named anywhere but second it fails to lower
+        // that score or lets this skill take "mark the export issue done"
+        // from Completing an Issue. "or keeps going wrong" keeps "find out
+        // why the sync keeps dropping edits" with Diagnosing a Bug, which
+        // holds it by a narrow margin.
+        not_for: Some("It won't let me mark an issue done. Rename or change a plain to-do. Find out why something fails or keeps going wrong. Pick up, continue or close out an issue. Write requirements or a spec."),
         applies_to: &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
@@ -1321,7 +1335,10 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         use_for: "Ship a reviewed code change to its users in stages with a rollback plan, and record how the launch went. Use when asked to ship, release, launch or roll out a code change.",
         tools: &["get_node_context", "get_node", "create_node", "update_node", "route_clarify"],
         max_iterations: 24,
-        not_for: Some("Write or change a skill or an instruction."),
+        // A plain to-do renamed or rescheduled is a change too, and
+        // "rename the to-do to buy oat milk" ranked this skill above every
+        // tool skill until its `not_for` named one.
+        not_for: Some("Rename, reschedule or change a plain to-do or task. Write or change a skill or an instruction."),
         applies_to: &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Checkbox.as_str(),
