@@ -6,7 +6,9 @@
  * mount BaseNodeViewer over a seeded store and use the keyboard and the chevron the
  * way a user does, so every hop from the textarea to the viewer's handlers and back
  * to the rendered row is exercised: typing, the Enter split, the Backspace merge,
- * arrow navigation, indent/outdent, collapse, and the same node in two panes.
+ * arrow navigation, indent/outdent, collapse, and the same node in two panes; Enter on a
+ * quote-block or ordered-list row whose prefix was removed or never stored; slash and heading-marker
+ * conversion of an empty page's placeholder row; and two panes on the same empty page.
  *
  * Backend writes fail (no daemon): the store and the structure tree hold the local
  * result, which is what is asserted.
@@ -107,6 +109,33 @@ function press(ta: HTMLTextAreaElement, key: string, init: { shiftKey?: boolean 
 }
 
 const childIds = () => structureTree.getChildren(VIEWED);
+const typeOf = (id: string) => sharedNodeStore.getNode(id)?.nodeType;
+
+/** The id of an empty page's one placeholder row, which is not in the store yet. */
+async function placeholderId(pane: HTMLElement): Promise<string> {
+  const id = await waitFor(() => {
+    const ids = renderedRowIds(pane);
+    expect(ids).toHaveLength(1);
+    return ids[0];
+  });
+  expect(sharedNodeStore.hasNode(id)).toBe(false);
+  return id;
+}
+
+/** An empty page's placeholder row, which opens in edit mode: its id and its textarea. */
+async function placeholderRow(
+  pane: HTMLElement,
+  paneId = DEFAULT_PANE_ID
+): Promise<{ id: string; ta: HTMLTextAreaElement }> {
+  const id = await placeholderId(pane);
+  const ta = await waitFor(() => {
+    const el = pane.querySelector<HTMLTextAreaElement>(`#textarea__${paneId}__${id}`);
+    expect(el).toBeTruthy();
+    return el as HTMLTextAreaElement;
+  });
+  ta.focus();
+  return { id, ta };
+}
 const contentOf = (id: string) => sharedNodeStore.getNode(id)?.content;
 
 describe('BaseNodeViewer rows (browser mode)', () => {
@@ -115,7 +144,11 @@ describe('BaseNodeViewer rows (browser mode)', () => {
   beforeAll(async () => {
     // A row renders the plain fallback until its node component has loaded, and the swap
     // remounts the row (dropping focus). Load the components first so rows start settled.
-    await Promise.all(['text', 'checkbox'].map((type) => pluginRegistry.getNodeComponent(type)));
+    await Promise.all(
+      ['text', 'checkbox', 'header', 'task', 'quote-block', 'ordered-list'].map((type) =>
+        pluginRegistry.getNodeComponent(type)
+      )
+    );
   });
 
   beforeEach(() => {
@@ -372,6 +405,128 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       const rta = await editIn(right, 'pane-right');
       type(rta, 'alpha edited twice');
       await waitFor(() => expect(left.textContent).toContain('alpha edited twice'));
+    } finally {
+      right.remove();
+    }
+  });
+
+  it.each([
+    ['quote-block', '> quoted', 'quoted'],
+    ['ordered-list', '1. listed', 'listed']
+  ])(
+    'Enter on a %s row whose prefix was removed makes a plain text row',
+    async (nodeType, stored, bare) => {
+      seed([[A, stored, nodeType]]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      type(ta, bare);
+      // removing the prefix turns the row into a text row, which is mounted afresh
+      await waitFor(() => expect(typeOf(A)).toBe('text'));
+      const textRow = await edit(host, A);
+      textRow.setSelectionRange(bare.length, bare.length);
+      press(textRow, 'Enter');
+
+      await waitFor(() => expect(childIds()).toHaveLength(2));
+      const [first, created] = childIds();
+      expect(first).toBe(A);
+      // the row keeps its text without the prefix, and the new row is a plain empty text row
+      expect(contentOf(A)).toBe(bare);
+      expect(typeOf(A)).toBe('text');
+      expect(typeOf(created)).toBe('text');
+      expect(contentOf(created)).toBe('');
+    }
+  );
+
+  it.each(['quote-block', 'ordered-list'])(
+    'Enter on a %s row stored without its prefix makes a plain text row below it',
+    async (nodeType) => {
+      // A node written without its prefix (by the CLI or an agent, say) is never typed
+      // into, so no input reverts its type: the row's own Enter handling decides.
+      seed([[A, 'bare text', nodeType]]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      press(ta, 'Enter');
+
+      await waitFor(() => expect(childIds()).toHaveLength(2));
+      const created = childIds()[1];
+      expect(typeOf(created)).toBe('text');
+      expect(contentOf(created)).toBe('');
+      expect(contentOf(A)).toBe('bare text');
+    }
+  );
+
+  it('typing a heading marker on an empty page makes its placeholder a stored header row', async () => {
+    sharedNodeStore.setNode(node(VIEWED, 'Empty page'), { type: 'database', reason: 'seed' });
+    host = await mountViewer();
+
+    const { id, ta } = await placeholderRow(host);
+    type(ta, '# Title');
+
+    await waitFor(() => expect(typeOf(id)).toBe('header'));
+    expect(contentOf(id)).toBe('# Title');
+    expect(childIds()).toEqual([id]);
+  });
+
+  it('a slash command on an empty page makes its placeholder a stored row of that type', async () => {
+    sharedNodeStore.setNode(node(VIEWED, 'Empty page'), { type: 'database', reason: 'seed' });
+    host = await mountViewer();
+
+    const { id, ta } = await placeholderRow(host);
+    // the first keystroke stores the placeholder, and its row's editor is mounted afresh
+    type(ta, '/');
+    await waitFor(() => expect(sharedNodeStore.hasNode(id)).toBe(true));
+    const stored = await waitFor(() => {
+      const el = textareaFor(host as HTMLElement, id);
+      expect(el?.isConnected && el !== ta).toBe(true);
+      return el as HTMLTextAreaElement;
+    });
+    stored.focus();
+    type(stored, '/task');
+    // the dropdown is portalled to the document body
+    await waitFor(() =>
+      expect(document.querySelector('[role="listbox"] [role="option"]')).toBeTruthy()
+    );
+    press(stored, 'Enter');
+
+    await waitFor(() => expect(typeOf(id)).toBe('task'));
+    // the command text is not left in the row
+    expect(contentOf(id)).toBe('');
+    expect(childIds()).toEqual([id]);
+    await waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
+  });
+
+  it('two panes on the same empty page: typing in one shows the new row in both', async () => {
+    sharedNodeStore.setNode(node(VIEWED, 'Empty page'), { type: 'database', reason: 'seed' });
+    const left = document.createElement('div');
+    const right = document.createElement('div');
+    for (const pane of [left, right]) {
+      pane.style.width = '320px';
+      pane.style.height = '400px';
+      document.body.appendChild(pane);
+    }
+    render(BaseNodeViewerInPane, { target: left, props: { nodeId: VIEWED, paneId: 'pane-left' } });
+    render(BaseNodeViewerInPane, { target: right, props: { nodeId: VIEWED, paneId: 'pane-right' } });
+    host = left;
+
+    try {
+      // each pane shows its own blank row; neither is stored
+      const rightId = await placeholderId(right);
+      const leftId = await placeholderId(left);
+      expect(leftId).not.toBe(rightId);
+
+      // one editor at a time: start editing the left pane's blank row
+      focusManager.focusNode(leftId, 'pane-left');
+      const leftRow = await placeholderRow(left, 'pane-left');
+      type(leftRow.ta, 'first words');
+
+      await waitFor(() => expect(childIds()).toEqual([leftRow.id]));
+      // the right pane drops its blank row and shows the stored one, once
+      await waitFor(() => expect(renderedRowIds(right)).toEqual([leftRow.id]));
+      await waitFor(() => expect(right.textContent).toContain('first words'));
+      expect(sharedNodeStore.hasNode(rightId)).toBe(false);
     } finally {
       right.remove();
     }

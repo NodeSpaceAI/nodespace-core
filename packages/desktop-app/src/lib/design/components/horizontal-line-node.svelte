@@ -12,7 +12,7 @@
   import BaseNode from './base-node.svelte';
   import { focusManager } from '$lib/services/focus-manager.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
@@ -23,7 +23,7 @@
     autoFocus?: boolean;
   } & NodeCallbackProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

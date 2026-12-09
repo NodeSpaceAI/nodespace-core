@@ -151,7 +151,7 @@ export async function collectStoreDump(): Promise<Record<string, unknown>> {
     // like subscription maps that aren't useful in a dump).
     const { sharedNodeStore } = await import('./shared-node-store.svelte');
     stores.sharedNodeStore = {
-      nodes: toDumpable(sharedNodeStore.nodes)
+      nodes: toDumpable(sharedNodeStore.getAllNodes())
     };
   } catch {
     /* store unavailable in this context */

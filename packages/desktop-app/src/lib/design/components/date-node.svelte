@@ -11,7 +11,7 @@
   import BaseNode from '$lib/design/components/base-node.svelte';
   import Icon from '$lib/design/icons/icon.svelte';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   // Props following the NodeComponentProps interface (for individual node components)
   let {
@@ -26,7 +26,7 @@
     onDeleteNode
   }: NodeComponentProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

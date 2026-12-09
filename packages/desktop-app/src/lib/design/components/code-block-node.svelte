@@ -30,7 +30,7 @@ import { isA } from '$lib/types/core-node-types';
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   // Supported languages for code blocks
   // Alphabetically sorted with 'plaintext' as default first option
@@ -76,7 +76,7 @@ import { isA } from '$lib/types/core-node-types';
     autoFocus?: boolean;
   } & NodeCallbackProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

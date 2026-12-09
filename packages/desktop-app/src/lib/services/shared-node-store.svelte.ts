@@ -921,7 +921,15 @@ export class SharedNodeStore {
 
   // Core node storage. SvelteMap tracks reads/writes at per-key granularity, so a mutation to
   // one node only invalidates $derived/$effect consumers that read that specific node.
-  nodes = new SvelteMap<string, Node>();
+  // Private: every write goes through nodesSet/nodesDelete/nodesClear, which keep
+  // `nodeTypes` holding the same keys (hasNode and getNodeType read it).
+  private readonly nodes = new SvelteMap<string, Node>();
+
+  // Each stored node's type, kept beside `nodes` by nodesSet/nodesDelete/nodesClear. A type is
+  // a string, so re-setting an unchanged one signals nothing: a reader of a node's type or
+  // existence (hasNode) is not re-run when that node's content changes, as a reader of the
+  // node itself is. A parent row lists its child rows through this (row-node-read.ts).
+  private nodeTypes = new SvelteMap<string, string>();
 
   // Track which nodes have been persisted to database
   // Avoids querying database on every update to check existence
@@ -1648,6 +1656,7 @@ export class SharedNodeStore {
     // reference change and signals every consumer, regardless of whether the
     // caller mutated in place or built a fresh object.
     this.nodes.set(nodeId, { ...node });
+    this.nodeTypes.set(nodeId, node.nodeType);
     // Any write — database broadcast, optimistic local edit, or a staleness
     // refetch resolving — is fresh-as-of-now evidence for this node, so it no
     // longer needs re-confirming against the current reconnect generation.
@@ -1656,11 +1665,13 @@ export class SharedNodeStore {
 
   private nodesDelete(nodeId: string): void {
     this.nodes.delete(nodeId);
+    this.nodeTypes.delete(nodeId);
     this.nodeGeneration.delete(nodeId);
   }
 
   private nodesClear(): void {
     this.nodes.clear();
+    this.nodeTypes.clear();
     this.nodeGeneration.clear();
   }
 
@@ -1672,9 +1683,18 @@ export class SharedNodeStore {
   }
 
   /**
-   * Get all nodes (returns reactive Map)
+   * A stored node's type, or undefined when the store does not hold the node. In a
+   * reactive context this depends on the type only: an edit that keeps the type does
+   * not re-run the reader.
    */
-  getAllNodes(): Map<string, Node> {
+  getNodeType(nodeId: string): string | undefined {
+    return this.nodeTypes.get(nodeId);
+  }
+
+  /**
+   * All nodes: the store's reactive map, read-only to callers (writes go through the store)
+   */
+  getAllNodes(): ReadonlyMap<string, Node> {
     return this.nodes;
   }
 
@@ -1777,10 +1797,11 @@ export class SharedNodeStore {
   }
 
   /**
-   * Check if a node exists
+   * Check if a node exists. In a reactive context this depends on the node's existence
+   * only, not on its content (it reads the type map, which holds the same keys).
    */
   hasNode(nodeId: string): boolean {
-    return this.nodes.has(nodeId);
+    return this.nodeTypes.has(nodeId);
   }
 
   /**
