@@ -353,8 +353,9 @@ message NodeResponse {
   // relationship events are echo-suppressed, so this is how the client that
   // made the write learns the store's order keys.
   ChildPlacement placement = 6;
-  // Set by CreateNode and CreateDocument when they create a skill, and by
-  // UpdateNode when it changes a skill's name, use_for or not_for, when the
+  // Set by CreateNode and CreateDocument when they create a skill, by
+  // UpdateNode when it changes a skill's name, use_for or not_for, and by
+  // UpdateSkillNode when it changes a skill's use_for or not_for, when the
   // request set `compare_skills`; unset on every other write and RPC. The
   // save has gone through whatever it holds.
   SkillComparison skill_comparison = 7;
@@ -1606,6 +1607,10 @@ message UpdateSkillNodeRequest {
   string node_id = 1;
   int64 version = 2;
   string update_json = 3;
+  // Ask for the skills closest to the skill when the update changes its
+  // use_for or not_for, in the response's `skill_comparison`, as
+  // UpdateNodeRequest.compare_skills does.
+  bool compare_skills = 4;
 }
 
 // The JSON-encoded DatabaseSettingsNodeUpdate (camelCase keys), like
@@ -1798,6 +1803,10 @@ message BatchUpdateFailure {
 
 message UpdateNodesBatchRequest {
   repeated BatchUpdateItem updates = 1;
+  // Ask for the skills closest to each skill the batch changes in name,
+  // use_for or not_for, in the response's `skill_comparisons`, as
+  // UpdateNodeRequest.compare_skills does.
+  bool compare_skills = 2;
 }
 
 message UpdateNodesBatchResponse {
@@ -1805,6 +1814,18 @@ message UpdateNodesBatchResponse {
   repeated string updated = 1;
   repeated BatchUpdateFailure failed = 2;
   int32 count = 3;
+  // One for each skill the batch changed in name, use_for or not_for, when
+  // the request set `compare_skills`, in the order the skills were first
+  // updated. Each is compared once the whole batch is written, so it lists
+  // against what the batch saved. The writes have gone through whatever
+  // these hold.
+  repeated BatchSkillComparison skill_comparisons = 4;
+}
+
+// The closest skills to one skill a batch changed.
+message BatchSkillComparison {
+  string node_id = 1;
+  SkillComparison comparison = 2;
 }
 
 // ---------------------------------------------------------------------------

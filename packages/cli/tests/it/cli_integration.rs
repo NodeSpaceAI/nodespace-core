@@ -8125,7 +8125,7 @@ async fn relationship_delete_removes_the_edge_and_its_reverse() {
     let _ = shutdown.send(());
 }
 
-/// `node create` and `node update` ask for the skills closest to a skill
+/// `node create`, `node update` and `node batch-update` ask for the skills closest to a skill
 /// whose text they save, and print what came back. With no embedding model
 /// the save goes through and the output says the comparison did not run.
 #[tokio::test]
@@ -8177,6 +8177,44 @@ async fn saving_a_skill_prints_its_comparison() {
     assert_eq!(
         value["skill_comparison"],
         serde_json::json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
+    );
+
+    // `node batch-update` asks too, and prints each changed skill's list.
+    let updates = serde_json::json!([
+        { "node_id": id, "properties": { "use_for": "Chase an overdue invoice" } },
+    ])
+    .to_string();
+    let batch = run_nodespace_binary(&sock, &["node", "batch-update", "--updates", &updates]).await;
+    assert!(batch.status.success(), "{batch:?}");
+    let stdout = String::from_utf8_lossy(&batch.stdout);
+    assert!(
+        stdout.contains(&format!("Invoice Chasing ({id}):")),
+        "stdout was {stdout:?}"
+    );
+    assert!(
+        stdout.contains("  closest skills:  not compared: the embedding model is not loaded"),
+        "stdout was {stdout:?}"
+    );
+
+    let batch = run_nodespace_binary(
+        &sock,
+        &[
+            "--json",
+            "node",
+            "batch-update",
+            "--updates",
+            &updates.replace("overdue", "late"),
+        ],
+    )
+    .await;
+    assert!(batch.status.success(), "{batch:?}");
+    let value: serde_json::Value = serde_json::from_slice(&batch.stdout).expect("one JSON object");
+    assert_eq!(
+        value["skill_comparisons"],
+        serde_json::json!([{
+            "node_id": id,
+            "skill_comparison": { "closest": [], "unavailable": "the embedding model is not loaded" },
+        }])
     );
 
     let _ = shutdown.send(());

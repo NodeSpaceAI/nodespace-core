@@ -120,6 +120,7 @@ async fn the_server_refuses_a_system_field_on_create_update_and_batch() {
                 properties: Some(r#"{"summary":"forged"}"#.into()),
                 ..Default::default()
             }],
+            compare_skills: false,
         })
         .await;
     match batch {
