@@ -7,7 +7,7 @@
  * way a user does, so every hop from the textarea to the viewer's handlers and back
  * to the rendered row is exercised: typing, the Enter split, the Backspace merge,
  * arrow navigation, indent/outdent, collapse, and the same node in two panes; Enter on a
- * quote-block or ordered-list row whose prefix was removed; slash and heading-marker
+ * quote-block or ordered-list row whose prefix was removed or never stored; slash and heading-marker
  * conversion of an empty page's placeholder row; and two panes on the same empty page.
  *
  * Backend writes fail (no daemon): the store and the structure tree hold the local
@@ -435,6 +435,29 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       expect(typeOf(A)).toBe('text');
       expect(typeOf(created)).toBe('text');
       expect(contentOf(created)).toBe('');
+    }
+  );
+
+  it.each([
+    ['quote-block', 'stored without its prefix'],
+    ['ordered-list', 'stored without its prefix']
+  ])(
+    'Enter on a %s row %s makes a plain text row below it',
+    async (nodeType) => {
+      // A node written without its prefix (by the CLI or an agent, say) is never typed
+      // into, so no input reverts its type: the row's own Enter handling decides.
+      seed([[A, 'bare text', nodeType]]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      press(ta, 'Enter');
+
+      await waitFor(() => expect(childIds()).toHaveLength(2));
+      const created = childIds()[1];
+      expect(typeOf(created)).toBe('text');
+      expect(contentOf(created)).toBe('');
+      expect(contentOf(A)).toBe('bare text');
     }
   );
 

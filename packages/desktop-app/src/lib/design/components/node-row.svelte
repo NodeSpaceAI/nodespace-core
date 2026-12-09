@@ -128,6 +128,7 @@
 
   <!-- Node viewer with stable component references - all nodes use plugin registry -->
   {#if loadedNodeComponent}
+    <!-- Keyed on the id: the component takes this row's RowNode once, at mount (rowNodeFor) -->
     {#key `${id}-${row.nodeType}`}
       {@const NodeComponent = loadedNodeComponent as typeof BaseNode}
       <NodeComponent

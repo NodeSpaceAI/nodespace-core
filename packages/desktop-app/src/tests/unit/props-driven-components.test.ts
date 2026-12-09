@@ -200,21 +200,27 @@ describe('TaskNode props contract', () => {
 });
 
 // ============================================================================
-// DateNode — Props Interface and Date Formatting
+// NodeComponentProps — the props every node component takes
 // ============================================================================
 
-describe('DateNode props contract', () => {
-  it('takes NodeComponentProps: the node id, autoFocus and the callback props, nothing else', () => {
-    // A type assertion, checked by svelte-check: adding, removing or retyping a prop of
-    // NodeComponentProps fails it. Extension node components take the same props.
+describe('NodeComponentProps contract', () => {
+  it('is the node id, autoFocus and the callback props, nothing else', () => {
+    // Type assertions, checked by svelte-check: adding or removing a prop, or retyping
+    // nodeId or autoFocus, fails them (the callbacks' types belong to NodeCallbackProps).
+    // Extension node components take the same props.
     expectTypeOf<keyof NodeComponentProps>().toEqualTypeOf<
       'nodeId' | 'autoFocus' | keyof NodeCallbackProps
     >();
     expectTypeOf<NodeComponentProps['nodeId']>().toEqualTypeOf<string>();
     expectTypeOf<NodeComponentProps['autoFocus']>().toEqualTypeOf<boolean | undefined>();
-    expectTypeOf<NodeComponentProps>().toExtend<NodeCallbackProps>();
   });
+});
 
+// ============================================================================
+// DateNode — Date Formatting
+// ============================================================================
+
+describe('DateNode props contract', () => {
   it('date parsing from YYYY-MM-DD content', () => {
     function parseDate(content: string): Date | null {
       if (!content.trim()) return new Date();

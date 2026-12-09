@@ -62,6 +62,43 @@ describe('SharedNodeStore', () => {
   });
 
   // ========================================================================
+  // Node types beside the nodes (getNodeType, hasNode)
+  // ========================================================================
+
+  describe('getNodeType and hasNode follow every write', () => {
+    // hasNode and getNodeType read a type map kept beside the nodes; they must agree
+    // with getNode after each kind of write.
+    const agreesWithGetNode = (id: string) => {
+      expect(store.hasNode(id)).toBe(store.getNode(id) !== undefined);
+      expect(store.getNodeType(id)).toBe(store.getNode(id)?.nodeType);
+    };
+
+    it('after a set, a type-changing update, a delete and a clear', () => {
+      const other: Node = { ...mockNode, id: 'test-node-2' };
+      store.setNode(mockNode, viewerSource, true);
+      store.setNode(other, viewerSource, true);
+      expect(store.getNodeType(mockNode.id)).toBe('text');
+      agreesWithGetNode(mockNode.id);
+
+      store.updateNode(mockNode.id, { nodeType: 'header' }, viewerSource, { skipPersistence: true });
+      expect(store.getNodeType(mockNode.id)).toBe('header');
+      agreesWithGetNode(mockNode.id);
+
+      store.updateNode(mockNode.id, { content: 'edited' }, viewerSource, { skipPersistence: true });
+      agreesWithGetNode(mockNode.id);
+
+      store.deleteNode(mockNode.id, viewerSource, true);
+      expect(store.hasNode(mockNode.id)).toBe(false);
+      agreesWithGetNode(mockNode.id);
+      agreesWithGetNode(other.id);
+
+      store.clearAll();
+      expect(store.hasNode(other.id)).toBe(false);
+      agreesWithGetNode(other.id);
+    });
+  });
+
+  // ========================================================================
   // Optimistic property flattening (updateNode)
   // ========================================================================
 

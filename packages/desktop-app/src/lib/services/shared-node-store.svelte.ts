@@ -921,7 +921,9 @@ export class SharedNodeStore {
 
   // Core node storage. SvelteMap tracks reads/writes at per-key granularity, so a mutation to
   // one node only invalidates $derived/$effect consumers that read that specific node.
-  nodes = new SvelteMap<string, Node>();
+  // Private: every write goes through nodesSet/nodesDelete/nodesClear, which keep
+  // `nodeTypes` holding the same keys (hasNode and getNodeType read it).
+  private readonly nodes = new SvelteMap<string, Node>();
 
   // Each stored node's type, kept beside `nodes` by nodesSet/nodesDelete/nodesClear. A type is
   // a string, so re-setting an unchanged one signals nothing: a reader of a node's type or
@@ -1692,7 +1694,7 @@ export class SharedNodeStore {
   /**
    * Get all nodes (returns reactive Map)
    */
-  getAllNodes(): Map<string, Node> {
+  getAllNodes(): ReadonlyMap<string, Node> {
     return this.nodes;
   }
 

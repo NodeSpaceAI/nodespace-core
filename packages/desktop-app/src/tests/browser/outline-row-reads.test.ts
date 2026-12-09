@@ -64,6 +64,13 @@ function node(id: string, content: string): Node {
 const readsOf = (id: string) => reads.ids.filter((read) => read === id).length;
 const childListsOf = (id: string) => reads.childLists.filter((read) => read === id).length;
 
+/** A child row D under row A, so A's row derives a list of children. */
+const D = '22222222-0000-4000-8000-00000000000d';
+function seedChildOfA(): void {
+  sharedNodeStore.setNode(node(D, 'child of row 0'), { type: 'database', reason: 'seed' });
+  structureTree.__testOnly_addChild({ parentId: A, childId: D, order: 1 });
+}
+
 describe('outline rows depend on their own node only (browser mode)', () => {
   let host: HTMLElement | undefined;
 
@@ -156,14 +163,12 @@ describe('outline rows depend on their own node only (browser mode)', () => {
 
     // NodeRow and the text node inside it read through the same RowNode, so an edit
     // evaluates the row's derived node once; a second RowNode would make it two.
-    expect(readsOf(A)).toBe(1);
+    expect(readsOf(A), 'a second RowNode reads the row: NodeRow and its node component share one').toBe(1);
   });
 
   it("editing a child's content does not re-derive its parent row's children", async () => {
-    // A has a child row D: A's row (NodeRow and its node component) derives A's children.
-    const D = '22222222-0000-4000-8000-00000000000d';
-    sharedNodeStore.setNode(node(D, 'child of row 0'), { type: 'database', reason: 'seed' });
-    structureTree.__testOnly_addChild({ parentId: A, childId: D, order: 1 });
+    // A's row (NodeRow and its node component) derives A's children.
+    seedChildOfA();
     host = await mountViewer(4);
     expect(childListsOf(A)).toBeGreaterThan(0);
 
@@ -190,9 +195,7 @@ describe('outline rows depend on their own node only (browser mode)', () => {
   it("changing a child's type re-derives its parent's children", async () => {
     // The counter-test above passes only if the parent's derivation reads the child's type:
     // a type change must still reach it.
-    const D = '22222222-0000-4000-8000-00000000000d';
-    sharedNodeStore.setNode(node(D, 'child of row 0'), { type: 'database', reason: 'seed' });
-    structureTree.__testOnly_addChild({ parentId: A, childId: D, order: 1 });
+    seedChildOfA();
     host = await mountViewer(4);
 
     reads.childLists.length = 0;

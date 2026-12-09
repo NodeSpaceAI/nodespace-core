@@ -895,7 +895,6 @@ describe('SharedNodeStore - Coverage Completion', () => {
       if (nodeInStore) {
         nodeInStore.content = 'Hello World';
         nodeInStore.nodeType = 'text';
-        store.nodes.set('typing-race-node', nodeInStore);
       }
 
       // Verify store has user's typed content
@@ -1000,16 +999,12 @@ describe('SharedNodeStore - Coverage Completion', () => {
       const nodeInStore = store.getNode('rapid-typing');
       if (nodeInStore) {
         nodeInStore.content = 'AB';
-        store.nodes.set('rapid-typing', nodeInStore);
         await new Promise(resolve => setTimeout(resolve, 5));
         nodeInStore.content = 'ABC';
-        store.nodes.set('rapid-typing', nodeInStore);
         await new Promise(resolve => setTimeout(resolve, 5));
         nodeInStore.content = 'ABCD';
-        store.nodes.set('rapid-typing', nodeInStore);
         await new Promise(resolve => setTimeout(resolve, 5));
         nodeInStore.content = 'ABCDE';
-        store.nodes.set('rapid-typing', nodeInStore);
       }
 
       // Verify latest content
