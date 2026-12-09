@@ -172,9 +172,9 @@ describe('the registered hook command', () => {
   const runtime = join(TMP, 'runtime');
   const transcript = join(TMP, 'transcript.jsonl');
 
-  function item(version: number, contextVersion: string, specVersion = 2): string {
+  function item(version: number, contextVersion: string, specVersion = 2, status = 'in_progress'): string {
     return JSON.stringify({
-      node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, children: [] },
+      node: { id: 't1', version, title: 'Add the gauge', properties: { status }, children: [] },
       paths: [{ path: 'spec', count: 1, nodes: [{ id: 'spec1', version: specVersion, title: 'Gauge spec' }] }],
       attached_skills: { skills: [] },
       version: contextVersion,
@@ -189,12 +189,6 @@ describe('the registered hook command', () => {
   }
 
   /** What the fake `nodespace` answers from: files a test rewrites between events. */
-  /** The session's claim of t1 at version 3, journaled under its id as the CLI does for its own write. */
-  function journalClaim(): void {
-    mkdirSync(join(TMP, '.nodespace', 'journals'), { recursive: true });
-    writeFileSync(join(TMP, '.nodespace', 'journals', 'abc-123.jsonl'), `${JSON.stringify({ node_id: 't1', version: 3 })}\n`);
-  }
-
   function set(name: string, content: string): void {
     writeFileSync(join(world, name), content);
   }
@@ -300,22 +294,21 @@ describe('the registered hook command', () => {
     expect(fire('PostToolUse', shell('ls'))).toEqual({});
   });
 
-  it('allows a call the session has no reason to refuse, and refuses once the task it holds changed under it, until the user speaks', () => {
+  it('allows a call the session has no reason to refuse, and refuses once the task is cancelled under it, until the user speaks', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    journalClaim();
-    expect(fire('PostToolUse', shell('nodespace node set-status t1 in_progress'))).toEqual({});
+    expect(fire('PostToolUse', shell('nodespace node get t1'))).toEqual({});
 
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
 
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
 
     // Each event is a process of its own: the watch, and the refusal, outlive it.
     const refused = fire('PreToolUse', shell('echo hi'))!;
 
     expect(refused.decision).toBe('deny');
-    expect(refused.reason).toContain('changed under it');
+    expect(refused.reason).toContain('is now cancelled');
     expect(fire('PreToolUse', shell('echo again'))!.decision).toBe('deny');
 
     // A tool call is not the user: the model's next call after the refusal does not lift it.
@@ -327,16 +320,16 @@ describe('the registered hook command', () => {
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
   });
 
-  it('allows a call when a task it only read changed, and carries a note to the model\'s next call', () => {
+  it('allows a call when someone else moves the task to review, and carries a note to the model\'s next call', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
     fire('PostToolUse', shell('nodespace node get t1'));
 
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'in_review'));
     set('context', 'c2');
 
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
-    expect(messageOf(fire('PreInvocation', { invocationNum: 1 }))).toContain('(t1) changed since it was read');
+    expect(messageOf(fire('PreInvocation', { invocationNum: 1 }))).toContain('(t1) changed since you read it');
   });
 
   it('names a changed skill list on the first model call after a user message, with the list itself', () => {
@@ -370,7 +363,7 @@ describe('the registered hook command', () => {
 
     const note = messageOf(fire('PreInvocation', { invocationNum: 1 }));
 
-    expect(note).toContain('What governs the item you read');
+    expect(note).toContain('What governs the item you are working on');
     // Delivered once.
     expect(fire('PreInvocation', { invocationNum: 1 })).toEqual({});
   });
@@ -397,9 +390,8 @@ describe('the registered hook command', () => {
   it('continues a resumed conversation from its saved state, and starts one with none', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    journalClaim();
-    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
-    set('item', item(4, 'c2'));
+    fire('PostToolUse', shell('nodespace node get t1'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
     expect(fire('PreToolUse', shell('echo hi'))!.decision).toBe('deny');
 
@@ -457,16 +449,15 @@ describe('the registered hook command', () => {
 
     const note = messageOf(fire('PreInvocation', { invocationNum: 0 }));
 
-    expect(note).toContain('What governs the item you read');
+    expect(note).toContain('What governs the item you are working on');
     expect(fire('PreInvocation', { invocationNum: 0 })).toEqual({});
   });
 
   it('still refuses when its state cannot be written', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    journalClaim();
-    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
-    set('item', item(4, 'c2'));
+    fire('PostToolUse', shell('nodespace node get t1'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
     chmodSync(join(TMP, '.nodespace', 'antigravity-sessions'), 0o555);
 
@@ -480,9 +471,8 @@ describe('the registered hook command', () => {
   it('does not take a call with no invocation number for a user message', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    journalClaim();
-    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
-    set('item', item(4, 'c2'));
+    fire('PostToolUse', shell('nodespace node get t1'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
     expect(fire('PreToolUse', shell('echo hi'))!.decision).toBe('deny');
 

@@ -201,14 +201,6 @@ function commands(w: World): string[] {
 }
 
 const CONTEXT_READ = 'nodespace node get t1';
-/** The session's own claim of t1: it starts work on it. The fake item is already at `in_progress`. */
-const CLAIM = 'nodespace node set-status t1 in_progress --version 3';
-
-/** The session claims t1 at the version it is at, which the CLI journals as the session's own write. */
-async function claim(w: World, session: { afterTool(line: string, output: string): Promise<void> }): Promise<void> {
-  wrote(w, 'ses_1', 't1', w.item?.version ?? 0);
-  await session.afterTool(CLAIM, '');
-}
 const DESIGN_PAGE = 'd1';
 const NEXT_TASK = 't2';
 
@@ -473,7 +465,7 @@ describe('a session, whichever harness it runs in', () => {
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
     w.contextVersion = 'c2';
     w.now += 61_000;
-    expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
+    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
   });
 
   it('reads a variable set earlier in the line as what it was set to, and no further', () => {
@@ -506,9 +498,6 @@ describe('a session, whichever harness it runs in', () => {
 
     session = through(session.snapshot())
     await session.afterTool(CONTEXT_READ, '')
-    session = through(session.snapshot())
-    wrote(w, 'ses_1', 't1', 3)
-    await session.afterTool(CLAIM, '')
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -521,24 +510,24 @@ describe('a session, whichever harness it runs in', () => {
 
     // The refusal outlives the process that made it, until the user speaks.
     session = through(session.snapshot())
-    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') })
+    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') })
     await session.prompt()
     session = through(session.snapshot())
     expect(await session.beforeTool()).toBeNull()
   })
 
-  it('refuses tool calls when the item it holds changed under the session, until the user replies', async () => {
+  it('refuses tool calls when another actor cancelled the item, until the user replies', async () => {
     const w = world();
     const session = createSession(hostOf(w), 60_000);
     await session.start('/work/widgets', { sessionId: 'ses_1' });
-    await claim(w, session);
+    await session.afterTool(CONTEXT_READ, '');
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } };
     w.contextVersion = 'c2';
     w.now += 61_000;
     const verdict = await session.beforeTool();
 
-    expect(verdict).toMatchObject({ deny: expect.stringContaining('changed under it') });
+    expect(verdict).toMatchObject({ deny: expect.stringContaining('is now') });
     expect((verdict as { deny: string }).deny).toContain('status: "in_progress" -> "cancelled"');
     // Every later call is refused too, with no further command run.
     const calls = w.calls.length;
@@ -563,6 +552,100 @@ describe('a session, whichever harness it runs in', () => {
     expect(verdict).toMatchObject({ note: expect.stringContaining('changed: spec node "Gauge spec"') });
     w.now += 61_000;
     expect(await session.beforeTool()).toBeNull();
+  });
+
+  describe('what stops the session: the item finished, cancelled or deleted, by a write not its own', () => {
+    /** The issue as another actor's write leaves it: a new version, with its status and title. */
+    function changed(w: World, version: number, status: string, title = 'Add the gauge'): void {
+      w.item = { id: 't1', version, title, properties: { status } };
+      w.contextVersion = `c${version}`;
+    }
+
+    // A coordinating session reads an issue before it starts an agent on it. The agent and a
+    // reviewer then make the normal moves of the workflow, none of which is a reason to stop.
+    it('never stops a session that read an issue while another actor claims, assigns, reviews and sends it back', async () => {
+      const w = world({ item: { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'open' } } });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      const check = async () => {
+        w.now += 61_000;
+        return session.beforeTool();
+      };
+
+      // Claimed.
+      changed(w, 4, 'in_progress');
+      const claimed = await check();
+      expect(claimed).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+      expect((claimed as { note: string }).note).toContain('status: "open" -> "in_progress"');
+
+      // Assigned: the assignee is reached through the item's context, not written on the node.
+      w.governing = [...w.governing, { id: 'person1', version: 1, title: 'Ada' }];
+      w.contextVersion = 'c4a';
+      expect(await check()).toMatchObject({ note: expect.stringContaining('now applies: spec node "Ada"') });
+
+      // Moved to review, and sent back with a finding under it.
+      changed(w, 5, 'in_review');
+      expect(await check()).toMatchObject({ note: expect.stringContaining('status: "in_progress" -> "in_review"') });
+      changed(w, 6, 'changes_requested');
+      w.body = [{ id: 'f1', version: 1, node_type: 'checkbox', content: '- [ ] Finding: the gauge overflows', children: [] }];
+      w.contextVersion = 'c6a';
+      expect(await check()).toMatchObject({ note: expect.stringContaining('status: "in_review" -> "changes_requested"') });
+
+      // An edit to the brief.
+      changed(w, 7, 'changes_requested', 'Add the gauge, rescoped');
+      expect(await check()).toMatchObject({ note: expect.stringContaining('title') });
+
+      // Nothing was refused: the next call goes ahead with no reply from the user.
+      expect(await check()).toBeNull();
+    });
+
+    it.each(['cancelled', 'done'])('stops the session when another actor makes the item %s, until the user replies', async status => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, status);
+      w.now += 61_000;
+      const verdict = await session.beforeTool();
+
+      expect(verdict).toMatchObject({ deny: expect.stringContaining(`(t1) is now ${status}`) });
+      expect((verdict as { deny: string }).deny).toContain(`status: "in_progress" -> "${status}"`);
+      expect(await session.beforeTool()).toEqual(verdict);
+
+      await session.prompt();
+      expect(await session.beforeTool()).toBeNull();
+    });
+
+    it('stops the session when the item is cancelled after a note about an earlier change', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'in_review');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ note: expect.any(String) });
+
+      changed(w, 5, 'cancelled');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('version 4 to 5') });
+    });
+
+    it('neither notes nor stops a write of its own that leaves the item done', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      wrote(w, 'ses_1', 't1', 4);
+      changed(w, 4, 'done');
+      w.now += 61_000;
+
+      expect(await session.beforeTool()).toBeNull();
+    });
   });
 
   it('notes a change anywhere in the item\'s body, a level or more down', async () => {
@@ -595,7 +678,7 @@ describe('a session, whichever harness it runs in', () => {
       const w = world();
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
+      await session.afterTool(CONTEXT_READ, '');
       return { w, session };
     }
 
@@ -630,7 +713,7 @@ describe('a session, whichever harness it runs in', () => {
       moveItem(w, 5, 'cancelled');
       w.now += 61_000;
 
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('reports a change nothing in the journal accounts for', async () => {
@@ -639,7 +722,7 @@ describe('a session, whichever harness it runs in', () => {
       moveItem(w, 4, 'cancelled');
       w.now += 61_000;
 
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('keeps the session\'s own change as the baseline, so the next change is compared against it', async () => {
@@ -759,7 +842,7 @@ describe('a session, whichever harness it runs in', () => {
       ]);
     });
 
-    it('keeps watching the launched task after the session reads another task, and notes its change', async () => {
+    it('keeps watching the launched task after the session reads another task', async () => {
       const w = world({ env: launched });
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
@@ -772,8 +855,7 @@ describe('a session, whichever harness it runs in', () => {
       const verdict = await session.beforeTool();
 
       expect(commands(w)).toContain('node get t1 --follow project --version-only');
-      // The launch hands the task over; the session holds it only once it claims it.
-      expect(verdict).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
+      expect(verdict).toMatchObject({ deny: expect.stringContaining('(t1) is now cancelled') });
     });
 
     it('reports nothing in a session started from a terminal', async () => {
@@ -836,25 +918,17 @@ describe('a session, whichever harness it runs in', () => {
       expect(await session.prompt()).toBeNull();
     });
 
-    it('watches the launched task from the first prompt, and notes a change until the session claims it', async () => {
+    it('watches the launched task from the first prompt: cancelling it refuses the next tool call', async () => {
       const w = world({ env: launched });
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
       await session.prompt();
 
-      moveItem(w, 4, 'open');
+      moveItem(w, 4, 'cancelled');
       w.now += 61_000;
 
       // No context read by the agent in between.
-      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
-
-      moveItem(w, 5, 'in_progress');
-      wrote(w, 'ses_1', 't1', 5);
-      await session.afterTool('nodespace node set-status t1 in_progress --version 4', '');
-      moveItem(w, 6, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('opens with nothing, and watches nothing, when the launch is for the session\'s own chat node', async () => {
@@ -923,230 +997,12 @@ describe('a session, whichever harness it runs in', () => {
     });
   });
 
-  describe('the item the session holds: the one its own command claimed, not the one it last read', () => {
-    async function reading(status = 'open') {
-      const w = world({ item: { id: 't1', version: 3, title: 'Add the gauge', properties: { status } } });
+  describe('an item that no longer exists', () => {
+    it('refuses tool calls, until the user replies', async () => {
+      const w = world();
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
       await session.afterTool(CONTEXT_READ, '');
-      return { w, session };
-    }
-
-    // A coordinating session reads an issue before it starts an agent on it; the agent then
-    // claims it and moves it to review. Neither change is a surprise, so neither stops the session.
-    it('does not stop a session that read an item when another actor claims it and moves it to review', async () => {
-      const { w, session } = await reading('open');
-
-      moveItem(w, 4, 'in_progress');
-      w.now += 61_000;
-      const claimed = await session.beforeTool();
-
-      expect(claimed).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
-      expect((claimed as { note: string }).note).toContain('status: "open" -> "in_progress"');
-      expect((claimed as { note: string }).note).toContain('has not claimed it');
-
-      moveItem(w, 5, 'in_review');
-      w.now += 61_000;
-      const reviewed = await session.beforeTool();
-
-      expect(reviewed).toMatchObject({ note: expect.stringContaining('status: "in_progress" -> "in_review"') });
-      // Nothing was refused, so the next call goes ahead with no reply from the user.
-      w.now += 61_000;
-      expect(await session.beforeTool()).toBeNull();
-    });
-
-    it('holds an item its own command set to in_progress, and stops when another actor then changes it', async () => {
-      const { w, session } = await reading('open');
-
-      moveItem(w, 4, 'in_progress');
-      wrote(w, 'ses_1', 't1', 4);
-      await session.afterTool('nodespace node set-status t1 in_progress --version 3', '');
-      moveItem(w, 5, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it.each([
-      ['--from p1 --type tasks --to t1'],
-      ['--to t1 --type tasks --from p1'],
-      ['--from=p1 --type=tasks --to=t1'],
-    ])('holds an item its own command assigned: relationship create %s', async args => {
-      const { w, session } = await reading('open');
-
-      await session.afterTool(`nodespace relationship create ${args}`, '');
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it.each([
-      ['a status move that did not take, so the item is not in progress', 'nodespace node set-status t1 in_progress --version 2'],
-      ['a dry run', 'nodespace node set-status t1 in_progress --dry-run'],
-      ['a relationship that does not assign', 'nodespace relationship create --from t1 --type blocks --to t1'],
-    ])('holds nothing after %s', async (_name, line) => {
-      const { w, session } = await reading('open');
-
-      await session.afterTool(line, '');
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('changed since it was read') });
-    });
-
-    it.each(['in_review', 'ready_to_merge', 'done', 'cancelled'])(
-      'lets the item go when its own command moves it to %s, and a later change no longer stops the session',
-      async status => {
-        const w = world();
-        const session = createSession(hostOf(w), 60_000);
-        await session.start('/work/widgets', { sessionId: 'ses_1' });
-        await claim(w, session);
-
-        moveItem(w, 4, status);
-        wrote(w, 'ses_1', 't1', 4);
-        await session.afterTool(`nodespace node set-status t1 ${status}`, '');
-        moveItem(w, 5, 'open');
-        w.now += 61_000;
-
-        expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
-      }
-    );
-
-    it('keeps holding an item its own command moved to a status that is not past in_progress', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-
-      moveItem(w, 4, 'changes_requested');
-      wrote(w, 'ses_1', 't1', 4);
-      await session.afterTool('nodespace node set-status t1 changes_requested', '');
-      moveItem(w, 5, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    // Another agent claimed the item first, so this session's move is refused at a stale version and
-    // writes nothing: the item is in progress, but not by this session's hand.
-    it('holds nothing when its claim was refused and someone else had already set the item to in_progress', async () => {
-      const { w, session } = await reading('open');
-
-      moveItem(w, 4, 'in_progress');
-      await session.afterTool('nodespace node set-status t1 in_progress --version 3', '');
-      moveItem(w, 5, 'in_review');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
-    });
-
-    it('does not let the item go on a move to review that another actor made, not this session', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-
-      moveItem(w, 4, 'in_review');
-      await session.afterTool('nodespace node set-status t1 in_review --version 2', '');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it('settles every claim and status move in one line, in order', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      wrote(w, 'ses_1', 't1', 3);
-      await session.afterTool(`${CLAIM} && nodespace node set-status ${NEXT_TASK} in_review`, '');
-
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it('still reports a change someone else made between its own status move and the read after it', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-
-      // The session's move lands as version 4; someone else edits the item to 5 before the hook reads it.
-      wrote(w, 'ses_1', 't1', 4);
-      w.item = { id: 't1', version: 5, title: 'Add the gauge, rescoped', properties: { status: 'changes_requested' } };
-      w.contextVersion = 'c5';
-      await session.afterTool('nodespace node set-status t1 changes_requested', '');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('version 3 to 5') });
-    });
-
-    it('keeps the held item when the session reads another task or takes one from a queue', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-      await session.afterTool(`nodespace node get ${NEXT_TASK}`, '');
-      await session.afterTool(
-        'nodespace query run "Ready" --with-context --limit 1',
-        JSON.stringify({ items: [{ node: { id: NEXT_TASK } }] })
-      );
-
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it('moves the hold to the next item its own command claims', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-      await session.afterTool(`nodespace relationship create --from p1 --type tasks --to ${NEXT_TASK}`, '');
-
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toBeNull();
-      expect(commands(w).slice(-1)).toEqual([`node get ${NEXT_TASK} --version-only`]);
-    });
-
-    it('takes a claim and a read in one line in the order they ran', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      wrote(w, 'ses_1', 't1', 3);
-    await session.afterTool(`${CLAIM} && nodespace node get ${DESIGN_PAGE}`, '');
-
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
-    });
-
-    it('holds nothing in a new conversation', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
-      await session.start('/work/widgets', { sessionId: 'ses_2' });
-
-      moveItem(w, 4, 'cancelled');
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toBeNull();
-    });
-  });
-
-  describe('an item that no longer exists', () => {
-    it('refuses tool calls when the session held it, until the user replies', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await claim(w, session);
 
       w.isItemDeleted = true;
       w.now += 61_000;
@@ -1159,22 +1015,6 @@ describe('a session, whichever harness it runs in', () => {
       w.now += 61_000;
       // Nothing is left to compare.
       expect(await session.beforeTool()).toBeNull();
-    });
-
-    it('notes it and carries on when the session only read it, and watches it no more', async () => {
-      const w = world();
-      const session = createSession(hostOf(w), 60_000);
-      await session.start('/work/widgets', { sessionId: 'ses_1' });
-      await session.afterTool(CONTEXT_READ, '');
-
-      w.isItemDeleted = true;
-      w.now += 61_000;
-
-      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) no longer exists') });
-      const calls = w.calls.length;
-      w.now += 61_000;
-      expect(await session.beforeTool()).toBeNull();
-      expect(w.calls).toHaveLength(calls);
     });
 
     it('says nothing when the read failed for any other reason', async () => {
@@ -1219,7 +1059,7 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(commands(w)).toContain('node get t1 --version-only');
     expect(commands(w)).not.toContain(`node get ${DESIGN_PAGE} --version-only`);
-    expect(verdict).toMatchObject({ note: expect.stringContaining('(t1) changed since it was read') });
+    expect(verdict).toMatchObject({ deny: expect.stringContaining('is now') });
   });
 
   it('watches the task read after a design page, not the page', async () => {
@@ -1492,37 +1332,30 @@ describe('the Pi extension', () => {
     expect(pi.statuses).toEqual([['nodespace', 'NodeSpace: unreachable (Could not connect to nodespaced)']]);
   });
 
-  it('blocks tool calls with the reason once the item it holds changed under the session', async () => {
-    // The extension finds the journal under the process's own HOME.
-    const restore = launchedBy({ HOME });
-    try {
-      const w = world();
-      const pi = fakePi(w);
-      await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
-      wrote(w, 'pi-1', 't1', 3);
-      await pi.fire('tool_call', bashCall('c1', CLAIM));
-      await pi.fire('tool_result', bashResult('c1', CLAIM));
+  it('blocks tool calls with the reason once the item is finished under the session', async () => {
+    const w = world();
+    const pi = fakePi(w);
+    await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
+    await pi.fire('tool_call', bashCall('c1', CONTEXT_READ));
+    await pi.fire('tool_result', bashResult('c1', CONTEXT_READ));
 
-      w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
-      w.contextVersion = 'c2';
-      w.now += 61_000;
-      const refused = await pi.fire('tool_call', { type: 'tool_call', toolCallId: 'c2', toolName: 'read', input: { path: 'a.ts' } });
-      const calls = w.calls.length;
-      await pi.fire('tool_result', { type: 'tool_result', toolCallId: 'c2', toolName: 'read', input: {}, content: [], isError: true });
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
+    w.contextVersion = 'c2';
+    w.now += 61_000;
+    const refused = await pi.fire('tool_call', { type: 'tool_call', toolCallId: 'c2', toolName: 'read', input: { path: 'a.ts' } });
+    const calls = w.calls.length;
+    await pi.fire('tool_result', { type: 'tool_result', toolCallId: 'c2', toolName: 'read', input: {}, content: [], isError: true });
 
-      expect(refused).toMatchObject({ block: true, reason: expect.stringContaining('changed under it') });
-      // The result of a call that never ran is not read for anything.
-      expect(w.calls).toHaveLength(calls);
+    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining('is now') });
+    // The result of a call that never ran is not read for anything.
+    expect(w.calls).toHaveLength(calls);
 
-      // The user's next prompt is their reply: tool calls run again.
-      await pi.fire('before_agent_start', agentStart());
-      expect(await pi.fire('tool_call', bashCall('c3', 'ls'))).toBeUndefined();
-    } finally {
-      restore();
-    }
+    // The user's next prompt is their reply: tool calls run again.
+    await pi.fire('before_agent_start', agentStart());
+    expect(await pi.fire('tool_call', bashCall('c3', 'ls'))).toBeUndefined();
   });
 
-  it('blocks nothing when an item it only read changed, and appends a note to the tool result', async () => {
+  it('blocks nothing when someone else moves the item to review, and appends a note to the tool result', async () => {
     const w = world();
     const pi = fakePi(w);
     await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
@@ -1536,7 +1369,7 @@ describe('the Pi extension', () => {
       content: Array<{ type: string; text: string }>;
     };
 
-    expect(result.content[1].text).toContain('(t1) changed since it was read');
+    expect(result.content[1].text).toContain('(t1) changed since you read it');
   });
 
   it('appends a note to the tool result when only what governs the item changed', async () => {
@@ -1555,7 +1388,7 @@ describe('the Pi extension', () => {
     };
 
     expect(result.content[0]).toEqual({ type: 'text', text: 'a.ts' });
-    expect(result.content[1].text).toContain('What governs the item you read');
+    expect(result.content[1].text).toContain('What governs the item you are working on');
   });
 
   describe('launched by NodeSpace', () => {
@@ -1794,33 +1627,26 @@ describe('the OpenCode plugin', () => {
     ]);
   });
 
-  it('refuses a tool call by throwing the reason once the item it holds changed under the session', async () => {
-    // The plugin finds the journal under the process's own HOME.
-    const restore = launchedBy({ HOME });
-    try {
-      const w = world();
-      const opencode = await fakeOpenCode(w);
-      await opencode.hooks.event!(created('ses_1') as never);
-      wrote(w, 'ses_1', 't1', 3);
-      await opencode.before('ses_1', 'c1', 'bash', { command: CLAIM });
-      await opencode.after('ses_1', 'c1', 'bash', { command: CLAIM });
+  it('refuses a tool call by throwing the reason once the item is finished under the session', async () => {
+    const w = world();
+    const opencode = await fakeOpenCode(w);
+    await opencode.hooks.event!(created('ses_1') as never);
+    await opencode.before('ses_1', 'c1', 'bash', { command: CONTEXT_READ });
+    await opencode.after('ses_1', 'c1', 'bash', { command: CONTEXT_READ });
 
-      w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
-      w.contextVersion = 'c2';
-      w.now += 61_000;
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
+    w.contextVersion = 'c2';
+    w.now += 61_000;
 
-      await expect(opencode.before('ses_1', 'c2', 'edit', { filePath: 'a.ts' })).rejects.toThrow('changed under it');
-      // Another session of the same plugin is not stopped by it.
-      await expect(opencode.before('ses_2', 'c3', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
+    await expect(opencode.before('ses_1', 'c2', 'edit', { filePath: 'a.ts' })).rejects.toThrow('is now');
+    // Another session of the same plugin is not stopped by it.
+    await expect(opencode.before('ses_2', 'c3', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
 
-      await opencode.message('ses_1');
-      await expect(opencode.before('ses_1', 'c4', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
-    } finally {
-      restore();
-    }
+    await opencode.message('ses_1');
+    await expect(opencode.before('ses_1', 'c4', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
   });
 
-  it('refuses nothing when an item it only read changed, and appends a note to the tool output', async () => {
+  it('refuses nothing when someone else moves the item to review, and appends a note to the tool output', async () => {
     const w = world();
     const opencode = await fakeOpenCode(w);
     await opencode.hooks.event!(created('ses_1') as never);
@@ -1830,9 +1656,8 @@ describe('the OpenCode plugin', () => {
     moveItem(w, 4, 'in_review');
     w.now += 61_000;
     await expect(opencode.before('ses_1', 'c2', 'bash', { command: 'ls' })).resolves.toBeUndefined();
-    const output = await opencode.after('ses_1', 'c2', 'bash', { command: 'ls' }, 'a.ts');
 
-    expect(output).toContain('(t1) changed since it was read');
+    expect(await opencode.after('ses_1', 'c2', 'bash', { command: 'ls' }, 'a.ts')).toContain('(t1) changed since you read it');
   });
 
   it('appends a note to the tool output when only what governs the item changed', async () => {
@@ -1944,11 +1769,9 @@ describe('the OpenCode plugin', () => {
         });
         expect(second).toHaveLength(1);
 
-        // Watched, not held: the session holds the task once it claims it.
         moveItem(w, 4, 'cancelled');
         w.now += 61_000;
-        await expect(opencode.before('ses_1', 'c1', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
-        expect(commands(w).slice(-2)).toEqual(['node get t1 --version-only', 'node get t1']);
+        await expect(opencode.before('ses_1', 'c1', 'edit', { filePath: 'a.ts' })).rejects.toThrow('is now');
       } finally {
         restore();
       }

@@ -135,36 +135,23 @@ In a session it checks that the `nodespace` CLI and the daemon answer, finds
 the project whose `repository` is the checkout's remote, adds one section to
 the system prompt (an orientation and the confirmation rules, both shipped
 here, and the graph's skill list, marked as graph data), and from then on
-tells the agent when the skill list changes or when the item it watches
-changes. Every piece of content comes from a `nodespace` command; the module
-holds no retrieval logic. `NODESPACE_DATABASE` in the session's environment
-selects the database for every command it runs. The one option,
+tells the agent when the skill list changes or when the item it is working on
+changes, and stops it when that item is finished, cancelled or deleted. Every piece of content comes from a `nodespace` command;
+the module holds no retrieval logic. `NODESPACE_DATABASE` in the session's
+environment selects the database for every command it runs. The one option,
 `watch_interval_seconds` (default 60), is how often at most a tool call checks
-the watched item.
+the item being worked on.
 
-The watched item is the item the session was launched for, the one item a
-`query run --with-context` returned, or the node a `nodespace node get <id>`
-read when nothing is watched or that is the watched item read again (its
-`--follow` paths then replace the watched ones). A node that carries a
-`status`, as a task does, also takes the place of an item a read chose, so
-reading the next task moves the watch there; it never displaces a launched or
-queued item. Reading a design page, a decision or a skill leaves the watch
-where it is. A spec carries `spec_status`, not `status`, so a spec read after a
-page is not taken as the item.
-
-The session holds an item, the one it is working on, only when one of its own
-commands claims it: `nodespace node set-status <id> in_progress`, or an
-assignment, `nodespace relationship create --from <person> --type tasks --to <id>`.
-A read never holds an item, nor does a launch or a queue run. The plugin reads
-the item after a status move and counts it only when the session's write
-journal holds the version it read, so a move that was refused, one another
-actor made first, or a dry run holds and releases nothing. Every claim and
-status move in one shell line counts, in order. A held item stays watched whatever else the session reads, and a
-claim of another item moves the hold there. The hold ends when the session's
-own `set-status` moves the item to `in_review`, `ready_to_merge`, `done` or
-`cancelled`, or when the session ends; the item is then watched as one read.
-The plugin reads the agent's shell lines to learn all this, and nothing else
-about them.
+The item being worked on is the item the session was launched for, the one
+item a `query run --with-context` returned, or the node a
+`nodespace node get <id>` read when no item is held or that is the held item
+read again (its `--follow` paths then replace the held ones). A node that
+carries a `status`, as a task does, also takes the place of an item a read
+chose, so reading the next task moves the watch there; it never displaces a
+launched or queued item. Reading a design page, a decision or a skill leaves
+the watch where it is. A spec carries `spec_status`, not `status`, so a spec
+read after a page is not taken as the item. The plugin reads the agent's shell lines to learn this, and
+nothing else about them.
 
 The plugin tells the session's own writes from someone else's by a journal the
 CLI keeps. At session start it sets `NODESPACE_WRITE_JOURNAL` to the session's
@@ -174,11 +161,14 @@ the background), appends the node id, the database and the node's new version
 to `<NodeSpace home>/.nodespace/journals/<session>.jsonl`. The journal holds
 ids and versions, never content, and no database records who changed a node.
 When the item's version differs from the one last seen, the plugin reads the
-journal: a version it holds is the session's own, and any other is someone
-else's change. Someone else's change to a held item stops the session until the
-user replies; the same change to an item the session only read is a note on the
-next tool result, and the session carries on. The same goes for an item that no
-longer exists: `nodespace node get <id> --json` prints
+journal: a version it holds is the session's own, and is neither noted nor
+stopped. Any other version is someone else's change. When it leaves the item
+`done` or `cancelled`, nobody wants the item any more, so it stops the session
+until the user replies. Every other change, a claim, an assignment, a move to
+review and back, a finding or an edit to the brief, is a note on the next tool
+result, and the work carries on: a stale read cannot harm the item, because a
+write at the version read is refused. An item that no longer exists stops the
+session too: `nodespace node get <id> --json` prints
 `{"error": "not_found", ...}` for it, and any other failed read says nothing.
 The journal is removed when the session ends, and one a crashed session left is
 removed, once it has been idle for an hour, by the next session's start.
@@ -341,8 +331,7 @@ read a file), and each harness file is the hooks around it:
 The skill list is read again on each prompt, so the section always holds the
 list as of the latest prompt. `NODESPACE_DATABASE` selects the database for
 every command, and `NODESPACE_WATCH_INTERVAL_SECONDS` (default 60) is how
-often at most a tool call checks the watched item. Which item is watched, and
-when the session holds it, follow the same rules as the Claude Code plugin.
+often at most a tool call checks the item being worked on.
 
 In a session NodeSpace launched (`NODESPACE_SESSION` is set), a session start
 reports the harness's own session id with `nodespace session report-harness-session`,
@@ -351,7 +340,7 @@ conversation the harness starts in the same process (Pi's `session_start` with
 reason `new`, `resume` or `fork`). When the launch names a task
 (`NODESPACE_LAUNCHED_FOR`), its context is handed to the agent with the first
 prompt, once, inside the graph-data marker, and the task is the item watched
-from then on; the session holds it once it claims it. A launch for the session's own chat node opens with nothing and
+from then on. A launch for the session's own chat node opens with nothing and
 watches nothing. A task that cannot be read adds nothing and blocks nothing.
 A session started from a terminal reports nothing. OpenCode serves child
 sessions from the one plugin instance: only the first session that is not a

@@ -722,87 +722,20 @@ function contextRead(words: readonly string[]): { id: string; paths: string[] } 
 }
 
 /**
- * Whether a `node get` makes the node it read the watched item. Taking one
- * item from a queue always does, unless an item is held. A `node get` also
- * reads pages, decisions and skills, so it does when nothing is watched, or
- * when it read the watched item again (with the paths it named this time). A
- * node that is work, one that carries a `status` as a task does, also takes
- * the place of an item a read chose, so reading the next task moves the watch
- * there; it never takes the place of a held item, or of the item the session
- * was launched for or took from a queue, which a task read for reference must
- * not displace.
+ * Whether a `node get` makes the node it read the item being worked on. Taking
+ * one item from a queue always does. A `node get` also reads pages, decisions
+ * and skills, so it does when no item is held, or when it read the held item
+ * again (with the paths it named this time). A node that is work, one that
+ * carries a `status` as a task does, also takes the place of an item a read
+ * chose, so reading the next task moves the watch there; it never takes the
+ * place of the item the session was launched for or took from a queue, which
+ * a task read for reference must not displace.
  */
 function adopts(
-  watched: { id: string; taken: NodespaceTaken; isHeld: boolean } | null,
+  held: { id: string; taken: NodespaceTaken } | null,
   read: { id: string; fields: Record<string, string> },
 ): boolean {
-  return (
-    watched === null ||
-    watched.id === read.id ||
-    (!watched.isHeld && watched.taken === 'read' && 'status' in read.fields)
-  )
-}
-
-/** The status that claims an item: the session starts work on it. */
-const CLAIMED_STATUS = 'in_progress'
-/** The statuses past `in_progress`: a session that moves its held item to one lets go of it. */
-const RELEASED_STATUSES = ['in_review', 'ready_to_merge', 'done', 'cancelled']
-/** The relationship a person assigns a task with: `--from <person> --type tasks --to <task>`. */
-const ASSIGNING_RELATIONSHIP = 'tasks'
-
-/**
- * A command that claims an item or moves its status: `node set-status <id>
- * <status>`, or an assignment, `relationship create --type tasks --to <id>`.
- * A status move counts only when the CLI's journal shows the session wrote the
- * version read after it, so a move that was refused, or one another actor
- * made, holds and releases nothing; an assignment holds the item it names.
- */
-type Claim = { id: string; kind: 'status' | 'assign' }
-
-function claimOf(words: readonly string[]): Claim | null {
-  // A dry run writes nothing, so it claims nothing.
-  if (words.includes('--dry-run')) {
-    return null
-  }
-
-  if (words[0] === 'node' && words[1] === 'set-status') {
-    const positional: string[] = []
-
-    for (let i = 2; i < words.length; i += 1) {
-      const word = words[i] ?? ''
-
-      if (word === '--version') {
-        i += 1
-      } else if (!word.startsWith('-')) {
-        positional.push(word)
-      }
-    }
-
-    const [id = ''] = positional
-
-    return id ? { id, kind: 'status' } : null
-  }
-
-  if (words[0] === 'relationship' && words[1] === 'create') {
-    const flag = (name: string): string => {
-      const at = words.indexOf(name)
-      const inline = words.find(word => word.startsWith(`${name}=`))
-
-      return at >= 0 ? (words[at + 1] ?? '') : (inline?.slice(name.length + 1) ?? '')
-    }
-    const id = flag('--to')
-
-    return flag('--type') === ASSIGNING_RELATIONSHIP && id ? { id, kind: 'assign' } : null
-  }
-
-  return null
-}
-
-/** An item's status as a plain value, from the fields a read kept. */
-function statusOf(item: { fields: Record<string, string> }): string {
-  const value = parse(item.fields.status ?? '')
-
-  return typeof value === 'string' ? value : ''
+  return held === null || held.id === read.id || (held.taken === 'read' && 'status' in read.fields)
 }
 
 /** The one item a `query run --with-context` printed, when it printed one. */
@@ -836,7 +769,7 @@ function skillsIn(output: string, known: readonly NodespaceSkill[]): string[] {
   return known.filter(skill => seen.has(skill.id)).map(skill => skill.id)
 }
 
-// --- The watched item ----------------------------------------------------
+// --- The item being worked on ---------------------------------------------
 
 function contextArgs(item: { id: string; paths: readonly string[] }): string[] {
   return ['node', 'get', item.id, ...item.paths.flatMap(path => ['--follow', path])]
@@ -940,7 +873,6 @@ async function readItem(
     // The node's own id, not the prefix the read may have named it by.
     id: text(node.id) || target.id,
     taken,
-    isHeld: false,
     paths: [...target.paths],
     title: labelOf(node),
     contextVersion: text(parsed.version),
@@ -1017,27 +949,33 @@ function isDeleted(stdout: string, id: string): boolean {
   return isRecord(parsed) && parsed.error === 'not_found' && text(parsed.node_id) === id
 }
 
+/** The statuses of an item nobody wants any more: work on it stops. */
+const ENDED_STATUSES = ['done', 'cancelled']
+
+/** The item's status when it is one that ends work on it, otherwise `null`. */
+function endedStatus(item: NodespaceItem): string | null {
+  const status = parse(item.fields.status ?? '')
+
+  return typeof status === 'string' && ENDED_STATUSES.includes(status) ? status : null
+}
+
+/** Someone else changed the item, and it is still wanted: a note, and the work goes on. */
+function changedNote(before: NodespaceItem, now: NodespaceItem, parts: readonly string[]): string {
+  return [
+    `[NodeSpace] The item you are working on (${clean(before.id, MAX_VALUE_CHARS)}) changed since you read it: it went from version ${before.nodeVersion} to ${now.nodeVersion}.`,
+    `<${GRAPH_MARKER}>`,
+    `- title: ${now.title}`,
+    ...fieldChanges(before, now).map(change => `- ${clean(change, 200)}`),
+    ...parts.map(change => `- ${change}`),
+    `</${GRAPH_MARKER}>`,
+    `Read it again with \`nodespace ${contextArgs(before).join(' ')}\` before your next write, and carry on.`,
+  ].join('\n')
+}
+
 function deletedReason(item: NodespaceItem): string {
   return [
     `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) no longer exists: it was deleted.`,
     'Stop here. Tell the user what happened and what you have done so far, and wait for their answer. Tool calls are refused until the user replies.',
-  ].join('\n')
-}
-
-/** A read item that was deleted: this session never claimed it, so work goes on. */
-function deletedNote(gone: NodespaceItem): string {
-  return `[NodeSpace] An item this session read (${clean(gone.id, MAX_VALUE_CHARS)}) no longer exists: it was deleted. This session had not claimed it, so carry on.`
-}
-
-/** A read item that someone else changed: this session never claimed it, so work goes on. */
-function changedNote(before: NodespaceItem, now: NodespaceItem): string {
-  return [
-    `[NodeSpace] An item this session read (${clean(before.id, MAX_VALUE_CHARS)}) changed since it was read: it went from version ${before.nodeVersion} to ${now.nodeVersion}. This session has not claimed it, so the change does not stop the work.`,
-    `<${GRAPH_MARKER}>`,
-    `- title: ${now.title}`,
-    ...fieldChanges(before, now).map(change => `- ${clean(change, 200)}`),
-    `</${GRAPH_MARKER}>`,
-    `Read it again with \`nodespace ${contextArgs(before).join(' ')}\` before you rely on it, and carry on.`,
   ].join('\n')
 }
 
@@ -1117,10 +1055,10 @@ async function endJournal($: Engine, session: string): Promise<void> {
 
 /**
  * Compares the item's context with the one last seen. One command when
- * nothing moved, a second to read what did. A held item itself changing
- * (finished, cancelled or edited by someone else) or being deleted refuses
- * tool calls; the same of an item the session only read is a note, and so is
- * anything else the read returns changing. A check that fails says nothing.
+ * nothing moved, a second to read what did. The item deleted, or made `done`
+ * or `cancelled` by a write the session's own commands did not make, refuses
+ * tool calls; any other change to it or to what its read returns is a note. A
+ * check that fails says nothing.
  */
 async function checkItem($: Engine, database: string | null, held: NodespaceWatch): Promise<Verdict> {
   const item = held.item
@@ -1134,18 +1072,7 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
   if (!ran.ok) {
     // A deleted item is told apart from a failed read by the CLI's own
     // answer: only that stops the session. Any other failure says nothing.
-    if (!isDeleted(ran.stdout, item.id)) {
-      return null
-    }
-
-    if (item.isHeld) {
-      return refuse($, held, deletedReason(item))
-    }
-
-    // Unless the watch has moved on to another item meanwhile.
-    await update($, watch, kept => (kept.item?.id === item.id ? { ...kept, item: null } : kept))
-
-    return { note: deletedNote(item) }
+    return isDeleted(ran.stdout, item.id) ? refuse($, held, deletedReason(item)) : null
   }
 
   const parsed = parse(ran.stdout)
@@ -1155,13 +1082,11 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
     return null
   }
 
-  const fresh = await readItem($, database, item, item.taken)
+  const now = await readItem($, database, item, item.taken)
 
-  if (!fresh) {
+  if (!now) {
     return null
   }
-
-  const now = { ...fresh, isHeld: item.isHeld }
 
   const again = `\`nodespace ${contextArgs(item).join(' ')}\``
   const own = await readJournal($)
@@ -1186,15 +1111,20 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
       return null
     }
 
-    if (!item.isHeld) {
+    const ended = endedStatus(now)
+
+    // Only an item nobody wants any more stops the session. A claim, a
+    // review, a finding or an edit is the workflow moving, and a stale read
+    // cannot harm it: a write at the version read is refused.
+    if (ended === null) {
       await update($, watch, kept => ({ ...kept, item: now }))
 
-      return { note: changedNote(item, now) }
+      return { note: changedNote(item, now, partChanges(item, now, own)) }
     }
 
     const changes = fieldChanges(item, now)
     const reason = [
-      `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) changed under it: it went from version ${item.nodeVersion} to ${now.nodeVersion}, and this session's own commands do not account for that.`,
+      `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) is now ${ended}: it went from version ${item.nodeVersion} to ${now.nodeVersion}, and this session's own commands did not make that change.`,
       `<${GRAPH_MARKER}>`,
       `- title: ${now.title}`,
       ...changes.map(change => `- ${clean(change, 200)}`),
@@ -1218,7 +1148,7 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
 
   return {
     note: [
-      `[NodeSpace] What governs the item you ${item.isHeld ? 'are working on' : 'read'} (${clean(item.id, MAX_VALUE_CHARS)}) changed since you read it. The item itself did not.`,
+      `[NodeSpace] What governs the item you are working on (${clean(item.id, MAX_VALUE_CHARS)}) changed since you read it. The item itself did not.`,
       `<${GRAPH_MARKER}>`,
       `- title: ${now.title}`,
       ...(changes.length > 0 ? changes.map(change => `- ${change}`) : ['- its context changed']),
@@ -1443,10 +1373,9 @@ export const register: Register = (on, options) => {
 
 /**
  * What the session's own NodeSpace commands say about its work: an item taken
- * from a queue is the one it watches, and so is a node a `node get` read by
- * the rule of `adopts`; an item its own command claimed is the one it holds,
- * by `settleClaim`; and a skill printed in full has been fetched. Which
- * commands wrote is not read here: the CLI's journal says so.
+ * from a queue is the one it is working on, and so is a node a `node get`
+ * read by the rule of `adopts`; and a skill printed in full has been fetched.
+ * Which commands wrote is not read here: the CLI's journal says so.
  */
 async function learn(
   $: Engine,
@@ -1471,7 +1400,6 @@ async function learn(
 
   let target: { id: string; paths: readonly string[] } | null = null
   let isPickUp = false
-  const claims: Claim[] = []
 
   for (const words of invocations) {
     const queued = singleQueueItem(words, output)
@@ -1484,82 +1412,29 @@ async function learn(
       target = named
       isPickUp = false
     }
-
-    const claimed = claimOf(words)
-
-    if (claimed) {
-      claims.push(claimed)
-    }
   }
 
-  const item = target ? await readItem($, held.database, target, isPickUp ? 'queue' : 'read') : null
-
-  if (item) {
-    const now = await $.clock.now()
-
-    // Judged against the item watched when the watch is written, so a refusal
-    // in between is not overwritten. A read of the watched item keeps how it
-    // was taken and whether it is held.
-    await update($, watch, kept => {
-      const isSame = kept.item?.id === item.id
-
-      if (isPickUp ? kept.item?.isHeld === true && !isSame : !adopts(kept.item, item)) {
-        return kept
-      }
-
-      return {
-        ...kept,
-        item: isSame && kept.item ? { ...item, taken: kept.item.taken, isHeld: kept.item.isHeld } : item,
-        lastCheckedAt: now,
-      }
-    })
+  if (!target) {
+    return
   }
 
-  for (const claimed of claims) {
-    await settleClaim($, held.database, claimed)
-  }
-}
-
-/**
- * What the session's own claim or status move did, judged from the item's
- * status read after it: `in_progress`, or an assignment, holds it; a status
- * past `in_progress` lets the held item go, and it is watched from then on as
- * an item read. Any other status leaves a held item held. A status move is
- * the session's own only when its journal holds the version read. An item already
- * watched keeps the baseline it had: the journal says which of the changes
- * since were the session's own, and a change someone else made just before
- * this read is still reported.
- */
-async function settleClaim($: Engine, database: string | null, claim: Claim): Promise<void> {
-  const watched = (await read($, watch)).item
-  const target = { id: claim.id, paths: watched?.id === claim.id ? watched.paths : [] }
-  const item = await readItem($, database, target, 'read')
+  const item = await readItem($, held.database, target, isPickUp ? 'queue' : 'read')
 
   if (!item) {
     return
   }
 
-  // A status move the session did not write (refused, or made by someone else
-  // first) says nothing about what this session holds.
-  if (claim.kind === 'status') {
-    const own = await readJournal($)
-
-    if (own === null || !own.get(item.id)?.has(item.nodeVersion)) {
-      return
-    }
-  }
-
-  const status = statusOf(item)
-  const isClaimed = claim.kind === 'assign' || status === CLAIMED_STATUS
   const now = await $.clock.now()
 
+  // Judged against the item held when the watch is written, so a refusal in
+  // between is not overwritten. A read of the held item keeps how it was taken.
   await update($, watch, kept => {
-    if (kept.item?.id === item.id) {
-      const isHeld = isClaimed || (kept.item.isHeld && !RELEASED_STATUSES.includes(status))
-
-      return { ...kept, item: { ...kept.item, isHeld } }
+    if (!isPickUp && !adopts(kept.item, item)) {
+      return kept
     }
 
-    return isClaimed ? { ...kept, item: { ...item, isHeld: true }, lastCheckedAt: now } : kept
+    const taken = !isPickUp && kept.item?.id === item.id ? kept.item.taken : item.taken
+
+    return { ...kept, item: { ...item, taken }, lastCheckedAt: now }
   })
 }

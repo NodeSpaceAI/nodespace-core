@@ -52,21 +52,15 @@ export type NodespaceContextPart = {
 }
 
 /**
- * How the watched item came to be watched: the session was launched for it,
+ * How the item being worked on was taken: the session was launched for it,
  * took it from a queue, or read it with `node get`.
  */
 export type NodespaceTaken = 'launch' | 'queue' | 'read'
 
-/**
- * The item the session watches, as its context last read. It is held, the
- * item the session is working on, only once one of the session's own commands
- * claimed it. A change to a held item by anyone else stops the session; a
- * change to an item it only read is a note.
- */
+/** The item the session is working on, as its context last read. */
 export type NodespaceItem = {
   id: string
   taken: NodespaceTaken
-  isHeld: boolean
   /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
