@@ -1815,8 +1815,8 @@ message UpdateNodesBatchResponse {
   repeated BatchUpdateFailure failed = 2;
   int32 count = 3;
   // One for each skill the batch changed in name, use_for or not_for, when
-  // the request set `compare_skills`, in the order the skills were first
-  // updated. Each is compared once the whole batch is written, so it lists
+  // the request set `compare_skills`, in the order the skills first appear
+  // in the batch. Each is compared once the whole batch is written, so it lists
   // against what the batch saved. The writes have gone through whatever
   // these hold.
   repeated BatchSkillComparison skill_comparisons = 4;

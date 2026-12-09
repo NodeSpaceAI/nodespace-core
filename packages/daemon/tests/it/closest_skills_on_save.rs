@@ -2,8 +2,9 @@
 //! ([Saving a skill returns its closest skills for review](nodespace://6b18516f-3b82-4989-99d8-c0470d431f04)).
 //!
 //! Every test goes through the operations that save a skill: `CreateNode`,
-//! `UpdateNode`, `UpdateNodesBatch` and the typed `UpdateSkillNode`. The tests that compare need the locked embedding model on
-//! disk and are ignored by default, like the other live tests; run them with
+//! `UpdateNode`, `UpdateNodesBatch` and the typed `UpdateSkillNode`. The
+//! tests that compare need the locked embedding model on disk and are ignored
+//! by default, like the other live tests; run them with
 //! `.tools/bin/cargo-nextest nextest run -p nodespace-daemon --test it closest_skills_on_save:: --run-ignored all`.
 
 use std::sync::Arc;
@@ -550,7 +551,7 @@ async fn a_batch_returns_a_comparison_for_each_skill_whose_text_it_changed() {
     assert_eq!(
         compared,
         [chasing.as_str(), renamed.as_str(), not_for.as_str()],
-        "the skills whose name, use_for or not_for changed, once each, in the order updated"
+        "the skills whose name, use_for or not_for changed, once each, in the order they first appear"
     );
     for id in compared {
         assert_comparison_did_not_run(batch_comparison(&response, id));

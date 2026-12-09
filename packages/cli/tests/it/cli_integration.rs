@@ -8125,9 +8125,10 @@ async fn relationship_delete_removes_the_edge_and_its_reverse() {
     let _ = shutdown.send(());
 }
 
-/// `node create`, `node update` and `node batch-update` ask for the skills closest to a skill
-/// whose text they save, and print what came back. With no embedding model
-/// the save goes through and the output says the comparison did not run.
+/// `node create`, `node update` and `node batch-update` ask for the skills
+/// closest to a skill whose text they save, and print what came back. With no
+/// embedding model the save goes through and the output says the comparison
+/// did not run.
 #[tokio::test]
 async fn saving_a_skill_prints_its_comparison() {
     let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
