@@ -22,7 +22,7 @@
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   // Get paneId from context (set by PaneContent)
   const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
@@ -37,7 +37,7 @@
     autoFocus?: boolean;
   } & NodeCallbackProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

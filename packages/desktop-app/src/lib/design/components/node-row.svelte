@@ -23,7 +23,7 @@
     extractFallbackDisplayContent,
     extractFallbackMetadata
   } from '$lib/design/components/fallback-node-render';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { RowNode, provideRowNode } from '$lib/design/components/row-node.svelte';
   import type { NodeComponentLoader } from '$lib/design/components/node-component-loader.svelte';
   import type { NodeRowCallbacks } from '$lib/design/components/node-row-types';
   import { getNodeServices } from '$lib/contexts/node-service-context.svelte';
@@ -59,6 +59,8 @@
   // The node, read from the store by id (a blank text node for an unsaved placeholder row,
   // see row-node-read.ts).
   const row = new RowNode(() => id);
+  // The node component below reads through this same RowNode (rowNodeFor), not a second one.
+  provideRowNode(row);
   const node = $derived(row.node);
 
   // The viewer's blank row for an empty page has no stored node until the first keystroke.

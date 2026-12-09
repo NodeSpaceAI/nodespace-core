@@ -3,7 +3,8 @@
  *
  * Verifies that refactored UI components are props-driven and Tauri-independent:
  * - BacklinksPanel: accepts backlinks as a prop (no sharedNodeStore import)
- * - TextNode, TaskNode, DateNode: accept content/nodeType/children as props (no store reads)
+ * - Node components (TextNode, TaskNode, DateNode, ...): take NodeComponentProps, which is
+ *   the node's id, autoFocus and the callback props; they read the node from the store by id
  * - NavigationSidebar: no @tauri-apps/api/event import
  * - AppShell: reloads schemas and collections on the data-plane-ready event
  *
@@ -12,8 +13,10 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, expectTypeOf } from 'vitest';
 import type { NodeReference } from '$lib/types/node';
+import type { NodeComponentProps } from '$lib/types/node-viewers';
+import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 import { deriveTaskState, stripTaskMarker } from '$lib/design/components/task-state-syntax';
 import { DATA_PLANE_READY_EVENT } from '$lib/services/daemon-status';
 
@@ -201,17 +204,12 @@ describe('TaskNode props contract', () => {
 // ============================================================================
 
 describe('DateNode props contract', () => {
-  it('accepts NodeComponentProps interface', () => {
-    const props = {
-      nodeId: '2026-06-08',
-      content: '2026-06-08',
-      nodeType: 'date',
-      children: [] as string[],
-      autoFocus: false
-    };
-    expect(props.nodeId).toBe('2026-06-08');
-    expect(props.content).toBe('2026-06-08');
-    expect(props.nodeType).toBe('date');
+  it('takes NodeComponentProps: the node id, autoFocus and the callback props, nothing else', () => {
+    // A type assertion, checked by svelte-check: adding, removing or retyping a prop of
+    // NodeComponentProps fails it. Extension node components take the same props.
+    expectTypeOf<NodeComponentProps>().toEqualTypeOf<
+      { nodeId: string; autoFocus?: boolean } & NodeCallbackProps
+    >();
   });
 
   it('date parsing from YYYY-MM-DD content', () => {

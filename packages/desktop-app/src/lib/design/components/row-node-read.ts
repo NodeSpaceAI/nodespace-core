@@ -44,10 +44,13 @@ export function readRowNode(nodeId: string): Node {
  * whose type is owned by its parent's viewer (a chat's `ai-chat-message`s,
  * shown by the chat viewer) is never listed: a chat row in a page neither
  * unfolds its messages nor shows an expand control for them.
+ *
+ * It reads each child's type, not the child node, so editing a child's content
+ * does not re-run a derivation of its parent's children.
  */
 export function outlineChildIds(parentId: string): string[] {
   return structureTree.getChildren(parentId).filter((id) => {
-    const child = sharedNodeStore.getNode(id);
-    return !child || !isOwnedByParentViewer(child.nodeType);
+    const childType = sharedNodeStore.getNodeType(id);
+    return childType === undefined || !isOwnedByParentViewer(childType);
   });
 }

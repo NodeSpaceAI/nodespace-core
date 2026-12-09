@@ -10,7 +10,7 @@
 <script lang="ts">
   import BaseNode from '$lib/design/components/base-node.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   // Props
   let {
@@ -22,7 +22,7 @@
     autoFocus?: boolean;
   } & NodeCallbackProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

@@ -1603,9 +1603,10 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
     // Direct pure read of a node's UI state for computed properties — safe to call from
     // $derived/template render paths. For a node not yet seen by this viewer it returns a
     // computed default WITHOUT persisting it (see peekUIState); undefined only when the
-    // node isn't in the store.
+    // node isn't in the store. It asks only whether the node exists (hasNode), so a
+    // reader such as the viewer's visible rows is not re-run by an edit to the node.
     getUIState(nodeId: string) {
-      return sharedNodeStore.getNode(nodeId) ? peekUIState(nodeId) : _uiState[nodeId];
+      return sharedNodeStore.hasNode(nodeId) ? peekUIState(nodeId) : _uiState[nodeId];
     },
 
     /**

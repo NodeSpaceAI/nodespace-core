@@ -23,7 +23,7 @@ import { isA } from '$lib/types/core-node-types';
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
@@ -35,7 +35,7 @@ import { isA } from '$lib/types/core-node-types';
     autoFocus?: boolean;
   } & NodeCallbackProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);

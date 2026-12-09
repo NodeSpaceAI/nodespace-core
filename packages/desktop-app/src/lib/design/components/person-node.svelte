@@ -19,7 +19,7 @@
   import { pluginRegistry } from '$lib/plugins/plugin-registry';
   import { HAS_RESOLVED_CHARACTER_RE } from '$lib/utils/node-display-title';
   import type { NodeComponentProps } from '$lib/types/node-viewers.js';
-  import { RowNode } from '$lib/design/components/row-node.svelte';
+  import { rowNodeFor } from '$lib/design/components/row-node.svelte';
 
   let {
     nodeId,
@@ -27,7 +27,7 @@
     ...callbacks
   }: NodeComponentProps = $props();
 
-  const row = new RowNode(() => nodeId);
+  const row = rowNodeFor(() => nodeId);
   const content = $derived(row.content);
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);
