@@ -63,7 +63,7 @@ fn graceful_shutdown_is_idempotent() {
 /// frontend had decided anything) and only goes down once the window is
 /// actually destroyed and the app exits. Reverting `handle_run_event`'s
 /// `CloseRequested` arm to call `graceful_shutdown` (the pre-fix behavior)
-/// makes this fail at the first assertion below.
+/// makes this fail at the first assertion in [`drive_vetoed_close`].
 ///
 /// MockRuntime has no real webview, so there's no JS `onCloseRequested`
 /// listener for Tauri's own manager to detect — the mechanism that makes
@@ -71,21 +71,48 @@ fn graceful_shutdown_is_idempotent() {
 /// app. This test stands in for that by calling `api.prevent_close()`
 /// itself upon observing the event, which is the same signal Tauri's
 /// manager would have sent on the listener's behalf.
+///
+/// `app.run()` returns only once the window is destroyed, so a stall anywhere
+/// in the sequence blocks the thread running it for good. The sequence runs
+/// on a thread of its own and this test waits for it for a bounded time: a
+/// stall fails this test by name, reporting the last step the sequence
+/// reached, and the rest of the suite goes on. Ending the process instead
+/// would take every test still running in the binary down with it and leave
+/// the run with no result line.
 #[test]
 fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
-    // Hard ceiling on this test's wall-clock cost: if the synchronization
-    // below is ever wrong in a way that makes `app.run()` block forever, fail
-    // loudly instead of hanging the suite. Harmless on the success path —
-    // process exit at the end of the test binary kills this thread outright.
-    std::thread::spawn(|| {
-        std::thread::sleep(WAIT * 3);
-        eprintln!(
-            "close_requested_does_not_cancel_token_until_window_is_destroyed \
-             did not finish in time — aborting to avoid hanging the suite"
-        );
-        std::process::exit(101);
+    let (step_tx, step_rx) = mpsc::channel::<&'static str>();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+
+    let driver = std::thread::spawn(move || {
+        drive_vetoed_close(&step_tx);
+        let _ = done_tx.send(());
     });
 
+    // A panic in the driver drops `done_tx` unsent, which ends the wait as
+    // `Disconnected`; joining then raises that panic as this test's own.
+    match done_rx.recv_timeout(WAIT * 3) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            if let Err(panic) = driver.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let last_step = step_rx.try_iter().last().unwrap_or("none");
+            panic!(
+                "the vetoed close did not finish within {:?}; the last step reached: {last_step}",
+                WAIT * 3
+            );
+        }
+    }
+}
+
+/// The sequence [`close_requested_does_not_cancel_token_until_window_is_destroyed`]
+/// checks, from building the app to `app.run()` returning. It sends each step
+/// it reaches on `step_tx`, so a stall reports where it stopped. The app is
+/// built and run on the calling thread, because `MockRuntime`'s context may
+/// only be used from one thread.
+fn drive_vetoed_close(step_tx: &mpsc::Sender<&'static str>) {
     let app = tauri::test::mock_app();
     let token = ShutdownToken::new();
     app.manage(token.clone());
@@ -93,6 +120,7 @@ fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
     let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .expect("failed to build mock window");
+    let _ = step_tx.send("the app and its window were built");
 
     // Synchronizes the background "frontend" thread with the app's event
     // loop: it must not call close()/destroy() before the loop is actually
@@ -104,11 +132,13 @@ fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
     let (close_observed_tx, close_observed_rx) = mpsc::channel::<()>();
 
     let bg_window = window.clone();
+    let frontend_steps = step_tx.clone();
     let simulated_frontend = std::thread::spawn(move || {
         ready_rx
             .recv_timeout(WAIT)
             .expect("app never signalled RunEvent::Ready");
         bg_window.close().expect("close() failed");
+        let _ = frontend_steps.send("the frontend asked to close the window");
 
         close_observed_rx
             .recv_timeout(WAIT)
@@ -118,6 +148,7 @@ fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
         // actually close a window once a close-requested listener has
         // vetoed it.
         bg_window.destroy().expect("destroy() failed");
+        let _ = frontend_steps.send("the frontend destroyed the window");
     });
 
     // Carries the token's cancelled-state observed *inside* the run-loop
@@ -129,14 +160,20 @@ fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
     // from outside it.
     let (state_tx, state_rx) = mpsc::channel::<bool>();
     let token_for_run = token.clone();
+    let run_steps = step_tx.clone();
 
     app.run(move |app_handle, event| {
-        if matches!(event, tauri::RunEvent::Ready) {
+        let is_ready = matches!(event, tauri::RunEvent::Ready);
+        if is_ready {
+            let _ = run_steps.send("the event loop delivered Ready");
             let _ = ready_tx.send(());
         }
 
         // The exact function `run()` wires into `app.run` in production.
         handle_run_event(app_handle, &event);
+        if is_ready {
+            let _ = run_steps.send("handle_run_event returned from Ready");
+        }
 
         if let tauri::RunEvent::WindowEvent {
             event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -145,9 +182,11 @@ fn close_requested_does_not_cancel_token_until_window_is_destroyed() {
         {
             let _ = state_tx.send(token_for_run.is_cancelled());
             api.prevent_close();
+            let _ = run_steps.send("the event loop delivered CloseRequested and vetoed it");
             let _ = close_observed_tx.send(());
         }
     });
+    let _ = step_tx.send("app.run() returned");
 
     simulated_frontend
         .join()
