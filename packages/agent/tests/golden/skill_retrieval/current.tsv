@@ -42,7 +42,7 @@ purge resolved alerts from last month	Node Deletion	Window	1	0.869	Node Deletion
 delete the incident, it's resolved	Node Deletion	Window	2	0.924	Editing an Issue	0.982	Editing an Issue	-0.059	Node Deletion
 remove the resolved tickets	Node Deletion	Window	2	0.841	Completing an Issue	0.851	Completing an Issue	-0.010	Node Deletion
 remove the closed tickets	Node Deletion	Window	2	0.807	Completing an Issue	0.815	Completing an Issue	-0.008	Node Deletion
-remove the done tasks	Node Deletion	Window	1	0.917	Node Deletion	0.917	Completing an Issue	+0.063	Node Deletion
+remove the done tasks	Node Deletion	Window	1	0.917	Node Deletion	0.917	Answering a Question	+0.064	Node Deletion
 remove the completed items	Node Deletion	Window	1	0.933	Node Deletion	0.933	Completing an Issue	+0.043	Node Deletion
 remove the paid invoices	Node Deletion	Window	1	0.800	Node Deletion	0.800	Editing an Issue	+0.018	Node Deletion
 get rid of the paid invoices	Node Deletion	Window	1	0.814	Node Deletion	0.814	Editing an Issue	+0.007	Node Deletion
@@ -141,8 +141,8 @@ review the task that is awaiting review	Reviewing an Issue	First	1	1.086	Reviewi
 work the review queue	Reviewing an Issue	First	1	1.012	Reviewing an Issue	1.012	Research & Search	+0.161	Research & Search
 check the finished work on the export task	Reviewing an Issue	First	1	0.924	Reviewing an Issue	0.924	Play Workflow State	+0.073	Play Workflow State
 close out the export issue	Completing an Issue	First	1	1.011	Completing an Issue	1.011	Graph Editing	+0.189	Graph Editing
-it won't let me mark this issue done	Completing an Issue	First	1	0.944	Completing an Issue	0.944	Graph Editing	+0.068	Graph Editing
-mark the export issue done	Completing an Issue	Window	1	0.965	Completing an Issue	0.965	Graph Editing	+0.095	Graph Editing
+it won't let me mark this issue done	Completing an Issue	First	1	0.948	Completing an Issue	0.948	Graph Editing	+0.071	Graph Editing
+mark the export issue done	Completing an Issue	Window	1	0.955	Completing an Issue	0.955	Graph Editing	+0.084	Graph Editing
 record the decision to use Postgres for sessions	Recording a Decision	First	1	0.998	Recording a Decision	0.998	Graph Editing	+0.133	Graph Editing
 log an architecture decision: we are going with gRPC	Recording a Decision	First	1	0.997	Recording a Decision	0.997	Bulk Import	+0.197	Node Creation
 supersede the old caching decision with this one	Recording a Decision	First	1	0.911	Recording a Decision	0.911	Node Deletion	+0.071	Node Deletion
@@ -213,3 +213,15 @@ combine these duplicate customer records into one	not Conflict Journal	NotFirst	
 show me the open conflicts	not Node Merge	NotFirst	-	0.740	Conflict Journal	0.955	-	-	Conflict Journal
 add a task to call the roofer on Friday	not Bulk Import	NotFirst	-	0.708	Answering a Question	0.857	-	-	Graph Editing
 new note: call the plumber	not Bulk Import	NotFirst	-	0.720	Answering a Question	0.834	-	-	Graph Editing
+add a to-do to buy milk	no issue skill	NotReached	-	-	Answering a Question	0.779	-	-	Research & Search
+remind me to call the dentist on Monday	no issue skill	NotReached	-	-	Answering a Question	0.831	-	-	Node Merge
+add a task to call the roofer on Friday	no issue skill	NotReached	-	-	Answering a Question	0.857	-	-	Graph Editing
+close out the task to buy milk	no issue skill	NotReached	-	-	Answering a Question	0.857	-	-	Research & Search
+mark the buy milk to-do done	no issue skill	NotReached	-	-	Answering a Question	0.818	-	-	Graph Editing
+I called the roofer, tick that task off	no issue skill	NotReached	-	-	Answering a Question	0.857	-	-	Graph Editing
+set the due date on the roofing task to Friday	no issue skill	NotReached	-	-	Answering a Question	0.833	-	-	Graph Editing
+rename the to-do to buy oat milk	no issue skill	NotReached	-	-	Shipping a Change	0.759	-	-	Graph Editing
+move the dentist reminder to Tuesday	no issue skill	NotReached	-	-	Answering a Question	0.811	-	-	Graph Editing
+cancel the to-do to buy milk	no issue skill	NotReached	-	-	Answering a Question	0.806	-	-	Node Deletion
+never mind the roofer task, drop it	no issue skill	NotReached	-	-	Answering a Question	0.855	-	-	Graph Editing
+the Camden invoice came in, mark it paid	no issue skill	NotReached	-	-	Answering a Question	0.769	-	-	Graph Editing

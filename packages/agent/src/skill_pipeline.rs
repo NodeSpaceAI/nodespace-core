@@ -1138,13 +1138,20 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // What the rules on `done` ask for, and what each rejection means,
         // and the commit that landed recorded before it. It ticks nothing:
         // an item is ticked by whoever met it.
+        //
+        // Its `not_for` opens with the plain to-do. "close out the task to
+        // buy milk" ranks this skill above every tool skill on retrieval
+        // alone (0.859), so the procedure lane offers it; the penalty applies
+        // only when a request is nearer the `not_for` than the `use_for`, and
+        // the same sentence placed last, or reworded as an errand or a
+        // reminder, left the score where it was.
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
         title: "Completing an Issue",
         use_for: "Close out an issue whose pull request has merged: record the commit that landed and mark it done, and resolve an issue that cannot be marked done because a blocker or an open item stops it. Use when the user wants an issue closed out, or it won't let them mark an issue done.",
         tools: &["get_node_context", "update_task_status", "update_node", "get_node", "search_nodes"],
         // A read, the commit, the status, and a repair.
         max_iterations: 5,
-        not_for: Some("File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
+        not_for: Some("Close out or tick off a plain to-do or task that is not an issue. File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
         applies_to: &[CoreNodeType::Issue.as_str(), CoreNodeType::Checkbox.as_str()],
         offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
