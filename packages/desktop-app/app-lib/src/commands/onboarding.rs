@@ -593,7 +593,8 @@ async fn cli_resolves_on_path() -> bool {
 }
 
 /// Install the NodeSpace skill into detected agents (delegates to skill_setup).
-/// Idempotent when called via the onboarding wizard; marks skill_configured in config.
+/// Idempotent when called via the onboarding wizard. It does not write
+/// skill_configured: finishing the wizard does ([`complete_onboarding`]).
 ///
 /// Returns the full result (not just success/failure) so the wizard can name
 /// which agents actually got the skill, and which were detected but had
