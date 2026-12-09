@@ -2423,6 +2423,50 @@ fn a_skill_names_only_tools_in_its_list() {
     }
 }
 
+/// Authoring a Skill says how to restore a built-in skill to its shipped
+/// version for each of its readers: what the reset discards and that the user
+/// confirms it first. The local agent has no terminal and a desktop chat's
+/// NodeSpace tool runs only the graph commands, so neither runs the reset:
+/// each is told to give the user the command.
+#[test]
+fn authoring_a_skill_says_how_to_restore_a_built_in_skill() {
+    let seed = SKILL_SEEDS
+        .iter()
+        .find(|seed| seed.title == "Authoring a Skill")
+        .unwrap();
+    let command = "`nodespace skill reset \"<skill name>\" --all`";
+    for (form, text) in [
+        ("agent", seed.template().markdown_content),
+        ("external", seed.external_body()),
+    ] {
+        let step = text
+            .split("\n\n")
+            .find(|paragraph| paragraph.starts_with("RESTORE A BUILT-IN SKILL"))
+            .unwrap_or_else(|| panic!("{form}: no reset step: {text}"));
+        assert!(step.contains(command), "{form}: {step}");
+        assert!(step.contains("discards every edit"), "{form}: {step}");
+        assert!(step.contains("cannot be undone"), "{form}: {step}");
+    }
+
+    // The local agent hands the command over; the reset itself asks.
+    let agent = rule_text("skill-authoring-reset", RuleForm::Agent).unwrap();
+    assert!(agent.contains("give the user the command"), "{agent}");
+    assert!(agent.contains("asks them to confirm"), "{agent}");
+
+    // An outside agent skips the prompt with `--yes` only after the user's
+    // yes, and hands the command over where it cannot run it.
+    let external = rule_text("skill-authoring-reset", RuleForm::SkillMd).unwrap();
+    assert!(
+        external.contains("run it with `--yes` only once they say to"),
+        "{external}"
+    );
+    assert!(external.contains("desktop chat"), "{external}");
+    assert!(
+        external.contains("give the user the command to run in a terminal"),
+        "{external}"
+    );
+}
+
 /// Setting Up Agents and Repositories installs software and writes other programs'
 /// configuration, so in what each audience reads the rule to ask first comes
 /// before the first step, and every step an agent outside the app runs that
