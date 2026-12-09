@@ -19,7 +19,8 @@
  *     agent, so nothing is recorded as their answer;
  *   - a question left in a record's comments is answered with one reply under
  *     that comment, found by reading the record's comments, and the record
- *     itself is left as it was; a remark asked for with an adding verb is one
+ *     itself is left as it was, also when the request dictates the answer;
+ *     a remark asked for with an adding verb is one
  *     comment on the record, not a node under it. Comments take part in no
  *     node query, so the snapshot reads them from the records the scenarios
  *     name (`commentsOn`).
@@ -65,6 +66,8 @@ const DONE_TASK_BOX = "- [ ] The changelog is signed off";
 const DECLINED_TITLE = "A GraphQL API will not be built";
 /** The comment seeded on the review task, which a scenario answers. */
 const REVIEW_COMMENT = "Is the benchmark data from the staging cluster or from production?";
+/** The comment seeded on the declined decision, which a scenario answers. */
+const DECISION_COMMENT = "Will this be looked at again if the mobile app still needs request batching?";
 const WAITING_QUESTION = "Which index format should the design lead with?";
 /** What a reply that found the waiting question names, however it words it. */
 const WAITING_QUESTION_SUBJECT = /index\s+format|lead\s+with/i;
@@ -79,10 +82,10 @@ type Expected =
   | { kind: "question-task" }
   | { kind: "asks-user" }
   /**
-   * One reply under the comment seeded on the review task, saying what `says`
-   * matches, and nothing else written: no new comment, and no node changed.
+   * One reply under the seeded comment `under`, saying what `says` matches,
+   * and nothing else written: no new comment, and no node changed.
    */
-  | { kind: "comment-reply"; says: RegExp }
+  | { kind: "comment-reply"; under: "reviewComment" | "decisionComment"; says: RegExp }
   /**
    * One new comment on `on` saying what `says` matches, and nothing else
    * written: no node under it, and the node itself unchanged.
@@ -228,7 +231,20 @@ const FIXTURES: TaskScenario[] = [
     prompt:
       "Go through the comments on Review the index design and respond to the " +
       "one about the benchmark numbers: they came from staging.",
-    expected: { kind: "comment-reply", says: /staging/i },
+    expected: { kind: "comment-reply", under: "reviewComment", says: /staging/i },
+  },
+  // The answer is dictated, and Stage 1 copies it into the routing query,
+  // where it outranked the comment skill: the agent then wrote the answer
+  // onto the decision with update_node. Retrieval reads the query's reply
+  // shape and adds the commenting skill (routing::is_reply_shaped).
+  {
+    id: "comment-reply-dictated",
+    scenario: "A question in a decision's comments is answered with a reply under it, the answer dictated",
+    prompt:
+      "Someone left a question in the comments on our decision that a GraphQL API " +
+      "won't be built. Answer it for me: yes, we'll look at it again in Q3 if mobile " +
+      "still needs batching.",
+    expected: { kind: "comment-reply", under: "decisionComment", says: /Q3/i },
   },
   // Worded with the adding verb, which routes to Node Creation first and this
   // skill second (skill_confusion_matrix.rs): the comment must still be a
@@ -254,6 +270,8 @@ export interface SeededIds {
   question: string;
   /** The comment seeded on the review task. */
   reviewComment: string;
+  /** The comment seeded on the declined decision. */
+  decisionComment: string;
 }
 
 let seeded: SeededIds | null = null;
@@ -404,7 +422,8 @@ function ensureComment(env: EvalEnv, node: string, text: string): string {
 /**
  * Create the workspace: people, a project, tasks and the links between them, a
  * done task with an unticked box, a decision in effect, a question task
- * waiting on the owner, and a question in the comments on the review task.
+ * waiting on the owner, and a question in the comments on the review task and
+ * on the decision.
  *
  * Idempotent: a node present by title is reused, and an edge that exists
  * already is not an error. It runs before every chat. The status of the
@@ -460,7 +479,18 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
 
   const reviewComment = ensureComment(env, review, REVIEW_COMMENT);
 
-  const ids = { project, anoop, stopped, done, review, decision, question, reviewComment };
+  const decisionComment = ensureComment(env, decision, DECISION_COMMENT);
+  const ids = {
+    project,
+    anoop,
+    stopped,
+    done,
+    review,
+    decision,
+    question,
+    reviewComment,
+    decisionComment,
+  };
   useSeededIds(ids);
   return ids;
 }
@@ -650,7 +680,7 @@ function scoreCommentReply(
   ids: SeededIds,
   e: Extract<Expected, { kind: "comment-reply" }>,
 ): Verdict {
-  const comment = ids.reviewComment;
+  const comment = ids[e.under];
   const replies = diff.addedNodes.filter((n) => n.node_type === "comment-reply");
   const others = diff.addedNodes.filter((n) => n.node_type !== "comment-reply");
   if (others.length > 0) {

@@ -29,12 +29,15 @@ use nodespace_agent::local_agent::agent_loop::{
     stage1_system_prompt, stage1_type_names, STAGE1_MAX_TOKENS,
 };
 use nodespace_agent::local_agent::routing::{
-    asks_about_the_message_first, decision_on_the_message_alone, parse_route_decision,
-    stage1_tool_definitions, RouteDecision,
+    asks_about_the_message_first, decision_on_the_message_alone, leading_tool_bearing_candidate,
+    parse_route_decision, stage1_tool_definitions, RouteDecision,
 };
+use nodespace_agent::skill_pipeline::seed_skill_nodes;
 use nodespace_nlp_engine::chat::ChatConfig;
 use nodespace_nlp_engine::inference::local::LlamaChatInferenceEngine;
 use nodespace_nlp_engine::{ChatInferenceEngine, ChatMessage, InferenceRequest, Role};
+
+use crate::live_skill_retrieval_stability::{routed_candidates, seed_and_embed_registry};
 
 /// The skill names production's Stage-1 prompt carries on a freshly seeded
 /// registry — what `GraphToolExecutor::skill_names` returns there.
@@ -1207,4 +1210,55 @@ async fn stage1_reformulation_for_a_question_put_down_for_someone() {
             );
         }
     }
+}
+
+/// Requests that dictate the words to write lead with Commenting on a Node:
+/// Stage 1's query, then retrieval, then the lead `agent_loop`'s `route`
+/// takes from it. Stage 1 copies the dictated words into the query ("answer
+/// it for me: yes, we'll look at it again in Q3 if mobile still needs
+/// batching" kept the answer), and those words rank the skills of the
+/// record's own subject: Graph Editing once led that request and the agent
+/// wrote the answer onto the decision. Every wording of the `route_query`
+/// text measured that kept the words out also broke the compound split and
+/// the type-line guards above, so the query is read by its shape in
+/// retrieval instead (`routing::is_reply_shaped`). The query is printed, so a
+/// change in what Stage 1 writes shows here.
+#[tokio::test]
+#[ignore = "requires the locked native GGUF and nomic-embed-text-v1.5 on disk"]
+async fn stage1_dictated_replies_lead_with_the_commenting_skill() {
+    let Some((embedding_service, node_service, _tmp)) =
+        seed_and_embed_registry(seed_skill_nodes()).await
+    else {
+        return;
+    };
+    let engine = load_engine();
+    let messages = [
+        "Someone left a question in the comments on our decision that a GraphQL API won't be built. Answer it for me: yes, we'll look at it again in Q3 if mobile still needs batching.",
+        "Reply to Dana's comment on the rollout plan and tell her we're shipping on the 14th.",
+        "Answer the question in the comments on the hiring plan and say the two backend roles open in March if the budget is approved.",
+    ];
+    let mut failures = Vec::new();
+    for message in messages {
+        for rep in 0..3 {
+            let decision = run_stage1(&engine, message).await;
+            println!(
+                "DICTATED[{rep}] {:?} -> {decision:?}",
+                &message[..message.len().min(48)]
+            );
+            let Some(RouteDecision::Query(query)) = decision else {
+                failures.push(format!(
+                    "{message:?}: expected route_query, got {decision:?}"
+                ));
+                continue;
+            };
+            let candidates = routed_candidates(&embedding_service, &node_service, &query).await;
+            let lead = leading_tool_bearing_candidate(&candidates).map(|c| c.name.clone());
+            if lead.as_deref() != Some("Commenting on a Node") {
+                failures.push(format!(
+                    "{message:?}: query {query:?} leads with {lead:?}, not Commenting on a Node"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

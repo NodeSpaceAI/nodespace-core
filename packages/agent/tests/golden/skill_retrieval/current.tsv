@@ -97,6 +97,7 @@ drop the cancelled gigs	Node Deletion	First	1	0.817	Node Deletion	0.817	Shipping
 delete the comment I left on the venue list	Node Deletion	First	1	0.851	Node Deletion	0.851	Commenting on a Node	+0.036	Node Deletion
 add a comment to the caching spec saying the TTL looks too long	Commenting on a Node	Window	3	0.775	Writing a Spec	0.852	Writing a Spec	-0.077	Node Creation
 answer the question Priya asked in the comments on the pricing page	Commenting on a Node	First	2	0.839	Answering a Question	0.885	Answering a Question	-0.046	Commenting on a Node
+answer the question in comments on the hiring plan about whether the two backend roles will open in March if the budget is approved	Commenting on a Node	First	9	0.720	Answering a Question	0.879	Answering a Question	-0.159	Commenting on a Node
 reply to Dana's comment on the rollout plan	Commenting on a Node	First	2	0.788	Shipping a Change	0.920	Shipping a Change	-0.133	Commenting on a Node
 what did people say in the comments on the sync decision?	Commenting on a Node	First	2	0.906	Recording a Decision	0.931	Recording a Decision	-0.024	Commenting on a Node
 comment on the word 'quarterly' in the planning doc to ask which quarter	Commenting on a Node	First	2	0.813	Prototyping	0.860	Prototyping	-0.047	Commenting on a Node
