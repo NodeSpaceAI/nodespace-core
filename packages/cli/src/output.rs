@@ -6,10 +6,10 @@
 
 use anyhow::{Context, Result};
 use nodespace_daemon::nodespace::{
-    BodyNode, CommentCount, CommentThreadData, ConflictRecord as ConflictRecordProto, ContextItem,
-    ContextNode, DeleteNodeResponse, DryRunUpdateResponse, GetNodeContextResponse, MatchContext,
-    MergeNodesResponse, NodeBody, NodeListResponse, NodeReference, PathNodes,
-    RunSavedQueryResponse, SkillComparison,
+    BatchSkillComparison, BodyNode, CommentCount, CommentThreadData,
+    ConflictRecord as ConflictRecordProto, ContextItem, ContextNode, DeleteNodeResponse,
+    DryRunUpdateResponse, GetNodeContextResponse, MatchContext, MergeNodesResponse, NodeBody,
+    NodeListResponse, NodeReference, PathNodes, RunSavedQueryResponse, SkillComparison,
 };
 use std::io::Write;
 
@@ -76,6 +76,47 @@ fn skill_comparison_json(comparison: &SkillComparison) -> Value {
                 .collect::<Vec<_>>(),
         }),
     }
+}
+
+/// The skills closest to each skill a batch changed, in `--json` mode: one
+/// object per skill, its id beside its comparison in `node update`'s shape.
+pub fn batch_skill_comparisons_json(comparisons: &[BatchSkillComparison]) -> Value {
+    comparisons
+        .iter()
+        .map(|c| {
+            json!({
+                "node_id": c.node_id,
+                "skill_comparison": c.comparison.as_ref().map(skill_comparison_json),
+            })
+        })
+        .collect()
+}
+
+/// The human lines for the skills closest to each skill a batch changed: a
+/// line naming the skill, then its comparison as `node update` prints it,
+/// indented. `names` holds the batch's updated nodes as read back, for the
+/// skill's name; a skill not among them is named by its id alone.
+pub fn batch_skill_comparison_lines(
+    comparisons: &[BatchSkillComparison],
+    names: &[NodeData],
+) -> Vec<String> {
+    let clean = sanitize_for_terminal;
+    let mut lines = Vec::new();
+    for c in comparisons {
+        let heading = match names.iter().find(|node| node.id == c.node_id) {
+            Some(node) => format!("{} ({}):", clean(&node.content), clean(&c.node_id)),
+            None => format!("{}:", clean(&c.node_id)),
+        };
+        lines.push(heading);
+        if let Some(comparison) = &c.comparison {
+            lines.extend(
+                skill_comparison_lines(comparison)
+                    .into_iter()
+                    .map(|line| format!("  {line}")),
+            );
+        }
+    }
+    lines
 }
 
 /// The human lines for a skill comparison. Names and texts come from the
@@ -1880,6 +1921,60 @@ mod tests {
         assert_eq!(
             skill_comparison_json(&compared())["closest"][1]["not_for"],
             Value::Null
+        );
+    }
+
+    fn batch_comparisons() -> Vec<BatchSkillComparison> {
+        vec![
+            BatchSkillComparison {
+                node_id: "skill-9".into(),
+                comparison: Some(compared()),
+            },
+            BatchSkillComparison {
+                node_id: "skill-\u{1b}[31m8".into(),
+                comparison: Some(SkillComparison {
+                    closest: Vec::new(),
+                    unavailable: Some("the embedding model is not loaded".into()),
+                }),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_batch_prints_each_skills_comparison_under_its_name() {
+        let names = [NodeData {
+            id: "skill-9".into(),
+            content: "Invoice\u{1b}[31m Chasing".into(),
+            ..Default::default()
+        }];
+        assert_eq!(
+            batch_skill_comparison_lines(&batch_comparisons(), &names),
+            [
+                "Invoice Chasing (skill-9):",
+                "  closest skills (same role, most similar first):",
+                "    0.912  Invoice Reminders (skill-1)",
+                "           use_for: Remind a client of an unpaid invoice",
+                "           not_for: Write a new invoice",
+                "    0.500  Garden Planting (skill-2)",
+                "           use_for: Plan the garden",
+                "skill-8:",
+                "  closest skills:  not compared: the embedding model is not loaded",
+            ]
+        );
+        assert!(batch_skill_comparison_lines(&[], &names).is_empty());
+    }
+
+    #[test]
+    fn a_batch_in_json_carries_each_skills_id_and_comparison() {
+        let value = batch_skill_comparisons_json(&batch_comparisons());
+        assert_eq!(value[0]["node_id"], "skill-9");
+        assert_eq!(
+            value[0]["skill_comparison"],
+            skill_comparison_json(&compared())
+        );
+        assert_eq!(
+            value[1]["skill_comparison"],
+            json!({ "closest": [], "unavailable": "the embedding model is not loaded" })
         );
     }
 

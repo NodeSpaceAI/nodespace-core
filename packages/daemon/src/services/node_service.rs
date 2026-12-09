@@ -49,8 +49,8 @@ use tonic::{Request, Response, Status};
 use crate::nodespace::{
     node_event::Event as NodeEventKind, node_service_server::NodeService as GrpcNodeService,
     AddNodeToCollectionByPathRequest, AddNodeToCollectionRequest, AttachedSkillEntry,
-    BatchUpdateFailure, BodyNode, CloseSkill, CollectionIdResponse, CollectionIdsResponse,
-    CollectionInfo, CollectionListResponse, CollectionMembersRequest,
+    BatchSkillComparison, BatchUpdateFailure, BodyNode, CloseSkill, CollectionIdResponse,
+    CollectionIdsResponse, CollectionInfo, CollectionListResponse, CollectionMembersRequest,
     CommentCount as CommentCountProto, CommentHighlightData, CommentRange as CommentRangeProto,
     CommentResponse, CommentTargetResponse, CommentThreadData, ConflictListResponse,
     ConflictRecord as ConflictRecordProto, ConflictResponse, ConflictsForNodeRequest, ContextItem,
@@ -2624,12 +2624,33 @@ impl GrpcNodeService for NodeServiceImpl {
         let update: SkillNodeUpdate = serde_json::from_str(&req.update_json)
             .map_err(|e| Status::invalid_argument(format!("Invalid skill update: {e}")))?;
 
+        // Read before the write, as `update_node` does: the comparison runs
+        // only when the write changed what the skill is found by.
+        let before = if req.compare_skills {
+            this.node_service
+                .get_node(&req.node_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+
         match this
             .node_service
             .update_skill_node(&req.node_id, req.version, update)
             .await
         {
-            Ok(node) => Ok(Response::new(node_response(node))),
+            Ok(node) => {
+                let skill_comparison = match before {
+                    Some(before) => this.skill_comparison(Some(&before), &node).await,
+                    None => None,
+                };
+                Ok(Response::new(NodeResponse {
+                    skill_comparison,
+                    ..node_response(node)
+                }))
+            }
             Err(e) => Err(typed_update_error_to_status(&this.node_service, e).await),
         }
     }
@@ -2776,8 +2797,17 @@ impl GrpcNodeService for NodeServiceImpl {
 
         let mut updated = Vec::new();
         let mut failed = Vec::new();
+        // Each updated node as it was before its first update in the batch,
+        // for the comparison after the batch. A failed read skips the
+        // comparison for that node, never the write.
+        let mut before_batch: Vec<Node> = Vec::new();
 
         for item in req.updates {
+            if req.compare_skills && !before_batch.iter().any(|n| n.id == item.node_id) {
+                if let Ok(Some(node)) = this.node_service.get_node(&item.node_id).await {
+                    before_batch.push(node);
+                }
+            }
             let version = match item.version {
                 Some(v) => v,
                 None => {
@@ -2843,11 +2873,30 @@ impl GrpcNodeService for NodeServiceImpl {
             }
         }
 
+        // Compared after every write, so a skill is listed against what the
+        // batch saved for the others too.
+        let mut skill_comparisons = Vec::new();
+        for before in before_batch
+            .iter()
+            .filter(|before| updated.contains(&before.id))
+        {
+            let Ok(Some(after)) = this.node_service.get_node(&before.id).await else {
+                continue;
+            };
+            if let Some(comparison) = this.skill_comparison(Some(before), &after).await {
+                skill_comparisons.push(BatchSkillComparison {
+                    node_id: before.id.clone(),
+                    comparison: Some(comparison),
+                });
+            }
+        }
+
         let count = updated.len() as i32;
         Ok(Response::new(UpdateNodesBatchResponse {
             updated,
             failed,
             count,
+            skill_comparisons,
         }))
     }
 
@@ -5960,6 +6009,7 @@ mod tests {
                     properties: None,
                     ..Default::default()
                 }],
+                compare_skills: false,
             }))
             .await
             .unwrap()
@@ -8017,6 +8067,7 @@ mod tests {
                 node_id: id.to_string(),
                 version,
                 update_json: update_json.to_string(),
+                compare_skills: false,
             })
         };
 

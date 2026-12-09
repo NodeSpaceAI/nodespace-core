@@ -1469,6 +1469,7 @@ pub async fn update_skill_node(
 ) -> Result<Value, CommandError> {
     let mut c = client.echo_suppressed_client().await;
     let req = UpdateSkillNodeRequest {
+        compare_skills: false,
         node_id: id,
         version,
         update_json: typed_update_json(&update, "skill")?,

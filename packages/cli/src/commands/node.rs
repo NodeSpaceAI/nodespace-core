@@ -1277,7 +1277,10 @@ async fn batch_update(
         .collect();
 
     let response = client
-        .update_nodes_batch(UpdateNodesBatchRequest { updates })
+        .update_nodes_batch(UpdateNodesBatchRequest {
+            updates,
+            compare_skills: true,
+        })
         .await
         .context("UpdateNodesBatch RPC failed")?
         .into_inner();
@@ -1285,17 +1288,19 @@ async fn batch_update(
     let unapplied = batch_unset_not_applied(&unsets, &read_back);
 
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "count": response.count,
-                "updated": response.updated,
-                "failed": response.failed.iter().map(|f| json!({
-                    "node_id": f.node_id,
-                    "error": f.error,
-                })).collect::<Vec<_>>(),
-            }))?
-        );
+        let mut value = json!({
+            "count": response.count,
+            "updated": response.updated,
+            "failed": response.failed.iter().map(|f| json!({
+                "node_id": f.node_id,
+                "error": f.error,
+            })).collect::<Vec<_>>(),
+        });
+        if !response.skill_comparisons.is_empty() {
+            value["skill_comparisons"] =
+                output::batch_skill_comparisons_json(&response.skill_comparisons);
+        }
+        println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
         println!("{} node(s) updated", response.count);
         if !response.failed.is_empty() {
@@ -1303,6 +1308,9 @@ async fn batch_update(
             for f in &response.failed {
                 println!("  {}: {}", f.node_id, f.error);
             }
+        }
+        for line in output::batch_skill_comparison_lines(&response.skill_comparisons, &read_back) {
+            println!("{line}");
         }
     }
     if let Some(err) = unapplied {
