@@ -9,6 +9,7 @@
   import { cn } from '$lib/utils';
   import { formatAgentList } from '$lib/utils/agent-names';
   import type { DesktopClientStatus } from '$lib/types/desktop-client';
+  import { setupWizardStore } from '$lib/stores/setup-wizard.svelte';
 
   const log = createLogger('IntegrationsSettings');
 
@@ -84,6 +85,15 @@
     void loadStatus();
     void loadDesktopClients();
   });
+
+  // The wizard can change every card here, so they are read again once it
+  // closes.
+  function runSetupAgain() {
+    setupWizardStore.show('rerun', () => {
+      void loadStatus();
+      void loadDesktopClients();
+    });
+  }
 
   // ── DESKTOP CLIENTS ───────────────────────────────────────────────────────
 
@@ -233,6 +243,22 @@
   <p class="text-muted-foreground mb-6 text-sm leading-relaxed">
     Manage how NodeSpace integrates with your shell and AI agents.
   </p>
+
+  <!-- Setup wizard, run again -->
+  <Card class="mb-4 gap-0 rounded-lg py-0">
+    <CardHeader class="p-5 pb-4">
+      <div class="mb-1.5 flex items-center gap-2.5">
+        <span class="text-foreground text-[0.9375rem] font-semibold">Setup</span>
+      </div>
+      <p class="text-muted-foreground m-0 text-sm leading-relaxed">
+        Walks through setup again and asks about everything this machine can use, including
+        anything added since you first set up NodeSpace or declined then.
+      </p>
+    </CardHeader>
+    <CardContent class="px-5 pb-5">
+      <Button variant="outline" size="sm" onclick={runSetupAgain}>Run setup again</Button>
+    </CardContent>
+  </Card>
 
   <!-- CLI PATH -->
   <Card class="mb-4 gap-0 rounded-lg py-0">

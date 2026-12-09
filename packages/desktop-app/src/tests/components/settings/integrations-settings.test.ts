@@ -2,7 +2,7 @@
  * IntegrationsSettings — a failing status command must not read as "no agent
  * installed", and one failing command must not hide the others.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 
 vi.mock('$lib/utils/logger', () => ({
@@ -17,6 +17,7 @@ vi.mock('@tauri-apps/api/core', () =>
 );
 
 import IntegrationsSettings from '$lib/components/settings/sections/integrations-settings.svelte';
+import { setupWizardStore } from '$lib/stores/setup-wizard.svelte';
 
 const STATUS = { pathAlreadyConfigured: true, pathExportPresent: false };
 const SKILL = {
@@ -144,5 +145,38 @@ describe('IntegrationsSettings status loading', () => {
     expect(screen.getByText('Status unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add to PATH' })).not.toBeInTheDocument();
+  });
+});
+
+describe('IntegrationsSettings run setup again', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === 'get_integrations_status') return Promise.resolve(STATUS);
+      if (cmd === 'get_skill_setup_status') return Promise.resolve(SKILL);
+      if (cmd === 'detect_agents') return Promise.resolve({ agents: [], detectionFailed: false });
+      if (cmd === 'get_desktop_clients') return Promise.resolve([]);
+      return Promise.resolve(undefined);
+    });
+  });
+
+  afterEach(() => {
+    if (setupWizardStore.mode) setupWizardStore.close();
+  });
+
+  it('opens the setup wizard as a re-run, and reads every card again once it closes', async () => {
+    render(IntegrationsSettings);
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('get_desktop_clients'));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Run setup again' }));
+    expect(setupWizardStore.mode).toBe('rerun');
+
+    mockInvoke.mockClear();
+    setupWizardStore.close();
+
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith('get_integrations_status');
+      expect(mockInvoke).toHaveBeenCalledWith('get_desktop_clients');
+    });
   });
 });
