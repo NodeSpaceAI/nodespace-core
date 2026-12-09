@@ -23,7 +23,12 @@ class SetupWizardStore {
   // Called once the wizard closes, so the caller can read what changed.
   #onClosed: (() => void) | null = null;
 
+  /**
+   * Open the wizard. A wizard already open stays as it is: it read its mode
+   * when it mounted, and its opener is still waiting to hear it closed.
+   */
   show(mode: SetupWizardMode, onClosed?: () => void): void {
+    if (this.mode) return;
     this.mode = mode;
     this.#onClosed = onClosed ?? null;
   }

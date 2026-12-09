@@ -153,14 +153,10 @@
   // Whether `nodespace` already resolved on the PATH before we ran
   let pathWasAlreadyConfigured = $state(false);
 
-  // The integration flags as saved before this run. Finishing writes them back
-  // with what this run did added, so a step skipped because it was already set
-  // up does not clear its flag.
-  let savedPathConfigured = $state(false);
-  let savedSkillConfigured = $state(false);
-
   // On a re-run, the agents that already have the skill. The skill step says
-  // so, and asks only when a detected agent is still without it.
+  // so, and asks only when a detected agent is still without it. With no agent
+  // detected, an installed skill counts as set up: there is nothing new to
+  // install it into.
   let skillInstalledAgents = $state<string[]>([]);
   const skillAlreadyConfigured = $derived(
     skillInstalledAgents.length > 0 &&
@@ -253,8 +249,6 @@
       invoke<OnboardingStatus>(rerun ? 'get_integrations_status' : 'check_onboarding_status')
         .then((status) => {
           pathWasAlreadyConfigured = status.pathAlreadyConfigured;
-          savedPathConfigured = status.pathConfigured;
-          savedSkillConfigured = status.skillConfigured;
           log.debug('Onboarding status loaded', {
             pathAlreadyConfigured: status.pathAlreadyConfigured,
           });
@@ -496,8 +490,8 @@
   async function finishWizard() {
     try {
       await invoke('complete_onboarding', {
-        pathConfigured: pathDone || savedPathConfigured,
-        skillConfigured: skillDone || savedSkillConfigured,
+        pathConfigured: pathDone,
+        skillConfigured: skillDone,
         identitySkipped,
       });
       log.info('Onboarding completed', { pathDone, skillDone, identitySkipped });
@@ -528,7 +522,7 @@
     if (dialogEl.querySelector('input:focus')) return;
     // Connecting writes into another program's file, so that question starts on
     // neither answer: a repeated Enter from the previous step must not say yes.
-    const asking = currentStep === 'desktop' && !stepSuccess;
+    const asking = currentStep === 'desktop' && !stepSuccess && desktopOffers.length > 0;
     const primary = asking
       ? null
       : dialogEl.querySelector<HTMLElement>('.primary-button:not(:disabled)');

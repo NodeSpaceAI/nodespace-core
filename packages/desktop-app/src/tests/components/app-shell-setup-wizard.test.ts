@@ -126,4 +126,31 @@ describe('AppShell setup wizard', () => {
     // The shell writes nothing about setup on a close.
     expect(mockInvoke).not.toHaveBeenCalledWith('complete_onboarding', expect.anything());
   });
+
+  it('leaves an open wizard as it is when asked to open another', async () => {
+    launch({ completed: false, backfill: false });
+    await waitFor(() => expect(mounted.props).toHaveLength(1));
+    const onClosed = vi.fn();
+
+    setupWizardStore.show('rerun', onClosed);
+    flushSync();
+
+    expect(setupWizardStore.mode).toBe('first-launch');
+    expect(last().rerun).toBe(false);
+    last().onClose();
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it('opens the wizard again after it was closed', async () => {
+    launch({ completed: false, backfill: false });
+    await waitFor(() => expect(mounted.props).toHaveLength(1));
+    last().onClose();
+    flushSync();
+
+    setupWizardStore.show('rerun');
+    flushSync();
+
+    expect(mounted.props).toHaveLength(2);
+    expect(last().rerun).toBe(true);
+  });
 });

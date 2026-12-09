@@ -161,11 +161,15 @@ describe('OnboardingWizard run again from Settings', () => {
 
     expect(text(container)).toContain('Already configured — Claude Desktop is connected.');
     expect(hasButton(container, 'Connect')).toBe(false);
+    // Nothing to say yes to, so Enter moves on.
+    await waitFor(() => expect(document.activeElement).toBe(button(container, 'Next')));
     await next(container);
     expect(text(container)).toContain('Claude Desktop (already connected)');
   });
 
-  it('keeps the saved integration flags when finishing past steps already set up', async () => {
+  // The backend keeps a saved flag that this run did not set (see
+  // `completing_setup_keeps_the_flags_already_saved` in onboarding.rs).
+  it('records setup as completed, with what this run set up, when finishing', async () => {
     mockMachine({
       onPath: true,
       saved: { pathConfigured: true, skillConfigured: true },
@@ -183,7 +187,7 @@ describe('OnboardingWizard run again from Settings', () => {
     expect(calls('complete_onboarding')).toEqual([
       [
         'complete_onboarding',
-        { pathConfigured: true, skillConfigured: true, identitySkipped: false }
+        { pathConfigured: false, skillConfigured: false, identitySkipped: false }
       ]
     ]);
   });
