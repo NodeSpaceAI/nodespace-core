@@ -339,11 +339,21 @@ async fn update_relationship_sets_and_removes_the_offered_mark() {
     let marked = update(json!({ "offered": true })).await;
     assert!(!marked.is_error, "{}", marked.result);
     assert_eq!(marked.result["updated"], true);
+    assert_eq!(marked.result["previous_edge_data"], json!({}));
     assert_eq!(marked.result["edge_data"], json!({ "offered": true }));
     assert_eq!(offered_for_task(&ns).await, vec![fixture.skill.clone()]);
 
-    let unmarked = update(json!({})).await;
+    // An empty object names nothing to change, so the mark stays.
+    let unchanged = update(json!({})).await;
+    assert!(!unchanged.is_error, "{}", unchanged.result);
+    assert_eq!(offered_for_task(&ns).await, vec![fixture.skill.clone()]);
+
+    let unmarked = update(json!({ "offered": null })).await;
     assert!(!unmarked.is_error, "{}", unmarked.result);
+    assert_eq!(
+        unmarked.result["previous_edge_data"],
+        json!({ "offered": true })
+    );
     assert_eq!(applies_to_task(&ns, &fixture.skill).await, Some(json!({})));
     assert_eq!(offered_for_task(&ns).await, Vec::<String>::new());
 
@@ -360,6 +370,79 @@ async fn update_relationship_sets_and_removes_the_offered_mark() {
     )
     .await;
     assert!(missing.contains("does not exist"), "{missing}");
+}
+
+/// An update changes only the attributes it names: no agent tool shows a
+/// link's attributes, so a whole replacement would erase ones the model never
+/// saw, such as the order a child is kept in or another attribute on a skill
+/// link.
+#[tokio::test]
+async fn update_relationship_keeps_the_attributes_it_does_not_name() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+    ns.create_relationship(
+        &fixture.skill,
+        SKILL_APPLIES_TO,
+        "task",
+        json!({ "weight": 3 }),
+    )
+    .await
+    .unwrap();
+
+    let marked = call(
+        &executor,
+        "update_relationship",
+        json!({
+            "from_id": fixture.skill,
+            "relationship_type": "applies_to",
+            "to_id": "task",
+            "edge_data": { "offered": true },
+        }),
+    )
+    .await;
+    assert!(!marked.is_error, "{}", marked.result);
+    assert_eq!(
+        applies_to_task(&ns, &fixture.skill).await,
+        Some(json!({ "weight": 3, "offered": true }))
+    );
+
+    // A child's order lives on its has_child edge.
+    let order = |ns: Arc<NodeService>, parent: String, child: String| async move {
+        ns.store()
+            .get_relationship_record(&parent, &child, "has_child")
+            .await
+            .unwrap()
+            .expect("the child edge exists")
+            .properties["order"]
+            .clone()
+    };
+    let child = ns
+        .get_children(&fixture.task)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the task has its checkbox")
+        .id;
+    let before = order(ns.clone(), fixture.task.clone(), child.clone()).await;
+    assert!(before.is_number(), "{before}");
+
+    let noted = call(
+        &executor,
+        "update_relationship",
+        json!({
+            "from_id": fixture.task,
+            "relationship_type": "has_child",
+            "to_id": child,
+            "edge_data": { "note": "first" },
+        }),
+    )
+    .await;
+    assert!(!noted.is_error, "{}", noted.result);
+    assert_eq!(
+        order(ns.clone(), fixture.task.clone(), child.clone()).await,
+        before
+    );
 }
 
 /// A mark that is not a boolean is refused, on create and on update, with

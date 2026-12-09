@@ -202,8 +202,9 @@ struct UpdateRelationshipParams {
     // The alias `create_relationship` takes, for the same reason.
     #[serde(alias = "relation_type")]
     pub relationship_type: String,
-    /// Replaces the link's attributes whole, as the CLI's
-    /// `relationship update --edge-data` does, so `{}` removes every one.
+    /// Only the keys given change, and a `null` removes its key: no agent
+    /// tool shows a link's attributes, so a whole replacement would erase
+    /// ones the model never saw, such as a child's `order`.
     pub edge_data: serde_json::Map<String, Value>,
 }
 
@@ -3289,9 +3290,10 @@ fn def_delete_relationship() -> ToolDefinition {
 fn def_update_relationship() -> ToolDefinition {
     ToolDefinition {
         name: "update_relationship".into(),
-        description: "Change the attributes of a relationship that already exists between two \
+        description: "Change attributes of a relationship that already exists between two \
             records, given both ids, such as setting or removing the offered mark on a skill's \
-            applies_to link. The link and both records stay; only its attributes change."
+            applies_to link. The link and both records stay; only the attributes named change, \
+            and the result lists the attributes before and after."
             .into(),
         parameters_schema: json!({
             "type": "object",
@@ -3310,7 +3312,7 @@ fn def_update_relationship() -> ToolDefinition {
                 },
                 "edge_data": {
                     "type": "object",
-                    "description": "The link's attributes as a JSON object. It replaces all of them, so send every attribute the link should keep: {\"offered\": true} sets the mark, {} removes it."
+                    "description": "The attributes to change, as a JSON object. Only the keys given change and the link keeps every other attribute; a key set to null is removed. {\"offered\": true} sets the mark, {\"offered\": null} removes it."
                 }
             },
             "required": ["from_id", "to_id", "relationship_type", "edge_data"]
@@ -7784,19 +7786,20 @@ impl GraphToolExecutor {
 
         let source_id = node_id_arg(&params.from_id);
         let target_id = node_id_arg(&params.to_id);
-        let edge_data = Value::Object(params.edge_data);
-        rel_ops::update_relationship_properties(
+        let merged = rel_ops::merge_relationship_properties(
             &ns,
             rel_ops::UpdateRelPropsInput {
                 source_id: source_id.clone(),
                 relationship_name: params.relationship_type.clone(),
                 target_id: target_id.clone(),
-                properties: edge_data.clone(),
+                properties: Value::Object(params.edge_data),
             },
         )
         .await
         .map_err(|e| ops_error_to_tool(e, "update_relationship"))?;
 
+        // Both sides, so the model can tell the user what changed and put the
+        // link back as it was.
         Ok(ok_result(
             tool_call_id,
             "update_relationship",
@@ -7804,7 +7807,8 @@ impl GraphToolExecutor {
                 "from_id": node_uri(&source_id),
                 "to_id": node_uri(&target_id),
                 "type": params.relationship_type,
-                "edge_data": edge_data,
+                "previous_edge_data": merged.previous,
+                "edge_data": merged.properties,
                 "updated": true,
             }),
         ))

@@ -150,6 +150,71 @@ pub async fn update_relationship_properties(
     Ok(())
 }
 
+/// The attributes an edge held before a merge and the ones it holds after.
+#[derive(Debug)]
+pub struct MergeRelPropsOutput {
+    pub previous: Value,
+    pub properties: Value,
+}
+
+/// Change only the named attributes of an existing relationship edge: each key
+/// of `patch` is set to its value, a `null` removes the key, and every other
+/// attribute is kept. A caller that cannot see an edge's attributes can then
+/// change one without erasing the rest, such as a child's `order`.
+///
+/// Read and written as two steps, so a write to the same edge in between is
+/// overwritten by this one; the write itself is validated and refused exactly
+/// as [`update_relationship_properties`] is.
+pub async fn merge_relationship_properties(
+    node_service: &Arc<NodeService>,
+    input: UpdateRelPropsInput,
+) -> Result<MergeRelPropsOutput, OpsError> {
+    let Value::Object(patch) = input.properties else {
+        return Err(OpsError::ValidationFailed(
+            "Relationship properties must be a JSON object".to_string(),
+        ));
+    };
+    let previous = node_service
+        .relationship_properties(&input.source_id, &input.relationship_name, &input.target_id)
+        .await
+        .map_err(OpsError::from)?
+        .ok_or_else(|| {
+            OpsError::ValidationFailed(format!(
+                "Relationship '{}' from '{}' to '{}' does not exist",
+                input.relationship_name, input.source_id, input.target_id
+            ))
+        })?;
+
+    let mut merged = match &previous {
+        Value::Object(map) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    for (key, value) in patch {
+        if value.is_null() {
+            merged.remove(&key);
+        } else {
+            merged.insert(key, value);
+        }
+    }
+    let properties = Value::Object(merged);
+
+    update_relationship_properties(
+        node_service,
+        UpdateRelPropsInput {
+            source_id: input.source_id,
+            relationship_name: input.relationship_name,
+            target_id: input.target_id,
+            properties: properties.clone(),
+        },
+    )
+    .await?;
+
+    Ok(MergeRelPropsOutput {
+        previous,
+        properties,
+    })
+}
+
 // ============================================================================
 // Relationship name resolution
 // ============================================================================
