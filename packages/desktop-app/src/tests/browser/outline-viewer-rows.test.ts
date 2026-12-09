@@ -438,11 +438,8 @@ describe('BaseNodeViewer rows (browser mode)', () => {
     }
   );
 
-  it.each([
-    ['quote-block', 'stored without its prefix'],
-    ['ordered-list', 'stored without its prefix']
-  ])(
-    'Enter on a %s row %s makes a plain text row below it',
+  it.each(['quote-block', 'ordered-list'])(
+    'Enter on a %s row stored without its prefix makes a plain text row below it',
     async (nodeType) => {
       // A node written without its prefix (by the CLI or an agent, say) is never typed
       // into, so no input reverts its type: the row's own Enter handling decides.

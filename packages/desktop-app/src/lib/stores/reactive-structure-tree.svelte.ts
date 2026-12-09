@@ -493,7 +493,7 @@ export class ReactiveStructureTree {
    * within that subtree only. Without `rootId`, the whole tree is checked
    * (tests and diagnostics).
    *
-   * @param nodeIds - Set of all known node IDs (from SharedNodeStore.nodes)
+   * @param nodeIds - Set of all known node IDs (from SharedNodeStore.getAllNodes())
    * @param virtualIds - Additional allowed IDs not in nodeIds (e.g. '__root__', virtual date nodes)
    * @param rootId - Restrict the check to the subtree rooted here
    */

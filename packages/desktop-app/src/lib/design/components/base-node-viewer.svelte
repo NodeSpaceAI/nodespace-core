@@ -137,7 +137,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   );
 
   // Track the viewed node reactively for schema form display
-  // sharedNodeStore.nodes is a SvelteMap, so getNode() tracks at per-node granularity.
+  // The store's nodes are a SvelteMap, so getNode() tracks at per-node granularity.
   const currentViewedNode = $derived.by(() => {
     return nodeId ? sharedNodeStore.getNode(nodeId) : null;
   });

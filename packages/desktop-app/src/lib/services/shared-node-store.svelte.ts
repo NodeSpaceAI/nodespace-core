@@ -1692,7 +1692,7 @@ export class SharedNodeStore {
   }
 
   /**
-   * Get all nodes (returns reactive Map)
+   * All nodes: the store's reactive map, read-only to callers (writes go through the store)
    */
   getAllNodes(): ReadonlyMap<string, Node> {
     return this.nodes;
