@@ -294,10 +294,10 @@ describe('the registered hook command', () => {
     expect(fire('PostToolUse', shell('ls'))).toEqual({});
   });
 
-  it('allows a call the session has no reason to refuse, and refuses once the task changed under it, until the user speaks', () => {
+  it('allows a call the session has no reason to refuse, and refuses once the task it holds changed under it, until the user speaks', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    expect(fire('PostToolUse', shell('nodespace node get t1'))).toEqual({});
+    expect(fire('PostToolUse', shell('nodespace node set-status t1 in_progress'))).toEqual({});
 
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
 
@@ -318,6 +318,18 @@ describe('the registered hook command', () => {
     // The first call after a user message does.
     fire('PreInvocation', { invocationNum: 0 });
     expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
+  });
+
+  it('allows a call when a task it only read changed, and carries a note to the model\'s next call', () => {
+    fire('SessionStart');
+    writeTranscript(4, 'ok');
+    fire('PostToolUse', shell('nodespace node get t1'));
+
+    set('item', item(4, 'c2'));
+    set('context', 'c2');
+
+    expect(fire('PreToolUse', shell('echo hi'))).toEqual({ decision: 'allow' });
+    expect(messageOf(fire('PreInvocation', { invocationNum: 1 }))).toContain('(t1) changed since it was read');
   });
 
   it('names a changed skill list on the first model call after a user message, with the list itself', () => {
@@ -351,7 +363,7 @@ describe('the registered hook command', () => {
 
     const note = messageOf(fire('PreInvocation', { invocationNum: 1 }));
 
-    expect(note).toContain('What governs the item you are working on');
+    expect(note).toContain('What governs the item you read');
     // Delivered once.
     expect(fire('PreInvocation', { invocationNum: 1 })).toEqual({});
   });
@@ -378,7 +390,7 @@ describe('the registered hook command', () => {
   it('continues a resumed conversation from its saved state, and starts one with none', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    fire('PostToolUse', shell('nodespace node get t1'));
+    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire('PreToolUse', shell('echo hi'))!.decision).toBe('deny');
@@ -437,14 +449,14 @@ describe('the registered hook command', () => {
 
     const note = messageOf(fire('PreInvocation', { invocationNum: 0 }));
 
-    expect(note).toContain('What governs the item you are working on');
+    expect(note).toContain('What governs the item you read');
     expect(fire('PreInvocation', { invocationNum: 0 })).toEqual({});
   });
 
   it('still refuses when its state cannot be written', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    fire('PostToolUse', shell('nodespace node get t1'));
+    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');
     chmodSync(join(TMP, '.nodespace', 'antigravity-sessions'), 0o555);
@@ -459,7 +471,7 @@ describe('the registered hook command', () => {
   it('does not take a call with no invocation number for a user message', () => {
     fire('SessionStart');
     writeTranscript(4, 'ok');
-    fire('PostToolUse', shell('nodespace node get t1'));
+    fire('PostToolUse', shell('nodespace node set-status t1 in_progress'));
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire('PreToolUse', shell('echo hi'))!.decision).toBe('deny');

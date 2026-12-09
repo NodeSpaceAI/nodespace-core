@@ -1,7 +1,7 @@
 {
   "name": "nodespace",
   "version": "0.1.0",
-  "description": "Puts NodeSpace in the session: checks it is reachable, finds the project for the checkout, lists the graph's skills in the system prompt, and says when they or the item being worked on change.",
+  "description": "Puts NodeSpace in the session: checks it is reachable, finds the project for the checkout, lists the graph's skills in the system prompt, and says when they or the item it watches change.",
   "author": { "name": "NodeSpace", "url": "https://nodespace.ai" },
   "license": "FSL-1.1-ALv2",
   "types": "./types/index.d.ts",

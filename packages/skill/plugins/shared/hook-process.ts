@@ -109,6 +109,7 @@ function isState(value: unknown): value is SessionState {
     (value.item === null ||
       (isRecord(value.item) &&
         typeof value.item.id === 'string' &&
+        typeof value.item.isHeld === 'boolean' &&
         Array.isArray(value.item.paths) &&
         Array.isArray(value.item.parts) &&
         isRecord(value.item.fields))) &&

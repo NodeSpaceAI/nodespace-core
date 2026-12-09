@@ -264,6 +264,8 @@ const COMPOSE = { model: 'm', promptModel: 'm', surfaces: [], tools: [], outputS
 
 const prompt = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } as const })
 const bash = (command: string) => ({ tool: 'Bash', command }) as const
+/** The session's own claim of t1: it starts work on it. The fake item is already at `in_progress`. */
+const CLAIM = bash('nodespace node set-status t1 in_progress')
 const nodespaceCalls = (w: World) => w.calls.filter(argv => argv[0] === 'nodespace')
 
 describe('session start', () => {
@@ -572,14 +574,16 @@ describe('a session NodeSpace launched', () => {
     expect(opening).toContain('`nodespace node get t1`')
     expect(seen.context[1]).toBeUndefined()
 
-    // Someone else finishes the task: the watch the opening set refuses the next tool call.
+    // Someone else finishes the task: the watch the opening set notes it. The
+    // launch hands the task over; the session holds it only once it claims it.
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } }
     w.contextVersion = 'c2'
     await clock.advance(61_000)
 
-    const refused = await $.tool.call(bash('ls'))
+    const ran = await $.tool.call(bash('ls'))
 
-    expect(refused.deny).toContain('changed under it')
+    expect(ran.deny).toBeUndefined()
+    expect(ran.context?.[0]).toContain('(t1) changed since it was read')
   })
 
   test('reading another task leaves the watch on the launched task', async ($, on) => {
@@ -596,7 +600,7 @@ describe('a session NodeSpace launched', () => {
     w.contextVersion = 'c2'
     await clock.advance(61_000)
 
-    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+    expect((await $.tool.call(bash('ls'))).context?.[0]).toContain('(t1) changed since it was read')
   })
 
   test('a read of the held item again takes the paths it names', async ($, on) => {
@@ -808,7 +812,7 @@ describe('the skill list on each prompt', () => {
   })
 })
 
-describe('the item being worked on', () => {
+describe('the watched item', () => {
   test('with no item a tool call runs no command', async ($, on) => {
     const w = world()
     const { clock } = host(on, w)
@@ -876,7 +880,7 @@ describe('the item being worked on', () => {
     w.contextVersion = 'c2'
     await clock.advance(60_000)
 
-    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+    expect((await $.tool.call(bash('ls'))).context?.[0]).toContain('(t1) changed since it was read')
   })
 
   test('the task read after a design page is watched, not the page', async ($, on) => {
@@ -891,7 +895,7 @@ describe('the item being worked on', () => {
     w.contextVersion = 'c2'
     await clock.advance(60_000)
 
-    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+    expect((await $.tool.call(bash('ls'))).context?.[0]).toContain('(t1) changed since it was read')
   })
 
   test('reading the next task moves the watch to it', async ($, on) => {
@@ -948,12 +952,13 @@ describe('the item being worked on', () => {
     expect(w.calls.length).toBe(before + 1)
   })
 
-  test('an item changed under the session refuses tool calls until the user replies', async ($, on) => {
+  test('an item the session holds changed under it refuses tool calls until the user replies', async ($, on) => {
     const w = world()
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
     await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -994,7 +999,7 @@ describe('the item being worked on', () => {
     const after = await $.tool.call(bash('ls'))
 
     expect(seen.tools).toBe(tools + 2)
-    expect(ran.context?.[0]).toContain('What governs the item you are working on (t1) changed')
+    expect(ran.context?.[0]).toContain('What governs the item you read (t1) changed')
     expect(ran.context?.[0]).toContain('- title: Add the gauge')
     expect(ran.context?.[0]).toContain('- changed: spec node "Gauge spec"')
     expect(ran.context?.[0]).toContain('- now applies: skill "Reviewing a change"')
@@ -1005,19 +1010,19 @@ describe('the item being worked on', () => {
   // The plugin reads none of these lines: the CLI journals the write wherever
   // it runs, and the journal is what says the change is the session's own.
   for (const command of [
-    'nodespace node set-status t1 done --version 3',
+    'nodespace node update t1 --content x --version 3',
     './scripts/finish-task.sh',
-    'for id in t1; do nodespace node set-status $id done; done',
-    'nodespace node set-status t1 done &',
+    'for id in t1; do nodespace node update $id --content x; done',
+    'nodespace node update t1 --content x &',
   ]) {
     test(`a write by \`${command}\` is the session's own through the journal`, async ($, on) => {
       const w = world()
       const { clock, seen } = host(on, w)
 
       await $.session.start(START)
-      await $.tool.call(bash('nodespace node get t1'))
+      await $.tool.call(CLAIM)
 
-      seen.onTool = () => write(w, 4)
+      seen.onTool = () => write(w, 4, 'in_progress')
       await $.tool.call(bash(command))
       seen.onTool = () => {}
       await clock.advance(60_000)
@@ -1066,16 +1071,16 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     // The session's write lands as version 4, and another process writes 5
     // before the next check: the journal holds 4 only.
     seen.onTool = () => {
-      write(w, 4)
+      write(w, 4, 'in_progress')
       w.item = { id: 't1', version: 5, title: 'Add the gauge', properties: { status: 'cancelled' } }
       w.contextVersion = 'c5'
     }
-    await $.tool.call(bash('nodespace node set-status t1 done --version 3'))
+    await $.tool.call(bash('nodespace node update t1 --content x --version 3'))
     seen.onTool = () => {}
     await clock.advance(60_000)
 
@@ -1090,7 +1095,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     wrote(w, 'other', 4)
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
@@ -1122,7 +1127,7 @@ describe('the item being worked on', () => {
     expect(ran.context).toBeUndefined()
   })
 
-  test("a write command makes no check of its own, before or after", async ($, on) => {
+  test("a write command makes no check of its own, before or after; a status move reads the item once", async ($, on) => {
     const w = world()
     const { seen } = host(on, w)
 
@@ -1132,10 +1137,14 @@ describe('the item being worked on', () => {
     const calls = w.calls.length
 
     seen.onTool = () => write(w, 4)
-    await $.tool.call(bash('nodespace node set-status t1 done --version 3'))
+    await $.tool.call(bash('nodespace node update t1 --content x --version 3'))
     await $.tool.call(bash('./scripts/finish-task.sh'))
 
     expect(w.calls.length).toBe(calls)
+
+    // What a status move did is read from the item after it: no version check.
+    await $.tool.call(bash('nodespace node set-status t1 done'))
+    expect(w.calls.slice(calls)).toEqual([['nodespace', '--json', 'node', 'get', 't1']])
   })
 
   test('a journal that cannot be read blocks nothing', async ($, on) => {
@@ -1155,12 +1164,12 @@ describe('the item being worked on', () => {
     expect(seen.tools).toBe(tools + 1)
   })
 
-  test('a deleted item refuses tool calls until the user replies', async ($, on) => {
+  test('a deleted item the session holds refuses tool calls until the user replies', async ($, on) => {
     const w = world()
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     w.item = null
     await clock.advance(60_000)
@@ -1185,6 +1194,30 @@ describe('the item being worked on', () => {
     expect(w.calls.length).toBe(calls)
   })
 
+  test('a deleted item the session only read is a note, and is watched no more', async ($, on) => {
+    const w = world()
+    const { clock, seen } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    w.item = null
+    await clock.advance(60_000)
+
+    const tools = seen.tools
+    const ran = await $.tool.call(bash('ls'))
+
+    expect(ran.deny).toBeUndefined()
+    expect(ran.context?.[0]).toContain('(t1) no longer exists')
+    expect(seen.tools).toBe(tools + 1)
+
+    const calls = w.calls.length
+
+    await clock.advance(60_000)
+    await $.tool.call(bash('ls'))
+    expect(w.calls.length).toBe(calls)
+  })
+
   test('a read that failed for any other reason is not a deleted item', async ($, on) => {
     const w = world()
     const { clock, seen } = host(on, w)
@@ -1206,7 +1239,7 @@ describe('the item being worked on', () => {
     const { clock, seen } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
     w.contextVersion = 'c2'
@@ -1231,7 +1264,7 @@ describe('the item being worked on', () => {
     const { clock } = host(on, w)
 
     await $.session.start(START)
-    await $.tool.call(bash('nodespace node get t1'))
+    await $.tool.call(CLAIM)
 
     w.item = {
       id: 't1',
@@ -1297,6 +1330,196 @@ describe('the item being worked on', () => {
     await clock.advance(60_000)
     await $.tool.call(bash('ls'))
     expect(seen.tools).toBe(tools + 2)
+  })
+})
+
+describe('the item the session holds: the one its own command claimed, not the one it last read', () => {
+  const opened = (w: World) => {
+    w.item = { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'open' } }
+  }
+
+  // A coordinating session reads an issue before it starts an agent on it; the agent then
+  // claims it and moves it to review. Neither change is a surprise, so neither stops the session.
+  test('a session that read an item is not stopped when another actor claims it and moves it to review', async ($, on) => {
+    const w = world()
+    const { clock, seen } = host(on, w)
+
+    opened(w)
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'in_progress' } }
+    w.contextVersion = 'c4'
+    await clock.advance(60_000)
+
+    const claimed = await $.tool.call(bash('ls'))
+
+    expect(claimed.deny).toBeUndefined()
+    expect(claimed.context?.[0]).toContain('(t1) changed since it was read')
+    expect(claimed.context?.[0]).toContain('- status: "open" -> "in_progress"')
+    expect(claimed.context?.[0]).toContain('has not claimed it')
+
+    w.item = { id: 't1', version: 5, title: 'Add the gauge', properties: { status: 'in_review' } }
+    w.contextVersion = 'c5'
+    await clock.advance(60_000)
+
+    const tools = seen.tools
+    const reviewed = await $.tool.call(bash('ls'))
+
+    expect(reviewed.deny).toBeUndefined()
+    expect(reviewed.context?.[0]).toContain('- status: "in_progress" -> "in_review"')
+    expect(seen.tools).toBe(tools + 1)
+  })
+
+  for (const command of [
+    'nodespace node set-status t1 in_progress --version 3',
+    'nodespace relationship create --from p1 --type tasks --to t1',
+    'nodespace relationship create --from=p1 --type=tasks --to=t1',
+  ]) {
+    test(`\`${command}\` holds the item, and another actor's change then stops the session`, async ($, on) => {
+      const w = world()
+      const { clock } = host(on, w)
+
+      await $.session.start(START)
+      await $.tool.call(bash('nodespace node get t1'))
+      await $.tool.call(bash(command))
+
+      w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+      w.contextVersion = 'c4'
+      await clock.advance(60_000)
+
+      expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+    })
+  }
+
+  for (const command of [
+    'nodespace node set-status t1 in_progress --dry-run',
+    'nodespace relationship create --from t1 --type blocks --to t1',
+  ]) {
+    test(`\`${command}\` holds nothing`, async ($, on) => {
+      const w = world()
+      const { clock } = host(on, w)
+
+      opened(w)
+      await $.session.start(START)
+      await $.tool.call(bash('nodespace node get t1'))
+      await $.tool.call(bash(command))
+
+      w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+      w.contextVersion = 'c4'
+      await clock.advance(60_000)
+
+      expect((await $.tool.call(bash('ls'))).context?.[0]).toContain('changed since it was read')
+    })
+  }
+
+  test('a status move that did not take holds nothing', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    opened(w)
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+    // Refused at a stale version: the item is still open when the hook reads it.
+    await $.tool.call(bash('nodespace node set-status t1 in_progress --version 2'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c4'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toBeUndefined()
+  })
+
+  for (const status of ['in_review', 'ready_to_merge', 'done', 'cancelled']) {
+    test(`moving the held item to ${status} lets it go: a later change no longer stops the session`, async ($, on) => {
+      const w = world()
+      const { clock, seen } = host(on, w)
+
+      await $.session.start(START)
+      await $.tool.call(CLAIM)
+
+      seen.onTool = () => write(w, 4, status)
+      await $.tool.call(bash(`nodespace node set-status t1 ${status}`))
+      seen.onTool = () => {}
+
+      w.item = { id: 't1', version: 5, title: 'Add the gauge', properties: { status: 'open' } }
+      w.contextVersion = 'c5'
+      await clock.advance(60_000)
+
+      const ran = await $.tool.call(bash('ls'))
+
+      expect(ran.deny).toBeUndefined()
+      expect(ran.context?.[0]).toContain('(t1) changed since it was read')
+    })
+  }
+
+  test('a status not past in_progress keeps the item held', async ($, on) => {
+    const w = world()
+    const { clock, seen } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(CLAIM)
+
+    seen.onTool = () => write(w, 4, 'changes_requested')
+    await $.tool.call(bash('nodespace node set-status t1 changes_requested'))
+    seen.onTool = () => {}
+
+    w.item = { id: 't1', version: 5, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c5'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it: it went from version 3 to 5')
+  })
+
+  test("a change someone else makes between the session's own status move and the read after it is still reported", async ($, on) => {
+    const w = world()
+    const { clock, seen } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(CLAIM)
+
+    seen.onTool = () => {
+      write(w, 4, 'changes_requested')
+      w.item = { id: 't1', version: 5, title: 'Add the gauge, rescoped', properties: { status: 'changes_requested' } }
+      w.contextVersion = 'c5'
+    }
+    await $.tool.call(bash('nodespace node set-status t1 changes_requested'))
+    seen.onTool = () => {}
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it: it went from version 3 to 5')
+  })
+
+  test('reading another task or taking one from a queue leaves the hold where it is', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w, {}, '1 item(s):\n\n--- item 1 (context version n) ---\nid:              t2\ntype:            task')
+
+    await $.session.start(START)
+    await $.tool.call(CLAIM)
+    await $.tool.call(bash('nodespace node get t2'))
+    await $.tool.call(bash('nodespace query run "Ready" --with-context --limit 1'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c4'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) changed under it')
+  })
+
+  test('a claim of another item moves the hold to it', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(CLAIM)
+    await $.tool.call(bash('nodespace relationship create --from p1 --type tasks --to t2'))
+
+    w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'cancelled' } }
+    w.contextVersion = 'c4'
+    await clock.advance(60_000)
+
+    expect((await $.tool.call(bash('ls'))).deny).toBeUndefined()
+    expect(nodespaceCalls(w).map(argv => argv.join(' ')).filter(line => line.includes('--version-only')).slice(-1)[0]).toContain('node get t2')
   })
 })
 

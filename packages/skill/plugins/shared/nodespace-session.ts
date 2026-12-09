@@ -49,13 +49,19 @@ type Skill = { id: string; title: string; useFor: string; modifiedAt: string }
 /** One thing a context read returned beside the item, and what marks its state. */
 type ContextPart = { key: string; label: string; stamp: string }
 
-/** How the item being worked on was taken: see `adopts`. */
+/** How the watched item came to be watched: see `adopts`. */
 type Taken = 'launch' | 'queue' | 'read'
 
-/** The item the session is working on, as its context last read. */
+/**
+ * The item the session watches, as its context last read. It is held, the
+ * item the session is working on, only once one of the session's own commands
+ * claimed it: see `claimOf`. A change to a held item by anyone else stops the
+ * session; a change to an item it only read is a note.
+ */
 type Item = {
   id: string
   taken: Taken
+  isHeld: boolean
   /** The `--follow` flags of the read, repeated on every later one. */
   paths: string[]
   title: string
@@ -533,17 +539,90 @@ function contextRead(words: readonly string[]): Target | null {
 }
 
 /**
- * Whether a `node get` makes the node it read the item being worked on. Taking
- * one item from a queue always does. A `node get` also reads pages, decisions
- * and skills, so it does when no item is held, or when it read the held item
- * again (with the paths it named this time). A node that is work, one that
- * carries a `status` as a task does, also takes the place of an item a read
- * chose, so reading the next task moves the watch there; it never takes the
- * place of the item the session was launched for or took from a queue, which
- * a task read for reference must not displace.
+ * Whether a `node get` makes the node it read the watched item. Taking one
+ * item from a queue always does, unless an item is held. A `node get` also
+ * reads pages, decisions and skills, so it does when nothing is watched, or
+ * when it read the watched item again (with the paths it named this time). A
+ * node that is work, one that carries a `status` as a task does, also takes
+ * the place of an item a read chose, so reading the next task moves the watch
+ * there; it never takes the place of a held item, or of the item the session
+ * was launched for or took from a queue, which a task read for reference must
+ * not displace.
  */
-function adopts(held: { id: string; taken: Taken } | null, read: { id: string; fields: Record<string, string> }): boolean {
-  return held === null || held.id === read.id || (held.taken === 'read' && 'status' in read.fields)
+function adopts(
+  watched: { id: string; taken: Taken; isHeld: boolean } | null,
+  read: { id: string; fields: Record<string, string> },
+): boolean {
+  return (
+    watched === null ||
+    watched.id === read.id ||
+    (!watched.isHeld && watched.taken === 'read' && 'status' in read.fields)
+  )
+}
+
+/** The status that claims an item: the session starts work on it. */
+const CLAIMED_STATUS = 'in_progress'
+/** The statuses past `in_progress`: a session that moves its held item to one lets go of it. */
+const RELEASED_STATUSES = ['in_review', 'ready_to_merge', 'done', 'cancelled']
+/** The relationship a person assigns a task with: `--from <person> --type tasks --to <task>`. */
+const ASSIGNING_RELATIONSHIP = 'tasks'
+
+/**
+ * A command that claims an item or moves its status: `node set-status <id>
+ * <status>`, or an assignment, `relationship create --type tasks --to <id>`.
+ * What a status move did is judged from the item's status read after it ran,
+ * so one that was refused holds nothing; an assignment holds the item it names.
+ */
+type Claim = { id: string; kind: 'status' | 'assign' }
+
+function claimOf(words: readonly string[]): Claim | null {
+  const positional = (from: number): string[] => {
+    const found: string[] = []
+
+    for (let i = from; i < words.length; i += 1) {
+      const word = words[i] ?? ''
+
+      if (word === '--version') {
+        i += 1
+      } else if (!word.startsWith('-')) {
+        found.push(word)
+      }
+    }
+
+    return found
+  }
+
+  // A dry run writes nothing, so it claims nothing.
+  if (words.includes('--dry-run')) {
+    return null
+  }
+
+  if (words[0] === 'node' && words[1] === 'set-status') {
+    const [id = ''] = positional(2)
+
+    return id ? { id, kind: 'status' } : null
+  }
+
+  if (words[0] === 'relationship' && words[1] === 'create') {
+    const flag = (name: string): string => {
+      const at = words.indexOf(name)
+      const inline = words.find(word => word.startsWith(`${name}=`))
+
+      return at >= 0 ? (words[at + 1] ?? '') : (inline?.slice(name.length + 1) ?? '')
+    }
+    const id = flag('--to')
+
+    return flag('--type') === ASSIGNING_RELATIONSHIP && id ? { id, kind: 'assign' } : null
+  }
+
+  return null
+}
+
+/** An item's status as a plain value, from the fields a read kept. */
+function statusOf(item: { fields: Record<string, string> }): string {
+  const value = parse(item.fields.status ?? '')
+
+  return typeof value === 'string' ? value : ''
 }
 
 /** The one item a `query run --with-context` printed, when it printed one. */
@@ -589,7 +668,7 @@ function isListing(words: readonly string[]): boolean {
   )
 }
 
-// --- The item being worked on ---------------------------------------------
+// --- The watched item ----------------------------------------------------
 
 function contextArgs(item: Target): string[] {
   return ['node', 'get', item.id, ...item.paths.flatMap(path => ['--follow', path])]
@@ -705,6 +784,23 @@ function deletedReason(held: Item): string {
   return [
     `[NodeSpace] The item this session is working on (${clean(held.id, MAX_VALUE_CHARS)}) no longer exists: it was deleted.`,
     'Stop here. Tell the user what happened and what you have done so far, and wait for their answer. Tool calls are refused until the user replies.',
+  ].join('\n')
+}
+
+/** A read item that was deleted: this session never claimed it, so work goes on. */
+function deletedNote(read: Item): string {
+  return `[NodeSpace] An item this session read (${clean(read.id, MAX_VALUE_CHARS)}) no longer exists: it was deleted. This session had not claimed it, so carry on.`
+}
+
+/** A read item that someone else changed: this session never claimed it, so work goes on. */
+function changedNote(before: Item, now: Item): string {
+  return [
+    `[NodeSpace] An item this session read (${clean(before.id, MAX_VALUE_CHARS)}) changed since it was read: it went from version ${before.nodeVersion} to ${now.nodeVersion}. This session has not claimed it, so the change does not stop the work.`,
+    `<${GRAPH_MARKER}>`,
+    `- title: ${now.title}`,
+    ...fieldChanges(before, now).map(change => `- ${clean(change, 200)}`),
+    `</${GRAPH_MARKER}>`,
+    `Read it again with \`nodespace ${contextArgs(before).join(' ')}\` before you rely on it, and carry on.`,
   ].join('\n')
 }
 
@@ -855,6 +951,7 @@ export function createSession(
       // The node's own id, not the prefix the read may have named it by.
       id: text(node.id) || target.id,
       taken,
+      isHeld: false,
       paths: [...target.paths],
       title: labelOf(node),
       contextVersion: text(parsed.version),
@@ -973,7 +1070,7 @@ export function createSession(
     }
   }
 
-  // --- The item being worked on --------------------------------------------
+  // --- The watched item ---------------------------------------------------
 
   /** Refuses tool calls over an item that no longer exists, and stops watching it. */
   function refuse(reason: string): Verdict {
@@ -988,10 +1085,11 @@ export function createSession(
 
   /**
    * Compares the item's context with the one last seen. One command when
-   * nothing moved, a second to read what did. The node itself changing (it
-   * was finished, cancelled or edited by someone else) refuses tool calls;
-   * anything else the read returns changing is a note. A check that fails
-   * says nothing, except one that finds the item deleted.
+   * nothing moved, a second to read what did. A held item itself changing
+   * (finished, cancelled or edited by someone else) or being deleted refuses
+   * tool calls; the same of an item the session only read is a note, and so is
+   * anything else the read returns changing. A check that fails says nothing,
+   * except one that finds the item deleted.
    */
   async function checkItem(held: Item): Promise<Verdict> {
     const ran = await nodespace([...contextArgs(held), '--version-only'])
@@ -999,7 +1097,17 @@ export function createSession(
     if (!ran.ok) {
       // A deleted item is told apart from a failed read by the CLI's own
       // answer: only that stops the session. Any other failure says nothing.
-      return isDeleted(ran.stdout, held.id) ? refuse(deletedReason(held)) : null
+      if (!isDeleted(ran.stdout, held.id)) {
+        return null
+      }
+
+      if (held.isHeld) {
+        return refuse(deletedReason(held))
+      }
+
+      item = null
+
+      return { note: deletedNote(held) }
     }
 
     const parsed = parse(ran.stdout)
@@ -1009,12 +1117,13 @@ export function createSession(
       return null
     }
 
-    const now = await readItem(held, held.taken)
+    const read = await readItem(held, held.taken)
 
-    if (!now) {
+    if (!read) {
       return null
     }
 
+    const now = { ...read, isHeld: held.isHeld }
     const own = await readJournal()
 
     // Another check, run alongside this one, has already refused.
@@ -1030,6 +1139,10 @@ export function createSession(
       // becomes the baseline. Only the node's current version is attributed.
       if (own === null || own.get(held.id)?.has(now.nodeVersion)) {
         return null
+      }
+
+      if (!held.isHeld) {
+        return { note: changedNote(held, now) }
       }
 
       blocked = [
@@ -1053,13 +1166,41 @@ export function createSession(
 
     return {
       note: [
-        `[NodeSpace] What governs the item you are working on (${clean(held.id, MAX_VALUE_CHARS)}) changed since you read it. The item itself did not.`,
+        `[NodeSpace] What governs the item you ${held.isHeld ? 'are working on' : 'read'} (${clean(held.id, MAX_VALUE_CHARS)}) changed since you read it. The item itself did not.`,
         `<${GRAPH_MARKER}>`,
         `- title: ${now.title}`,
         ...(changes.length > 0 ? changes.map(change => `- ${change}`) : ['- its context changed']),
         `</${GRAPH_MARKER}>`,
         `Read it again with \`nodespace ${contextArgs(held).join(' ')}\` before your next write, and carry on.`,
       ].join('\n'),
+    }
+  }
+
+  /**
+   * What the session's own claim or status move did, judged from the item's
+   * status read after it: `in_progress`, or an assignment, holds it; a status
+   * past `in_progress` lets the held item go, and it is watched from then on as
+   * an item read. Any other status leaves a held item held. An item already
+   * watched keeps the baseline it had: the journal says which of the changes
+   * since were the session's own, and a change someone else made just before
+   * this read is still reported.
+   */
+  async function settleClaim(claim: Claim): Promise<void> {
+    const watched = item
+    const read = await readItem({ id: claim.id, paths: watched?.id === claim.id ? watched.paths : [] }, 'read')
+
+    if (!read) {
+      return
+    }
+
+    const status = statusOf(read)
+    const isClaimed = claim.kind === 'assign' || status === CLAIMED_STATUS
+
+    if (watched !== null && watched.id === read.id) {
+      item = { ...watched, isHeld: isClaimed || (watched.isHeld && !RELEASED_STATUSES.includes(status)) }
+    } else if (isClaimed) {
+      item = { ...read, isHeld: true }
+      lastCheckedAt = host.now()
     }
   }
 
@@ -1240,10 +1381,11 @@ export function createSession(
           fetched = [...new Set([...fetched, ...skillsIn(output, skills)])]
         }
 
-        // The item the session works on: the latest read, by the rule of
-        // `adopts`.
+        // The item the session watches: the latest read, by the rule of
+        // `adopts`; and the latest claim or status move, by `claimOf`.
         let target: Target | null = null
         let isPickUp = false
+        let claim: Claim | null = null
 
         for (const words of invocations) {
           const queued = singleQueueItem(words, output)
@@ -1256,14 +1398,20 @@ export function createSession(
             target = named
             isPickUp = false
           }
+
+          claim = claimOf(words) ?? claim
         }
 
         const read = target ? await readItem(target, isPickUp ? 'queue' : 'read') : null
 
-        if (read && (isPickUp || adopts(item, read))) {
-          // A read of the held item keeps how it was taken.
-          item = !isPickUp && item !== null && read.id === item.id ? { ...read, taken: item.taken } : read
+        if (read && (isPickUp ? !item?.isHeld || item.id === read.id : adopts(item, read))) {
+          // A read of the watched item keeps how it was taken and whether it is held.
+          item = item !== null && read.id === item.id ? { ...read, taken: item.taken, isHeld: item.isHeld } : read
           lastCheckedAt = host.now()
+        }
+
+        if (claim) {
+          await settleClaim(claim)
         }
       }),
   }

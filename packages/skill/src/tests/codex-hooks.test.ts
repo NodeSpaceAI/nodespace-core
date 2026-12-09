@@ -219,9 +219,9 @@ describe('the registered hook command', () => {
     expect(fire({ hook_event_name: 'PreToolUse', session_id: '../x', ...shell('ls') })).toBeNull();
   });
 
-  it('refuses the next call once the task changed under the session, until the user speaks', () => {
+  it('refuses the next call once the task it holds changed under the session, until the user speaks', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
 
     set('item', item(4, 'c2'));
     set('context', 'c2');
@@ -241,9 +241,22 @@ describe('the registered hook command', () => {
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
   });
 
+  it('refuses nothing when a task it only read changed, and carries a note onto the call\'s result', () => {
+    begin();
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+
+    set('item', item(4, 'c2'));
+    set('context', 'c2');
+
+    expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
+    expect(fire({ hook_event_name: 'PostToolUse', ...shell('echo hi', 'hi') })!.hookSpecificOutput.additionalContext).toContain(
+      '(t1) changed since it was read'
+    );
+  });
+
   it('refuses nothing in a conversation whose prompt hook never ran, which could not lift it', () => {
     // Codex runs the hooks the user has trusted and skips the rest.
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
 
@@ -298,14 +311,14 @@ describe('the registered hook command', () => {
     const result = fire({ hook_event_name: 'PostToolUse', ...shell('echo hi', 'hi') })!;
 
     expect(result.hookSpecificOutput.hookEventName).toBe('PostToolUse');
-    expect(result.hookSpecificOutput.additionalContext).toContain('What governs the item you are working on');
+    expect(result.hookSpecificOutput.additionalContext).toContain('What governs the item you read');
     // Delivered once.
     expect(fire({ hook_event_name: 'PostToolUse', ...shell('echo hi', 'hi') })).toEqual({});
   });
 
   it('continues a resumed thread from its saved state, and starts one with none', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
@@ -327,7 +340,7 @@ describe('the registered hook command', () => {
 
   it('does not prune the thread it is continuing, however long it was idle', () => {
     begin();
-    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node set-status t1 in_progress') });
     set('item', item(4, 'c2'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
