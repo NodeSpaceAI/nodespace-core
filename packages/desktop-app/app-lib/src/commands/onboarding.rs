@@ -593,7 +593,8 @@ async fn cli_resolves_on_path() -> bool {
 }
 
 /// Install the NodeSpace skill into detected agents (delegates to skill_setup).
-/// Idempotent when called via the onboarding wizard; marks skill_configured in config.
+/// Idempotent when called via the onboarding wizard. It does not write
+/// skill_configured: finishing the wizard does ([`complete_onboarding`]).
 ///
 /// Returns the full result (not just success/failure) so the wizard can name
 /// which agents actually got the skill, and which were detected but had
@@ -687,16 +688,39 @@ pub async fn remove_skill(app_handle: tauri::AppHandle) -> Result<(), String> {
 /// `dismiss_identity_backfill_prompt`: a user who just said no to the exact
 /// same prompt during first-run setup should not be hit with the standalone
 /// backfill nudge on their very next launch.
+///
+/// `path_configured` and `skill_configured` say what this run of the wizard
+/// set up. They only set a flag: a step skipped because it was already set up
+/// leaves its flag as it was. Removing the PATH entry or the skill clears it.
 #[tauri::command]
 pub async fn complete_onboarding(
     path_configured: bool,
     skill_configured: bool,
     identity_skipped: bool,
 ) -> Result<(), String> {
-    update_config(|cfg| {
+    record_onboarding_completed(
+        &nodespace_dir()?,
+        path_configured,
+        skill_configured,
+        identity_skipped,
+    )
+    .await
+}
+
+async fn record_onboarding_completed(
+    dir: &Path,
+    path_configured: bool,
+    skill_configured: bool,
+    identity_skipped: bool,
+) -> Result<(), String> {
+    update_config_at(dir, |cfg| {
         cfg.onboarding_completed = true;
-        cfg.integrations.path_configured = path_configured;
-        cfg.integrations.skill_configured = skill_configured;
+        if path_configured {
+            cfg.integrations.path_configured = true;
+        }
+        if skill_configured {
+            cfg.integrations.skill_configured = true;
+        }
         if identity_skipped {
             cfg.identity_prompt_dismissed = true;
         }
@@ -1410,6 +1434,37 @@ mod tests {
         let cfg = read_config_at(dir.path()).await.expect("read");
         assert!(!cfg.integrations.desktop_client_declined);
         assert!(cfg.onboarding_completed);
+    }
+
+    /// Finishing setup again past steps that were already set up keeps their
+    /// flags, and records setup as completed.
+    #[tokio::test]
+    async fn completing_setup_keeps_the_flags_already_saved() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        update_config_at(dir.path(), |cfg| {
+            cfg.integrations.path_configured = true;
+            cfg.integrations.skill_configured = true;
+        })
+        .await
+        .expect("seed");
+
+        record_onboarding_completed(dir.path(), false, false, false)
+            .await
+            .expect("complete");
+
+        let cfg = read_config_at(dir.path()).await.expect("read");
+        assert!(cfg.onboarding_completed);
+        assert!(cfg.integrations.path_configured);
+        assert!(cfg.integrations.skill_configured);
+        assert!(!cfg.identity_prompt_dismissed);
+
+        record_onboarding_completed(dir.path(), true, true, true)
+            .await
+            .expect("complete again");
+        let cfg = read_config_at(dir.path()).await.expect("read");
+        assert!(cfg.integrations.path_configured);
+        assert!(cfg.integrations.skill_configured);
+        assert!(cfg.identity_prompt_dismissed);
     }
 
     /// An unparseable config must abort the update rather than write defaults

@@ -15,6 +15,7 @@
     open = false,
     onClose,
     identityOnly = false,
+    rerun = false,
   }: {
     open: boolean;
     onClose: () => void;
@@ -25,6 +26,13 @@
      * rather than re-running the whole first-launch wizard.
      */
     identityOnly?: boolean;
+    /**
+     * Setup run again from Settings after it was completed. It asks about
+     * everything the machine could use: it says so for an integration that is
+     * already set up, and asks again about a desktop client the user declined
+     * before, since asking for setup again is a fresh ask.
+     */
+    rerun?: boolean;
   } = $props();
 
   // ── types ──────────────────────────────────────────────────────────────────
@@ -145,14 +153,27 @@
   // Whether `nodespace` already resolved on the PATH before we ran
   let pathWasAlreadyConfigured = $state(false);
 
+  // On a re-run, the agents that already have the skill. The skill step says
+  // so, and asks only when a detected agent is still without it. With no agent
+  // detected, an installed skill counts as set up: there is nothing new to
+  // install it into.
+  let skillInstalledAgents = $state<string[]>([]);
+  const skillAlreadyConfigured = $derived(
+    skillInstalledAgents.length > 0 &&
+      detectedAgents.every((agent) => skillInstalledAgents.includes(agent))
+  );
+
   // What configure_path actually did, for the success banner.
   let pathResult = $state<PathConfigResult | null>(null);
 
   // ── desktop client step state ────────────────────────────────────────────
 
-  // The desktop clients to ask about: installed, not connected, and not
-  // already declined. The step exists only while this is non-empty.
+  // The desktop clients to ask about: installed, not connected, and, except on
+  // a re-run, not already declined.
   let desktopOffers = $state<DesktopClientStatus[]>([]);
+  // On a re-run, the installed clients that are already connected, which the
+  // step reports instead of asking about.
+  let desktopConnected = $state<DesktopClientStatus[]>([]);
   let desktopDone = $state(false);
 
   // Both probes decide which steps follow, so the user cannot move past the
@@ -182,8 +203,12 @@
   let desktopFoundLate = $state(false);
   const desktopStillChecking = $derived(desktopProbed && !desktopAnswered);
 
-  const showDesktop = $derived(desktopOffers.length > 0);
+  // The step exists only while there is a client to ask about or report.
+  const showDesktop = $derived(desktopOffers.length > 0 || desktopConnected.length > 0);
   const desktopNames = $derived(desktopOffers.map((offer) => offer.displayName).join(' and '));
+  const connectedNames = $derived(
+    desktopConnected.map((client) => client.displayName).join(' and ')
+  );
 
   // ── derived step sequence ──────────────────────────────────────────────────
 
@@ -219,7 +244,9 @@
     if (identityOnly) {
       currentStep = 'identity';
     } else {
-      invoke<OnboardingStatus>('check_onboarding_status')
+      // `check_onboarding_status` probes the PATH only while setup is
+      // incomplete, so a re-run asks for the status that always probes.
+      invoke<OnboardingStatus>(rerun ? 'get_integrations_status' : 'check_onboarding_status')
         .then((status) => {
           pathWasAlreadyConfigured = status.pathAlreadyConfigured;
           log.debug('Onboarding status loaded', {
@@ -232,7 +259,7 @@
 
       // Separate from the status call above: answering this costs a
       // subprocess, and only the skill step needs it.
-      withDeadline(invoke<DetectedAgents>('detect_agents'))
+      const agentsProbe = withDeadline(invoke<DetectedAgents>('detect_agents'))
         .then((result) => {
           detectedAgents = result.agents;
           // Offer the step when agents were found, and also when detection
@@ -250,19 +277,38 @@
           // failing inside it: offer the step with generic wording.
           showSkill = true;
           log.warn('Could not detect agents', err);
-        })
-        .finally(() => {
-          agentsProbed = true;
         });
+      const skillProbe = rerun
+        ? withDeadline(invoke<SkillSetupResult>('get_skill_setup_status'))
+            .then((result) => {
+              if (result.success) skillInstalledAgents = result.agentsInstalled;
+            })
+            .catch((err) => {
+              // Unknown, so the step asks as it does on a first launch.
+              log.warn('Could not read the skill setup status', err);
+            })
+        : Promise.resolve();
+      void Promise.all([agentsProbe, skillProbe]).finally(() => {
+        agentsProbed = true;
+      });
 
       desktopDeadline = setTimeout(() => {
         desktopProbed = true;
       }, PROBE_DEADLINE_MS);
       invoke<DesktopClientStatus[]>('get_desktop_clients')
         .then((clients) => {
-          const offers = clients.filter((client) => client.offer);
-          desktopFoundLate = currentStep === 'summary' && offers.length > 0;
+          // A re-run is a fresh ask: it offers a client the user declined
+          // before, and reports one that is already connected.
+          const offers = rerun
+            ? clients.filter((client) => client.detected && !client.connected)
+            : clients.filter((client) => client.offer);
+          const connected = rerun
+            ? clients.filter((client) => client.detected && client.connected)
+            : [];
+          desktopFoundLate =
+            currentStep === 'summary' && (offers.length > 0 || connected.length > 0);
           desktopOffers = offers;
+          desktopConnected = connected;
         })
         .catch((err) => {
           // Nothing found, so nothing is asked. Settings reports the failure
@@ -476,7 +522,7 @@
     if (dialogEl.querySelector('input:focus')) return;
     // Connecting writes into another program's file, so that question starts on
     // neither answer: a repeated Enter from the previous step must not say yes.
-    const asking = currentStep === 'desktop' && !stepSuccess;
+    const asking = currentStep === 'desktop' && !stepSuccess && desktopOffers.length > 0;
     const primary = asking
       ? null
       : dialogEl.querySelector<HTMLElement>('.primary-button:not(:disabled)');
@@ -495,7 +541,7 @@
       onkeydown={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label="First-launch setup"
+      aria-label={rerun ? 'Setup' : 'First-launch setup'}
       tabindex="0"
     >
       <!-- Close button -->
@@ -657,7 +703,16 @@
           </p>
         </div>
 
-        {#if stepSuccess}
+        {#if skillAlreadyConfigured && !stepSuccess}
+          <div class="info-banner">
+            Already configured — the skill is installed into {formatAgentList(
+              skillInstalledAgents
+            )}.
+          </div>
+          <div class="step-actions">
+            <button class="primary-button" onclick={nextStep} disabled={probing}>Next</button>
+          </div>
+        {:else if stepSuccess}
           <div class="success-banner">
             {#if skillResult && skillResult.agentsInstalled.length > 0}
               Skill installed into: {formatAgentList(skillResult.agentsInstalled)}. Picked up
@@ -679,6 +734,11 @@
             <button class="primary-button" onclick={nextStep} disabled={probing}>Next</button>
           </div>
         {:else}
+          {#if skillInstalledAgents.length > 0}
+            <div class="info-banner">
+              Already installed into {formatAgentList(skillInstalledAgents)}.
+            </div>
+          {/if}
           {#if stepError}
             <div class="error-banner">{stepError}</div>
           {/if}
@@ -694,7 +754,19 @@
       {/if}
 
       <!-- ── Desktop client step ───────────────────────────────────────── -->
-      {#if currentStep === 'desktop'}
+      {#if currentStep === 'desktop' && desktopOffers.length === 0}
+        <div class="onboarding-header">
+          <h2>Connect your desktop chat apps?</h2>
+          <p>
+            A desktop chat has no terminal, so it reaches NodeSpace through an entry in its own
+            configuration file.
+          </p>
+        </div>
+        <div class="info-banner">Already configured — {connectedNames} is connected.</div>
+        <div class="step-actions">
+          <button class="primary-button" onclick={nextStep}>Next</button>
+        </div>
+      {:else if currentStep === 'desktop'}
         <div class="onboarding-header">
           <h2>Connect {desktopNames} to NodeSpace?</h2>
           <p>
@@ -704,6 +776,10 @@
             active.
           </p>
         </div>
+
+        {#if desktopConnected.length > 0}
+          <div class="info-banner">Already connected: {connectedNames}.</div>
+        {/if}
 
         <ul class="file-list">
           {#each desktopOffers as offer (offer.client)}
@@ -785,9 +861,12 @@
           </li>
 
           {#if showSkill}
-            <li class:configured={skillDone} class:skipped={!skillDone}>
+            <li
+              class:configured={skillDone || skillAlreadyConfigured}
+              class:skipped={!skillDone && !skillAlreadyConfigured}
+            >
               <span class="summary-icon">
-                {#if skillDone}
+                {#if skillDone || skillAlreadyConfigured}
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
@@ -804,12 +883,27 @@
                 {:else}
                   NodeSpace skill
                 {/if}
-                {#if !skillDone}<span class="summary-note">(skipped)</span>{/if}
+                {#if !skillDone && skillAlreadyConfigured}
+                  <span class="summary-note">(already configured)</span>
+                {:else if !skillDone}<span class="summary-note">(skipped)</span>{/if}
               </span>
             </li>
           {/if}
 
-          {#if showDesktop}
+          {#if desktopConnected.length > 0}
+            <li class="configured">
+              <span class="summary-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </span>
+              <span>
+                {connectedNames}
+                <span class="summary-note">(already connected)</span>
+              </span>
+            </li>
+          {/if}
+          {#if desktopOffers.length > 0}
             <li class:configured={desktopDone} class:skipped={!desktopDone}>
               <span class="summary-icon">
                 {#if desktopDone}
@@ -832,7 +926,7 @@
                 {:else if !desktopDone}<span class="summary-note">(not connected)</span>{/if}
               </span>
             </li>
-          {:else if desktopStillChecking}
+          {:else if !showDesktop && desktopStillChecking}
             <li class="skipped">
               <span class="summary-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">

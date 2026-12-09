@@ -36,6 +36,7 @@
     extractNodeIdFromHref
   } from '$lib/utils/external-links';
   import OnboardingWizard from '$lib/components/onboarding/onboarding-wizard.svelte';
+  import { setupWizardStore } from '$lib/stores/setup-wizard.svelte';
   import { startExtensions } from '$lib/plugins/extension-lifecycle';
   import ChromeSlotOutlet from '$lib/plugins/chrome-slot-outlet.svelte';
   import ConflictToast from '$lib/components/conflict-toast.svelte';
@@ -88,13 +89,6 @@
   // because it requires an extension this build does not support (ADR-083 §2).
   // The refusal view replaces the workspace until another database is opened.
   const activeRefusal = $derived(databaseStore.activeRefusal);
-
-  // First-launch onboarding wizard.
-  let showOnboarding = $state(false);
-  // True when this is the backfill nudge (an already-onboarded
-  // install whose seeded local person is still blank) rather than the full
-  // first-launch wizard — see the `identityOnly` prop on OnboardingWizard.
-  let onboardingIdentityOnly = $state(false);
 
   // Conflict journal (ADR-068): load on every startup. The journal works on a
   // purely local install, where windows, the CLI and the agent write
@@ -369,15 +363,12 @@
       invoke<{ completed: boolean }>('check_onboarding_status')
         .then((status) => {
           if (!status.completed) {
-            showOnboarding = true;
+            setupWizardStore.show('first-launch');
             return;
           }
           invoke<boolean>('should_prompt_identity_backfill')
             .then((shouldPrompt) => {
-              if (shouldPrompt) {
-                onboardingIdentityOnly = true;
-                showOnboarding = true;
-              }
+              if (shouldPrompt) setupWizardStore.show('identity');
             })
             .catch((err) => log.debug('Could not check identity backfill status:', err));
         })
@@ -726,17 +717,16 @@
       <StatusBar />
     </div>
 
-    <!-- First-launch onboarding wizard (or the identity backfill nudge) -->
-    <!-- Mounted only while shown: mounting probes the machine, and reads
-         `identityOnly` once. -->
-    {#if showOnboarding}
+    <!-- Setup wizard: first launch, the identity backfill nudge, or a re-run
+         from Settings → Integrations -->
+    <!-- Mounted only while shown: mounting probes the machine, and reads its
+         mode once. -->
+    {#if setupWizardStore.mode}
       <OnboardingWizard
         open
-        identityOnly={onboardingIdentityOnly}
-        onClose={() => {
-          showOnboarding = false;
-          onboardingIdentityOnly = false;
-        }}
+        identityOnly={setupWizardStore.mode === 'identity'}
+        rerun={setupWizardStore.mode === 'rerun'}
+        onClose={() => setupWizardStore.close()}
       />
     {/if}
 
