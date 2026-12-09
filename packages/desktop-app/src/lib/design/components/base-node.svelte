@@ -62,6 +62,11 @@
   import { extractRenderedText as extractTextWithLineBreaks } from '$lib/utils/rendered-text-offset';
   import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
   import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
+  import { getCommentsView } from '$lib/contexts/comments-view-context';
+  import { commentsStore } from '$lib/stores/comments.svelte';
+  import { selectedDisplayedRange } from '$lib/utils/displayed-text-offset';
+  import type { CommentRange } from '$lib/types';
+  import CommentSelectionPopover from '$lib/components/comments/comment-selection-popover.svelte';
 
   // Logger instance for BaseNode component
   const log = createLogger('BaseNode');
@@ -106,6 +111,67 @@
   // Get paneId from Svelte context (set by PaneContent)
   // Falls back to DEFAULT_PANE_ID for backward compatibility (single-pane mode)
   const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
+
+  // Range comments: the viewer this node is shown in (none outside one), the highlights
+  // drawn on its rendered text, and the comment open in that viewer's panel.
+  const commentsView = getCommentsView();
+  const nodeHighlights = $derived(commentsView ? commentsStore.highlightsOn(nodeId) : undefined);
+  const viewHighlights = $derived(
+    (nodeHighlights?.highlights ?? []).flatMap((h) =>
+      h.highlight ? [{ commentId: h.commentId, start: h.highlight.start, end: h.highlight.end }] : []
+    )
+  );
+  const openCommentId = $derived(
+    commentsView
+      ? (commentsStore.panel(commentsView.paneId, commentsView.rootId)?.activeCommentId ?? null)
+      : null
+  );
+  // The Comment action offered above text selected in the view, with where it shows.
+  let commentOffer = $state<{ selection: CommentRange; x: number; y: number } | null>(null);
+
+  /**
+   * After a drag selection inside this node's view, offer to comment on it, when the node
+   * takes range comments and its view renders the daemon's displayed text.
+   */
+  async function offerCommentOnSelection() {
+    commentOffer = null;
+    const view = viewElement;
+    const selection = window.getSelection();
+    if (!commentsView || !view || selection === null || selection.rangeCount === 0) return;
+    // A copy, so a selection changed while the displayed text is read is not taken for it.
+    const range = selection.getRangeAt(0).cloneRange();
+    if (!view.contains(range.startContainer) || !view.contains(range.endContainer)) return;
+    const box = range.getBoundingClientRect();
+    let displayedText: string | null;
+    try {
+      displayedText = await commentsStore.displayedText(nodeId);
+    } catch (error) {
+      log.warn('Could not read the displayed text to comment on a selection', error);
+      return;
+    }
+    const now = window.getSelection();
+    const unchanged =
+      now !== null &&
+      now.rangeCount > 0 &&
+      now.getRangeAt(0).compareBoundaryPoints(Range.START_TO_START, range) === 0 &&
+      now.getRangeAt(0).compareBoundaryPoints(Range.END_TO_END, range) === 0;
+    if (displayedText === null || !unchanged) return;
+    const selected = selectedDisplayedRange(view, range, displayedText);
+    if (!selected) return;
+    commentOffer = { selection: selected, x: box.left + box.width / 2, y: box.top };
+  }
+
+  function commentOnSelection() {
+    if (!commentOffer || !commentsView) return;
+    commentsStore.openPanelOnSelection(
+      commentsView.paneId,
+      commentsView.rootId,
+      nodeId,
+      commentOffer.selection
+    );
+    commentOffer = null;
+    window.getSelection()?.removeAllRanges();
+  }
 
   // isEditing is now derived from FocusManager (single source of truth)
   // This replaces the old bindable prop approach
@@ -821,8 +887,26 @@
         // A click that ends a text drag-selection must NOT focus/collapse it —
         // that's how cross-node prose selection is copied. A genuine click leaves
         // the selection collapsed at the caret; a drag leaves a non-empty range.
-        // Only the collapsed case proceeds to click-to-edit-at-position.
-        if (isActiveTextSelection(window.getSelection())) return;
+        // Only the collapsed case proceeds to click-to-edit-at-position. A selection
+        // inside this one node is offered a comment.
+        if (isActiveTextSelection(window.getSelection())) {
+          void offerCommentOnSelection();
+          return;
+        }
+
+        // A click on a range comment's highlight (not on a link inside it) opens its
+        // comment instead of editing.
+        const target = e.target instanceof Element ? e.target : null;
+        const highlight = target?.closest('mark[data-comment-id]');
+        if (commentsView && highlight instanceof HTMLElement && !target?.closest('a')) {
+          commentsStore.openPanel(
+            commentsView.paneId,
+            commentsView.rootId,
+            nodeId,
+            highlight.dataset.commentId ?? null
+          );
+          return;
+        }
 
         // Get the actual rendered text from the view element
         // This is what the user sees (syntax stripped by markdown renderer)
@@ -908,8 +992,20 @@
           {displayContent}
           disableMarkdown={metadata?.disableMarkdown === true}
           enableBlockElements={metadata?.enableBlockElements === true}
+          displayedText={nodeHighlights?.displayedText ?? null}
+          highlights={viewHighlights}
+          activeCommentId={openCommentId}
         />
       {/if}</div>
+  {/if}
+
+  {#if commentOffer}
+    <CommentSelectionPopover
+      x={commentOffer.x}
+      y={commentOffer.y}
+      oncomment={commentOnSelection}
+      onclose={() => (commentOffer = null)}
+    />
   {/if}
 
   <ConflictIndicatorBadge {nodeId} />

@@ -195,6 +195,8 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         CommentTarget,
         CommentThread,
         DeletedComment,
+        NodeHighlights,
+        RangeHighlight,
         AiChatTurnOutcome,
         AiChatMessageRole,
         AiChatPartKind,

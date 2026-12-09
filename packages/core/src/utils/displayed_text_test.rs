@@ -205,3 +205,75 @@ fn renaming_a_mentioned_node_does_not_move_a_highlight() {
     ));
     assert_eq!(resolve_highlight(&after, &stored), Some(stored));
 }
+
+/// One corpus of contents and their displayed text, read by these tests and
+/// by the app's vitest of its view parser, so the app's rendering and the
+/// daemon's displayed text are checked against the same cases.
+#[test]
+fn the_shared_corpus_is_the_displayed_text_of_each_content() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        content: String,
+        displayed: String,
+    }
+    let corpus: Vec<Case> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/displayed_text_corpus.json"
+    ))
+    .expect("the corpus is a list of name, content and displayed");
+    assert!(!corpus.is_empty());
+    for case in corpus {
+        assert_eq!(text(&case.content), case.displayed, "{}", case.name);
+    }
+}
+
+fn units(content: &str) -> (String, Vec<std::ops::Range<u64>>) {
+    let shown = displayed_text_with_units(Some(CoreNodeType::Text), content).unwrap();
+    (shown.text, shown.units)
+}
+
+#[test]
+fn each_formatting_unit_is_where_its_text_is() {
+    let (shown, found) =
+        units("a **bold** *it **both*** `code` [link](https://x.dev) [[2026-12-08]]");
+    assert_eq!(shown, "a bold it both code link \u{FFFC}");
+    let spans: Vec<&str> = found
+        .iter()
+        .map(|unit| text_between(&shown, unit.start, unit.end).unwrap())
+        .collect();
+    // Nested ones close first; a mention is one character and needs none.
+    assert_eq!(spans, vec!["bold", "both", "it both", "code", "link"]);
+}
+
+#[test]
+fn a_selection_cut_by_a_unit_widens_to_cover_it() {
+    let (shown, found) = units("plan **laptop on day one** and [the desk](https://x.dev) now");
+    assert_eq!(shown, "plan laptop on day one and the desk now");
+    let widen = |quote: &str| {
+        let QuoteSearch::Once(at) = find_quote(&shown, quote) else {
+            panic!("{quote} occurs once");
+        };
+        let (start, end) = widen_to_units(at.start, at.end, &found);
+        text_between(&shown, start, end).unwrap().to_string()
+    };
+    // Inside one unit, or starting or ending inside it: the whole unit.
+    assert_eq!(widen("on day"), "laptop on day one");
+    assert_eq!(widen("an laptop"), "an laptop on day one");
+    assert_eq!(widen("one and the"), "laptop on day one and the desk");
+    // Outside every unit, or covering them whole: unchanged.
+    assert_eq!(widen("lan"), "lan");
+    assert_eq!(
+        widen("laptop on day one and the desk"),
+        "laptop on day one and the desk"
+    );
+}
+
+#[test]
+fn a_widened_selection_reaches_through_nested_units() {
+    let (shown, found) = units("*an **inner** word* end");
+    let QuoteSearch::Once(at) = find_quote(&shown, "nne") else {
+        panic!("once");
+    };
+    let (start, end) = widen_to_units(at.start, at.end, &found);
+    assert_eq!(text_between(&shown, start, end), Some("an inner word"));
+}

@@ -2,12 +2,14 @@
   CommentsPanel - every comment under the root node a viewer is open on.
 
   The threads come in the order the daemon returns them: the root's own first, then
-  each descendant's in outline order, range comments before whole-node ones. A
-  separator sets the root's comments off from its descendants' when there are both. Each
-  node's threads sit in one group (`data-comment-group`), which the viewer's bracket
-  lines join to the node. The composer at the bottom adds a comment on the node the
-  panel is open on. When the daemon cannot be reached the panel says so and shows no
-  count, never none.
+  each descendant's in outline order. On one node, the range comments whose highlight is
+  drawn come first; a range comment whose highlight is lost follows among the whole-node
+  comments, oldest first, with its quote struck through. A separator sets the root's
+  comments off from its descendants' when there are both. Each node's threads sit in one
+  group (`data-comment-group`), which the viewer's bracket lines join to the node. The
+  composer at the bottom adds a comment on the node the panel is open on, on the text
+  selected in it when the panel was opened from a selection. When the daemon cannot be
+  reached the panel says so and shows no count, never none.
 -->
 
 <script lang="ts">
@@ -15,7 +17,7 @@
   import { commentsStore, countThreads } from '$lib/stores/comments.svelte';
   import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import { stripMarkdown } from '$lib/services/markdown-utils';
-  import type { CommentThread as Thread } from '$lib/types';
+  import type { CommentRange, CommentThread as Thread } from '$lib/types';
   import { createLogger } from '$lib/utils/logger';
   import CommentThread from './comment-thread.svelte';
 
@@ -28,13 +30,16 @@
     rootId,
     paneId,
     targetId,
-    activeCommentId
+    activeCommentId,
+    selection = null
   }: {
     rootId: string;
     paneId: string;
     /** The node the panel is open on. */
     targetId: string;
     activeCommentId: string | null;
+    /** Text selected on the node: the new comment covers it. */
+    selection?: CommentRange | null;
   } = $props();
 
   // Transient buffer for the comment being written.
@@ -44,7 +49,13 @@
 
   const comments = $derived(commentsStore.get(rootId));
 
-  /** Consecutive threads on one node, in the order they came. */
+  /** A highlighted range comment, which comes before the node's other comments. */
+  const drawn = (thread: Thread) => thread.range !== null && !thread.highlightLost;
+
+  /**
+   * Consecutive threads on one node: those with a drawn highlight in the order they came,
+   * then the whole-node ones and those whose highlight is lost, oldest first.
+   */
   const groups = $derived.by(() => {
     if (comments?.status !== 'ready') return [];
     const result: Array<{ targetId: string; threads: Thread[] }> = [];
@@ -53,13 +64,27 @@
       if (last?.targetId === thread.targetId) last.threads.push(thread);
       else result.push({ targetId: thread.targetId, threads: [thread] });
     }
+    for (const group of result) {
+      const rest = group.threads
+        .filter((t) => !drawn(t))
+        .sort(
+          (a, b) =>
+            a.comment.createdAt.localeCompare(b.comment.createdAt) ||
+            a.comment.id.localeCompare(b.comment.id)
+        );
+      group.threads = [...group.threads.filter(drawn), ...rest];
+    }
     return result;
   });
+
+  // A mention in a quote is one placeholder character; it shows as `@`.
+  const selectionQuote = $derived(selection?.quote.replaceAll('\uFFFC', '@') ?? null);
 
   /** The root's comments come first; a separator follows them when others come after. */
   const separatorAfterRoot = $derived(groups.length > 1 && groups[0].targetId === rootId);
 
   const placeholder = $derived.by(() => {
+    if (selection) return 'Comment on the selected text';
     if (targetId === rootId) return 'Add a comment';
     const text = stripMarkdown(sharedNodeStore.getNode(targetId)?.content ?? '').trim();
     if (!text) return 'Comment on this node';
@@ -74,11 +99,16 @@
     busy = true;
     failure = null;
     try {
-      await commentsStore.addComment(rootId, targetId, text);
+      const id = await commentsStore.addComment(rootId, targetId, text, selection);
       draft = '';
+      // The new comment is marked as open, and the selection is spent.
+      commentsStore.openPanel(paneId, rootId, targetId, id, false);
     } catch (error) {
       log.error('Could not add the comment', error);
-      failure = 'Could not add the comment. Try once more.';
+      // A selection is refused for good once its text has changed: retrying cannot help.
+      failure = selection
+        ? 'Could not add the comment. If the text changed, select it again.'
+        : 'Could not add the comment. Try once more.';
     } finally {
       busy = false;
     }
@@ -132,6 +162,9 @@
 
   {#if comments?.status !== 'unavailable'}
     <div class="comments-panel__composer" data-comments-composer>
+      {#if selectionQuote !== null}
+        <div class="comments-panel__quote" data-comments-selection>{selectionQuote}</div>
+      {/if}
       <textarea
         aria-label="New comment"
         {placeholder}
@@ -143,7 +176,7 @@
       ></textarea>
       {#if failure}<p class="comments-panel__failure" role="alert">{failure}</p>{/if}
       <div class="comments-panel__row">
-        {#if targetId !== rootId}
+        {#if targetId !== rootId || selection}
           <Button size="sm" variant="secondary" onclick={() => commentsStore.openPanel(paneId, rootId, rootId)}>
             Cancel
           </Button>
@@ -242,6 +275,16 @@
     padding: 0.75rem 1rem;
     display: grid;
     gap: 0.5rem;
+  }
+
+  /* The selected text the new comment covers, as a thread shows its quote. */
+  .comments-panel__quote {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: hsl(var(--muted-foreground));
+    padding-left: 0.5rem;
+    border-left: 2px solid hsl(var(--primary));
+    white-space: pre-wrap;
   }
 
   .comments-panel__composer textarea {

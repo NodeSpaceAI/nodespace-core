@@ -78,7 +78,8 @@ describe('following a link to a comment', () => {
     expect(commentsStore.panel(navigationStore.state.activePaneId, ROOT_ID)).toEqual({
       targetId: CHILD_ID,
       activeCommentId: COMMENT_ID,
-      align: true
+      align: true,
+      selection: null
     });
   });
 

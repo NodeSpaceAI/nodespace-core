@@ -92,6 +92,8 @@ pub async fn run(client: &mut NodeClient, action: CommentAction, json: bool) -> 
                     target_id: args.node_id,
                     content: args.content,
                     quote: args.quote,
+                    start: None,
+                    end: None,
                 })
                 .await
                 .map_err(|status| rule_error(status, "CreateComment"))?

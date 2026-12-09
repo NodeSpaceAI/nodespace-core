@@ -941,6 +941,31 @@ export class SharedNodeStore {
     return () => this.deletePersistedListeners.delete(listener);
   }
 
+  /** Called after a change to a node's content has reached the daemon. */
+  private readonly contentPersistedListeners = new Set<(nodeId: string) => void>();
+
+  /**
+   * Run `listener` each time a change to a node's content has reached the daemon. State
+   * the daemon works out from the content (where a range comment's highlight falls) is
+   * read again here, since this window's own writes are not echoed back as events.
+   * Returns the unsubscribe.
+   */
+  onNodeContentPersisted(listener: (nodeId: string) => void): () => void {
+    this.contentPersistedListeners.add(listener);
+    return () => this.contentPersistedListeners.delete(listener);
+  }
+
+  private notifyContentPersisted(nodeId: string): void {
+    // A listener's own failure is logged and never marks the write as failed.
+    for (const listener of this.contentPersistedListeners) {
+      try {
+        listener(nodeId);
+      } catch (listenerError) {
+        log.error(`A content listener failed for ${nodeId}:`, listenerError);
+      }
+    }
+  }
+
   // NOTE: childrenCache and parentsCache REMOVED
   // Hierarchy is now managed by ReactiveStructureTree (domain events)
   // Use structureTree.getChildren() and structureTree.getParent() instead
@@ -2265,6 +2290,7 @@ export class SharedNodeStore {
                       currentVersion,
                       updatePayload
                     );
+                    if ('content' in updatePayload) this.notifyContentPersisted(nodeId);
 
                     // Update local node with the backend's version AND typed
                     // fields. `node_to_typed_value` (the backend's single

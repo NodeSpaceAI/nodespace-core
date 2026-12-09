@@ -26,7 +26,19 @@ export type ViewNode =
   // Block-level elements (enabled via enableBlockElements prop)
   | { type: 'heading'; level: number; children: ViewNode[] }
   | { type: 'list'; ordered: boolean; items: ViewNode[][] }
-  | { type: 'paragraph'; children: ViewNode[] };
+  | { type: 'paragraph'; children: ViewNode[] }
+  // A range comment's highlight over part of the text (see markHighlights)
+  | { type: 'mark'; commentId: string; children: ViewNode[] };
+
+/** The character a mention counts as in a node's displayed text. */
+export const MENTION_PLACEHOLDER = '\uFFFC';
+
+/** Where one range comment's highlight is drawn, in UTF-16 units of the displayed text. */
+export interface ViewHighlight {
+  commentId: string;
+  start: number;
+  end: number;
+}
 
 /**
  * Parse content into ViewNode array for rendering
@@ -63,9 +75,20 @@ export function parseContent(rawContent: string, markdown: boolean, blockElement
     }
   }
 
-  // Process tokens
+  // Process tokens. A line that starts a list, a heading or a fence after another line
+  // ends the block before it, and that block's token keeps the line break in its raw
+  // text: each line break the token's own nodes did not already draw (a paragraph's
+  // does not, a code block's does) is written back here, so "intro\n- a" shows on two
+  // lines as the daemon's displayed text has it (block elements lay out on their own).
+  let previous: { token: Token; trailingBreaks: number } | undefined;
   for (const token of tokens) {
-    nodes.push(...processToken(token, BLANK_LINE_PLACEHOLDER, blockElements));
+    if (!blockElements && previous && previous.token.type !== 'space' && token.type !== 'space') {
+      const breaks = previous.token.raw.match(/\n*$/)?.[0].length ?? 0;
+      for (let i = previous.trailingBreaks; i < breaks; i++) nodes.push({ type: 'br' });
+    }
+    const tokenNodes = processToken(token, BLANK_LINE_PLACEHOLDER, blockElements);
+    nodes.push(...tokenNodes);
+    previous = { token, trailingBreaks: trailingBreakCount(tokenNodes) };
   }
 
   // Handle trailing newlines
@@ -77,6 +100,13 @@ export function parseContent(rawContent: string, markdown: boolean, blockElement
   }
 
   return nodes;
+}
+
+/** How many line breaks the nodes end with. */
+function trailingBreakCount(nodes: ViewNode[]): number {
+  let count = 0;
+  while (count < nodes.length && nodes[nodes.length - 1 - count].type === 'br') count++;
+  return count;
 }
 
 /**
@@ -418,3 +448,88 @@ export function processTextWithBreaks(text: string, blankPlaceholder: string): V
 }
 
 
+
+/**
+ * A mention: a bare `[[id]]` reference or a `nodespace://` link. It shows the title of
+ * the node it names, but counts as one MENTION_PLACEHOLDER in the displayed text, so
+ * a rename never moves a position.
+ */
+export function isMentionNode(node: ViewNode): boolean {
+  return node.type === 'noderef' || (node.type === 'link' && node.href.startsWith('nodespace://'));
+}
+
+/**
+ * The displayed text of rendered ViewNodes: the text a reader sees, one line break per
+ * `<br>` and a mention as one MENTION_PLACEHOLDER. The daemon works out the same text
+ * for a node (GetHighlights), and range comments are anchored to it; where the two
+ * differ, the app draws no highlight.
+ */
+export function viewDisplayedText(nodes: ViewNode[]): string {
+  let text = '';
+  for (const node of nodes) {
+    if (isMentionNode(node)) text += MENTION_PLACEHOLDER;
+    else if (node.type === 'text' || node.type === 'code') text += node.content;
+    else if (node.type === 'br') text += '\n';
+    else if (node.type === 'list') text += node.items.map(viewDisplayedText).join('\n');
+    else if ('children' in node) text += viewDisplayedText(node.children);
+  }
+  return text;
+}
+
+/**
+ * Wrap the text each highlight covers in `mark` nodes, splitting text where a highlight
+ * starts or ends and keeping the formatting around it, so a highlight over bold, a link
+ * and a mention is drawn on each and they keep their own look. A mention is marked
+ * whole. Nothing is marked when `displayedText`, the daemon's displayed text of the
+ * node, is not what the nodes render: positions would land on the wrong text.
+ * Where highlights overlap, a piece takes the first that covers it.
+ */
+export function markHighlights(
+  nodes: ViewNode[],
+  displayedText: string,
+  highlights: readonly ViewHighlight[]
+): ViewNode[] {
+  if (highlights.length === 0 || viewDisplayedText(nodes) !== displayedText) return nodes;
+  const cuts = [...new Set(highlights.flatMap((h) => [h.start, h.end]))].sort((a, b) => a - b);
+  const covering = (at: number) => highlights.find((h) => h.start <= at && at < h.end);
+  const mark = (commentId: string, children: ViewNode[]): ViewNode => ({
+    type: 'mark',
+    commentId,
+    children
+  });
+  let position = 0;
+
+  const walk = (list: ViewNode[]): ViewNode[] => {
+    const result: ViewNode[] = [];
+    for (const node of list) {
+      if (isMentionNode(node)) {
+        const highlight = covering(position);
+        position += 1;
+        result.push(highlight ? mark(highlight.commentId, [node]) : node);
+      } else if (node.type === 'text' || node.type === 'code') {
+        const end = position + node.content.length;
+        let from = position;
+        for (const cut of [...cuts.filter((c) => c > position && c < end), end]) {
+          const piece: ViewNode = { ...node, content: node.content.slice(from - position, cut - position) };
+          const highlight = covering(from);
+          result.push(highlight ? mark(highlight.commentId, [piece]) : piece);
+          from = cut;
+        }
+        position = end;
+      } else if (node.type === 'br') {
+        position += 1;
+        result.push(node);
+      } else if (node.type === 'list') {
+        // Lists render as blocks only in quote blocks, which take no range comments.
+        position += viewDisplayedText([node]).length;
+        result.push(node);
+      } else if ('children' in node) {
+        result.push({ ...node, children: walk(node.children) });
+      } else {
+        result.push(node);
+      }
+    }
+    return result;
+  };
+  return walk(nodes);
+}

@@ -10,13 +10,18 @@
  * store. The store is refreshed after each of this window's own comment writes
  * (the daemon does not echo a window's own writes back) and when a comment event
  * from another client arrives (`noteCommentEvent`).
+ *
+ * For each node with range comments it also holds the node's displayed text and where
+ * each highlight falls in it (`getHighlights`), which the node draws on its rendered
+ * text. They are read with the root's comments, and again when the node's text changes
+ * (`noteNodeChanged`). Reading them writes nothing.
  */
 
 import { SvelteMap } from 'svelte/reactivity';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { onDaemonReconnect } from '$lib/services/daemon-status';
 import { isA } from '$lib/types/core-node-types';
-import type { CommentThread } from '$lib/types';
+import type { CommentRange, CommentThread, NodeHighlights } from '$lib/types';
 import { createLogger } from '$lib/utils/logger';
 
 const log = createLogger('CommentsStore');
@@ -39,6 +44,8 @@ export interface CommentsPanelState {
    * count is clicked. Clicking a comment in the panel moves the bracket without it.
    */
   align: boolean;
+  /** Text selected on the node to comment on: the new comment covers it. */
+  selection: CommentRange | null;
 }
 
 /** Wait this long after a comment event before reading, so a burst reads once. */
@@ -77,6 +84,12 @@ export class CommentsStore {
   private readonly knownIds = new Map<string, Set<string>>();
   /** The nodes the loaded comments are on, with each root they were read under. */
   private readonly knownTargets = new Map<string, Set<string>>();
+  /** The nodes with range comments, with each root they were read under. */
+  private readonly rangeTargets = new Map<string, Set<string>>();
+  /** Each node with range comments: its displayed text and where its highlights fall. */
+  private readonly highlights = new SvelteMap<string, NodeHighlights>();
+  /** The latest highlights read started for each node, as `latestRead` is for roots. */
+  private readonly latestHighlightsRead = new Map<string, number>();
   /**
    * The latest read started for each root. Read numbers come from one counter for the
    * whole store and are never reused, so a read still in flight from an earlier viewer
@@ -104,6 +117,19 @@ export class CommentsStore {
     return countThreads(this.threadsOn(rootId, targetId));
   }
 
+  /** A shown node's displayed text and highlights; undefined when it has no range comments. */
+  highlightsOn(nodeId: string): NodeHighlights | undefined {
+    return this.highlights.get(nodeId);
+  }
+
+  /**
+   * A node's displayed text as the daemon works it out now, read for a selection on the
+   * node; null when its type takes whole-node comments only.
+   */
+  async displayedText(nodeId: string): Promise<string | null> {
+    return (await backendAdapter.getHighlights(nodeId)).displayedText;
+  }
+
   /** A viewer opened on a root: read its comments, once for every viewer showing it. */
   attach(rootId: string): () => void {
     this.viewerCounts.set(rootId, (this.viewerCounts.get(rootId) ?? 0) + 1);
@@ -121,6 +147,7 @@ export class CommentsStore {
       this.roots.delete(rootId);
       this.latestRead.delete(rootId);
       this.forget(rootId);
+      this.dropUnshownHighlights();
       // The root is no longer shown in any pane, so neither is its panel.
       for (const key of [...this.panels.keys()]) {
         if (key.endsWith(`${PANEL_KEY_SEPARATOR}${rootId}`)) this.panels.delete(key);
@@ -141,10 +168,15 @@ export class CommentsStore {
       this.forget(rootId);
       for (const thread of threads) {
         remember(this.knownTargets, thread.targetId, rootId);
+        if (thread.range) remember(this.rangeTargets, thread.targetId, rootId);
         remember(this.knownIds, thread.comment.id, rootId);
         for (const reply of thread.replies) remember(this.knownIds, reply.id, rootId);
       }
+      // Highlights still shown stay drawn until their new read replaces them.
+      this.dropUnshownHighlights();
       this.roots.set(rootId, { status: 'ready', threads });
+      const withRanges = new Set(threads.filter((t) => t.range).map((t) => t.targetId));
+      for (const nodeId of withRanges) void this.readHighlights(nodeId);
     } catch (error) {
       if (this.latestRead.get(rootId) !== read) return;
       log.error(`Could not read the comments under ${rootId}:`, error);
@@ -181,13 +213,43 @@ export class CommentsStore {
     }
   }
 
+  /**
+   * A node's text changed, here or in another client. The highlights of the range
+   * comments on it move or are lost, so the roots that show them read again.
+   */
+  noteNodeChanged(id: string): void {
+    for (const root of this.rangeTargets.get(id) ?? []) this.scheduleRefresh(root);
+  }
+
+  /** Read a node's displayed text and highlights. A failure draws none. */
+  private async readHighlights(nodeId: string): Promise<void> {
+    const read = ++this.readCounter;
+    this.latestHighlightsRead.set(nodeId, read);
+    try {
+      const found = await backendAdapter.getHighlights(nodeId);
+      if (this.latestHighlightsRead.get(nodeId) !== read || !this.rangeTargets.has(nodeId)) return;
+      this.highlights.set(nodeId, found);
+    } catch (error) {
+      if (this.latestHighlightsRead.get(nodeId) !== read) return;
+      log.error(`Could not read the highlights of ${nodeId}:`, error);
+      this.highlights.delete(nodeId);
+    }
+  }
+
   /** Drop what a root's last read recorded, leaving what other roots read. */
   private forget(rootId: string): void {
-    for (const map of [this.knownIds, this.knownTargets]) {
+    for (const map of [this.knownIds, this.knownTargets, this.rangeTargets]) {
       for (const [id, roots] of map) {
         roots.delete(rootId);
         if (roots.size === 0) map.delete(id);
       }
+    }
+  }
+
+  /** A node no shown root has range comments on draws no highlights. */
+  private dropUnshownHighlights(): void {
+    for (const nodeId of [...this.highlights.keys()]) {
+      if (!this.rangeTargets.has(nodeId)) this.highlights.delete(nodeId);
     }
   }
 
@@ -228,7 +290,27 @@ export class CommentsStore {
     activeCommentId: string | null = null,
     align = true
   ): void {
-    this.panels.set(panelKey(paneId, rootId), { targetId, activeCommentId, align });
+    this.panels.set(panelKey(paneId, rootId), {
+      targetId,
+      activeCommentId,
+      align,
+      selection: null
+    });
+  }
+
+  /** Open the panel on a node to comment on text selected in it. */
+  openPanelOnSelection(
+    paneId: string,
+    rootId: string,
+    targetId: string,
+    selection: CommentRange
+  ): void {
+    this.panels.set(panelKey(paneId, rootId), {
+      targetId,
+      activeCommentId: null,
+      align: true,
+      selection
+    });
   }
 
   closePanel(paneId: string, rootId: string): void {
@@ -243,10 +325,19 @@ export class CommentsStore {
 
   // --- Writes ----------------------------------------------------------------
 
-  /** Add a comment on a whole node, then read the root again. */
-  async addComment(rootId: string, targetId: string, content: string): Promise<void> {
-    await backendAdapter.createComment(targetId, content);
+  /**
+   * Add a comment on a whole node, or on text selected in it, then read the root again.
+   * Returns the new comment's id.
+   */
+  async addComment(
+    rootId: string,
+    targetId: string,
+    content: string,
+    selection: CommentRange | null = null
+  ): Promise<string> {
+    const created = await backendAdapter.createComment(targetId, content, selection);
     await this.afterWrite(rootId);
+    return created.id;
   }
 
   async reply(rootId: string, commentId: string, content: string): Promise<void> {

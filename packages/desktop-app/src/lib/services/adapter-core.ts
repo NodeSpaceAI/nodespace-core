@@ -37,10 +37,12 @@ import type {
   TaskNodeUpdate
 } from '$lib/types';
 import type {
+  CommentRange,
   CommentTarget,
   CommentThread,
   DeleteResult,
   DeletedComment,
+  NodeHighlights,
   NodeQuery
 } from '$lib/types/generated';
 import type { SchemaNode } from '$lib/types/schema-node';
@@ -194,8 +196,13 @@ export interface BackendAdapter {
   // Comments: read only through the nodes they are on, never through the node tree.
   /** Every comment under a root node: on the root and on each of its descendants. */
   getRootComments(rootId: string): Promise<CommentThread[]>;
-  /** Add a comment on a whole node. */
-  createComment(targetId: string, content: string): Promise<Node>;
+  /**
+   * Add a comment on a whole node, or on `selection`, a range of its displayed text as
+   * a person selected it, which the daemon widens to whole formatting units.
+   */
+  createComment(targetId: string, content: string, selection?: CommentRange | null): Promise<Node>;
+  /** A node's displayed text and where each of its range comments is drawn in it now. */
+  getHighlights(nodeId: string): Promise<NodeHighlights>;
   replyToComment(commentId: string, content: string): Promise<Node>;
   /** Replace a comment's or a reply's text; refused when `version` is no longer current. */
   editComment(id: string, content: string, version: number): Promise<Node>;

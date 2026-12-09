@@ -438,6 +438,8 @@ function applyTypedEdgeChange(relationshipType: string, fromId: string, toId: st
 
 /** Unsubscribes the comments store from this window's own deletes; set while initialized. */
 let stopCommentsOnDelete: (() => void) | null = null;
+/** Unsubscribes the comments store from this window's own text changes. */
+let stopHighlightsOnEdit: (() => void) | null = null;
 
 /**
  * Initialize Tauri real-time synchronization event listeners
@@ -461,6 +463,12 @@ export async function initializeTauriSyncListeners(): Promise<void> {
   // events, so the shown comments are read again (coalesced across a burst of deletes).
   stopCommentsOnDelete?.();
   stopCommentsOnDelete = sharedNodeStore.onNodeDeletePersisted(() => commentsStore.refreshAll());
+  // A change to a node's text moves or loses the highlights of the range comments on it,
+  // which the daemon works out from the text: they are read again once it has the text.
+  stopHighlightsOnEdit?.();
+  stopHighlightsOnEdit = sharedNodeStore.onNodeContentPersisted((id) =>
+    commentsStore.noteNodeChanged(id)
+  );
 
   // Clear any coalescer state (and stale in-flight timers) from a prior init.
   resetNodeFetchCoalescer();
@@ -507,6 +515,7 @@ export async function initializeTauriSyncListeners(): Promise<void> {
       const nodeId = event.payload.id;
       log.debug(`node:updated received`, { nodeId });
       commentsStore.noteCommentEvent(nodeId, event.payload.nodeType);
+      commentsStore.noteNodeChanged(nodeId);
       enqueueNodeFetch(nodeId);
     });
 

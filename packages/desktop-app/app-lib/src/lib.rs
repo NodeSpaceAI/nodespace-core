@@ -974,6 +974,7 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             commands::nodes::get_mentioning_roots,
             commands::comments::get_root_comments,
             commands::comments::create_comment,
+            commands::comments::get_highlights,
             commands::comments::reply_to_comment,
             commands::comments::edit_comment,
             commands::comments::delete_comment,

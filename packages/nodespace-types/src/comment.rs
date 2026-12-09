@@ -57,6 +57,32 @@ pub struct CommentThread {
     pub authors: HashMap<String, NodeReference>,
 }
 
+/// A node's displayed text and where each of its range comments is drawn
+/// in it now, as the app reads them to draw highlights on the node and to
+/// map a selection to a range.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct NodeHighlights {
+    /// What a reader sees of the node's content: markdown syntax removed and
+    /// a mention as one U+FFFC character. Empty when the node's type is not
+    /// shown as inline markdown, which takes whole-node comments only.
+    pub displayed_text: Option<String>,
+    /// Each range comment on the node, oldest first and then by id.
+    pub highlights: Vec<RangeHighlight>,
+}
+
+/// One range comment's stored range and where it is drawn now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RangeHighlight {
+    pub comment_id: String,
+    pub range: CommentRange,
+    /// Where it is drawn in the displayed text; empty when it is lost.
+    pub highlight: Option<CommentRange>,
+}
+
 /// Where a link to a comment or a reply leads: the comment it is, or the
 /// comment it replies to, and the node that comment is on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
