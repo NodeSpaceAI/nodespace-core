@@ -138,5 +138,25 @@
     "name": "a line after an indented block",
     "content": "    indented\nmore",
     "displayed": "    indented\nmore"
+  },
+  {
+    "name": "a line after a rule",
+    "content": "---\nmore",
+    "displayed": "---\nmore"
+  },
+  {
+    "name": "a line after a tab-indented block",
+    "content": "\tindented\nmore",
+    "displayed": "\tindented\nmore"
+  },
+  {
+    "name": "a list after an indented block",
+    "content": "    code\n- l",
+    "displayed": "    code\n- l"
+  },
+  {
+    "name": "a list after a fenced block and a blank line",
+    "content": "```\nx\n```\n\n- b",
+    "displayed": "```\nx\n```\n\n- b"
   }
 ]

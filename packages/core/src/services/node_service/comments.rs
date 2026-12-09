@@ -567,8 +567,8 @@ async fn anchored_range(
     match anchor {
         Anchor::Range(range) if range.quote.trim().is_empty() => {
             Err(NodeServiceError::invalid_update(format!(
-                "The range {}..{} of node '{id}' covers no text, only blank space: a comment \
-                 on part of a node covers some of its text",
+                "The range {}..{} of node '{id}' covers no text, at most blank space: a \
+                 comment on part of a node covers some of its text",
                 range.start, range.end
             )))
         }
