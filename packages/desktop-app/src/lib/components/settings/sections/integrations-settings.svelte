@@ -89,9 +89,12 @@
 
   let desktopClients = $state<DesktopClientStatus[] | null>(null);
   let desktopLoadFailed = $state(false);
-  // The client whose connection is being changed.
-  let desktopWorking = $state<string | null>(null);
-  let desktopFeedback = $state<{ client: string; ok: boolean; message: string } | null>(null);
+  // The client whose connection is being changed, and whether it is being
+  // connected or disconnected.
+  let desktopWorking = $state<{ client: string; connect: boolean } | null>(null);
+  // The outcome of the last connect or disconnect. Shown outside the client's
+  // card, which the re-read after a change takes away when that read fails.
+  let desktopFeedback = $state<{ ok: boolean; message: string } | null>(null);
 
   async function loadDesktopClients() {
     desktopLoadFailed = false;
@@ -106,7 +109,7 @@
   }
 
   async function changeDesktopConnection(client: DesktopClientStatus, connect: boolean) {
-    desktopWorking = client.client;
+    desktopWorking = { client: client.client, connect };
     desktopFeedback = null;
     try {
       await invoke(connect ? 'connect_desktop_client' : 'disconnect_desktop_client', {
@@ -114,12 +117,11 @@
       });
       const done = connect ? 'Connected' : 'Disconnected';
       desktopFeedback = {
-        client: client.client,
         ok: true,
-        message: `${done}. Quit and reopen ${client.displayName} to apply it.`
+        message: `${client.displayName}: ${done}. Quit and reopen it to apply the change.`
       };
     } catch (err) {
-      desktopFeedback = { client: client.client, ok: false, message: toError(err).message };
+      desktopFeedback = { ok: false, message: `${client.displayName}: ${toError(err).message}` };
     } finally {
       await loadDesktopClients();
       desktopWorking = null;
@@ -359,6 +361,17 @@
   </Card>
 
   <!-- Desktop chat clients -->
+  {#if desktopFeedback}
+    <div
+      role="status"
+      class={desktopFeedback.ok
+        ? 'mb-4 rounded-md border border-green-500/25 bg-green-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-green-700'
+        : 'border-destructive/30 bg-destructive/10 text-destructive mb-4 rounded-md border px-3.5 py-2.5 text-sm leading-relaxed'
+      }
+    >
+      {desktopFeedback.message}
+    </div>
+  {/if}
   {#if desktopClients === null}
     <Card class="mb-4 gap-0 rounded-lg py-0">
       <CardHeader class="p-5">
@@ -383,6 +396,8 @@
             <span class="text-foreground text-[0.9375rem] font-semibold">{client.displayName}</span>
             {#if client.problem}
               <Badge class="border-amber-500/25 bg-amber-500/10 text-amber-700">Config unreadable</Badge>
+            {:else if client.connected && client.foreignCommand}
+              <Badge class="border-amber-500/25 bg-amber-500/10 text-amber-700">Connected to another command</Badge>
             {:else if client.connected}
               <Badge class="border-green-500/25 bg-green-500/10 text-green-700">Connected</Badge>
             {:else if !client.detected}
@@ -404,22 +419,32 @@
               {client.problem}
             </div>
           {/if}
-          {#if desktopFeedback?.client === client.client}
-            <div class={desktopFeedback.ok
-              ? 'mb-4 rounded-md border border-green-500/25 bg-green-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-green-700'
-              : 'border-destructive/30 bg-destructive/10 text-destructive mb-4 rounded-md border px-3.5 py-2.5 text-sm leading-relaxed'
-            }>
-              {desktopFeedback.message}
+          {#if client.connected && client.foreignCommand}
+            <div class="mb-4 rounded-md border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-amber-700">
+              {#if client.command}
+                The entry launches
+                <code class="[overflow-wrap:anywhere]">{client.command}</code>, not the installed
+                NodeSpace CLI.
+              {:else}
+                The entry names no command to launch.
+              {/if}
+              If a chat cannot reach NodeSpace, use the installed CLI. Keep the entry if you wrote it
+              on purpose.
             </div>
           {/if}
           <div class="flex gap-3">
+            {#if client.connected && client.foreignCommand}
+              <Button size="sm" onclick={() => changeDesktopConnection(client, true)} disabled={desktopWorking !== null}>
+                {desktopWorking?.client === client.client && desktopWorking.connect ? 'Working…' : 'Use the installed CLI'}
+              </Button>
+            {/if}
             {#if client.connected}
               <Button variant="outline" size="sm" onclick={() => changeDesktopConnection(client, false)} disabled={desktopWorking !== null}>
-                {desktopWorking === client.client ? 'Working…' : 'Disconnect'}
+                {desktopWorking?.client === client.client && !desktopWorking.connect ? 'Working…' : 'Disconnect'}
               </Button>
             {:else}
               <Button size="sm" onclick={() => changeDesktopConnection(client, true)} disabled={desktopWorking !== null || !client.detected || client.problem !== null}>
-                {desktopWorking === client.client ? 'Working…' : 'Connect'}
+                {desktopWorking?.client === client.client && desktopWorking.connect ? 'Working…' : 'Connect'}
               </Button>
             {/if}
             {#if client.problem}

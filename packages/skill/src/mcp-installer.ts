@@ -62,6 +62,14 @@ export interface McpClientStatus {
   detected: boolean;
   /** The config holds this package's entry. */
   connected: boolean;
+  /** The command that entry launches, when it names one. */
+  command: string | null;
+  /**
+   * The entry launches something other than the installed `nodespace`: one
+   * written by another build, a CLI that has since moved, or a command written
+   * by hand. False when not connected or when the installed CLI is unknown.
+   */
+  foreignCommand: boolean;
   /** Why the existing config cannot be safely read or changed, if it cannot. */
   problem: string | null;
 }
@@ -267,12 +275,40 @@ export function uninstallMcp(targetClients?: McpClientName[]): McpUninstallResul
   return results;
 }
 
+/** The `command` of a server entry, when it is an object that names one. */
+function commandOf(entry: unknown): string | null {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const command = (entry as Record<string, unknown>).command;
+  return typeof command === 'string' ? command : null;
+}
+
+/** Whether two paths name one file: the same text, or the same file once links are followed. */
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Every configured client's detection and connection state: a pure read. A
  * config that cannot be read reports a `problem` instead of throwing, since
  * status reporting must not itself crash on a file another tool wrote.
+ * `nodespacePath` is the installed CLI an entry is compared with; when absent it
+ * is looked up on the PATH, and only if a connected entry needs it. `null`
+ * skips the comparison.
  */
-export function describeMcpClients(targetClients?: McpClientName[]): McpClientStatus[] {
+export function describeMcpClients(
+  targetClients?: McpClientName[],
+  nodespacePath?: string | null
+): McpClientStatus[] {
+  let installed = nodespacePath;
+  const installedCli = (): string | null => {
+    if (installed === undefined) installed = resolveNodespaceBinaryPath();
+    return installed;
+  };
   const names = targetClients ?? MCP_CLIENTS.map(c => c.name);
   return MCP_CLIENTS.filter(config => names.includes(config.name)).map(config => {
     const status: McpClientStatus = {
@@ -281,11 +317,18 @@ export function describeMcpClients(targetClients?: McpClientName[]): McpClientSt
       configPath: config.configPath,
       detected: existsSync(config.detectionDir),
       connected: false,
+      command: null,
+      foreignCommand: false,
       problem: null,
     };
     try {
       const servers = mcpServersOf(readJsonObject(config.configPath), config.configPath);
       status.connected = config.serverKey in servers;
+      if (status.connected) {
+        status.command = commandOf(servers[config.serverKey]);
+        const cli = installedCli();
+        status.foreignCommand = cli !== null && (status.command === null || !sameFile(status.command, cli));
+      }
     } catch (e) {
       status.problem = (e as Error).message;
     }
@@ -295,7 +338,7 @@ export function describeMcpClients(targetClients?: McpClientName[]): McpClientSt
 
 /** Which of `targetClients` (or every configured client) have this package's entry. */
 export function checkMcpInstalled(targetClients?: McpClientName[]): McpClientName[] {
-  return describeMcpClients(targetClients)
+  return describeMcpClients(targetClients, null)
     .filter(status => status.connected)
     .map(status => status.client);
 }

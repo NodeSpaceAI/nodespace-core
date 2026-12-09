@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -11,7 +11,7 @@ vi.mock('node:os', async importOriginal => {
 });
 
 const { MCP_CLIENTS } = await import('../mcp-clients.js');
-const { installMcp, uninstallMcp, checkMcpInstalled, resolveNodespaceBinaryPath } = await import(
+const { installMcp, uninstallMcp, checkMcpInstalled, describeMcpClients, resolveNodespaceBinaryPath } = await import(
   '../mcp-installer.js'
 );
 
@@ -245,6 +245,60 @@ describe('checkMcpInstalled', () => {
     installMcp(['claude-desktop'], FAKE_NODESPACE_PATH);
 
     expect(checkMcpInstalled()).toEqual(['claude-desktop']);
+  });
+});
+
+// "Connected" alone says only that the key exists. An entry another build wrote,
+// or one naming a CLI that has moved, must read as not the installed CLI.
+describe('describeMcpClients command check', () => {
+  function seed(entry: unknown) {
+    mkdirSync(claudeDesktop.detectionDir, { recursive: true });
+    writeFileSync(claudeDesktop.configPath, JSON.stringify({ mcpServers: { nodespace: entry } }), 'utf8');
+  }
+  const only = (nodespacePath: string | null) => describeMcpClients(['claude-desktop'], nodespacePath)[0];
+
+  it('reads an entry that launches the installed CLI as its own', () => {
+    seed({ command: FAKE_NODESPACE_PATH, args: ['mcp'] });
+    expect(only(FAKE_NODESPACE_PATH)).toMatchObject({
+      connected: true,
+      command: FAKE_NODESPACE_PATH,
+      foreignCommand: false,
+    });
+  });
+
+  it('flags an entry that launches another command, and leaves it as written', () => {
+    seed({ command: '/old/build/nodespace', args: ['mcp'] });
+    expect(only(FAKE_NODESPACE_PATH)).toMatchObject({
+      connected: true,
+      command: '/old/build/nodespace',
+      foreignCommand: true,
+    });
+    const kept = JSON.parse(readFileSync(claudeDesktop.configPath, 'utf8'));
+    expect(kept.mcpServers.nodespace.command).toBe('/old/build/nodespace');
+  });
+
+  it('flags an entry that names no command', () => {
+    seed({ args: ['mcp'] });
+    expect(only(FAKE_NODESPACE_PATH)).toMatchObject({ connected: true, command: null, foreignCommand: true });
+  });
+
+  it('treats a link to the installed CLI as the installed CLI', () => {
+    const real = join(TMP, 'real-nodespace');
+    const link = join(TMP, 'linked-nodespace');
+    writeFileSync(real, '', 'utf8');
+    symlinkSync(real, link);
+    seed({ command: link, args: ['mcp'] });
+    expect(only(real).foreignCommand).toBe(false);
+  });
+
+  it('says nothing about the command when the installed CLI is unknown', () => {
+    seed({ command: '/old/build/nodespace', args: ['mcp'] });
+    expect(only(null)).toMatchObject({ command: '/old/build/nodespace', foreignCommand: false });
+  });
+
+  it('reports no command for a client that is not connected', () => {
+    mkdirSync(claudeDesktop.detectionDir, { recursive: true });
+    expect(only(FAKE_NODESPACE_PATH)).toMatchObject({ connected: false, command: null, foreignCommand: false });
   });
 });
 

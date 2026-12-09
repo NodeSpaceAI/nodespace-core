@@ -12,6 +12,13 @@ export interface DesktopClientStatus {
   detected: boolean;
   /** The config holds NodeSpace's entry. */
   connected: boolean;
+  /** The command that entry launches, when it names one. */
+  command: string | null;
+  /**
+   * The entry launches something other than the installed CLI, which Connect
+   * would replace. False when not connected or the installed CLI is unknown.
+   */
+  foreignCommand: boolean;
   /** Why the existing config cannot be safely read or changed, if it cannot. */
   problem: string | null;
   /** Installed, not connected, and the user has not already said no. */
