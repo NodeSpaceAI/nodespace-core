@@ -26,7 +26,7 @@
 //!   - `current.tsv`: the scores of the seeded texts as they are. Rewrite it
 //!     with `UPDATE_GOLDEN=1` after changing any `use_for` or `not_for`, and
 //!     read the diff. `current.sha256` is a digest of the text it was recorded
-//!     from, which a test in the gate holds the seed table to.
+//!     from, which a test in the gate holds the skill files to.
 //!
 //! `current.tsv` is recorded on the default embedding configuration, which is
 //! Metal on a Mac, and never with `NODESPACE_FORCE_CPU` or

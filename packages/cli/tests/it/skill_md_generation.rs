@@ -274,7 +274,7 @@ fn cited_commands(text: &str) -> Vec<Vec<String>> {
 /// mistake the fetched text cannot recover from, and nothing else ties a rule
 /// fragment's wording to the parser.
 ///
-/// The list of skills comes from the seed table, so a skill added later is
+/// The list of skills comes from the skill files, so a skill added later is
 /// checked with no change here.
 #[test]
 fn every_seeded_skill_is_served_in_real_cli_commands() {

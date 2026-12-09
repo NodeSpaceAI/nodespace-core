@@ -392,7 +392,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         let seed = skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
-            .unwrap_or_else(|| panic!("{title} is not in the seed table"));
+            .unwrap_or_else(|| panic!("{title} is not a built-in skill"));
         assert!(uuid::Uuid::parse_str(seed.id).is_ok(), "{title}");
 
         let node = h.ns.get_node(seed.id).await.unwrap().expect(title);
@@ -488,7 +488,7 @@ fn every_planning_skill_arrives_with_the_work() {
         skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
-            .unwrap_or_else(|| panic!("{title} is not in the seed table"))
+            .unwrap_or_else(|| panic!("{title} is not a built-in skill"))
             .body
     };
     let attached = |title: &str| {

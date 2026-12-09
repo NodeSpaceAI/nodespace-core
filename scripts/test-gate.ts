@@ -347,46 +347,46 @@ if (seedTextOnly) {
   await run(daemonBuild);
   await run(crateTests(AGENT_CRATES));
 } else {
-// Two lanes at once: the Rust builds, and the tiers that need no Rust build.
-// One after the other, the frontend, scripts and skill tiers (~90s) waited on
-// a compile they never read. Their tests carry no wall-clock assertions
-// (those run at release time), so sharing the cores slows them, not breaks
-// them. The skill installer above goes first because the skill tier and the
-// Rust tests both read its output.
-await Promise.all([
-  (async () => {
-    // First in this lane: it builds one small crate, so a Rust wire-type change
-    // without its regenerated TypeScript fails here in seconds. In this lane
-    // because cargo allows one build in a target directory at a time.
-    await run(TIERS.typesCheck);
-    // The built-in shape record: the snapshot regenerated from this build
-    // against the committed one, and the change log against the difference
-    // from the last release (ADR-104). Builds nodespace-core's example, so it
-    // sits in this lane with the other cargo builds.
-    await run(TIERS.shapeCheck);
-    // Before the test binaries: clippy only checks, so a lint error fails here
-    // without waiting for the full compile. In this lane because it builds in
-    // the same target directory, and so under the machine slot.
-    await run(TIERS.rustLint);
-    await run({ label: "compile Rust test binaries", command: "bun run rust:test:build", timeoutMs: 60 * MINUTE });
-    await run(daemonBuild);
-    // SKILL.md drift check (generated sections vs. the CLI definitions). After
-    // the daemon build so its `cargo run --example` reuses that dev-profile
-    // dependency tree.
-    await run({ label: "skill:check (SKILL.md drift)", command: "bun run skill:check", timeoutMs: 20 * MINUTE });
-    // After the daemon build for the same reason: its example links the
-    // nodespace-core that build already compiled.
-    await run(TIERS.nodeTypesCheck);
-  })(),
-  (async () => {
-    await run(TIERS.frontend);
-    await run(TIERS.scripts);
-    await run(TIERS.skill);
-  })(),
-]);
+  // Two lanes at once: the Rust builds, and the tiers that need no Rust build.
+  // One after the other, the frontend, scripts and skill tiers (~90s) waited on
+  // a compile they never read. Their tests carry no wall-clock assertions
+  // (those run at release time), so sharing the cores slows them, not breaks
+  // them. The skill installer above goes first because the skill tier and the
+  // Rust tests both read its output.
+  await Promise.all([
+    (async () => {
+      // First in this lane: it builds one small crate, so a Rust wire-type change
+      // without its regenerated TypeScript fails here in seconds. In this lane
+      // because cargo allows one build in a target directory at a time.
+      await run(TIERS.typesCheck);
+      // The built-in shape record: the snapshot regenerated from this build
+      // against the committed one, and the change log against the difference
+      // from the last release (ADR-104). Builds nodespace-core's example, so it
+      // sits in this lane with the other cargo builds.
+      await run(TIERS.shapeCheck);
+      // Before the test binaries: clippy only checks, so a lint error fails here
+      // without waiting for the full compile. In this lane because it builds in
+      // the same target directory, and so under the machine slot.
+      await run(TIERS.rustLint);
+      await run({ label: "compile Rust test binaries", command: "bun run rust:test:build", timeoutMs: 60 * MINUTE });
+      await run(daemonBuild);
+      // SKILL.md drift check (generated sections vs. the CLI definitions). After
+      // the daemon build so its `cargo run --example` reuses that dev-profile
+      // dependency tree.
+      await run({ label: "skill:check (SKILL.md drift)", command: "bun run skill:check", timeoutMs: 20 * MINUTE });
+      // After the daemon build for the same reason: its example links the
+      // nodespace-core that build already compiled.
+      await run(TIERS.nodeTypesCheck);
+    })(),
+    (async () => {
+      await run(TIERS.frontend);
+      await run(TIERS.scripts);
+      await run(TIERS.skill);
+    })(),
+  ]);
 
-await run(TIERS.rust);
-await run(TIERS.browser);
+  await run(TIERS.rust);
+  await run(TIERS.browser);
 }
 // --test it: the crate's integration-test binary (tests/it/), and only it. This
 // crate's `src/` unit tests are in-process, need no daemon binary, and run
