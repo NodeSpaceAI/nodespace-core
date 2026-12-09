@@ -719,7 +719,8 @@ const REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD: &[(&str, &str)] = &[
 ];
 
 /// The skills that work on an issue, one change that one pull request
-/// delivers. None of them serves a plain to-do.
+/// delivers: every seeded skill offered for issues, and Editing an Issue.
+/// None of them serves a plain to-do.
 const ISSUE_SKILLS: &[&str] = &[
     "Creating an Issue",
     "Editing an Issue",
@@ -727,6 +728,8 @@ const ISSUE_SKILLS: &[&str] = &[
     "Reviewing an Issue",
     "Addressing Review Findings",
     "Completing an Issue",
+    "Shipping a Change",
+    "Instrumenting a Change",
 ];
 
 /// Requests to add, complete, change or cancel a plain to-do, or to change a
