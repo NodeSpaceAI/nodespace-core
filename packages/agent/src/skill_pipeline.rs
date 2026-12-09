@@ -27,12 +27,15 @@
 
 use crate::skill_rules::{resolve_includes, RuleForm};
 use nodespace_core::markdown::{NodeTemplate, SeedTier};
-use nodespace_core::models::{CoreNodeType, SkillFields, SkillRole, SKILL_APPLIES_TO};
+use nodespace_core::models::{
+    CoreNodeType, SkillFields, SkillRole, SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED,
+};
 use nodespace_core::services::query_service::core_queries::{
     AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, DECISIONS_BY_STATUS_QUERY_ID,
     READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
 };
 use nodespace_core::services::{NodeService, NodeServiceError, ShippedLinks};
+use std::collections::HashMap;
 
 /// The Play Authoring skill's fixed id. A chat opened to edit a play pins it
 /// (ADR-090 §3).
@@ -97,6 +100,12 @@ pub struct SkillSeed {
     /// from the skill ([`link_seeded_skills`]). Empty for a skill that is
     /// generic across every type.
     pub applies_to: &'static [&'static str],
+    /// The schemas, among [`Self::applies_to`], whose link carries the
+    /// `offered` mark: a request that brings one into play offers the skill
+    /// even when its own text does not match the request
+    /// (nodespace://915b668f-932b-488b-bb2f-9f37a2b910f7). The spec "Types
+    /// bring their marked skills" lists which shipped links are marked.
+    pub offered_for: &'static [&'static str],
     /// The seeded nodes the skill is handed over with, by id: each gets an
     /// `attached_to` link from the skill ([`link_seeded_skills`]). A
     /// procedure names the saved queries that are its queues (ADR-094 §3).
@@ -143,9 +152,10 @@ impl SkillSeed {
 /// that prefer the older skill-scoped flow. The local agent ignores them and
 /// just uses the `use_for`/name returned by `search_skills`.
 ///
-/// Play Authoring links to the `play` schema through `applies_to`. The others
-/// link to none: they are generic across every type, so each takes skill
-/// search's unlinked fallback.
+/// A row's `applies_to` names the schemas the skill is about; a row with none
+/// is generic across every type and takes skill search's unlinked fallback.
+/// Its `offered_for` names the links among them that carry the `offered`
+/// mark.
 pub const SKILL_SEEDS: &[SkillSeed] = &[
     SkillSeed {
         // Research & Search
@@ -194,6 +204,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 4,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/research-and-search.md"),
@@ -253,6 +264,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/node-creation.md"),
@@ -366,6 +378,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: Some("Add one record of a kind that already exists. Save a view, a filter or a query."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/schema-creation.md"),
@@ -445,6 +458,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // `graph_editing_not_for_leaves_completion_state_scores_unchanged`.
         not_for: Some("Remove them, delete them, get rid of them, purge them."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/graph-editing.md"),
@@ -549,6 +563,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: Some("Start keeping track of a kind of thing. Mark it done, resolved or paid."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/relationship-management.md"),
@@ -599,6 +614,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/node-deletion.md"),
@@ -640,6 +656,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 5,
         not_for: Some("Delete a comment. Add a note to a collection, a folder or a list. A pending question waiting on the user to answer."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/commenting-on-a-node.md"),
@@ -674,6 +691,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/conflict-journal.md"),
@@ -696,6 +714,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/node-merge.md"),
@@ -714,6 +733,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/play-workflow-state.md"),
@@ -762,6 +782,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 5,
         not_for: Some("Diagnose why nothing happened for a node: which conditions are still unmet."),
         applies_to: &[nodespace_core::models::PLAY_NODE_TYPE],
+        offered_for: &[nodespace_core::models::PLAY_NODE_TYPE],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/play-authoring.md"),
@@ -781,6 +802,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 5,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         // The procedure lane: a chat bound to a query pins it, so retrieval
         // is not how it is reached, and in the tool lane its place in the
@@ -806,6 +828,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 5,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         // The procedure lane: a chat bound to a type pins it, so retrieval is
         // not how it is reached.
@@ -824,6 +847,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 2,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/bulk-import.md"),
@@ -874,6 +898,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 3,
         not_for: Some("Start keeping track of a kind of thing. Explain how something works."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Tool,
         body: include_str!("seeds/skills/organization.md"),
@@ -913,6 +938,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Spec.as_str()],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/writing-a-spec.md"),
@@ -940,6 +966,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Spec.as_str()],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/splitting-into-issues.md"),
@@ -960,6 +987,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // Separates it from Explaining on the request that is not a decision.
         not_for: Some("The user does not understand something or asks what it means."),
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/asking-the-user.md"),
@@ -976,6 +1004,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 4,
         not_for: None,
         applies_to: &[],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/explaining.md"),
@@ -1000,6 +1029,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/implementing-an-issue.md"),
@@ -1028,6 +1058,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[AWAITING_REVIEW_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/reviewing-an-issue.md"),
@@ -1050,6 +1081,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[CHANGES_REQUESTED_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/addressing-review-findings.md"),
@@ -1076,6 +1108,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Text.as_str(),
             CoreNodeType::Decision.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/creating-an-issue.md"),
@@ -1094,6 +1127,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 6,
         not_for: None,
         applies_to: &[CoreNodeType::Task.as_str(), CoreNodeType::Person.as_str(), CoreNodeType::Text.as_str()],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/answering-a-question.md"),
@@ -1112,6 +1146,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 5,
         not_for: Some("File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
         applies_to: &[CoreNodeType::Issue.as_str(), CoreNodeType::Checkbox.as_str()],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/completing-an-issue.md"),
@@ -1136,6 +1171,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Text.as_str(),
             CoreNodeType::Person.as_str(),
         ],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/editing-an-issue.md"),
@@ -1154,6 +1190,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Decision.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/recording-a-decision.md"),
@@ -1171,6 +1208,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 8,
         not_for: None,
         applies_to: &[CoreNodeType::Skill.as_str(), CoreNodeType::Text.as_str()],
+        offered_for: &[CoreNodeType::Skill.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/skill-authoring.md"),
@@ -1196,6 +1234,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/diagnosing-a-bug.md"),
@@ -1219,6 +1258,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Issue.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/prototyping.md"),
@@ -1242,6 +1282,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Header.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[],
         attached_to: &[DECISIONS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/researching.md"),
@@ -1264,6 +1305,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Spec.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[],
         attached_to: &[SPECS_BY_STATUS_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/deprecating-and-migrating.md"),
@@ -1285,6 +1327,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[READY_TO_MERGE_QUERY_ID],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/shipping-a-change.md"),
@@ -1306,6 +1349,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
             CoreNodeType::Checkbox.as_str(),
             CoreNodeType::Text.as_str(),
         ],
+        offered_for: &[CoreNodeType::Issue.as_str()],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/instrumenting-a-change.md"),
@@ -1333,6 +1377,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         max_iterations: 12,
         not_for: None,
         applies_to: &[CoreNodeType::SoftwareProject.as_str()],
+        offered_for: &[],
         attached_to: &[],
         role: SkillRole::Procedure,
         body: include_str!("seeds/skills/setting-up-agents-and-repositories.md"),
@@ -1398,7 +1443,8 @@ pub fn seed_skill_nodes() -> Vec<NodeTemplate> {
 /// `attached_to`.
 ///
 /// Runs after the skills are seeded, on every open. The `applies_to` links
-/// are reasserted each time: one that was removed is made again. The
+/// are reasserted each time: one that was removed is made again, and a link
+/// the row marks gets its `offered` mark back. The
 /// `attached_to` links follow the rule every other seeded aspect follows
 /// (ADR-072): one the user deleted stays deleted, a shipped change to them is
 /// put to the user as pending when they edited them, and a reset of the skill
@@ -1430,7 +1476,8 @@ pub fn shipped_attached_to_for(skill_id: &str) -> Option<ShippedLinks<'static>> 
         .find(|links| links.skill_id == skill_id)
 }
 
-/// Make the `applies_to` links each seed's row names.
+/// Make the `applies_to` links each seed's row names, with the `offered` mark
+/// on the ones its `offered_for` names.
 async fn link_applies_to(node_service: &NodeService) -> Result<(), NodeServiceError> {
     let linked: Vec<&SkillSeed> = SKILL_SEEDS
         .iter()
@@ -1442,23 +1489,77 @@ async fn link_applies_to(node_service: &NodeService) -> Result<(), NodeServiceEr
         .get_edge_targets_by_source(&skill_ids, SKILL_APPLIES_TO)
         .await
         .map_err(NodeServiceError::from_store)?;
+    let marked = node_service
+        .store()
+        .get_flagged_edge_targets(SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED)
+        .await
+        .map_err(NodeServiceError::from_store)?;
+    let has = |links: &HashMap<String, Vec<String>>, seed: &SkillSeed, target: &str| {
+        links
+            .get(seed.id)
+            .is_some_and(|targets| targets.iter().any(|t| t == target))
+    };
 
     for seed in linked {
-        let linked_already = existing.get(seed.id);
         for target_id in seed.applies_to {
-            if linked_already.is_some_and(|linked| linked.iter().any(|t| t == target_id)) {
-                continue;
-            }
+            let offered = seed.offered_for.contains(target_id);
+            let edge = if offered {
+                serde_json::json!({ SKILL_APPLIES_TO_OFFERED: true })
+            } else {
+                serde_json::json!({})
+            };
             // One link that fails does not cost the other skills theirs.
-            if let Err(e) = node_service
-                .create_relationship(seed.id, SKILL_APPLIES_TO, target_id, serde_json::json!({}))
-                .await
-            {
+            let written = if !has(&existing, seed, target_id) {
+                node_service
+                    .create_relationship(seed.id, SKILL_APPLIES_TO, target_id, edge)
+                    .await
+                    .map(|_| ())
+            } else if offered && !has(&marked, seed, target_id) {
+                // The mark is reasserted as the link is. An unmarked shipped
+                // link is left as it stands, so a mark the user set stays.
+                mark_link(node_service, seed.id, target_id).await
+            } else {
+                continue;
+            };
+            if let Err(e) = written {
                 tracing::warn!(skill = seed.title, target = target_id, error = %e, "Failed to link a seeded skill");
             }
         }
     }
     Ok(())
+}
+
+/// Set the `offered` mark on the existing `applies_to` link from `skill_id`
+/// to `target_id`. An update replaces the edge's properties whole, so the
+/// mark is written into what the edge already holds and nothing else on it is
+/// lost.
+async fn mark_link(
+    node_service: &NodeService,
+    skill_id: &str,
+    target_id: &str,
+) -> Result<(), NodeServiceError> {
+    let stored = node_service
+        .store()
+        .get_relationship_record(skill_id, target_id, SKILL_APPLIES_TO)
+        .await
+        .map_err(NodeServiceError::from_store)?
+        .map(|record| record.properties);
+    let mut properties = match stored {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    properties.insert(
+        SKILL_APPLIES_TO_OFFERED.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    node_service
+        .update_relationship_properties(
+            skill_id,
+            SKILL_APPLIES_TO,
+            target_id,
+            serde_json::Value::Object(properties),
+        )
+        .await
 }
 
 /// The guidance of the built-in skill with node id `skill_id`, for an agent
