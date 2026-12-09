@@ -67,7 +67,7 @@ const OPTIONS: [&str; 5] = [
 
 /// Every tool the type-changing skill, or any other skill, can write with.
 /// A lookup turn declares none of them to the model.
-const WRITE_TOOLS: [&str; 7] = [
+const WRITE_TOOLS: [&str; 8] = [
     "update_schema",
     "create_schema",
     "create_node",
@@ -75,6 +75,7 @@ const WRITE_TOOLS: [&str; 7] = [
     "delete_node",
     "create_relationship",
     "delete_relationship",
+    "update_relationship",
 ];
 
 struct Fixture {

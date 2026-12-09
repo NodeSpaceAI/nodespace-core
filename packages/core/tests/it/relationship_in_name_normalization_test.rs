@@ -403,6 +403,64 @@ async fn update_and_delete_resolve_the_in_name() -> Result<()> {
     Ok(())
 }
 
+/// A merge through the `in` name reads the forward row it then writes: the
+/// read and the write address one edge, so an attribute the merge does not
+/// name is kept, and a key set to null is removed.
+#[tokio::test]
+async fn merge_resolves_the_in_name_for_its_read_and_its_write() -> Result<()> {
+    let (svc, _t) = create_test_service().await?;
+    create_adr_schema(&svc).await?;
+    let (old, new) = (
+        "ac012a23-2b8e-5fdc-9aca-df129fe90625",
+        "15881b3b-b2c4-5713-8dc5-03428d288eb7",
+    );
+    make_adr(&svc, old).await?;
+    make_adr(&svc, new).await?;
+    svc.create_relationship(old, "superseded_by", new, json!({"reason": "revised"}))
+        .await?;
+
+    assert_eq!(
+        svc.relationship_properties(old, "superseded_by", new)
+            .await?,
+        Some(json!({"reason": "revised"}))
+    );
+
+    let merged = rel_ops::merge_relationship_properties(
+        &svc,
+        rel_ops::UpdateRelPropsInput {
+            source_id: old.to_string(),
+            relationship_name: "superseded_by".to_string(),
+            target_id: new.to_string(),
+            properties: json!({"note": "kept"}),
+        },
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("merge: {e}"))?;
+    assert_eq!(merged.previous, json!({"reason": "revised"}));
+    assert_eq!(
+        merged.properties,
+        json!({"reason": "revised", "note": "kept"})
+    );
+
+    rel_ops::merge_relationship_properties(
+        &svc,
+        rel_ops::UpdateRelPropsInput {
+            source_id: old.to_string(),
+            relationship_name: "superseded_by".to_string(),
+            target_id: new.to_string(),
+            properties: json!({"reason": null}),
+        },
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("merge: {e}"))?;
+    let edges = svc
+        .get_related_nodes_with_edges(new, "supersedes", "out")
+        .await?;
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].1, json!({"note": "kept"}));
+    Ok(())
+}
+
 /// A forward-written edge is removable through the `in` name too — the two
 /// spellings address one edge.
 #[tokio::test]

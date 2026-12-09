@@ -187,6 +187,25 @@ struct CreateRelationshipParams {
     // general-knowledge-graph term regardless of what the guidance says.
     #[serde(alias = "relation_type")]
     pub relationship_type: String,
+    /// The link's own attributes, such as a skill link's `offered` mark. A
+    /// map, so a scalar or a list is refused before the store sees it.
+    #[serde(default)]
+    pub edge_data: Option<serde_json::Map<String, Value>>,
+}
+
+/// Parameters for the update_relationship tool
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateRelationshipParams {
+    pub from_id: String,
+    pub to_id: String,
+    // The alias `create_relationship` takes, for the same reason.
+    #[serde(alias = "relation_type")]
+    pub relationship_type: String,
+    /// Only the keys given change, and a `null` removes its key: no agent
+    /// tool shows a link's attributes, so a whole replacement would erase
+    /// ones the model never saw, such as a child's `order`.
+    pub edge_data: serde_json::Map<String, Value>,
 }
 
 /// Parameters for the get_related_nodes tool
@@ -2411,6 +2430,10 @@ fn def_create_relationship() -> ToolDefinition {
                 "relationship_type": {
                     "type": "string",
                     "description": "The relation's name, lowercase snake_case. Must be either a relationship DECLARED on the source record's own type (e.g. 'supersedes', 'has_task'), or one of these four universal names, which are legal between any two records: member_of, has_child, mentions, has_role. Any other name is rejected — when no declared relation fits, use 'mentions'."
+                },
+                "edge_data": {
+                    "type": "object",
+                    "description": "Optional attributes of the link itself, as a JSON object, e.g. {\"offered\": true} on a skill's applies_to link. Leave it out for a plain link. A link that already exists is not changed by create_relationship: use update_relationship for that."
                 }
             },
             "required": ["from_id", "to_id", "relationship_type"]
@@ -3264,6 +3287,39 @@ fn def_delete_relationship() -> ToolDefinition {
     }
 }
 
+fn def_update_relationship() -> ToolDefinition {
+    ToolDefinition {
+        name: "update_relationship".into(),
+        description: "Change attributes of a relationship that already exists between two \
+            records, given both ids, such as setting or removing the offered mark on a skill's \
+            applies_to link. The link and both records stay; only the attributes named change, \
+            and the result lists the attributes before and after."
+            .into(),
+        parameters_schema: json!({
+            "type": "object",
+            "properties": {
+                "from_id": {
+                    "type": "string",
+                    "description": "Id of the record the relationship runs from, as it was given to create_relationship. Copied exactly from a tool result."
+                },
+                "to_id": {
+                    "type": "string",
+                    "description": "Id of the record the relationship runs to. Copied exactly from a tool result."
+                },
+                "relationship_type": {
+                    "type": "string",
+                    "description": "The relation's name, as it was created, e.g. 'applies_to'."
+                },
+                "edge_data": {
+                    "type": "object",
+                    "description": "The attributes to change, as a JSON object. Only the keys given change and the link keeps every other attribute; a key set to null is removed. {\"offered\": true} sets the mark, {\"offered\": null} removes it."
+                }
+            },
+            "required": ["from_id", "to_id", "relationship_type", "edge_data"]
+        }),
+    }
+}
+
 /// `update_play`'s parameter schema is where the rule shape is stated
 /// (ADR-064 rule 1): the model reads it right before the call, and the
 /// play-authoring skill's guidance does not restate it.
@@ -3777,6 +3833,7 @@ pub enum Tool {
     ReplyToComment,
     EditComment,
     DeleteComment,
+    UpdateRelationship,
 }
 
 impl Tool {
@@ -3821,6 +3878,7 @@ impl Tool {
         Tool::ReplyToComment,
         Tool::EditComment,
         Tool::DeleteComment,
+        Tool::UpdateRelationship,
     ];
 
     /// The number of variants, counted by walking every one of them.
@@ -3869,7 +3927,8 @@ impl Tool {
                 Tool::AddComment => Tool::ReplyToComment,
                 Tool::ReplyToComment => Tool::EditComment,
                 Tool::EditComment => Tool::DeleteComment,
-                Tool::DeleteComment => break,
+                Tool::DeleteComment => Tool::UpdateRelationship,
+                Tool::UpdateRelationship => break,
             };
         }
         n
@@ -3928,6 +3987,7 @@ impl Tool {
                 Tool::ReplyToComment => 29,
                 Tool::EditComment => 30,
                 Tool::DeleteComment => 31,
+                Tool::UpdateRelationship => 32,
             };
             assert!(expected == i, "Tool::ALL lists a variant out of order");
             i += 1;
@@ -3973,6 +4033,7 @@ impl Tool {
             Tool::ReplyToComment => "reply_to_comment",
             Tool::EditComment => "edit_comment",
             Tool::DeleteComment => "delete_comment",
+            Tool::UpdateRelationship => "update_relationship",
         }
     }
 
@@ -4014,6 +4075,7 @@ impl Tool {
             Tool::ReplyToComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961e",
             Tool::EditComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961f",
             Tool::DeleteComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a9620",
+            Tool::UpdateRelationship => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a9621",
         }
     }
 
@@ -4065,6 +4127,7 @@ impl Tool {
             Tool::ReplyToComment => Some("nodespace comment reply"),
             Tool::EditComment => Some("nodespace comment edit"),
             Tool::DeleteComment => Some("nodespace comment delete"),
+            Tool::UpdateRelationship => Some("nodespace relationship update"),
         }
     }
 
@@ -4117,6 +4180,7 @@ impl Tool {
             Tool::ReplyToComment => def_reply_to_comment(),
             Tool::EditComment => def_edit_comment(),
             Tool::DeleteComment => def_delete_comment(),
+            Tool::UpdateRelationship => def_update_relationship(),
         }
     }
 
@@ -4159,6 +4223,7 @@ impl Tool {
             Tool::ReplyToComment => "comment reply",
             Tool::EditComment => "comment edit",
             Tool::DeleteComment => "comment deletion",
+            Tool::UpdateRelationship => "relationship update",
         }
     }
 
@@ -4211,6 +4276,7 @@ impl Tool {
             | Tool::AdoptExistingConflict
             | Tool::UpdatePlay
             | Tool::DeleteRelationship
+            | Tool::UpdateRelationship
             | Tool::EditComment => WriteSemantics::IdempotentWrite,
 
             // Not idempotent, but not guarded either. A repeated `add_fields`
@@ -4273,7 +4339,7 @@ impl Tool {
             | Tool::ReplyToComment
             | Tool::EditComment => Some(WrittenNode::Reported("id")),
             Tool::CreateSchema | Tool::UpdateSchema => Some(WrittenNode::Reported("schemaId")),
-            Tool::CreateRelationship | Tool::DeleteRelationship => {
+            Tool::CreateRelationship | Tool::DeleteRelationship | Tool::UpdateRelationship => {
                 Some(WrittenNode::Anchor("from_id"))
             }
             Tool::CreateNodesFromMarkdown => Some(WrittenNode::Anchor("root_id")),
@@ -4346,7 +4412,8 @@ impl Tool {
             | Tool::UpdatePlay
             | Tool::RunQuery
             | Tool::GetNodeContext
-            | Tool::DeleteRelationship => false,
+            | Tool::DeleteRelationship
+            | Tool::UpdateRelationship => false,
         }
     }
 
@@ -4407,7 +4474,7 @@ impl Tool {
             | Tool::GetNodeContext => false,
             // Removes one link and leaves both records as they were; the
             // same link is put back with one create_relationship call.
-            Tool::DeleteRelationship => false,
+            Tool::DeleteRelationship | Tool::UpdateRelationship => false,
             // Adds a task and its links; the stopped task is left as it was.
             Tool::CreateQuestionTask => false,
             // Adds a task, its brief and checklist, and a link from its project.
@@ -4462,6 +4529,7 @@ impl Tool {
             | Tool::MergeConflict
             | Tool::UpdatePlay
             | Tool::DeleteRelationship
+            | Tool::UpdateRelationship
             | Tool::CreateQuestionTask
             | Tool::CreateTask
             | Tool::AddComment
@@ -4515,6 +4583,7 @@ impl Tool {
             | Tool::RunQuery
             | Tool::GetNodeContext
             | Tool::DeleteRelationship
+            | Tool::UpdateRelationship
             | Tool::CreateQuestionTask
             | Tool::CreateTask
             | Tool::AddComment
@@ -4564,7 +4633,7 @@ impl Tool {
             // Names a saved query, whose type is the query's own to state.
             Tool::RunQuery => None,
             // Take node ids, and name relationships, not types.
-            Tool::GetNodeContext | Tool::DeleteRelationship => None,
+            Tool::GetNodeContext | Tool::DeleteRelationship | Tool::UpdateRelationship => None,
             // Takes ids and always makes a task.
             Tool::CreateQuestionTask => None,
             // Its own `node_type` is task or issue, a closed pair, not a
@@ -4617,6 +4686,7 @@ impl Tool {
             Tool::UpdateTaskStatus
             | Tool::CreateRelationship
             | Tool::DeleteRelationship
+            | Tool::UpdateRelationship
             | Tool::DismissConflict
             | Tool::AdoptExistingConflict
             | Tool::MergeConflict => None,
@@ -6475,7 +6545,7 @@ impl GraphToolExecutor {
             source_id: node_id_arg(&params.from_id),
             relationship_name: params.relationship_type.clone(),
             target_id: node_id_arg(&params.to_id),
-            edge_data: None,
+            edge_data: params.edge_data.clone().map(Value::Object),
         };
 
         let output = match rel_ops::create_relationship(&ns, input).await {
@@ -7702,6 +7772,48 @@ impl GraphToolExecutor {
         Ok(ok_result(tool_call_id, "delete_relationship", result))
     }
 
+    async fn exec_update_relationship(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+    ) -> Result<ToolResult, ToolError> {
+        let params: UpdateRelationshipParams =
+            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
+                tool: "update_relationship".to_string(),
+                reason: e.to_string(),
+            })?;
+        let ns = self.node_service()?;
+
+        let source_id = node_id_arg(&params.from_id);
+        let target_id = node_id_arg(&params.to_id);
+        let merged = rel_ops::merge_relationship_properties(
+            &ns,
+            rel_ops::UpdateRelPropsInput {
+                source_id: source_id.clone(),
+                relationship_name: params.relationship_type.clone(),
+                target_id: target_id.clone(),
+                properties: Value::Object(params.edge_data),
+            },
+        )
+        .await
+        .map_err(|e| ops_error_to_tool(e, "update_relationship"))?;
+
+        // Both sides, so the model can tell the user what changed and put the
+        // link back as it was.
+        Ok(ok_result(
+            tool_call_id,
+            "update_relationship",
+            json!({
+                "from_id": node_uri(&source_id),
+                "to_id": node_uri(&target_id),
+                "type": params.relationship_type,
+                "previous_edge_data": merged.previous,
+                "edge_data": merged.properties,
+                "updated": true,
+            }),
+        ))
+    }
+
     async fn exec_update_play(
         &self,
         tool_call_id: &str,
@@ -8418,6 +8530,7 @@ impl AgentToolExecutor for GraphToolExecutor {
             Tool::ReplyToComment => self.exec_reply_to_comment(&tool_call_id, args).await,
             Tool::EditComment => self.exec_edit_comment(&tool_call_id, args).await,
             Tool::DeleteComment => self.exec_delete_comment(&tool_call_id, args).await,
+            Tool::UpdateRelationship => self.exec_update_relationship(&tool_call_id, args).await,
         }
     }
 
@@ -9714,7 +9827,7 @@ mod tests {
     fn definitions_count() {
         // Derived from the registry: one definition per `Tool::ALL` entry.
         assert_eq!(all_tool_definitions().len(), Tool::ALL.len());
-        assert_eq!(all_tool_definitions().len(), 32);
+        assert_eq!(all_tool_definitions().len(), 33);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-//! The `get_node_context` and `delete_relationship` tools: a node read with
-//! what its paths reach and the skills attached along the way, and a skill
-//! detached again, through the production `GraphToolExecutor::execute`
-//! surface against a real store (ADR-094 §2 and §3), and their place in the
-//! tool registry and the seeded skills.
+//! The `get_node_context`, `delete_relationship` and `update_relationship`
+//! tools, and `create_relationship`'s `edge_data`: a node read with what its
+//! paths reach and the skills attached along the way, a skill detached again,
+//! and a skill link's offered mark set and removed, through the production
+//! `GraphToolExecutor::execute` surface against a real store (ADR-094 §2 and
+//! §3), and their place in the tool registry and the seeded skills.
 
 use std::sync::Arc;
 
@@ -10,7 +11,10 @@ use nodespace_agent::local_agent::tools::{GraphToolExecutor, Tool};
 use nodespace_agent::skill_pipeline::{seed_tool_nodes, SKILL_SEEDS};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
 use nodespace_core::db::SqliteStore;
-use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_ATTACHED_TO};
+use nodespace_core::models::{
+    Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED, SKILL_ATTACHED_TO,
+};
+use nodespace_core::ops::OpsError;
 use nodespace_core::services::NodeService;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -35,6 +39,14 @@ async fn call(executor: &GraphToolExecutor, tool: &str, args: Value) -> ToolResu
         .execute(tool, args)
         .await
         .unwrap_or_else(|e| panic!("{tool} must return a tool result: {e}"))
+}
+
+/// The error a tool call is refused with.
+async fn refusal(executor: &GraphToolExecutor, tool: &str, args: Value) -> String {
+    match executor.execute(tool, args).await {
+        Ok(result) => panic!("{tool} must be refused: {}", result.result),
+        Err(e) => e.to_string(),
+    }
 }
 
 struct Fixture {
@@ -245,6 +257,240 @@ async fn delete_relationship_detaches_a_skill_from_the_next_read() {
     assert!(again.result["note"]
         .as_str()
         .is_some_and(|note| note.contains("nothing was removed")));
+}
+
+/// The skill's `applies_to` link to `task` as stored: its attributes, or
+/// `None` when there is no such link.
+async fn applies_to_task(ns: &Arc<NodeService>, skill: &str) -> Option<Value> {
+    ns.store()
+        .get_relationship_record(skill, "task", SKILL_APPLIES_TO)
+        .await
+        .unwrap()
+        .map(|record| record.properties)
+}
+
+/// The skills whose `applies_to` link to `task` carries the offered mark, as
+/// the store reads them when a request brings `task` into play.
+async fn offered_for_task(ns: &Arc<NodeService>) -> Vec<String> {
+    ns.store()
+        .get_flagged_edge_targets(SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|(_, types)| types.iter().any(|t| t == "task"))
+        .map(|(skill, _)| skill)
+        .collect()
+}
+
+#[tokio::test]
+async fn create_relationship_links_a_skill_to_a_type_with_the_offered_mark() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+
+    let created = call(
+        &executor,
+        "create_relationship",
+        json!({
+            "from_id": fixture.skill,
+            "relationship_type": "applies_to",
+            "to_id": "task",
+            "edge_data": { "offered": true },
+        }),
+    )
+    .await;
+    assert!(!created.is_error, "{}", created.result);
+    assert_eq!(
+        applies_to_task(&ns, &fixture.skill).await,
+        Some(json!({ "offered": true }))
+    );
+    assert_eq!(offered_for_task(&ns).await, vec![fixture.skill.clone()]);
+}
+
+#[tokio::test]
+async fn update_relationship_sets_and_removes_the_offered_mark() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+    let created = call(
+        &executor,
+        "create_relationship",
+        json!({
+            "from_id": fixture.skill,
+            "relationship_type": "applies_to",
+            "to_id": "task",
+        }),
+    )
+    .await;
+    assert!(!created.is_error, "{}", created.result);
+    assert_eq!(offered_for_task(&ns).await, Vec::<String>::new());
+
+    let update = |edge_data: Value| {
+        call(
+            &executor,
+            "update_relationship",
+            json!({
+                "from_id": format!("nodespace://{}", fixture.skill),
+                "relationship_type": "applies_to",
+                "to_id": "task",
+                "edge_data": edge_data,
+            }),
+        )
+    };
+
+    let marked = update(json!({ "offered": true })).await;
+    assert!(!marked.is_error, "{}", marked.result);
+    assert_eq!(marked.result["updated"], true);
+    assert_eq!(marked.result["previous_edge_data"], json!({}));
+    assert_eq!(marked.result["edge_data"], json!({ "offered": true }));
+    assert_eq!(offered_for_task(&ns).await, vec![fixture.skill.clone()]);
+
+    // An empty object names nothing to change, so the mark stays.
+    let unchanged = update(json!({})).await;
+    assert!(!unchanged.is_error, "{}", unchanged.result);
+    assert_eq!(offered_for_task(&ns).await, vec![fixture.skill.clone()]);
+
+    let unmarked = update(json!({ "offered": null })).await;
+    assert!(!unmarked.is_error, "{}", unmarked.result);
+    assert_eq!(
+        unmarked.result["previous_edge_data"],
+        json!({ "offered": true })
+    );
+    assert_eq!(applies_to_task(&ns, &fixture.skill).await, Some(json!({})));
+    assert_eq!(offered_for_task(&ns).await, Vec::<String>::new());
+
+    // A link that does not exist is not created by an update.
+    let missing = refusal(
+        &executor,
+        "update_relationship",
+        json!({
+            "from_id": fixture.skill,
+            "relationship_type": "applies_to",
+            "to_id": "issue",
+            "edge_data": { "offered": true },
+        }),
+    )
+    .await;
+    assert!(missing.contains("does not exist"), "{missing}");
+}
+
+/// An update changes only the attributes it names: no agent tool shows a
+/// link's attributes, so a whole replacement would erase ones the model never
+/// saw, such as the order a child is kept in or another attribute on a skill
+/// link.
+#[tokio::test]
+async fn update_relationship_keeps_the_attributes_it_does_not_name() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+    ns.create_relationship(
+        &fixture.skill,
+        SKILL_APPLIES_TO,
+        "task",
+        json!({ "weight": 3 }),
+    )
+    .await
+    .unwrap();
+
+    let marked = call(
+        &executor,
+        "update_relationship",
+        json!({
+            "from_id": fixture.skill,
+            "relationship_type": "applies_to",
+            "to_id": "task",
+            "edge_data": { "offered": true },
+        }),
+    )
+    .await;
+    assert!(!marked.is_error, "{}", marked.result);
+    assert_eq!(
+        applies_to_task(&ns, &fixture.skill).await,
+        Some(json!({ "weight": 3, "offered": true }))
+    );
+
+    // A child's order lives on its has_child edge.
+    let order = |ns: Arc<NodeService>, parent: String, child: String| async move {
+        ns.store()
+            .get_relationship_record(&parent, &child, "has_child")
+            .await
+            .unwrap()
+            .expect("the child edge exists")
+            .properties["order"]
+            .clone()
+    };
+    let child = ns
+        .get_children(&fixture.task)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the task has its checkbox")
+        .id;
+    let before = order(ns.clone(), fixture.task.clone(), child.clone()).await;
+    assert!(before.is_number(), "{before}");
+
+    let noted = call(
+        &executor,
+        "update_relationship",
+        json!({
+            "from_id": fixture.task,
+            "relationship_type": "has_child",
+            "to_id": child,
+            "edge_data": { "note": "first" },
+        }),
+    )
+    .await;
+    assert!(!noted.is_error, "{}", noted.result);
+    assert_eq!(
+        order(ns.clone(), fixture.task.clone(), child.clone()).await,
+        before
+    );
+}
+
+/// A mark that is not a boolean is refused, on create and on update, with
+/// the message the CLI is given for the same write: the daemon answers it
+/// with the `OpsError` the store's refusal becomes, and the agent reaches the
+/// same validation through the same operations, so the two cannot drift apart.
+#[tokio::test]
+async fn a_mark_that_is_not_a_boolean_is_refused_as_the_cli_is() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let fixture = seed(&ns).await;
+    let not_a_boolean = json!({ "offered": "true" });
+
+    let store_message = ns
+        .create_relationship(
+            &fixture.skill,
+            SKILL_APPLIES_TO,
+            "task",
+            not_a_boolean.clone(),
+        )
+        .await
+        .map_err(OpsError::from)
+        .expect_err("the store refuses a string mark")
+        .to_string();
+    assert!(store_message.contains("is a boolean"), "{store_message}");
+    assert_eq!(applies_to_task(&ns, &fixture.skill).await, None);
+
+    let args = json!({
+        "from_id": fixture.skill,
+        "relationship_type": "applies_to",
+        "to_id": "task",
+        "edge_data": not_a_boolean,
+    });
+    let message = refusal(&executor, "create_relationship", args.clone()).await;
+    assert!(message.contains(&store_message), "{message}");
+    assert_eq!(applies_to_task(&ns, &fixture.skill).await, None);
+
+    ns.create_relationship(&fixture.skill, SKILL_APPLIES_TO, "task", json!({}))
+        .await
+        .unwrap();
+    let store_message = ns
+        .update_relationship_properties(&fixture.skill, SKILL_APPLIES_TO, "task", not_a_boolean)
+        .await
+        .map_err(OpsError::from)
+        .expect_err("the store refuses a string mark")
+        .to_string();
+    let message = refusal(&executor, "update_relationship", args).await;
+    assert!(message.contains(&store_message), "{message}");
+    assert_eq!(applies_to_task(&ns, &fixture.skill).await, Some(json!({})));
 }
 
 /// A saved query's run hands over the skills attached to the query, once,
@@ -473,6 +719,7 @@ fn both_tools_are_registered_seeded_and_offered() {
         ("get_node_context", "nodespace node get", false),
         ("run_query", "nodespace query run", false),
         ("delete_relationship", "nodespace relationship delete", true),
+        ("update_relationship", "nodespace relationship update", true),
     ] {
         let tool = Tool::from_name(name).unwrap_or_else(|| panic!("{name} is in the registry"));
         assert_eq!(tool.cli_command(), Some(command));

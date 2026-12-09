@@ -2478,6 +2478,40 @@ impl NodeService {
         Ok(())
     }
 
+    /// The stored attributes of one relationship edge, or `None` when there is
+    /// no such edge. The name is resolved as [`Self::update_relationship_properties`]
+    /// resolves it, so a write through an `in` declaration's name reads the
+    /// edge stored under the forward name with its ends swapped.
+    pub async fn relationship_properties(
+        &self,
+        source_id: &str,
+        relationship_name: &str,
+        target_id: &str,
+    ) -> Result<Option<serde_json::Value>, NodeServiceError> {
+        let source_type = if crate::models::schema::is_builtin_relationship(relationship_name) {
+            None
+        } else {
+            self.get_node(source_id).await?.map(|n| n.node_type)
+        };
+        let forward_name = self
+            .in_declaration_forward_name(source_type.as_deref(), relationship_name)
+            .await?;
+        let (source_id, relationship_name, target_id) = forward_endpoints(
+            forward_name.as_deref(),
+            source_id,
+            relationship_name,
+            target_id,
+        );
+        let record = self
+            .store
+            .get_relationship_record(source_id, target_id, relationship_name)
+            .await
+            .map_err(|e| {
+                NodeServiceError::query_failed(format!("Failed to read relationship: {e}"))
+            })?;
+        Ok(record.map(|record| record.properties))
+    }
+
     /// Replace the stored edge attributes on an existing typed relationship.
     ///
     /// Overwrites the `properties` JSON of the edge (`source_id` → `target_id`,

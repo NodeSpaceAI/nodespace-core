@@ -559,7 +559,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         // belong to" to Node Merge (0.799 against 0.801), and leaves the
         // candidates of "which tasks depend on the API migration?".
         use_for: "Link, connect or attach one record to another, or record an edge between two nodes: say that a task or note depends on, is blocked by, belongs to, must respect, or points at another record. Ask which tasks or other records depend on, are blocked by or are linked to a given one.",
-        tools: &["create_relationship", "delete_relationship", "get_related_nodes", "get_node", "search_semantic", "search_nodes"],
+        tools: &["create_relationship", "delete_relationship", "update_relationship", "get_related_nodes", "get_node", "search_semantic", "search_nodes"],
         max_iterations: 3,
         not_for: Some("Start keeping track of a kind of thing. Mark it done, resolved or paid."),
         applies_to: &[],
@@ -1218,7 +1218,7 @@ pub const SKILL_SEEDS: &[SkillSeed] = &[
         id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c14",
         title: "Authoring a Skill",
         use_for: "Write or change a skill: an instruction, a procedure or a convention the agent finds and follows later. Use when the user wants to save how something is done, teach the agent a procedure or a team rule, or change what a skill says.",
-        tools: &["search_skills", "create_node", "update_node", "create_relationship", "search_nodes", "get_node"],
+        tools: &["search_skills", "create_node", "update_node", "create_relationship", "update_relationship", "search_nodes", "get_node"],
         max_iterations: 8,
         not_for: None,
         applies_to: &[CoreNodeType::Skill.as_str(), CoreNodeType::Text.as_str()],
