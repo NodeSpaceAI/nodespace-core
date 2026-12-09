@@ -65,7 +65,7 @@ A build injects extensions with `NODESPACE_EXTENSIONS=<module path>` (a relative
 
 ## Sub-Agent Commissioning
 
-When commissioning a specialized sub-agent, you MUST include these instructions verbatim:
+When commissioning a specialized sub-agent, you MUST include these instructions verbatim. The review agent of the review loop is the one exception: it is told only to follow "Reviewing a Pull Request in nodespace-core", which has it record findings on the issue, comment on the pull request and set the issue's status.
 
 ```
 IMPORTANT SUB-AGENT INSTRUCTIONS:
@@ -83,7 +83,7 @@ IMPORTANT SUB-AGENT INSTRUCTIONS:
 
 The procedure is the skill "Working an Issue in nodespace-core" (steps from implementation through review, merge and cleanup); the commands and tiers are in "Testing a Change in nodespace-core" and "Setting Up nodespace-core and Finding Its Commands"; the rules for quality, comments and documentation are in "Code Quality Standards" and "Writing Documentation and Code Comments". Find each by title with `nodespace search "<title>"` or `nodespace node query --title-contains "<title>"`. Read them rather than relying on memory of this guide.
 
-**Merging:** the user has approved merging once `/pragmatic-code-review` and `/address-review` end with no re-review needed on the latest commit. Then the agent that owns the pull request runs `bun run merge <PR#>` itself, and does its own cleanup after it lands. Each review step runs in the same turn as the one before it: when `/address-review` says a re-review is needed, the agent runs `/pragmatic-code-review` itself and does not wait to be asked. If a re-review is needed, a finding needs the user's decision, or the user has said to hold, the agent stops and says so. A spec or decision to approve, a deletion in the workspace and any other real decision stay with the user. Before merging, the agent files the follow-ups that are real, scoped and not already covered, and skips nits and duplicates (the skill "Handling Scope Found While Implementing").
+**Merging:** the user has approved merging once the review loop ends with no re-review needed on the latest commit: a fresh review agent follows the skill "Reviewing a Pull Request in nodespace-core", and the implementer follows "Addressing Review Findings in nodespace-core" after every review (STEP 16 of "Working an Issue in nodespace-core"). Then the agent that owns the pull request runs `bun run merge <PR#>` itself, and does its own cleanup after it lands. Each review step runs in the same turn as the one before it: when the addressing skill decides a re-review is needed, the agent starts a fresh review agent itself and does not wait to be asked. If a re-review is needed, a finding needs the user's decision, or the user has said to hold, the agent stops and says so. A spec or decision to approve, a deletion in the workspace and any other real decision stay with the user. Before merging, the agent files the follow-ups that are real, scoped and not already covered, and skips nits and duplicates (the skill "Handling Scope Found While Implementing").
 
 ## Development Standards
 
