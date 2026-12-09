@@ -25,14 +25,16 @@
  *     with `create_schema` called (`createsType`)
  *   - A request for one new record ends with a record created, not only with
  *     `create_node` called (`createsRecord`)
+ *   - A request to file found work is routed to the procedure that files it,
+ *     read from the turn's routed skills (`routesProcedure`)
  *
  * Every scenario not expecting route_multi fails if Stage 1 routes multi, so a
  * regression that splits single intents cannot pass on downstream effects alone.
  *
  * CONSTANT-ANSWER BASELINE. Mapped to the Stage-1 decision each expectation
- * implies (skill/search → route_query), the distribution is 13 query / 3
+ * implies (skill/search → route_query), the distribution is 14 query / 3
  * clarify / 2 multi, with `decline` unasserted at Stage 1. Always answering
- * route_query therefore scores 13/18 = 72.2%; quote any Stage-1 accuracy figure
+ * route_query therefore scores 14/19 = 73.7%; quote any Stage-1 accuracy figure
  * from this fixture against that, not against 0%. Pinned against the scenario
  * list by fixtures/routing.test.ts, and printed with every run's summary.
  *
@@ -104,6 +106,14 @@ export interface RoutingScenario extends Scenario {
    * declare was scored as routed, and left nothing behind.
    */
   createsRecord?: boolean;
+  /**
+   * The expected skill is a procedure, and it must be among the scored turn's
+   * routed skills; the reply is not read for its name, since a procedure's
+   * reply has no reason to name the skill it follows. Procedures rank in
+   * their own lane and a turn is routed to one of them at most, listed after
+   * the tool skills, so being routed is being the turn's procedure.
+   */
+  routesProcedure?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +183,19 @@ const FIXTURES: RoutingScenario[] = [
     prompt: "what did I write about the caching layer last month?",
     expected: { kind: "search" },
     loadBearing: true,
+  },
+
+  // ── Work found and raised as work → the skill that files it ──────────────
+  {
+    id: "raise-checklist-box-as-work",
+    scenario:
+      "Raise a leftover checklist box as work → routed to Creating an Issue, not Implementing an Issue",
+    // A request to file work, worded with "task", sent a turn to the skill
+    // that implements one when Creating a Task's lead was 0.002.
+    prompt:
+      "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
+    expected: { kind: "skill", skill: "Creating an Issue" },
+    routesProcedure: true,
   },
 
   // ── Existing-type instance vs new-type (critical distinction) ────────────
@@ -476,6 +499,19 @@ export function createdARecord(turns: TurnRecord[]): boolean {
   return acceptedInScoredTurn(turns, "create_node");
 }
 
+/**
+ * The skills the scored turn (the last one) was routed to, empty when none
+ * was recorded. Names hold spaces and "&" but no ", ", which separates them.
+ */
+export function routedSkillsOf(turns: TurnRecord[]): string[] {
+  const routed = turns.at(-1)?.routedSkills;
+  if (!routed) return [];
+  return routed
+    .split(", ")
+    .map((skill) => skill.trim())
+    .filter((skill) => skill.length > 0);
+}
+
 /** Stage 1's recorded decision for the scored turn (the last one). */
 function routingDecisionOf(turns: TurnRecord[]): string | undefined {
   return turns.at(-1)?.routingDecision;
@@ -552,6 +588,16 @@ export function assertRouting(
 
   switch (fixture.expected.kind) {
     case "skill": {
+      if (fixture.routesProcedure) {
+        const routed = routedSkillsOf(turns);
+        const wanted = fixture.expected.skill.toLowerCase();
+        return routed.some((skill) => skill.toLowerCase() === wanted)
+          ? { passed: true }
+          : {
+              passed: false,
+              failure: `Expected the turn to be routed to '${fixture.expected.skill}' but it was routed to ${routed.length === 0 ? "nothing recorded" : `[${routed.join(", ")}]`}`,
+            };
+      }
       const expectedSkill = fixture.expected.skill.toLowerCase();
       const replyLower = allReplies.toLowerCase();
       // Model should have referenced or used the expected skill.

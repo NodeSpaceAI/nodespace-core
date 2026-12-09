@@ -184,6 +184,7 @@ create an issue for Dana: whether legal approved the launch copy and I am blocke
 mark the checklist item for Query engine rewrite release branch as work to be tracked	Creating an Issue	First	1	0.932	Creating an Issue	0.932	Schema Creation	+0.014	Schema Creation
 find out why a checklist box on the release branch is unticked after being marked done and write up what was found as an issue in Query engine rewrite	Creating an Issue	First	1	0.978	Creating an Issue	0.978	Play Workflow State	+0.041	Play Workflow State
 raise the unticked checklist box on the release branch as an issue in Query engine rewrite	Creating an Issue	First	1	0.954	Creating an Issue	0.954	Graph Editing	+0.051	Graph Editing
+raise the unticked checklist box on the release branch as a task in Query engine rewrite	Creating an Issue	First	1	0.938	Creating an Issue	0.938	Graph Editing	+0.015	Graph Editing
 investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite	Creating an Issue	First	-	-	Diagnosing a Bug	0.988	Diagnosing a Bug	-	Play Workflow State
 change the priority of the export issue to high	Editing an Issue	Window	1	1.024	Editing an Issue	1.024	Graph Editing	+0.126	Graph Editing
 cancel the issue for the login bug	Editing an Issue	Window	1	0.952	Editing an Issue	0.952	Node Deletion	+0.095	Node Deletion

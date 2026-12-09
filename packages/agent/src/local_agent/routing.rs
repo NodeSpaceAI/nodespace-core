@@ -70,6 +70,18 @@ pub const RETRIEVAL_FETCH: usize = RETRIEVAL_TOP_K + 1;
 /// turn's types is added ([`procedure_fits_the_turn`]); `named_types` are the
 /// types the message names, as Stage 1's prompt lists them.
 ///
+/// The types the tool skills carry include retrieval's guess for a skill that
+/// links to none ([`turn_types`]). A procedure the guess alone would drop
+/// still joins when it scores at least as high as every tool skill chosen:
+/// the request is about it more than about anything the guess stands for.
+/// Measured on the locked models in a workspace holding `feature-spec` and
+/// `planning-cycle`, "raise the unticked checklist box ... as a task in Query
+/// engine rewrite" ranked Creating an Issue at 0.930 over Graph Editing at
+/// 0.909 and was routed to no procedure, 0 of 3; with this rule, 3 of 3.
+/// Letting every such procedure join instead added Recording a Decision
+/// (0.787) to "organize my design docs" under Organization (0.934), and the
+/// turn stopped asking which documents were meant, 0 of 3.
+///
 /// `ranked` must be sorted by score, descending, as `agent_loop`'s `route`
 /// leaves it.
 pub fn select_candidates_naming(
@@ -80,11 +92,18 @@ pub fn select_candidates_naming(
         .into_iter()
         .partition(|c| c.role == SkillRole::Procedure);
     let mut chosen = select_tool_candidates(ranked);
-    let in_play = type_ids(chosen.iter());
+    let carried = type_ids(chosen.iter());
+    // Only guesses carried: a procedure the guess would drop is weighed by
+    // its score instead. A type in play (linked or named) still decides.
+    let only_guessed = turn_types(&chosen, named_types).is_empty();
+    let tool_lead = chosen.iter().map(|c| c.score).fold(f32::MIN, f32::max);
     chosen.extend(
         procedures
             .into_iter()
-            .filter(|p| procedure_fits_the_turn(p, &in_play, named_types))
+            .filter(|p| {
+                procedure_fits_the_turn(p, &carried, named_types)
+                    || (only_guessed && p.score >= tool_lead)
+            })
             .take(1),
     );
     chosen
@@ -112,11 +131,10 @@ pub fn select_candidates(ranked: Vec<SkillCandidate>) -> Vec<SkillCandidate> {
 /// procedure is not offered and the deletion searches and acts. No wording
 /// of its `use_for` or `not_for` moved its score by more than 0.008.
 ///
-/// The tool skills' types alone are not enough: a skill that links to none
-/// carries retrieval's guess, the type the query names or the first few of
-/// the user's own. In the routing eval, "Add a spec for offline sync that's
-/// due for sign-off next Friday" carried only the user's `feature-spec`, and
-/// Writing a Spec, linked to `spec`, the type the message names, was dropped.
+/// The tool skills' types alone are not enough: in the routing eval, "Add a
+/// spec for offline sync that's due for sign-off next Friday" carried only
+/// the user's `feature-spec`, and Writing a Spec, linked to `spec`, the type
+/// the message names, was dropped. So a named type counts as well.
 fn procedure_fits_the_turn(
     procedure: &SkillCandidate,
     in_play: &[String],
@@ -130,6 +148,31 @@ fn procedure_fits_the_turn(
     type_ids(std::iter::once(procedure))
         .iter()
         .any(|t| in_play.contains(t) || named.contains(&normalize(t)))
+}
+
+/// The types the tool skills `chosen` put in play: every type a skill linked
+/// to its schemas carries, and of the types an unlinked skill carries, those
+/// the message names (`named_types`).
+///
+/// An unlinked skill carries retrieval's fallback: the type the query names,
+/// or else the first few of the user's own types. The first is a fact about
+/// the request; the second is a guess, and the same guess on every turn of a
+/// workspace. Counted as in play, it dropped every procedure linked to other
+/// types: once a workspace held `feature-spec` and `planning-cycle`, "raise
+/// the unticked checklist box on the release branch as a task in Query
+/// engine rewrite" was routed to no procedure, though retrieval ranked
+/// Creating an Issue first (0.930), because Graph Editing and Node Creation
+/// carried those two types.
+fn turn_types(chosen: &[SkillCandidate], named_types: &[String]) -> Vec<String> {
+    let normalize = nodespace_core::services::normalize_schema_id;
+    let named: Vec<String> = named_types.iter().map(|t| normalize(t)).collect();
+    let mut in_play = type_ids(chosen.iter().filter(|c| c.schemas_linked));
+    for t in type_ids(chosen.iter().filter(|c| !c.schemas_linked)) {
+        if named.contains(&normalize(&t)) && !in_play.contains(&t) {
+            in_play.push(t);
+        }
+    }
+    in_play
 }
 
 /// [`select_candidates`] over the tool lane alone.
@@ -2608,9 +2651,11 @@ mod tests {
     #[test]
     fn a_procedure_about_other_types_is_not_offered() {
         // The measured case: retrieval ranks the issue procedure first on a
-        // request to delete incidents, and the tool skills carry `incident`.
+        // request to delete incidents, and the tool skills carry `incident`,
+        // the type the message names.
         let names =
             |judged: Vec<SkillCandidate>| judged.into_iter().map(|c| c.name).collect::<Vec<_>>();
+        let incident = || vec!["incident".to_string()];
         let tools = || {
             vec![
                 with_types(
@@ -2632,14 +2677,14 @@ mod tests {
         )];
         ranked.extend(tools());
         assert_eq!(
-            names(select_candidates(ranked.clone())),
+            names(select_candidates_naming(ranked.clone(), &incident())),
             ["Node Deletion", "Conflict Journal"]
         );
 
         // The next procedure that fits takes the lane.
         ranked.push(typed_procedure("Recording a Decision", 0.7, &[]));
         assert_eq!(
-            names(select_candidates(ranked)),
+            names(select_candidates_naming(ranked, &incident())),
             ["Node Deletion", "Conflict Journal", "Recording a Decision"]
         );
 
@@ -2671,10 +2716,22 @@ mod tests {
                 ),
             ]
         };
-        assert_eq!(names(select_candidates(spec_turn())), ["Node Creation"]);
         assert_eq!(
             names(select_candidates_naming(spec_turn(), &["spec".to_string()])),
             ["Node Creation", "Writing a Spec"]
+        );
+        // The type a linked tool skill carries is in play whether or not
+        // the message names it.
+        assert_eq!(
+            names(select_candidates(vec![
+                typed_procedure("Writing a Spec", 0.95, &["spec"]),
+                with_types(
+                    candidate("Node Creation", 0.85, &["create_node"]),
+                    &["feature-spec"],
+                    true,
+                ),
+            ])),
+            ["Node Creation"]
         );
         // Named by its display name, compared as an id.
         assert_eq!(
@@ -2699,6 +2756,66 @@ mod tests {
             names(select_candidates(untyped)),
             ["Graph Editing", "Editing an Issue"]
         );
+    }
+
+    #[test]
+    fn the_workspace_types_an_unlinked_skill_guesses_do_not_drop_a_procedure() {
+        // The measured case: a workspace that holds `feature-spec` and
+        // `planning-cycle`, and a request to file work that names `task` and
+        // `query` and neither of those. The tool skills link to no schema,
+        // so each carries the workspace's first types.
+        let ranked = || {
+            vec![
+                typed_procedure(
+                    "Creating an Issue",
+                    0.930,
+                    &["issue", "spec", "checkbox", "text", "decision"],
+                ),
+                with_types(
+                    candidate("Graph Editing", 0.909, &["update_node"]),
+                    &["feature-spec", "planning-cycle"],
+                    false,
+                ),
+                with_types(
+                    candidate("Node Creation", 0.872, &["create_node"]),
+                    &["feature-spec", "planning-cycle"],
+                    false,
+                ),
+            ]
+        };
+        let named = ["task".to_string(), "query".to_string()];
+        let judged: Vec<String> = select_candidates_naming(ranked(), &named)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(
+            judged,
+            ["Graph Editing", "Node Creation", "Creating an Issue"]
+        );
+
+        // A procedure below the tool skills is still held to the guess: the
+        // measured "organize my design docs" ranked Recording a Decision at
+        // 0.787 under Organization at 0.934.
+        let organize = vec![
+            typed_procedure("Recording a Decision", 0.787, &["decision"]),
+            with_types(
+                candidate("Organization", 0.934, &["create_node"]),
+                &["feature-spec", "planning-cycle"],
+                false,
+            ),
+        ];
+        let judged: Vec<String> = select_candidates(organize)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(judged, ["Organization"]);
+
+        // The same guess, named by the message, is a type in play.
+        let judged: Vec<String> = select_candidates_naming(ranked(), &["Feature Spec".to_string()])
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(judged, ["Graph Editing", "Node Creation"]);
     }
 
     #[test]
