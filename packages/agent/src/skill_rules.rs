@@ -1468,11 +1468,17 @@ mod tests {
             "Never build a URL from memory",
             "`pull_request` and `commits` fields",
         ] {
-            assert!(rule.contains(needle), "the rule must say {needle:?}: {rule}");
+            assert!(
+                rule.contains(needle),
+                "the rule must say {needle:?}: {rule}"
+            );
         }
         let lowered = rule.to_lowercase();
         for host in ["github", "gitlab", "bitbucket"] {
-            assert!(!lowered.contains(host), "the rule must name no host: {host}");
+            assert!(
+                !lowered.contains(host),
+                "the rule must name no host: {host}"
+            );
         }
     }
 
