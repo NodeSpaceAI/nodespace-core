@@ -165,10 +165,11 @@ journal: a version it holds is the session's own, and is neither noted nor
 stopped. Any other version is someone else's change. When it makes the item
 `done` or `cancelled`, nobody wants the item any more, so it stops the session
 until the user replies; a later edit to an item that was already `done` or
-`cancelled` is a note, and a move from one of them to the other stops again. Every other change, a claim, an assignment, a move to
-review and back, a finding or an edit to the brief, is a note on the next tool
-result, and the work carries on: a stale read cannot harm the item, because a
-write at the version read is refused. An item that no longer exists stops the
+`cancelled` is a note, and a move from one of them to the other stops again.
+Every other change, a claim, an assignment, a move to review and back, a
+finding or an edit to the brief, is a note on the next tool result, and the
+work carries on: a stale read cannot harm the item, because a write at the
+version read is refused. An item that no longer exists stops the
 session too: `nodespace node get <id> --json` prints
 `{"error": "not_found", ...}` for it, and any other failed read says nothing.
 The journal is removed when the session ends, and one a crashed session left is
