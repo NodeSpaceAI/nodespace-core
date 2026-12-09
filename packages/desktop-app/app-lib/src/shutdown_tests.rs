@@ -52,6 +52,29 @@ fn graceful_shutdown_is_idempotent() {
     );
 }
 
+/// `graceful_shutdown` removes the UI pid file setup wrote, at the path held
+/// in the app's `UiPidFile` state. The path is a temp file, so the test never
+/// reaches the pid file of a NodeSpace app running on the same machine; the
+/// other tests here manage no `UiPidFile`, so their shutdowns remove nothing.
+#[cfg(unix)]
+#[test]
+fn graceful_shutdown_removes_the_ui_pid_file_setup_wrote() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("ui-dev.pid");
+    std::fs::write(&path, "4242").expect("write the pid file");
+
+    let app = tauri::test::mock_app();
+    app.manage(ShutdownToken::new());
+    app.manage(crate::daemon_setup::UiPidFile::at(path.clone()));
+
+    graceful_shutdown(app.handle());
+
+    assert!(
+        !path.exists(),
+        "graceful_shutdown must remove the pid file held in the app's UiPidFile state"
+    );
+}
+
 /// The actual regression. Drives a real (mocked) window through the exact
 /// sequence the frontend produces when it vetoes a close to flush pending
 /// writes — `CloseRequested` observed and prevented, then later an explicit

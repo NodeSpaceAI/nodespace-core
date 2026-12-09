@@ -518,32 +518,50 @@ fn write_pid_file(path: &Path, pid: u32) -> std::io::Result<()> {
     std::fs::write(path, pid.to_string())
 }
 
-/// Record this process's own pid so the daemon's tray "Quit" can find and
-/// close this window (see `nodespace-daemon`'s `tray::signal_ui_to_quit`).
-/// Call once during app setup.
-///
-/// Best-effort: a write failure here just means Tray → Quit falls back to
-/// leaving this window open (the pre-existing behavior this issue fixes),
-/// not a fatal startup error.
+/// The UI pid file this process wrote at setup, held as app state so that
+/// [`crate::graceful_shutdown`] removes exactly that path and never resolves
+/// the home directory itself. An app that never wrote one (a unit test's mock
+/// app, or a setup whose write failed) has no such state, so its shutdown
+/// leaves every pid file on the machine alone.
 #[cfg(unix)]
-pub fn write_own_ui_pid_file() {
-    let Some(home) = home_dir() else { return };
-    let path = home.join(ui_pid_relative());
-    if let Err(e) = write_pid_file(&path, std::process::id()) {
-        tracing::warn!(error = %e, path = %path.display(), "failed to write UI pid file");
+#[derive(Debug)]
+pub struct UiPidFile(PathBuf);
+
+#[cfg(unix)]
+impl UiPidFile {
+    /// Wraps a pid file already written at `path`.
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    /// Best-effort cleanup, so a stale entry doesn't linger pointing at a pid
+    /// that may later be reused by an unrelated process. Not load-bearing for
+    /// correctness on its own — every reader of this file also verifies the
+    /// pid's argv0 before acting on it — but keeps the file honest between
+    /// runs.
+    pub fn remove(&self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// Best-effort cleanup of the pid file [`write_own_ui_pid_file`] wrote, so a
-/// stale entry doesn't linger pointing at a pid that may later be reused by
-/// an unrelated process. Not load-bearing for correctness on its own — every
-/// reader of this file also verifies the pid's argv0 before acting on it —
-/// but keeps the file honest between runs. Call from
-/// [`crate::graceful_shutdown`].
+/// Record this process's own pid so the daemon's tray "Quit" can find and
+/// close this window (see `nodespace-daemon`'s `tray::signal_ui_to_quit`).
+/// Call once during app setup and manage the returned [`UiPidFile`] as app
+/// state, so that [`crate::graceful_shutdown`] removes it.
+///
+/// Best-effort: when the home directory is unknown or the write fails, it
+/// returns `None` and Tray → Quit leaves this window open, which is not a
+/// fatal startup error.
 #[cfg(unix)]
-pub fn remove_own_ui_pid_file() {
-    let Some(home) = home_dir() else { return };
-    let _ = std::fs::remove_file(home.join(ui_pid_relative()));
+pub fn write_own_ui_pid_file() -> Option<UiPidFile> {
+    let path = home_dir()?.join(ui_pid_relative());
+    match write_pid_file(&path, std::process::id()) {
+        Ok(()) => Some(UiPidFile::at(path)),
+        Err(e) => {
+            tracing::warn!(error = %e, path = %path.display(), "failed to write UI pid file");
+            None
+        }
+    }
 }
 
 /// This process's own executable path, symlinks resolved — the value every

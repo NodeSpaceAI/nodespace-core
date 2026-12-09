@@ -651,9 +651,13 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             // write_own_ui_pid_file`'s doc comment), and listen for the
             // SIGTERM it sends there -- the daemon-to-app half of fully
             // quitting NodeSpace from a single action, either direction.
+            // The file's path is managed so `graceful_shutdown` removes the
+            // file this process wrote and no other.
             #[cfg(unix)]
             {
-                daemon_setup::write_own_ui_pid_file();
+                if let Some(pid_file) = daemon_setup::write_own_ui_pid_file() {
+                    app.manage(pid_file);
+                }
                 tauri::async_runtime::spawn(listen_for_quit_signal(app.handle().clone()));
             }
 
@@ -1283,7 +1287,9 @@ mod window_geometry_capture_tests {
 }
 
 /// Perform graceful shutdown of the UI: cancel background tasks and remove
-/// the UI pid file. The daemon is deliberately left running: the window is a
+/// the UI pid file that setup wrote, at the path held in its
+/// [`daemon_setup::UiPidFile`] state (an app with no such state removes
+/// nothing). The daemon is deliberately left running: the window is a
 /// client of the service, not its owner, so a window close (Cmd+Q, the red
 /// traffic-light button, or any other path that reaches this point) must not
 /// take the CLI and agent skills away. The tray's "Quit" is the one way to
@@ -1320,7 +1326,9 @@ pub(crate) fn graceful_shutdown<R: tauri::Runtime>(app_handle: &tauri::AppHandle
     shutdown_token.cancel();
 
     #[cfg(unix)]
-    daemon_setup::remove_own_ui_pid_file();
+    if let Some(pid_file) = app_handle.try_state::<daemon_setup::UiPidFile>() {
+        pid_file.remove();
+    }
 
     tracing::info!("Shutdown: complete");
 }
@@ -1329,14 +1337,15 @@ pub(crate) fn graceful_shutdown<R: tauri::Runtime>(app_handle: &tauri::AppHandle
 /// site itself: stopping a daemon is a real, irreversible action against
 /// whatever process holds the socket on the machine `cargo test` runs on, so
 /// the suite can't observe it behaviorally. This asserts the *wiring*
-/// instead: that `graceful_shutdown`'s body cleans up the UI pid file and
-/// never reaches for a daemon-stopping call, matching
+/// instead: that `graceful_shutdown`'s body never reaches for a
+/// daemon-stopping call, matching
 /// `window_geometry_capture_tests`' precedent of a source-text assertion for
-/// an effect that can't be exercised directly.
+/// an effect that can't be exercised directly. Its removal of the UI pid file
+/// is exercised for real in `shutdown_tests`.
 #[cfg(test)]
 mod graceful_shutdown_leaves_daemon_tests {
     #[test]
-    fn graceful_shutdown_cleans_up_the_ui_pid_file_and_leaves_the_daemon_running() {
+    fn graceful_shutdown_leaves_the_daemon_running() {
         let source = include_str!("lib.rs");
         let start = source
             .find("pub(crate) fn graceful_shutdown")
@@ -1360,10 +1369,6 @@ mod graceful_shutdown_leaves_daemon_tests {
                 && !function_source.contains("stop_daemon"),
             "graceful_shutdown must not stop the daemon: a window close ends the UI only, \
              and the tray's Quit is the one way to stop the service"
-        );
-        assert!(
-            function_source.contains("daemon_setup::remove_own_ui_pid_file()"),
-            "graceful_shutdown must clean up the UI pid file it wrote at startup"
         );
     }
 }
@@ -1709,6 +1714,11 @@ mod quit_wiring_tests {
             setup_slice.contains("daemon_setup::write_own_ui_pid_file()"),
             "app setup must record this process's own pid so the daemon's tray Quit can find \
              and close this window: {setup_slice}"
+        );
+        assert!(
+            setup_slice.contains("app.manage(pid_file)"),
+            "app setup must manage the UiPidFile it wrote, or graceful_shutdown finds no \
+             pid file to remove: {setup_slice}"
         );
         assert!(
             setup_slice.contains("listen_for_quit_signal(app.handle().clone())"),
