@@ -349,6 +349,31 @@ pub fn stage1_type_names(
     names
 }
 
+/// The types a routed turn names: those the message names (`type_names`, from
+/// [`stage1_type_names`]) and those each query Stage 1 wrote names.
+///
+/// Retrieval scopes a skill that links to no schema to the type its query
+/// names, and a query is Stage 1's rewrite of the message: "delete them",
+/// after a turn about incidents, is retrieved as "delete the resolved
+/// incidents". Read off the message alone, that `incident` looks like the
+/// workspace guess an unlinked skill carries, and the procedure lane would
+/// stop holding the turn to it (`routing::select_candidates_naming`).
+fn routing_type_names(
+    user_types: &[String],
+    type_names: &[String],
+    queries: &[String],
+) -> Vec<String> {
+    let mut names = type_names.to_vec();
+    for query in queries {
+        for name in stage1_type_names(user_types.iter().cloned(), query) {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// Put to Stage 2 when it replies in prose, with no tool call, in an intent
 /// that is already clarified (see [`session_already_clarified`]). `System`-role,
 /// like the other records the history carries, because it states a fact of the
@@ -6736,8 +6761,8 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
         let routing_query = stage1_query(session, user_message);
         let skill_names = self.tool_executor.skill_names().await;
         outcome.skill_names = skill_names.clone();
-        let type_names =
-            stage1_type_names(self.tool_executor.user_type_names().await, user_message);
+        let user_types = self.tool_executor.user_type_names().await;
+        let type_names = stage1_type_names(user_types.iter().cloned(), user_message);
         // A chat that pins a skill says so to Stage 1 (ADR-090 §5). A chat
         // that pins none has no line, and the prompt it always had.
         let pinned_chat = !session.pinned_skills.is_empty();
@@ -7095,7 +7120,10 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                     .max(NAMED_PROCEDURE_MIN_SCORE);
                 vec![procedure]
             }
-            None => routing::select_candidates_naming(merged, &type_names),
+            None => routing::select_candidates_naming(
+                merged,
+                &routing_type_names(&user_types, &type_names, &queries),
+            ),
         };
         let merged =
             routing::with_pinned_skills(selected, &session.pinned_skills, &retrieved_scores);
@@ -7134,6 +7162,9 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
         // near-tied runner-up) apart from a skill scoring badly on its own
         // core use case with no close competitor, and those two situations
         // call for different fixes. See `all_candidate_scores`'s doc comment.
+        // `routed_skills` stays the last field: skill names hold spaces and
+        // commas, so `scripts/aichat.ts` reads it to the end of the line, and
+        // a field after it is read as part of the last name.
         tracing::info!(
             routing_decision = routing_decision_tag,
             routing_latency_ms = elapsed_ms,
@@ -7141,8 +7172,8 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
             routing_passes = passes,
             routing_stage1_skipped = stage1_skipped,
             candidates = outcome.candidates.len(),
-            routed_skills = %routing::routed_skill_names(&outcome.candidates),
             all_scores = %routing::all_candidate_scores(&outcome.candidates),
+            routed_skills = %routing::routed_skill_names(&outcome.candidates),
             "two-stage routing overhead"
         );
         outcome
@@ -20335,6 +20366,39 @@ mod tests {
              The workspace keeps records of these types: task, Invoice.\n\
              Call route_query"
         ));
+    }
+
+    #[test]
+    fn a_routed_turn_names_the_types_its_queries_name() {
+        // A follow-up that names its type only in Stage 1's rewrite: the
+        // query, not the message, says what the turn is about.
+        let user_types = ["Incident".to_string(), "Vendor".to_string()];
+        let message = "delete them";
+        let type_names = stage1_type_names(user_types.iter().cloned(), message);
+        assert!(type_names.is_empty());
+        let queries = ["delete the resolved incidents".to_string()];
+        assert_eq!(
+            routing_type_names(&user_types, &type_names, &queries),
+            ["Incident"]
+        );
+
+        // The procedure lane then holds the turn to it: Editing an Issue,
+        // ranked over Node Deletion, which carries `incident`, is not offered.
+        let mut deletion =
+            skill_candidate("Node Deletion", 0.904, &["search_nodes", "delete_node"]);
+        deletion.schema_metadata = json!([{"type_id": "incident", "fields": []}]);
+        let mut editing = skill_candidate("Editing an Issue", 0.925, &["update_node"]);
+        editing.schema_metadata = json!([{"type_id": "issue", "fields": []}]);
+        editing.schemas_linked = true;
+        editing.role = nodespace_core::models::SkillRole::Procedure;
+        let judged: Vec<String> = routing::select_candidates_naming(
+            vec![editing, deletion],
+            &routing_type_names(&user_types, &type_names, &queries),
+        )
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+        assert_eq!(judged, ["Node Deletion"]);
     }
 
     #[test]

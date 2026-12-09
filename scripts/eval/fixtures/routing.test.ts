@@ -19,6 +19,7 @@ import fixture, {
   constantAnswerBaseline,
   createdARecord,
   createdAType,
+  routedSkillsOf,
   stage1Expectation,
   type RoutingScenario,
 } from "./routing.ts";
@@ -393,5 +394,49 @@ describe("decline scoring", () => {
   test("no reply fails", () => {
     const t = turn({ routingDecision: "query", reply: "(no reply parsed)" });
     expect(assertFixture(weather, [t]).passed).toBe(false);
+  });
+});
+
+describe("routed-procedure scoring", () => {
+  const raise = byId("raise-checklist-box-as-work");
+
+  test("passes when the turn is routed to the expected procedure, listed after the tool skills", () => {
+    // The routing of the recorded run: the procedure lane comes last.
+    const t = turn({
+      routingDecision: "query",
+      routedSkills:
+        "Graph Editing, Play Workflow State, Schema Creation, Node Creation, Creating an Issue",
+    });
+    expect(assertFixture(raise, [t]).passed).toBe(true);
+  });
+
+  test("fails when another procedure is routed, though the reply names the expected one", () => {
+    const t = turn({
+      routingDecision: "query",
+      routedSkills: "Graph Editing, Implementing an Issue",
+      reply: "I'll follow Creating an Issue.",
+    });
+    const verdict = assertFixture(raise, [t]);
+    expect(verdict.passed).toBe(false);
+    expect(verdict.failure).toContain("Implementing an Issue");
+  });
+
+  test("fails when no routing was recorded, whatever the reply names", () => {
+    const t = turn({ routingDecision: "query", reply: "Creating an Issue it is." });
+    expect(assertFixture(raise, [t]).passed).toBe(false);
+  });
+
+  test("reads the scored turn's routing, not an earlier one", () => {
+    const earlier = turn({ routedSkills: "Creating an Issue" });
+    const scored = turn({ routingDecision: "query", routedSkills: "Graph Editing" });
+    expect(routedSkillsOf([earlier, scored])).toEqual(["Graph Editing"]);
+    expect(assertFixture(raise, [earlier, scored]).passed).toBe(false);
+  });
+
+  test("a skill name holding '&' is read whole", () => {
+    expect(routedSkillsOf([turn({ routedSkills: "Research & Search, Graph Editing" })])).toEqual([
+      "Research & Search",
+      "Graph Editing",
+    ]);
   });
 });

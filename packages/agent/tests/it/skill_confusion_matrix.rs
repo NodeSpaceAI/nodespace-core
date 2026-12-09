@@ -25,6 +25,13 @@
 //!     read the diff. `current.sha256` is a digest of the text it was recorded
 //!     from, which a test in the gate holds the seed table to.
 //!
+//! `current.tsv` is recorded on the default embedding configuration, which is
+//! Metal on a Mac, and never with `NODESPACE_FORCE_CPU` or
+//! `NODESPACE_LIVE_EMBED_MODEL` set: the CPU backend moves every score by a
+//! few thousandths, so a diff between recordings on two backends reads as a
+//! change of wording where there was none, and flips any lead that small.
+//! `UPDATE_GOLDEN=1` refuses to write it on any other configuration.
+//!
 //! Ranks are asserted; scores are recorded only, since they are compared
 //! against each other and never against a fixed number.
 //!
@@ -587,6 +594,13 @@ const CASES: &[Case] = &[
         "raise the unticked checklist box on the release branch as an issue in Query engine rewrite",
         "Creating an Issue",
     ),
+    // The same request in the words a user who says "task" uses. It missed
+    // when the recording moved from CPU to Metal: Creating a Task led
+    // Implementing a Task by 0.002, less than the backend moves a score.
+    first(
+        "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
+        "Creating an Issue",
+    ),
     first(
         "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite",
         "Creating an Issue",
@@ -944,6 +958,17 @@ fn the_recorded_matrix_is_of_the_seeded_text() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn skills_win_their_requests() {
+    // Refused before the run rather than after it: the matrix takes minutes.
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        let off_default: Vec<&str> = ["NODESPACE_FORCE_CPU", "NODESPACE_LIVE_EMBED_MODEL"]
+            .into_iter()
+            .filter(|var| std::env::var_os(var).is_some())
+            .collect();
+        assert!(
+            off_default.is_empty(),
+            "UPDATE_GOLDEN records on the default embedding configuration only; unset {off_default:?}"
+        );
+    }
     let registry = seed_skill_nodes();
     let installed: Vec<String> = registry.iter().map(|t| t.title.clone()).collect();
     let procedures: Vec<String> = registry
