@@ -10,6 +10,8 @@ STEP 4, CHECK THE WHOLE: run the project's full test suite once. A real failure 
 
 STEP 5, RECORD THE COMMITS AND SEND IT BACK TO REVIEW: when every finding decided fix is ticked, record the new commits. <!-- include: task-implement-links --> Then write a re-review note as a text node directly under the issue, opening with "Re-review note (": which findings changed behaviour and which only changed a standard, and the depth you recommend: none when only standards or documentation changed, the delta when behaviour changed within what the findings named, or the whole change when a fix reached beyond them. The reviewer decides the depth. Then move the issue back to `in_review` for the reviewer to confirm. <!-- include: task-fix-resubmit --> The move is refused while a finding decided fix is unchecked, and the message names it. Tell the user what was fixed, finding by finding, and that the issue is back in review.
 
+<!-- include: code-host-link -->
+
 <!-- include: delivery-gates -->
 
 <!-- include: version-conflict -->

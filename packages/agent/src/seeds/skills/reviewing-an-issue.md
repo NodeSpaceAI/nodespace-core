@@ -24,6 +24,8 @@ STEP 9, RECORD THE OUTCOME: write what was checked and what was found as a note 
 
 STEP 10, PASS IT OR SEND IT BACK: when no finding is left to fix, and nothing that governs the issue is broken, pass it. <!-- include: task-review-pass --> An issue that passed is ready to merge and not done: done is set when the change lands, by Completing an Issue. Otherwise send it back with its findings. <!-- include: task-review-return --> Tell the user the outcome either way. An issue sent back returns to review when its implementer has fixed it. <!-- include: task-review-wait -->
 
+<!-- include: code-host-link -->
+
 <!-- include: delivery-gates -->
 
 <!-- include: version-conflict -->
