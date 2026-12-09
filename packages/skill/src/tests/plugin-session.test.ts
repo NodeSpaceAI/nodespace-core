@@ -465,7 +465,7 @@ describe('a session, whichever harness it runs in', () => {
     w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done' } };
     w.contextVersion = 'c2';
     w.now += 61_000;
-    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
   });
 
   it('reads a variable set earlier in the line as what it was set to, and no further', () => {
@@ -510,13 +510,13 @@ describe('a session, whichever harness it runs in', () => {
 
     // The refusal outlives the process that made it, until the user speaks.
     session = through(session.snapshot())
-    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') })
+    expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') })
     await session.prompt()
     session = through(session.snapshot())
     expect(await session.beforeTool()).toBeNull()
   })
 
-  it('refuses tool calls when the item changed under the session, until the user replies', async () => {
+  it('refuses tool calls when another actor cancelled the item, until the user replies', async () => {
     const w = world();
     const session = createSession(hostOf(w), 60_000);
     await session.start('/work/widgets', { sessionId: 'ses_1' });
@@ -527,7 +527,7 @@ describe('a session, whichever harness it runs in', () => {
     w.now += 61_000;
     const verdict = await session.beforeTool();
 
-    expect(verdict).toMatchObject({ deny: expect.stringContaining('changed under it') });
+    expect(verdict).toMatchObject({ deny: expect.stringContaining('is now') });
     expect((verdict as { deny: string }).deny).toContain('status: "in_progress" -> "cancelled"');
     // Every later call is refused too, with no further command run.
     const calls = w.calls.length;
@@ -552,6 +552,132 @@ describe('a session, whichever harness it runs in', () => {
     expect(verdict).toMatchObject({ note: expect.stringContaining('changed: spec node "Gauge spec"') });
     w.now += 61_000;
     expect(await session.beforeTool()).toBeNull();
+  });
+
+  describe('what stops the session: the item finished, cancelled or deleted, by a write not its own', () => {
+    /** The issue as another actor's write leaves it: a new version, with its status and title. */
+    function changed(w: World, version: number, status: string, title = 'Add the gauge'): void {
+      w.item = { id: 't1', version, title, properties: { status } };
+      w.contextVersion = `c${version}`;
+    }
+
+    // A coordinating session reads an issue before it starts an agent on it. The agent and a
+    // reviewer then make the normal moves of the workflow, none of which is a reason to stop.
+    it('never stops a session that read an issue while another actor claims, assigns, reviews and sends it back', async () => {
+      const w = world({ item: { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'open' } } });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      const check = async () => {
+        w.now += 61_000;
+        return session.beforeTool();
+      };
+
+      // Claimed.
+      changed(w, 4, 'in_progress');
+      const claimed = await check();
+      expect(claimed).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+      expect((claimed as { note: string }).note).toContain('status: "open" -> "in_progress"');
+
+      // Assigned: the assignee is reached through the item's context, not written on the node.
+      w.governing = [...w.governing, { id: 'person1', version: 1, title: 'Ada' }];
+      w.contextVersion = 'c4a';
+      expect(await check()).toMatchObject({ note: expect.stringContaining('now applies: spec node "Ada"') });
+
+      // Moved to review, and sent back with a finding under it.
+      changed(w, 5, 'in_review');
+      expect(await check()).toMatchObject({ note: expect.stringContaining('status: "in_progress" -> "in_review"') });
+      changed(w, 6, 'changes_requested');
+      w.body = [{ id: 'f1', version: 1, node_type: 'checkbox', content: '- [ ] Finding: the gauge overflows', children: [] }];
+      w.contextVersion = 'c6a';
+      expect(await check()).toMatchObject({ note: expect.stringContaining('status: "in_review" -> "changes_requested"') });
+
+      // An edit to the brief.
+      changed(w, 7, 'changes_requested', 'Add the gauge, rescoped');
+      expect(await check()).toMatchObject({ note: expect.stringContaining('title') });
+
+      // Nothing was refused: the next call goes ahead with no reply from the user.
+      expect(await check()).toBeNull();
+    });
+
+    it.each(['cancelled', 'done'])('stops the session when another actor makes the item %s, until the user replies', async status => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, status);
+      w.now += 61_000;
+      const verdict = await session.beforeTool();
+
+      expect(verdict).toMatchObject({ deny: expect.stringContaining(`(t1) is now ${status}`) });
+      expect((verdict as { deny: string }).deny).toContain(`status: "in_progress" -> "${status}"`);
+      expect(await session.beforeTool()).toEqual(verdict);
+
+      await session.prompt();
+      expect(await session.beforeTool()).toBeNull();
+    });
+
+    it('stops the session when the item is cancelled after a note about an earlier change', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'in_review');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ note: expect.any(String) });
+
+      changed(w, 5, 'cancelled');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('version 4 to 5') });
+    });
+
+    it('notes, and does not stop again, an edit to an item that was already done when it was read', async () => {
+      const w = world({ item: { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'done' } } });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'done', 'Add the gauge, with notes');
+      w.now += 61_000;
+
+      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+    });
+
+    it('notes a later edit to an item it stopped over once the user replied, and stops again when it moves from done to cancelled', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'done');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now done') });
+      await session.prompt();
+
+      changed(w, 5, 'done', 'Add the gauge, with notes');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+
+      changed(w, 6, 'cancelled');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now cancelled') });
+    });
+
+    it('neither notes nor stops a write of its own that leaves the item done', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      wrote(w, 'ses_1', 't1', 4);
+      changed(w, 4, 'done');
+      w.now += 61_000;
+
+      expect(await session.beforeTool()).toBeNull();
+    });
   });
 
   it('notes a change anywhere in the item\'s body, a level or more down', async () => {
@@ -619,7 +745,7 @@ describe('a session, whichever harness it runs in', () => {
       moveItem(w, 5, 'cancelled');
       w.now += 61_000;
 
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('reports a change nothing in the journal accounts for', async () => {
@@ -628,7 +754,7 @@ describe('a session, whichever harness it runs in', () => {
       moveItem(w, 4, 'cancelled');
       w.now += 61_000;
 
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('keeps the session\'s own change as the baseline, so the next change is compared against it', async () => {
@@ -761,7 +887,7 @@ describe('a session, whichever harness it runs in', () => {
       const verdict = await session.beforeTool();
 
       expect(commands(w)).toContain('node get t1 --follow project --version-only');
-      expect(verdict).toMatchObject({ deny: expect.stringContaining('(t1) changed under it') });
+      expect(verdict).toMatchObject({ deny: expect.stringContaining('(t1) is now cancelled') });
     });
 
     it('reports nothing in a session started from a terminal', async () => {
@@ -824,7 +950,7 @@ describe('a session, whichever harness it runs in', () => {
       expect(await session.prompt()).toBeNull();
     });
 
-    it('watches the launched task from the first prompt: a change under the session refuses the next tool call', async () => {
+    it('watches the launched task from the first prompt: cancelling it refuses the next tool call', async () => {
       const w = world({ env: launched });
       const session = createSession(hostOf(w), 60_000);
       await session.start('/work/widgets', { sessionId: 'ses_1' });
@@ -834,7 +960,7 @@ describe('a session, whichever harness it runs in', () => {
       w.now += 61_000;
 
       // No context read by the agent in between.
-      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('changed under it') });
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now') });
     });
 
     it('opens with nothing, and watches nothing, when the launch is for the session\'s own chat node', async () => {
@@ -965,7 +1091,7 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(commands(w)).toContain('node get t1 --version-only');
     expect(commands(w)).not.toContain(`node get ${DESIGN_PAGE} --version-only`);
-    expect(verdict).toMatchObject({ deny: expect.stringContaining('changed under it') });
+    expect(verdict).toMatchObject({ deny: expect.stringContaining('is now') });
   });
 
   it('watches the task read after a design page, not the page', async () => {
@@ -1238,7 +1364,7 @@ describe('the Pi extension', () => {
     expect(pi.statuses).toEqual([['nodespace', 'NodeSpace: unreachable (Could not connect to nodespaced)']]);
   });
 
-  it('blocks tool calls with the reason once the item changed under the session', async () => {
+  it('blocks tool calls with the reason once the item is finished under the session', async () => {
     const w = world();
     const pi = fakePi(w);
     await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
@@ -1252,13 +1378,30 @@ describe('the Pi extension', () => {
     const calls = w.calls.length;
     await pi.fire('tool_result', { type: 'tool_result', toolCallId: 'c2', toolName: 'read', input: {}, content: [], isError: true });
 
-    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining('changed under it') });
+    expect(refused).toMatchObject({ block: true, reason: expect.stringContaining('is now') });
     // The result of a call that never ran is not read for anything.
     expect(w.calls).toHaveLength(calls);
 
     // The user's next prompt is their reply: tool calls run again.
     await pi.fire('before_agent_start', agentStart());
     expect(await pi.fire('tool_call', bashCall('c3', 'ls'))).toBeUndefined();
+  });
+
+  it('blocks nothing when someone else moves the item to review, and appends a note to the tool result', async () => {
+    const w = world();
+    const pi = fakePi(w);
+    await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
+    await pi.fire('tool_call', bashCall('c1', CONTEXT_READ));
+    await pi.fire('tool_result', bashResult('c1', CONTEXT_READ));
+
+    moveItem(w, 4, 'in_review');
+    w.now += 61_000;
+    expect(await pi.fire('tool_call', bashCall('c2', 'ls'))).toBeUndefined();
+    const result = (await pi.fire('tool_result', bashResult('c2', 'ls', 'a.ts'))) as {
+      content: Array<{ type: string; text: string }>;
+    };
+
+    expect(result.content[1].text).toContain('(t1) changed since you read it');
   });
 
   it('appends a note to the tool result when only what governs the item changed', async () => {
@@ -1516,7 +1659,7 @@ describe('the OpenCode plugin', () => {
     ]);
   });
 
-  it('refuses a tool call by throwing the reason once the item changed under the session', async () => {
+  it('refuses a tool call by throwing the reason once the item is finished under the session', async () => {
     const w = world();
     const opencode = await fakeOpenCode(w);
     await opencode.hooks.event!(created('ses_1') as never);
@@ -1527,12 +1670,26 @@ describe('the OpenCode plugin', () => {
     w.contextVersion = 'c2';
     w.now += 61_000;
 
-    await expect(opencode.before('ses_1', 'c2', 'edit', { filePath: 'a.ts' })).rejects.toThrow('changed under it');
+    await expect(opencode.before('ses_1', 'c2', 'edit', { filePath: 'a.ts' })).rejects.toThrow('is now');
     // Another session of the same plugin is not stopped by it.
     await expect(opencode.before('ses_2', 'c3', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
 
     await opencode.message('ses_1');
     await expect(opencode.before('ses_1', 'c4', 'edit', { filePath: 'a.ts' })).resolves.toBeUndefined();
+  });
+
+  it('refuses nothing when someone else moves the item to review, and appends a note to the tool output', async () => {
+    const w = world();
+    const opencode = await fakeOpenCode(w);
+    await opencode.hooks.event!(created('ses_1') as never);
+    await opencode.before('ses_1', 'c1', 'bash', { command: CONTEXT_READ });
+    await opencode.after('ses_1', 'c1', 'bash', { command: CONTEXT_READ });
+
+    moveItem(w, 4, 'in_review');
+    w.now += 61_000;
+    await expect(opencode.before('ses_1', 'c2', 'bash', { command: 'ls' })).resolves.toBeUndefined();
+
+    expect(await opencode.after('ses_1', 'c2', 'bash', { command: 'ls' }, 'a.ts')).toContain('(t1) changed since you read it');
   });
 
   it('appends a note to the tool output when only what governs the item changed', async () => {
@@ -1646,7 +1803,7 @@ describe('the OpenCode plugin', () => {
 
         moveItem(w, 4, 'cancelled');
         w.now += 61_000;
-        await expect(opencode.before('ses_1', 'c1', 'edit', { filePath: 'a.ts' })).rejects.toThrow('changed under it');
+        await expect(opencode.before('ses_1', 'c1', 'edit', { filePath: 'a.ts' })).rejects.toThrow('is now');
       } finally {
         restore();
       }

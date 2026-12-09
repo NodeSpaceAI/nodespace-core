@@ -136,7 +136,7 @@ the project whose `repository` is the checkout's remote, adds one section to
 the system prompt (an orientation and the confirmation rules, both shipped
 here, and the graph's skill list, marked as graph data), and from then on
 tells the agent when the skill list changes or when the item it is working on
-changes under it. Every piece of content comes from a `nodespace` command;
+changes, and stops it when that item is finished, cancelled or deleted. Every piece of content comes from a `nodespace` command;
 the module holds no retrieval logic. `NODESPACE_DATABASE` in the session's
 environment selects the database for every command it runs. The one option,
 `watch_interval_seconds` (default 60), is how often at most a tool call checks
@@ -161,9 +161,16 @@ the background), appends the node id, the database and the node's new version
 to `<NodeSpace home>/.nodespace/journals/<session>.jsonl`. The journal holds
 ids and versions, never content, and no database records who changed a node.
 When the item's version differs from the one last seen, the plugin reads the
-journal: a version it holds is the session's own, and any other is a change
-made under the session, which stops it until the user replies. The same goes
-for an item that no longer exists: `nodespace node get <id> --json` prints
+journal: a version it holds is the session's own, and is neither noted nor
+stopped. Any other version is someone else's change. When it makes the item
+`done` or `cancelled`, nobody wants the item any more, so it stops the session
+until the user replies; a later edit to an item that was already `done` or
+`cancelled` is a note, and a move from one of them to the other stops again.
+Every other change, a claim, an assignment, a move to review and back, a
+finding or an edit to the brief, is a note on the next tool result, and the
+work carries on: a stale read cannot harm the item, because a write at the
+version read is refused. An item that no longer exists stops the
+session too: `nodespace node get <id> --json` prints
 `{"error": "not_found", ...}` for it, and any other failed read says nothing.
 The journal is removed when the session ends, and one a crashed session left is
 removed, once it has been idle for an hour, by the next session's start.

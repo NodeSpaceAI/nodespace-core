@@ -949,6 +949,29 @@ function isDeleted(stdout: string, id: string): boolean {
   return isRecord(parsed) && parsed.error === 'not_found' && text(parsed.node_id) === id
 }
 
+/** The statuses of an item nobody wants any more: work on it stops. */
+const ENDED_STATUSES = ['done', 'cancelled']
+
+/** The item's status when it is one that ends work on it, otherwise `null`. */
+function endedStatus(item: NodespaceItem): string | null {
+  const status = parse(item.fields.status ?? '')
+
+  return typeof status === 'string' && ENDED_STATUSES.includes(status) ? status : null
+}
+
+/** Someone else changed the item, and it is still wanted: a note, and the work goes on. */
+function changedNote(before: NodespaceItem, now: NodespaceItem, parts: readonly string[]): string {
+  return [
+    `[NodeSpace] The item you are working on (${clean(before.id, MAX_VALUE_CHARS)}) changed since you read it: it went from version ${before.nodeVersion} to ${now.nodeVersion}.`,
+    `<${GRAPH_MARKER}>`,
+    `- title: ${now.title}`,
+    ...fieldChanges(before, now).map(change => `- ${clean(change, 200)}`),
+    ...parts.map(change => `- ${change}`),
+    `</${GRAPH_MARKER}>`,
+    `Read it again with \`nodespace ${contextArgs(before).join(' ')}\` before your next write, and carry on.`,
+  ].join('\n')
+}
+
 function deletedReason(item: NodespaceItem): string {
   return [
     `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) no longer exists: it was deleted.`,
@@ -1032,9 +1055,10 @@ async function endJournal($: Engine, session: string): Promise<void> {
 
 /**
  * Compares the item's context with the one last seen. One command when
- * nothing moved, a second to read what did. The node itself changing (it was
- * finished, cancelled or edited by someone else) refuses tool calls; anything
- * else the read returns changing is a note. A check that fails says nothing.
+ * nothing moved, a second to read what did. The item deleted, or made `done`
+ * or `cancelled` by a write the session's own commands did not make, refuses
+ * tool calls; any other change to it or to what its read returns is a note. A
+ * check that fails says nothing.
  */
 async function checkItem($: Engine, database: string | null, held: NodespaceWatch): Promise<Verdict> {
   const item = held.item
@@ -1087,9 +1111,22 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
       return null
     }
 
+    const ended = endedStatus(now)
+
+    // Only an item that has just become one nobody wants any more stops the
+    // session: an edit to one that was already done or cancelled when last
+    // seen does not stop it again. A claim, a review, a finding or an edit is
+    // the workflow moving, and a stale read cannot harm it: a write at the
+    // version read is refused.
+    if (ended === null || ended === endedStatus(item)) {
+      await update($, watch, kept => ({ ...kept, item: now }))
+
+      return { note: changedNote(item, now, partChanges(item, now, own)) }
+    }
+
     const changes = fieldChanges(item, now)
     const reason = [
-      `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) changed under it: it went from version ${item.nodeVersion} to ${now.nodeVersion}, and this session's own commands do not account for that.`,
+      `[NodeSpace] The item this session is working on (${clean(item.id, MAX_VALUE_CHARS)}) is now ${ended}: it went from version ${item.nodeVersion} to ${now.nodeVersion}, and this session's own commands did not make that change.`,
       `<${GRAPH_MARKER}>`,
       `- title: ${now.title}`,
       ...changes.map(change => `- ${clean(change, 200)}`),

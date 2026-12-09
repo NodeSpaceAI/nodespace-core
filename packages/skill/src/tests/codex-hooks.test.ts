@@ -117,9 +117,9 @@ describe('the registered hook command', () => {
   const world = join(TMP, 'world');
   const runtime = join(TMP, 'runtime');
 
-  function item(version: number, contextVersion: string, specVersion = 2): string {
+  function item(version: number, contextVersion: string, specVersion = 2, status = 'in_progress'): string {
     return JSON.stringify({
-      node: { id: 't1', version, title: 'Add the gauge', properties: { status: 'in_progress' }, children: [] },
+      node: { id: 't1', version, title: 'Add the gauge', properties: { status }, children: [] },
       paths: [{ path: 'spec', count: 1, nodes: [{ id: 'spec1', version: specVersion, title: 'Gauge spec' }] }],
       attached_skills: { skills: [] },
       version: contextVersion,
@@ -219,11 +219,11 @@ describe('the registered hook command', () => {
     expect(fire({ hook_event_name: 'PreToolUse', session_id: '../x', ...shell('ls') })).toBeNull();
   });
 
-  it('refuses the next call once the task changed under the session, until the user speaks', () => {
+  it('refuses the next call once the task is cancelled under the session, until the user speaks', () => {
     begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
 
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
 
     // Each event is a process of its own: the watch, and the refusal, outlive it.
@@ -231,7 +231,7 @@ describe('the registered hook command', () => {
 
     expect(refused.hookSpecificOutput.hookEventName).toBe('PreToolUse');
     expect(refused.hookSpecificOutput.permissionDecision).toBe('deny');
-    expect(refused.hookSpecificOutput.permissionDecisionReason).toContain('changed under it');
+    expect(refused.hookSpecificOutput.permissionDecisionReason).toContain('is now cancelled');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo again') })!.hookSpecificOutput.permissionDecision).toBe(
       'deny'
     );
@@ -241,17 +241,30 @@ describe('the registered hook command', () => {
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
   });
 
+  it('refuses nothing when someone else moves the task to review, and carries a note onto the call\'s result', () => {
+    begin();
+    fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
+
+    set('item', item(4, 'c2', 2, 'in_review'));
+    set('context', 'c2');
+
+    expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
+    expect(fire({ hook_event_name: 'PostToolUse', ...shell('echo hi', 'hi') })!.hookSpecificOutput.additionalContext).toContain(
+      '(t1) changed since you read it'
+    );
+  });
+
   it('refuses nothing in a conversation whose prompt hook never ran, which could not lift it', () => {
     // Codex runs the hooks the user has trusted and skips the rest.
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
 
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })).toBeNull();
 
     // Once the prompt hook runs, the watch applies from there.
     fire({ hook_event_name: 'UserPromptSubmit', prompt: 'go on' });
-    set('item', item(5, 'c3'));
+    set('item', item(5, 'c3', 2, 'cancelled'));
     set('context', 'c3');
 
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
@@ -306,7 +319,7 @@ describe('the registered hook command', () => {
   it('continues a resumed thread from its saved state, and starts one with none', () => {
     begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
       'deny'
@@ -328,7 +341,7 @@ describe('the registered hook command', () => {
   it('does not prune the thread it is continuing, however long it was idle', () => {
     begin();
     fire({ hook_event_name: 'PostToolUse', ...shell('nodespace node get t1') });
-    set('item', item(4, 'c2'));
+    set('item', item(4, 'c2', 2, 'cancelled'));
     set('context', 'c2');
     expect(fire({ hook_event_name: 'PreToolUse', ...shell('echo hi') })!.hookSpecificOutput.permissionDecision).toBe(
       'deny'
