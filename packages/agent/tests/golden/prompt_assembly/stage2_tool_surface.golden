@@ -821,6 +821,10 @@ description: Record a named relationship between two existing records, given bot
 parameters_schema:
 {
   "properties": {
+    "edge_data": {
+      "description": "Optional attributes of the link itself, as a JSON object, e.g. {\"offered\": true} on a skill's applies_to link. Leave it out for a plain link. A link that already exists is not changed by create_relationship: use update_relationship for that.",
+      "type": "object"
+    },
     "from_id": {
       "description": "Id of the record that acts — the one doing the superseding, blocking, or belonging. Copied exactly from a tool result.",
       "type": "string"

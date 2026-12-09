@@ -355,6 +355,7 @@ fn schema_scoped(tool_name: &str) -> bool {
             | Tool::RunQuery
             | Tool::GetNodeContext
             | Tool::DeleteRelationship
+            | Tool::UpdateRelationship
             | Tool::CreateQuestionTask
             | Tool::CreateTask
             | Tool::AddComment
