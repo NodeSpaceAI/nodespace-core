@@ -1470,8 +1470,9 @@ mod tests {
         ] {
             assert!(rule.contains(needle), "the rule must say {needle:?}: {rule}");
         }
-        for host_url in ["github.com", "gitlab.com"] {
-            assert!(!rule.contains(host_url), "the rule must not name {host_url}");
+        let lowered = rule.to_lowercase();
+        for host in ["github", "gitlab", "bitbucket"] {
+            assert!(!lowered.contains(host), "the rule must name no host: {host}");
         }
     }
 
