@@ -273,6 +273,48 @@ describe('a session, whichever harness it runs in', () => {
     expect(marked).not.toContain('--filters');
   });
 
+  // Each cause gives its own line, so a session that lost its list says why.
+  // A harness reports a command it stopped at the timeout as a non-zero exit.
+  it.each([
+    ['missing', null, 'the nodespace command was not found'],
+    [
+      'exit',
+      { code: 2, stdout: '', stderr: 'Error: Could not route to database main-db\nCaused by: no such database' },
+      '`nodespace skill list` exited with code 2: Error: Could not route to database main-db',
+    ],
+    ['timeout', { code: 124, stdout: '', stderr: 'timed out' }, '`nodespace skill list` did not answer within 15 seconds'],
+    ['unparsed', { code: 0, stdout: 'Skills in the graph:\n- Implementing a task', stderr: '' }, '`nodespace skill list` printed no JSON with a skills list'],
+  ] as const)('says why the skill list could not be read when it %s', async (failure, ran, cause) => {
+    const w = world();
+    const host = hostOf(w);
+    host.run = async (argv, options) => {
+      if (!argv.includes('skill')) return answer(w, argv);
+      if (failure === 'timeout') w.now += options.timeoutMs;
+      return ran;
+    };
+    const session = createSession(host);
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+    const section = session.section()!;
+
+    expect(section.split('\n')).toContain(`(the skill list could not be read: ${cause}. \`nodespace skill list\` lists it)`);
+    expect(section).not.toContain('holds no skills');
+  });
+
+  it('waits longer for the skill list at start than for the other commands', async () => {
+    const w = world();
+    const host = hostOf(w);
+    const timeouts: Record<string, number> = {};
+    host.run = async (argv, options) => {
+      timeouts[argv.filter(arg => !arg.startsWith('-')).slice(1, 3).join(' ')] = options.timeoutMs;
+      return answer(w, argv);
+    };
+    await createSession(host).start('/work/widgets', { sessionId: 'ses_1' });
+
+    expect(timeouts['skill list']).toBe(15_000);
+    expect(timeouts.diagnostics).toBe(5000);
+  });
+
   it('lists every skill in the section, however many the graph holds', async () => {
     const skills = Array.from({ length: 100 }, (_, i) => skill(`s${i}`, `Skill ${i}`));
     const session = createSession(hostOf(world({ skills })));

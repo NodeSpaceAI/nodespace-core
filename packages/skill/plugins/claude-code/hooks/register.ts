@@ -29,6 +29,13 @@ const watch = atom({ plugin: 'nodespace', key: 'watch' } as const, {
 
 const SECTION_ID = 'nodespace:context'
 const CLI_TIMEOUT_MS = 5000
+/**
+ * The session-start read of the skill list waits longer than other commands.
+ * The daemon takes about a second to answer one list, and under the reads of
+ * several sessions at once a list takes eight to fourteen seconds, past the
+ * five the other commands get.
+ */
+const LIST_TIMEOUT_MS = 15_000
 const DEFAULT_WATCH_INTERVAL_SECONDS = 60
 const MAX_LISTED_CHARS = 240
 const MAX_NOTE_ENTRIES = 20
@@ -61,28 +68,65 @@ const CONSENT_RULES = [
 
 type Engine = EngineInterface
 
+/** Why a command gave no answer: it could not be started, ran out of time, or exited non-zero. */
+type CliFailure =
+  | { cause: 'missing' }
+  | { cause: 'timeout'; timeoutMs: number }
+  | { cause: 'exit'; code: number }
+
 type CliResult =
   | { ok: true; stdout: string }
-  | { ok: false; isMissing: boolean; detail: string; stdout: string }
+  | { ok: false; failure: CliFailure; detail: string; stdout: string }
 
-/** Runs one host command by argv. Never throws: a failure is a value. */
-async function run($: Engine, argv: readonly string[], cwd?: string): Promise<CliResult> {
+/** The skill list as read, or, in a few words, why it could not be read. */
+type ListRead = { skills: NodespaceSkill[]; version: string } | { cause: string }
+
+/**
+ * Runs one host command by argv. Never throws: a failure is a value.
+ * `$.process.run` rejects both a command that cannot start and one still
+ * running at the timeout, so a rejection once the time is up is a timeout.
+ */
+async function run(
+  $: Engine,
+  argv: readonly string[],
+  cwd?: string,
+  timeoutMs = CLI_TIMEOUT_MS,
+): Promise<CliResult> {
+  const startedAt = await $.clock.now()
+
   try {
-    const ran = await $.process.run(argv, { timeoutMs: CLI_TIMEOUT_MS, ...(cwd ? { cwd } : {}) })
+    const ran = await $.process.run(argv, { timeoutMs, ...(cwd ? { cwd } : {}) })
 
     if (ran.exitCode === 0) {
       return { ok: true, stdout: ran.stdout }
     }
 
-    return { ok: false, isMissing: false, detail: firstLine(ran.stderr || ran.stdout), stdout: ran.stdout }
+    return {
+      ok: false,
+      failure: { cause: 'exit', code: ran.exitCode },
+      detail: firstLine(ran.stderr || ran.stdout),
+      stdout: ran.stdout,
+    }
   } catch (err) {
-    return { ok: false, isMissing: true, detail: firstLine(String(err)), stdout: '' }
+    const isTimeUp = (await $.clock.now()) - startedAt >= timeoutMs
+
+    return {
+      ok: false,
+      failure: isTimeUp ? { cause: 'timeout', timeoutMs } : { cause: 'missing' },
+      detail: firstLine(String(err)),
+      stdout: '',
+    }
   }
 }
 
 /** Runs `nodespace --json <args>` against the session's database. */
-function nodespace($: Engine, database: string | null, args: readonly string[]): Promise<CliResult> {
-  return run($, ['nodespace', ...(database ? ['--database', database] : []), '--json', ...args])
+function nodespace(
+  $: Engine,
+  database: string | null,
+  args: readonly string[],
+  timeoutMs = CLI_TIMEOUT_MS,
+): Promise<CliResult> {
+  return run($, ['nodespace', ...(database ? ['--database', database] : []), '--json', ...args], undefined, timeoutMs)
 }
 
 function firstLine(text: string): string {
@@ -177,6 +221,37 @@ export function remoteSpellings(https: string, remote = https): string[] {
   return [...new Set([...common, remote.trim()])]
 }
 
+/**
+ * What a `nodespace skill list` run answered: the list, or why there is none,
+ * so the line that stands in for the list tells a missing command, a failed
+ * one, a slow one and unreadable output apart.
+ */
+function listOf(listing: CliResult): ListRead {
+  if (!listing.ok) {
+    const { failure } = listing
+
+    if (failure.cause === 'missing') {
+      return { cause: 'the nodespace command was not found' }
+    }
+
+    if (failure.cause === 'timeout') {
+      return { cause: `\`nodespace skill list\` did not answer within ${failure.timeoutMs / 1000} seconds` }
+    }
+
+    const said = clean(listing.detail, MAX_VALUE_CHARS)
+
+    return { cause: `\`nodespace skill list\` exited with code ${failure.code}${said ? `: ${said}` : ''}` }
+  }
+
+  const listed = parse(listing.stdout)
+
+  if (!isRecord(listed) || !Array.isArray(listed.skills)) {
+    return { cause: '`nodespace skill list` printed no JSON with a skills list' }
+  }
+
+  return { skills: skillsOf(listed), version: text(listed.version) }
+}
+
 function skillsOf(listing: unknown): NodespaceSkill[] {
   if (!isRecord(listing)) {
     return []
@@ -214,9 +289,13 @@ function projectFilter(id: string): string[] {
 /**
  * Every skill is listed, however many the graph holds: skills are found, not
  * preloaded, so one left off the list is one the agent never learns of.
- * `skills` is `null` when the list could not be read.
+ * `skills` is why, when the list could not be read.
  */
-function buildSection(project: { id: string; title: string }, skills: readonly NodespaceSkill[] | null): string {
+function buildSection(
+  project: { id: string; title: string },
+  skills: readonly NodespaceSkill[] | { cause: string },
+): string {
+  const listed = 'cause' in skills ? null : skills
   const lines = [
     ORIENTATION,
     '',
@@ -229,12 +308,12 @@ function buildSection(project: { id: string; title: string }, skills: readonly N
     '',
     `Project for this checkout: ${clean(project.title, MAX_LISTED_CHARS)}`,
     '',
-    ...(skills === null
-      ? ['(the skill list could not be read: `nodespace skill list` lists it)']
+    ...('cause' in skills
+      ? [`(the skill list could not be read: ${skills.cause}. \`nodespace skill list\` lists it)`]
       : skills.length === 0
         ? ['(the graph holds no skills)']
         : []),
-    ...(skills ?? []).map(
+    ...(listed ?? []).map(
       skill =>
         `- ${clean(skill.title, MAX_LISTED_CHARS)}: ${clean(skill.useFor, MAX_LISTED_CHARS)}`,
     ),
@@ -415,16 +494,14 @@ async function load(
   // removed (`undefined` removes it). The project is named in the section below.
   $.ui.status(undefined)
 
-  const listing = await nodespace($, database, ['skill', 'list'])
-  const listed = listing.ok ? parse(listing.stdout) : undefined
-  const skills = skillsOf(listed)
+  const listed = listOf(await nodespace($, database, ['skill', 'list'], LIST_TIMEOUT_MS))
 
   return {
     ...reached,
     project,
-    skills,
-    listVersion: isRecord(listed) ? text(listed.version) : '',
-    section: buildSection(project, isRecord(listed) ? skills : null),
+    skills: 'cause' in listed ? [] : listed.skills,
+    listVersion: 'cause' in listed ? '' : listed.version,
+    section: buildSection(project, 'cause' in listed ? listed : listed.skills),
   }
 }
 
