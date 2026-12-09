@@ -44,6 +44,8 @@ describe('describeMcpClients', () => {
         configPath: claude.configPath,
         detected: false,
         connected: false,
+        command: null,
+        foreignCommand: false,
         problem: null,
       },
     ]);

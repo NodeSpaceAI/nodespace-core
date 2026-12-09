@@ -119,7 +119,16 @@ describe('the mcp commands the desktop app runs', () => {
   it('describes, connects and disconnects a detected client', () => {
     mkdirSync(claudeDir, { recursive: true });
     expect(JSON.parse(run('mcp-clients'))).toEqual([
-      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: false, problem: null },
+      {
+        client: 'claude-desktop',
+        displayName: 'Claude Desktop',
+        configPath,
+        detected: true,
+        connected: false,
+        command: null,
+        foreignCommand: false,
+        problem: null,
+      },
     ]);
     expect(existsSync(configPath)).toBe(false);
 
@@ -174,7 +183,16 @@ describe('the mcp commands in the order the compiled installer is run', () => {
     mkdirSync(claudeDir, { recursive: true });
 
     expect(JSON.parse(runCompiled('mcp-clients'))).toEqual([
-      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: false, problem: null },
+      {
+        client: 'claude-desktop',
+        displayName: 'Claude Desktop',
+        configPath,
+        detected: true,
+        connected: false,
+        command: null,
+        foreignCommand: false,
+        problem: null,
+      },
     ]);
     expect(existsSync(configPath)).toBe(false);
 
@@ -185,9 +203,21 @@ describe('the mcp commands in the order the compiled installer is run', () => {
       args: ['mcp'],
     });
 
-    expect(JSON.parse(runCompiled('mcp-clients', 'claude-desktop'))).toEqual([
-      { client: 'claude-desktop', displayName: 'Claude Desktop', configPath, detected: true, connected: true, problem: null },
+    expect(JSON.parse(runCompiled('mcp-clients', 'claude-desktop', '--nodespace-path', nodespacePath))).toEqual([
+      {
+        client: 'claude-desktop',
+        displayName: 'Claude Desktop',
+        configPath,
+        detected: true,
+        connected: true,
+        command: nodespacePath,
+        foreignCommand: false,
+        problem: null,
+      },
     ]);
+    // Compared with another installed CLI, the same entry is not its own.
+    expect(JSON.parse(runCompiled('mcp-clients', 'claude-desktop', '--nodespace-path', '/elsewhere/nodespace'))[0])
+      .toMatchObject({ connected: true, foreignCommand: true });
 
     expect(runCompiled('mcp-uninstall', 'claude-desktop')).toContain('✓ claude-desktop: MCP config removed');
     expect(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers?.nodespace).toBeUndefined();

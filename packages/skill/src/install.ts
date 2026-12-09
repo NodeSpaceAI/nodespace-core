@@ -156,10 +156,12 @@ Commands:
                           filesystem check, no install/uninstall side effects
   mcp-clients [client]   Print each MCP client's detection and connection state,
                           with the config file a change would write, as JSON.
-                          Side-effect free
+                          Side-effect free. Flags an entry that launches a
+                          command other than the installed nodespace
 
 --nodespace-path <path> The \`nodespace\` binary mcp-install writes into the
-                         client's config. Found on $PATH when absent.
+                         client's config, and mcp-clients compares an entry
+                         with. Found on $PATH when absent.
 
 Agents: ${validAgents.join(', ')}
 MCP clients: ${validMcpClients.join(', ')}
@@ -369,7 +371,12 @@ Examples:
   } else if (command === 'mcp-clients') {
     // JSON, unlike the marker lines above: the desktop app needs the file path
     // and a problem text for each client, not just whether it is marked.
-    console.log(JSON.stringify(describeMcpClients(targetMcpClients)));
+    // `--nodespace-path` names the installed CLI an entry is compared with, the
+    // same binary `mcp-install` would write.
+    const described = nodespacePath
+      ? describeMcpClients(targetMcpClients, nodespacePath)
+      : describeMcpClients(targetMcpClients);
+    console.log(JSON.stringify(described));
   } else if (command === 'mcp-status') {
     const present = new Set(checkMcpInstalled(targetMcpClients));
     const checked = targetMcpClients ?? validMcpClients;

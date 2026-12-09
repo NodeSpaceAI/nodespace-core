@@ -1366,6 +1366,8 @@ mod tests {
             config_path: "/home/u/claude_desktop_config.json".into(),
             detected,
             connected,
+            command: None,
+            foreign_command: false,
             problem: None,
         }
     }

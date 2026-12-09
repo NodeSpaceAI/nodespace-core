@@ -162,8 +162,9 @@
   let desktopProbed = $state(false);
   const probing = $derived(!(agentsProbed && desktopProbed));
 
-  // A probe that never answers would hold setup on its step, so each one fails
-  // after this long and takes its failure path.
+  // A probe that never answers would hold setup on its step, so after this long
+  // each one stops holding it: the agent probe takes its failure path, and the
+  // desktop probe keeps waiting for its answer (below).
   const PROBE_DEADLINE_MS = 15_000;
 
   function withDeadline<T>(probe: Promise<T>): Promise<T> {
@@ -172,6 +173,14 @@
       probe.then(resolve, reject).finally(() => clearTimeout(timer));
     });
   }
+
+  // The desktop probe has the same deadline, but missing it only stops holding
+  // setup: its answer is still taken when it comes. Before the summary that
+  // adds the question; on the summary it is too late to ask, so the summary
+  // says so and points to Settings.
+  let desktopAnswered = $state(false);
+  let desktopFoundLate = $state(false);
+  const desktopStillChecking = $derived(desktopProbed && !desktopAnswered);
 
   const showDesktop = $derived(desktopOffers.length > 0);
   const desktopNames = $derived(desktopOffers.map((offer) => offer.displayName).join(' and '));
@@ -185,7 +194,9 @@
       if (showIdentity) steps.push('identity');
       steps.push('path');
       if (showSkill) steps.push('skill');
-      if (showDesktop) steps.push('desktop');
+      // A client found once the summary shows was never asked about, so it
+      // gets no step of its own.
+      if (showDesktop && !desktopFoundLate) steps.push('desktop');
       steps.push('summary');
       return steps;
     })()
@@ -204,6 +215,7 @@
   // ── mount: probe environment ───────────────────────────────────────────────
 
   onMount(() => {
+    let desktopDeadline: ReturnType<typeof setTimeout> | undefined;
     if (identityOnly) {
       currentStep = 'identity';
     } else {
@@ -243,9 +255,14 @@
           agentsProbed = true;
         });
 
-      withDeadline(invoke<DesktopClientStatus[]>('get_desktop_clients'))
+      desktopDeadline = setTimeout(() => {
+        desktopProbed = true;
+      }, PROBE_DEADLINE_MS);
+      invoke<DesktopClientStatus[]>('get_desktop_clients')
         .then((clients) => {
-          desktopOffers = clients.filter((client) => client.offer);
+          const offers = clients.filter((client) => client.offer);
+          desktopFoundLate = currentStep === 'summary' && offers.length > 0;
+          desktopOffers = offers;
         })
         .catch((err) => {
           // Nothing found, so nothing is asked. Settings reports the failure
@@ -253,10 +270,13 @@
           log.warn('Could not check for desktop clients', err);
         })
         .finally(() => {
+          clearTimeout(desktopDeadline);
+          desktopAnswered = true;
           desktopProbed = true;
         });
     }
     loadIdentity();
+    return () => clearTimeout(desktopDeadline);
   });
 
   /**
@@ -718,7 +738,8 @@
           <p>Here's a summary of what was configured.</p>
         </div>
 
-        <ul class="summary-list">
+        <!-- Polite: a late desktop probe can change this list once it shows. -->
+        <ul class="summary-list" aria-live="polite">
           {#if showIdentity}
             <li class:configured={identityDone} class:skipped={!identityDone}>
               <span class="summary-icon">
@@ -804,7 +825,25 @@
               </span>
               <span>
                 {desktopNames}
-                {#if !desktopDone}<span class="summary-note">(not connected)</span>{/if}
+                {#if desktopFoundLate}
+                  <span class="summary-note">
+                    (found after setup moved on — connect it in Settings &rarr; Integrations)
+                  </span>
+                {:else if !desktopDone}<span class="summary-note">(not connected)</span>{/if}
+              </span>
+            </li>
+          {:else if desktopStillChecking}
+            <li class="skipped">
+              <span class="summary-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14">
+                  <line x1="6" y1="12" x2="18" y2="12" />
+                </svg>
+              </span>
+              <span>
+                Desktop chat apps
+                <span class="summary-note">
+                  (still checking — connect one in Settings &rarr; Integrations)
+                </span>
               </span>
             </li>
           {/if}

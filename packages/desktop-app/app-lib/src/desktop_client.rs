@@ -30,6 +30,11 @@ pub struct DesktopClient {
     pub detected: bool,
     /// The config holds NodeSpace's entry.
     pub connected: bool,
+    /// The command that entry launches, when it names one.
+    pub command: Option<String>,
+    /// The entry launches something other than the installed CLI, which a
+    /// connect would replace. False when not connected or the CLI is unknown.
+    pub foreign_command: bool,
     /// Why the existing config cannot be safely read or changed, if it cannot.
     pub problem: Option<String>,
 }
@@ -38,8 +43,16 @@ pub struct DesktopClient {
 /// two windows cannot interleave their read and write of one file.
 static EDIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn list_args() -> Vec<OsString> {
-    vec!["mcp-clients".into()]
+/// `nodespace` is the installed CLI an entry is compared with: the binary a
+/// connect would write. Without it the installer looks the command up on the
+/// PATH.
+fn list_args(nodespace: Option<PathBuf>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["mcp-clients".into()];
+    if let Some(path) = nodespace {
+        args.push("--nodespace-path".into());
+        args.push(path.into_os_string());
+    }
+    args
 }
 
 /// `nodespace` is the binary the client will launch. Without it the installer
@@ -99,7 +112,8 @@ fn check_disconnected(output: Output, client: &str) -> Result<(), String> {
 /// Every desktop client NodeSpace can configure, with its current state. Reads
 /// only.
 pub async fn list<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<Vec<DesktopClient>, String> {
-    parse_clients(skill_setup::run_installer(app, list_args()).await?)
+    let args = list_args(crate::daemon_setup::installed_cli_path());
+    parse_clients(skill_setup::run_installer(app, args).await?)
 }
 
 /// Write NodeSpace's entry into `client`'s config. Call only on the user's yes.
@@ -151,7 +165,11 @@ mod tests {
     }
 
     fn only_client(home: &Path) -> DesktopClient {
-        let mut clients = parse_clients(run(home, list_args())).expect("a client list");
+        only_client_against(home, None)
+    }
+
+    fn only_client_against(home: &Path, nodespace: Option<PathBuf>) -> DesktopClient {
+        let mut clients = parse_clients(run(home, list_args(nodespace))).expect("a client list");
         assert_eq!(clients.len(), 1);
         clients.remove(0)
     }
@@ -191,7 +209,11 @@ mod tests {
             written["mcpServers"]["nodespace"],
             serde_json::json!({ "command": nodespace, "args": ["mcp"] })
         );
-        assert!(only_client(home).connected);
+        let connected = only_client_against(home, Some(nodespace.clone()));
+        assert!(connected.connected && !connected.foreign_command);
+        assert_eq!(connected.command, Some(nodespace.display().to_string()));
+        let elsewhere = only_client_against(home, Some(home.join("elsewhere/nodespace")));
+        assert!(elsewhere.connected && elsewhere.foreign_command);
 
         check_disconnected(
             run(home, disconnect_args("claude-desktop")),

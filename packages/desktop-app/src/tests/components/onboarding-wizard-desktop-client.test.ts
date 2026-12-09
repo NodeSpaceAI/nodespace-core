@@ -3,7 +3,7 @@
  * config: it names the client and the file, writes only on a yes, remembers a
  * no, and asks nothing when there is no client to ask about.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 
 const mockInvoke = vi.fn();
@@ -24,6 +24,8 @@ const CLAUDE: DesktopClientStatus = {
   configPath: CONFIG,
   detected: true,
   connected: false,
+  command: null,
+  foreignCommand: false,
   problem: null,
   offer: true
 };
@@ -140,6 +142,71 @@ describe('OnboardingWizard desktop client step', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('when detection answers after the deadline', () => {
+    let answer: (clients: DesktopClientStatus[]) => void = () => {};
+
+    /** Render with a desktop probe that answers only when told to, past its deadline. */
+    async function renderPastDeadline() {
+      mockCommands([]);
+      const base = mockInvoke.getMockImplementation()!;
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === 'get_desktop_clients'
+          ? new Promise<DesktopClientStatus[]>((resolve) => (answer = resolve))
+          : base(cmd)
+      );
+      const view = render(OnboardingWizard, { props: { open: true, onClose: vi.fn() } });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(button(view.container, 'Next').disabled).toBe(false);
+      return view;
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('still asks when the answer comes before the summary', async () => {
+      const { container } = await renderPastDeadline();
+
+      answer([CLAUDE]);
+      await vi.advanceTimersByTimeAsync(0);
+      await fireEvent.click(button(container, 'Next'));
+
+      expect(title(container)).toBe('Connect Claude Desktop to NodeSpace?');
+    });
+
+    it('says on the summary that it is still checking, and where to connect later', async () => {
+      const { container } = await renderPastDeadline();
+      await fireEvent.click(button(container, 'Next'));
+      expect(title(container)).toBe("You're all set!");
+
+      const summary = () => container.querySelector('.summary-list')?.textContent ?? '';
+      expect(summary()).toContain('Desktop chat apps');
+      expect(summary()).toContain('still checking');
+      const dots = container.querySelectorAll('.step-dot').length;
+
+      answer([CLAUDE]);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(summary()).not.toContain('still checking');
+      expect(summary()).toContain('Claude Desktop');
+      expect(summary()).toContain('found after setup moved on');
+      expect(summary()).toContain('Settings');
+      // A question that was never asked gets no step of its own.
+      expect(container.querySelectorAll('.step-dot')).toHaveLength(dots);
+      expect(title(container)).toBe("You're all set!");
+      expect(calls()).not.toContain('connect_desktop_client');
+    });
+
+    it('drops the note when the late answer finds nothing to ask about', async () => {
+      const { container } = await renderPastDeadline();
+      await fireEvent.click(button(container, 'Next'));
+
+      answer([{ ...CLAUDE, offer: false }]);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(container.querySelector('.summary-list')?.textContent).not.toContain('Desktop chat');
+    });
   });
 
   it('writes the entry on a yes', async () => {
