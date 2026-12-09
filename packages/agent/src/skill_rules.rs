@@ -784,6 +784,17 @@ pub const NODE_REFERENCE_LINK: InteractionRule = InteractionRule {
     prose: skill_md_form!("node-reference-link"),
 };
 
+/// How an agent names a pull request, a merge request or a commit: as a link
+/// to its page on the code host the repository was cloned from, with the URL
+/// taken from the repository or the host and never built from memory. Both
+/// forms are the same words, since the rule names no tool and no command.
+/// Included by every built-in skill that handles a pull request or a commit.
+pub const CODE_HOST_LINK: InteractionRule = InteractionRule {
+    id: "code-host-link",
+    imperative: agent_form!("code-host-link"),
+    prose: skill_md_form!("code-host-link"),
+};
+
 /// All generic interaction-pattern rules, in no particular required order —
 /// each is consumed independently by whichever skill needs it.
 pub const INTERACTION_RULES: &[InteractionRule] = &[
@@ -805,6 +816,7 @@ pub const INTERACTION_RULES: &[InteractionRule] = &[
     RELATIONSHIP_REVERSE_TRAVERSAL,
     BULK_IMPORT_NO_FOLLOWUP_SEARCH,
     NODE_REFERENCE_LINK,
+    CODE_HOST_LINK,
 ];
 
 /// Every step of a seeded skill's procedure that names a tool or a command,
@@ -1439,6 +1451,28 @@ mod tests {
     #[test]
     fn the_delivery_gates_read_the_same_for_both_audiences() {
         assert_eq!(DELIVERY_GATES.imperative, DELIVERY_GATES.prose);
+    }
+
+    /// The code-host link rule names no tool and no command either, and it
+    /// holds for any host: it names no single one as the place a URL comes
+    /// from, and it forbids building a URL from memory.
+    #[test]
+    fn the_code_host_link_rule_is_one_text_for_any_host() {
+        assert_eq!(CODE_HOST_LINK.imperative, CODE_HOST_LINK.prose);
+        let rule = CODE_HOST_LINK.prose;
+        for needle in [
+            "pull request",
+            "merge request",
+            "commit",
+            "cloned from",
+            "Never build a URL from memory",
+            "`pull_request` and `commits` fields",
+        ] {
+            assert!(rule.contains(needle), "the rule must say {needle:?}: {rule}");
+        }
+        for host_url in ["github.com", "gitlab.com"] {
+            assert!(!rule.contains(host_url), "the rule must not name {host_url}");
+        }
     }
 
     /// An include marker names a rule by id alone, whatever its kind, so an

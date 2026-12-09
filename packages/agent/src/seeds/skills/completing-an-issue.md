@@ -15,6 +15,8 @@ WHAT A REJECTION MEANS: the message names the cause, and each cause has one fix.
 - No checklist on an issue under a spec: it is not done. Say so, and leave writing its checklist from the spec's criteria to Editing an Issue.
 - A task it is blocked by is not finished: this stops an issue being started or put in review, and the blocker is finished or cancelled first.
 
+<!-- include: code-host-link -->
+
 <!-- include: delivery-gates -->
 
 <!-- include: rejected-write -->

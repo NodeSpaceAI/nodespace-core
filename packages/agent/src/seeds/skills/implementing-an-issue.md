@@ -27,6 +27,8 @@ STEP 10, THE MERGE IS THE USER'S: once the issue is `ready_to_merge`, stop and t
 
 SEVERAL ISSUES OF ONE SPEC IN PARALLEL: each is a session of its own. The frontier is the list of ready issues in STEP 1, and the claim is the start in STEP 2: a session that is refused takes another from the list. Nothing else is tracked.
 
+<!-- include: code-host-link -->
+
 <!-- include: delivery-gates -->
 
 <!-- include: version-conflict -->

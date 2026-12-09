@@ -1654,6 +1654,50 @@ mod tests {
         );
     }
 
+    /// Every built-in skill that has an agent write a pull request or a
+    /// commit into the issue's `pull_request` or `commits` field, or read
+    /// one from it, is a skill in which the agent then names it in a note, a
+    /// finding or a message to the user. Each includes the one rule that says
+    /// to write it as a link to its page on the code host, so the reader is
+    /// not left to work out which repository a bare number or hash is in.
+    #[test]
+    fn every_skill_that_handles_pull_requests_or_commits_links_them() {
+        let mut handles = Vec::new();
+        for seed in SKILL_SEEDS {
+            let mut reaches = false;
+            for (audience, resolved) in [
+                ("local agent", seed.template().markdown_content),
+                ("external agent", seed.external_body()),
+            ] {
+                if !(resolved.contains("pull_request") || resolved.contains("commits")) {
+                    continue;
+                }
+                reaches = true;
+                assert!(
+                    resolved.contains(crate::skill_rules::CODE_HOST_LINK.imperative),
+                    "{} names a pull request or a commit for the {audience} but does not \
+                     include `code-host-link`",
+                    seed.title
+                );
+            }
+            if reaches {
+                handles.push(seed.title);
+            }
+        }
+        handles.sort_unstable();
+        assert_eq!(
+            handles,
+            [
+                "Addressing Review Findings",
+                "Completing an Issue",
+                "Implementing an Issue",
+                "Reviewing an Issue",
+            ],
+            "the skills that handle a pull request or a commit changed; check each one \
+             includes `code-host-link`"
+        );
+    }
+
     /// `body` without the value of each `"action_type"` key. A play rule's
     /// action types (`update_node`, `create_node`) are spelled like the local
     /// agent's tools and are not them: they are part of the rule payload both
