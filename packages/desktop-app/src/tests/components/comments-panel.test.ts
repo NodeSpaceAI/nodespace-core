@@ -186,6 +186,19 @@ describe('CommentsPanel', () => {
     );
   });
 
+  it('asks for the text to be selected again when a comment on a selection is refused', async () => {
+    const selection = { start: 5, end: 14, quote: '￼ for two' };
+    const { getByLabelText, getByRole, findByText } = await openPanel([], 'child', selection);
+    mockCreateComment.mockRejectedValue(new Error('does not show the quote'));
+
+    await fireEvent.input(getByLabelText('New comment'), { target: { value: 'Why?' } });
+    await fireEvent.click(getByRole('button', { name: 'Comment' }));
+
+    expect(
+      await findByText('Could not add the comment. If the text changed, select it again.')
+    ).toBeTruthy();
+  });
+
   it('lists a lost highlight among the whole-node comments, struck through as text changed', async () => {
     // As the daemon orders them: range comments, then whole-node ones, oldest first.
     const whole = {

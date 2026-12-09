@@ -565,11 +565,25 @@ async fn anchored_range(
     };
     let crate::utils::DisplayedText { text: shown, units } = shown;
     match anchor {
+        Anchor::Range(range) if range.quote.trim().is_empty() => {
+            Err(NodeServiceError::invalid_update(format!(
+                "The range {}..{} of node '{id}' covers no text, only blank space: a comment \
+                 on part of a node covers some of its text",
+                range.start, range.end
+            )))
+        }
         Anchor::Range(range) => match crate::utils::text_between(&shown, range.start, range.end) {
             Some(text) if text == range.quote => {
                 let (start, end) = crate::utils::widen_to_units(range.start, range.end, &units);
+                // Units are ranges of the displayed text, so the widened range is one too.
                 let quote = crate::utils::text_between(&shown, start, end)
-                    .unwrap_or(text)
+                    .ok_or_else(|| {
+                        NodeServiceError::invalid_update(format!(
+                            "The range {}..{} of node '{id}' widened to {start}..{end}, which \
+                             is not a range of its displayed text",
+                            range.start, range.end
+                        ))
+                    })?
                     .to_string();
                 Ok(Some(CommentRange { start, end, quote }))
             }

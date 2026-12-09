@@ -147,6 +147,7 @@ export class CommentsStore {
       this.roots.delete(rootId);
       this.latestRead.delete(rootId);
       this.forget(rootId);
+      this.dropUnshownHighlights();
       // The root is no longer shown in any pane, so neither is its panel.
       for (const key of [...this.panels.keys()]) {
         if (key.endsWith(`${PANEL_KEY_SEPARATOR}${rootId}`)) this.panels.delete(key);
@@ -171,6 +172,8 @@ export class CommentsStore {
         remember(this.knownIds, thread.comment.id, rootId);
         for (const reply of thread.replies) remember(this.knownIds, reply.id, rootId);
       }
+      // Highlights still shown stay drawn until their new read replaces them.
+      this.dropUnshownHighlights();
       this.roots.set(rootId, { status: 'ready', threads });
       const withRanges = new Set(threads.filter((t) => t.range).map((t) => t.targetId));
       for (const nodeId of withRanges) void this.readHighlights(nodeId);
@@ -241,7 +244,10 @@ export class CommentsStore {
         if (roots.size === 0) map.delete(id);
       }
     }
-    // A node no shown root has range comments on draws no highlights.
+  }
+
+  /** A node no shown root has range comments on draws no highlights. */
+  private dropUnshownHighlights(): void {
     for (const nodeId of [...this.highlights.keys()]) {
       if (!this.rangeTargets.has(nodeId)) this.highlights.delete(nodeId);
     }

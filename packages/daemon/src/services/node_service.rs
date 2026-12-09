@@ -6659,6 +6659,8 @@ mod tests {
             (None, Some(4), Some(9)),
             (Some("quick"), Some(4), None),
             (Some("quick"), None, Some(9)),
+            // Only the blank between "the" and "quick".
+            (Some(" "), Some(3), Some(4)),
         ] {
             let refused = svc
                 .create_comment(add(quote, start, end))

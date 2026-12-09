@@ -105,7 +105,10 @@
       commentsStore.openPanel(paneId, rootId, targetId, id, false);
     } catch (error) {
       log.error('Could not add the comment', error);
-      failure = 'Could not add the comment. Try once more.';
+      // A selection is refused for good once its text has changed: retrying cannot help.
+      failure = selection
+        ? 'Could not add the comment. If the text changed, select it again.'
+        : 'Could not add the comment. Try once more.';
     } finally {
       busy = false;
     }

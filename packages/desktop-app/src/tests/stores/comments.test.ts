@@ -303,6 +303,22 @@ describe('CommentsStore', () => {
       expect(store.highlightsOn('child')).toBeUndefined();
     });
 
+    it('keeps them drawn while a read of them again is pending', async () => {
+      mockGetRootComments.mockResolvedValue([onRange('c1', 'child')]);
+      mockGetHighlights.mockResolvedValue(highlightsOf('the quick fox'));
+      store.attach('root');
+      await settle();
+
+      let answer: (value: NodeHighlights) => void = () => {};
+      mockGetHighlights.mockReturnValue(new Promise<NodeHighlights>((resolve) => (answer = resolve)));
+      await store.refresh('root');
+      expect(store.highlightsOn('child')?.displayedText).toBe('the quick fox');
+
+      answer(highlightsOf('a quick fox'));
+      await settle();
+      expect(store.highlightsOn('child')?.displayedText).toBe('a quick fox');
+    });
+
     it('draws none when they cannot be read', async () => {
       mockGetRootComments.mockResolvedValue([onRange('c1', 'child')]);
       mockGetHighlights.mockRejectedValue(new Error('daemon away'));

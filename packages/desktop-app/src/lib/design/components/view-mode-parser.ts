@@ -77,16 +77,18 @@ export function parseContent(rawContent: string, markdown: boolean, blockElement
 
   // Process tokens. A line that starts a list, a heading or a fence after another line
   // ends the block before it, and that block's token keeps the line break in its raw
-  // text only: it is written back here, one per line break, so "intro\n- a" shows on
-  // two lines as the daemon's displayed text has it (block elements lay out on their own).
-  let previous: Token | undefined;
+  // text: each line break the token's own nodes did not already draw (a paragraph's
+  // does not, a code block's does) is written back here, so "intro\n- a" shows on two
+  // lines as the daemon's displayed text has it (block elements lay out on their own).
+  let previous: { token: Token; trailingBreaks: number } | undefined;
   for (const token of tokens) {
-    if (!blockElements && previous && previous.type !== 'space' && token.type !== 'space') {
-      const breaks = previous.raw.match(/\n*$/)?.[0].length ?? 0;
-      for (let i = 0; i < breaks; i++) nodes.push({ type: 'br' });
+    if (!blockElements && previous && previous.token.type !== 'space' && token.type !== 'space') {
+      const breaks = previous.token.raw.match(/\n*$/)?.[0].length ?? 0;
+      for (let i = previous.trailingBreaks; i < breaks; i++) nodes.push({ type: 'br' });
     }
-    nodes.push(...processToken(token, BLANK_LINE_PLACEHOLDER, blockElements));
-    previous = token;
+    const tokenNodes = processToken(token, BLANK_LINE_PLACEHOLDER, blockElements);
+    nodes.push(...tokenNodes);
+    previous = { token, trailingBreaks: trailingBreakCount(tokenNodes) };
   }
 
   // Handle trailing newlines
@@ -98,6 +100,13 @@ export function parseContent(rawContent: string, markdown: boolean, blockElement
   }
 
   return nodes;
+}
+
+/** How many line breaks the nodes end with. */
+function trailingBreakCount(nodes: ViewNode[]): number {
+  let count = 0;
+  while (count < nodes.length && nodes[nodes.length - 1 - count].type === 'br') count++;
+  return count;
 }
 
 /**

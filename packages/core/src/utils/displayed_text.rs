@@ -24,7 +24,7 @@
 //! character, so a range always covers it whole.
 
 use crate::models::{CommentRange, CoreNodeType};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -240,9 +240,23 @@ impl<'a> Walker<'a> {
         match tag {
             // Shown as written: a fenced or indented block literally, and a
             // quote, a table or an HTML block with its mentions.
-            Tag::CodeBlock(_) => {
+            Tag::CodeBlock(kind) => {
                 self.flush();
-                self.out.push_str(trim_breaks(&self.source[range.clone()]));
+                // An indented block's range starts after its first line's indent,
+                // which is written too when only blanks come before it on the line.
+                let line_start = self.source[..range.start]
+                    .rfind('\n')
+                    .map_or(0, |at| at + 1);
+                let start = match kind {
+                    CodeBlockKind::Indented
+                        if self.source[line_start..range.start].trim().is_empty() =>
+                    {
+                        line_start
+                    }
+                    _ => range.start,
+                };
+                self.out
+                    .push_str(trim_breaks(&self.source[start..range.end]));
                 self.skip_from = Some(self.depth);
             }
             Tag::BlockQuote(_)
