@@ -13,6 +13,12 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { buildStack, isPrBranch, parseArgs, replayCommits } from "./merge-pr";
 
+// The per-test timeout of the tests that build real repositories, sized as a
+// hang detector, not a speed limit: each runs a dozen or more git commands,
+// which outlast bun's default 5 seconds on a loaded machine. The tests that
+// run no git keep that default.
+const GIT_TEST_TIMEOUT_MS = 60_000;
+
 describe("replayCommits", () => {
   const repos: string[] = [];
   afterEach(() => {
@@ -74,7 +80,7 @@ describe("replayCommits", () => {
     expect(readFileSync(join(cwd, "pr-only.txt"), "utf8")).toBe("p\n");
     expect(readFileSync(join(cwd, "main-only.txt"), "utf8")).toBe("m\n");
     await clean(cwd);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   // The case `--empty=drop` existed for, on a git that lacks it: main already
   // carries the change under a different patch, so the pick comes out empty.
@@ -92,7 +98,7 @@ describe("replayCommits", () => {
     expect(await replayCommits(cwd, prCommits)).toEqual({ kind: "ok" });
     expect(readFileSync(join(cwd, "shared.txt"), "utf8")).toBe("one\ntwo\n");
     await clean(cwd);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test("keeps a commit that was empty to begin with", async () => {
     const { cwd, prCommits } = await diverged(
@@ -102,7 +108,7 @@ describe("replayCommits", () => {
 
     expect(await replayCommits(cwd, prCommits)).toEqual({ kind: "ok" });
     await clean(cwd);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test("reports a real conflict with its paths and leaves the checkout clean", async () => {
     const { cwd, main, prCommits } = await diverged(
@@ -113,7 +119,7 @@ describe("replayCommits", () => {
     expect(await replayCommits(cwd, prCommits)).toEqual({ kind: "conflict", paths: ["shared.txt"] });
     expect(await git(cwd, "rev-parse", "HEAD")).toBe(main);
     await clean(cwd);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   // The bug this guards: a usage error from an unsupported flag was reported
   // as "the rebase onto main conflicts", sending people after a conflict that
@@ -133,7 +139,7 @@ describe("replayCommits", () => {
       expect(result.message).toContain(missing);
     }
     await clean(cwd);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 });
 
 describe("isPrBranch", () => {
@@ -247,7 +253,7 @@ describe("buildStack", () => {
     await git("checkout", "--quiet", "--detach", main);
     await git("cherry-pick", ...stack[0].commits);
     expect(await git("rev-parse", "HEAD^{tree}")).toBe(stack[0].tree);
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   // A branch kept current by merging main holds its conflict resolutions in
   // the merge commits. Replayed commit by commit, without them, its later
@@ -288,7 +294,7 @@ describe("buildStack", () => {
     await git("checkout", "--quiet", "--detach", main);
     const alone = await buildStack(cwd, main, [item(2, pr2)]);
     expect(alone.stack[0].tree).toBe(await git("rev-parse", `${pr2}^{tree}`));
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   // Nothing conflicts here, so the commits replay cleanly — without the fix-up
   // the author made while merging, onto a tree they never had.
@@ -310,7 +316,7 @@ describe("buildStack", () => {
     expect(stack[0].tree).toBe(await git("rev-parse", `${pr1}^{tree}`));
     expect(readFileSync(join(cwd, "caller.txt"), "utf8")).toBe("call new_name\n");
     expect(await git("status", "--porcelain")).toBe("");
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test("stacks a branch whose only change is in a merge commit", async () => {
     const base = await init();
@@ -329,7 +335,7 @@ describe("buildStack", () => {
     expect(ejected).toEqual([]);
     expect(stack[0].tree).toBe(await git("rev-parse", `${pr1}^{tree}`));
     expect(readFileSync(join(cwd, "fixup.txt"), "utf8")).toBe("fixup\n");
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   // A stacked branch whose first commit main already has by patch, after
   // which main edited the same lines: merging it conflicts, replaying it
@@ -357,7 +363,7 @@ describe("buildStack", () => {
     expect(readFileSync(join(cwd, "shared.txt"), "utf8")).toBe("one, edited\n");
     expect(readFileSync(join(cwd, "other.txt"), "utf8")).toBe("other\n");
     expect(await git("status", "--porcelain")).toBe("");
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 
   test("leaves out a branch that conflicts with main, naming the files, with the checkout back at main", async () => {
     const base = await init();
@@ -374,5 +380,5 @@ describe("buildStack", () => {
     expect(ejected[0].reason).toContain("Merge or rebase origin/main");
     expect(await git("rev-parse", "HEAD")).toBe(main);
     expect(await git("status", "--porcelain")).toBe("");
-  });
+  }, GIT_TEST_TIMEOUT_MS);
 });
