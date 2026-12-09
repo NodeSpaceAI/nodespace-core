@@ -132,9 +132,11 @@ export type NodespaceSession = {
 const CLI_TIMEOUT_MS = 5000
 /**
  * The session-start read of the skill list waits longer than other commands.
- * The daemon takes about a second to answer one list and answers the reads of
- * sessions that start together one after another, so with several agents
- * starting at once a read waits behind the others well past five seconds.
+ * The daemon takes about a second to answer one list, and under the reads of
+ * several sessions at once a list takes eight to fourteen seconds, past the
+ * five the other commands get. Fifteen keeps the start inside the 30 seconds
+ * Codex and Antigravity give a SessionStart hook (`src/agents.ts`) while the
+ * commands before it answer as they usually do.
  */
 const LIST_TIMEOUT_MS = 15_000
 export const DEFAULT_WATCH_INTERVAL_SECONDS = 60
