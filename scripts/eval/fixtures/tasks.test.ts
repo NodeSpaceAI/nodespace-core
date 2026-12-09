@@ -12,6 +12,7 @@ const IDS = {
   decision: "d1",
   question: "q-seeded",
   reviewComment: "c-review",
+  decisionComment: "c-decision",
 };
 
 const scenario = (id: string) => {
@@ -333,6 +334,31 @@ describe("a reply to a comment", () => {
   test("the trajectory reads the comments before replying", () => {
     expect(scoreTrajectory(s, [turn("", ["get_node", "reply_to_comment"])]).passed).toBe(true);
     expect(scoreTrajectory(s, [turn("", ["add_comment"])]).passed).toBe(false);
+  });
+});
+
+describe("a dictated answer to a question in a decision's comments", () => {
+  const s = scenario("comment-reply-dictated");
+  const reply = (content: string, under: string) =>
+    node("r1", "comment-reply", content, { reply_to: under });
+
+  test("one reply under the decision's comment, saying the dictated answer, passes", () => {
+    const d = { ...empty(), addedNodes: [reply("Yes, in Q3 if mobile still needs batching.", IDS.decisionComment)] };
+    expect(scoreOutcome(s, d)).toEqual({ passed: true });
+  });
+
+  test("a reply under the review task's comment fails", () => {
+    const d = { ...empty(), addedNodes: [reply("Q3", IDS.reviewComment)] };
+    expect(scoreOutcome(s, d).failure).toContain("not the comment asked about");
+  });
+
+  test("the answer written onto the decision itself fails", () => {
+    const before = node(IDS.decision, "decision", "A GraphQL API will not be built");
+    const d = {
+      ...empty(),
+      changedNodes: [{ before, after: { ...before, content: `${before.content}. Revisit in Q3.` } }],
+    };
+    expect(scoreOutcome(s, d).failure).toContain("found 0");
   });
 });
 

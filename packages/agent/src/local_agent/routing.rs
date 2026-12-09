@@ -1061,8 +1061,55 @@ pub fn skill_can_define_a_type(candidate: &SkillCandidate) -> bool {
 
 /// Whether the candidate that would lead the turn can define a type.
 pub fn leads_with_a_type_skill(ranked: &[SkillCandidate]) -> bool {
-    leading_tool_bearing_candidate(&select_candidates(ranked.to_vec()))
-        .is_some_and(skill_can_define_a_type)
+    leads_with(ranked, skill_can_define_a_type)
+}
+
+/// Whether the candidate that would lead the turn `can` do what a request's
+/// shape asks for.
+fn leads_with(ranked: &[SkillCandidate], can: impl Fn(&SkillCandidate) -> bool) -> bool {
+    leading_tool_bearing_candidate(&select_candidates(ranked.to_vec())).is_some_and(can)
+}
+
+/// Whether a routing query is a request to answer or reply to a comment: it
+/// opens with "answer", "reply" or "respond" and names a comment.
+///
+/// What follows the record is what the question is about or the answer the
+/// user dictated, and those words rank the skills of the record's own
+/// subject, which cannot reply to a comment: "answer the question in comments
+/// on the hiring plan about whether the two backend roles will open in March
+/// if the budget is approved" ranks Commenting on a Node 9th (0.720), with
+/// Answering a Question first (0.879). Stage 1 copies dictated words into the
+/// query on the locked model, and every wording measured that kept them out
+/// broke other Stage-1 routing, so the shape is read here instead.
+///
+/// English only. "Answer the question Priya asked" with no comment named is
+/// not this shape: an open question can be a task or a lookup. What it takes
+/// wrongly is a read that opens with one of the verbs: "respond with a
+/// summary of the comments on the caching spec" leads with the commenting
+/// skill, which can read comments too.
+pub fn is_reply_shaped(query: &str) -> bool {
+    const REPLYING_VERBS: [&str; 3] = ["answer", "reply", "respond"];
+    let lowered = query.trim().to_lowercase();
+    let first_word: String = lowered.chars().take_while(|c| c.is_alphabetic()).collect();
+    REPLYING_VERBS.contains(&first_word.as_str())
+        && lowered
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "comment" || w == "comments")
+}
+
+/// The retrieval query for a reply that did not lead with a skill able to
+/// reply to a comment: the capability, then the request. The same shape as
+/// [`create_retrieval_query`].
+pub fn reply_retrieval_query(query: &str) -> String {
+    format!("reply to a comment on a record: {query}")
+}
+
+/// Whether a skill can reply to a comment.
+pub fn skill_can_reply_to_a_comment(candidate: &SkillCandidate) -> bool {
+    candidate
+        .tools
+        .iter()
+        .any(|t| Tool::from_name(t) == Some(Tool::ReplyToComment))
 }
 
 /// Retrieval's ranking for one routing query, through `retrieve`: a search for
@@ -1087,7 +1134,12 @@ pub fn leads_with_a_type_skill(ranked: &[SkillCandidate]) -> bool {
 /// leading candidates ([`declare_write_tool_fields`]) and the leader is the
 /// skill the turn is recorded as routed to.
 ///
-/// Either way the skill that joins has the score its own search gave it. That
+/// A request to answer or reply to a comment ([`is_reply_shaped`]) is handled
+/// the same way: when the candidate that would lead cannot reply to a comment,
+/// retrieval runs once more on [`reply_retrieval_query`], and the best match
+/// that can joins the ranking.
+///
+/// Each way the skill that joins has the score its own search gave it. That
 /// score is on the second query's scale, which names the skill's own
 /// capability, so the skill usually leads the turn it was added to. Every
 /// other candidate keeps the score it had: the second search adds one skill
@@ -1127,19 +1179,29 @@ where
         ));
     }
     let ranked = retrieve(query.to_string(), RETRIEVAL_FETCH).await?;
-    if !is_new_kind_shaped(query) || leads_with_a_type_skill(&ranked) {
-        return Ok(ranked);
-    }
     // Asked for as many as an add's second search, for the same reason:
     // only one of them is kept, and a workspace's own types can fill the
-    // first places of a shorter ranking.
-    let second = retrieve(new_kind_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
-    Ok(with_the_best_match(
-        ranked,
-        second,
-        skill_can_define_a_type,
-        query,
-    ))
+    // first places of a shorter ranking. The two shapes open with different
+    // verbs, so at most one of them applies.
+    if is_new_kind_shaped(query) && !leads_with(&ranked, skill_can_define_a_type) {
+        let second = retrieve(new_kind_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
+        return Ok(with_the_best_match(
+            ranked,
+            second,
+            skill_can_define_a_type,
+            query,
+        ));
+    }
+    if is_reply_shaped(query) && !leads_with(&ranked, skill_can_reply_to_a_comment) {
+        let second = retrieve(reply_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
+        return Ok(with_the_best_match(
+            ranked,
+            second,
+            skill_can_reply_to_a_comment,
+            query,
+        ));
+    }
+    Ok(ranked)
 }
 
 /// `ranked` with the best match of a second search that `can` do what the
@@ -3265,6 +3327,111 @@ mod tests {
         let ranked = searches.run(query).await.unwrap();
         assert_eq!(names(&ranked), ["Graph Editing", "Schema Creation"]);
         assert_eq!(searches.asked().len(), 1);
+    }
+
+    #[test]
+    fn an_answer_or_reply_that_names_a_comment_is_reply_shaped() {
+        for query in [
+            "answer the question in comments on the hiring plan about whether the two \
+             backend roles will open in March if the budget is approved",
+            "Reply to Dana's comment on the rollout plan",
+            "respond to the comments on the sync decision",
+            "answer the question in the comments on our decision that a GraphQL API won't be built",
+        ] {
+            assert!(is_reply_shaped(query), "{query:?}");
+        }
+    }
+
+    #[test]
+    fn a_reply_with_no_comment_or_a_comment_with_no_reply_is_not_reply_shaped() {
+        for query in [
+            // An open question can be a task or a lookup.
+            "answer the question Priya asked",
+            "reply to the vendor email",
+            // Adding a comment is an add.
+            "add a comment to the caching spec",
+            // The verb must open the query, and "comments" must be a word.
+            "what did people say in the comments on the sync decision?",
+            "answer the commentary request",
+        ] {
+            assert!(!is_reply_shaped(query), "{query:?}");
+        }
+    }
+
+    #[test]
+    fn a_read_that_opens_with_a_replying_verb_is_reply_shaped() {
+        // Taken wrongly, and documented on `is_reply_shaped`.
+        assert!(is_reply_shaped(
+            "respond with a summary of the comments on the caching spec"
+        ));
+    }
+
+    const REPLY: &str =
+        "answer the question in comments on the hiring plan about whether the two backend \
+         roles will open in March if the budget is approved";
+
+    /// The ranking measured for [`REPLY`] on the locked embedding model, top four.
+    fn reply_ranking() -> Vec<SkillCandidate> {
+        vec![
+            candidate("Answering a Question", 0.879, &["search_nodes"]),
+            candidate("Play Workflow State", 0.801, &["update_node"]),
+            candidate("Schema Creation", 0.786, &["create_schema"]),
+            candidate("Graph Editing", 0.760, &["update_node", "create_node"]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_reply_another_skill_leads_gets_a_commenting_skill_from_a_second_search() {
+        let second = reply_retrieval_query(REPLY);
+        let searches = Searches::new(vec![
+            (REPLY, reply_ranking()),
+            (
+                &second,
+                vec![
+                    candidate(
+                        "Commenting on a Node",
+                        0.95,
+                        &["add_comment", "reply_to_comment"],
+                    ),
+                    candidate("Graph Editing", 0.81, &["update_node"]),
+                ],
+            ),
+        ]);
+        let judged = select_candidates(searches.run(REPLY).await.unwrap());
+        let leader = leading_tool_bearing_candidate(&judged).map(|c| c.name.as_str());
+        assert_eq!(leader, Some("Commenting on a Node"));
+        assert!(stage2_permitted_names(&judged).contains("reply_to_comment"));
+        assert_eq!(
+            searches.asked(),
+            [
+                (REPLY.to_string(), RETRIEVAL_FETCH),
+                (second, ADD_RETRIEVAL_FETCH)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_a_commenting_skill_already_leads_is_not_searched_twice() {
+        let query = "reply to Dana's comment on the rollout plan";
+        let searches = Searches::new(vec![(
+            query,
+            vec![
+                candidate("Commenting on a Node", 0.88, &["reply_to_comment"]),
+                candidate("Graph Editing", 0.80, &["update_node"]),
+            ],
+        )]);
+        let ranked = searches.run(query).await.unwrap();
+        assert_eq!(names(&ranked), ["Commenting on a Node", "Graph Editing"]);
+        assert_eq!(searches.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_reply_whose_second_search_fails_keeps_its_ranking() {
+        // No ranking is registered for the second query, so that search errs.
+        let failing = Searches::new(vec![(REPLY, reply_ranking())]);
+        let ranked = failing.run(REPLY).await.unwrap();
+        assert_eq!(failing.asked().len(), 2);
+        assert_eq!(names(&ranked), names(&reply_ranking()));
     }
 
     #[test]

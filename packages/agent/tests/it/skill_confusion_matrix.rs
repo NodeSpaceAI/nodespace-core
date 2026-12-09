@@ -278,6 +278,15 @@ const CASES: &[Case] = &[
         "answer the question Priya asked in the comments on the pricing page",
         "Commenting on a Node",
     ),
+    // What the question is about, or the answer the user dictated, after the
+    // record. Ranked on its words this skill is 9th (0.720), with Answering a
+    // Question first. Routing reads the reply shape and adds the best skill
+    // that can reply (`routing::retrieve_candidates`).
+    first(
+        "answer the question in comments on the hiring plan about whether the two backend \
+         roles will open in March if the budget is approved",
+        "Commenting on a Node",
+    ),
     first(
         "reply to Dana's comment on the rollout plan",
         "Commenting on a Node",
