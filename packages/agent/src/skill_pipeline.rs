@@ -1517,9 +1517,7 @@ async fn link_applies_to(node_service: &NodeService) -> Result<(), NodeServiceEr
             } else if offered && !has(&marked, seed, target_id) {
                 // The mark is reasserted as the link is. An unmarked shipped
                 // link is left as it stands, so a mark the user set stays.
-                node_service
-                    .update_relationship_properties(seed.id, SKILL_APPLIES_TO, target_id, edge)
-                    .await
+                mark_link(node_service, seed.id, target_id).await
             } else {
                 continue;
             };
@@ -1529,6 +1527,39 @@ async fn link_applies_to(node_service: &NodeService) -> Result<(), NodeServiceEr
         }
     }
     Ok(())
+}
+
+/// Set the `offered` mark on the existing `applies_to` link from `skill_id`
+/// to `target_id`. An update replaces the edge's properties whole, so the
+/// mark is written into what the edge already holds and nothing else on it is
+/// lost.
+async fn mark_link(
+    node_service: &NodeService,
+    skill_id: &str,
+    target_id: &str,
+) -> Result<(), NodeServiceError> {
+    let stored = node_service
+        .store()
+        .get_relationship_record(skill_id, target_id, SKILL_APPLIES_TO)
+        .await
+        .map_err(NodeServiceError::from_store)?
+        .map(|record| record.properties);
+    let mut properties = match stored {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    properties.insert(
+        SKILL_APPLIES_TO_OFFERED.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    node_service
+        .update_relationship_properties(
+            skill_id,
+            SKILL_APPLIES_TO,
+            target_id,
+            serde_json::Value::Object(properties),
+        )
+        .await
 }
 
 /// The guidance of the built-in skill with node id `skill_id`, for an agent

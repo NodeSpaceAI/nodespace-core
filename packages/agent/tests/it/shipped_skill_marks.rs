@@ -126,10 +126,17 @@ async fn a_new_database_carries_the_shipped_marks_and_no_other() {
 async fn an_existing_database_gets_the_marks_on_open() {
     let (ns, _tmp) = open_store().await;
     seed_skills(&ns).await;
-    // The links as an earlier build made them: every one unmarked.
+    // The links as an earlier build made them: every one unmarked. One also
+    // carries a value of its own, such as another build's edge field.
+    let writing = seed("Writing a Spec");
     for row in SKILL_SEEDS {
         for target in row.applies_to {
-            ns.create_relationship(row.id, SKILL_APPLIES_TO, target, json!({}))
+            let edge = if row.id == writing.id && *target == "spec" {
+                json!({ "weight": 3 })
+            } else {
+                json!({})
+            };
+            ns.create_relationship(row.id, SKILL_APPLIES_TO, target, edge)
                 .await
                 .unwrap();
         }
@@ -138,6 +145,14 @@ async fn an_existing_database_gets_the_marks_on_open() {
 
     link_seeded_skills(&ns).await.unwrap();
     assert_eq!(marked_links(&ns).await, expected());
+    // Marking the link keeps what else it holds.
+    let record = ns
+        .store()
+        .get_relationship_record(writing.id, "spec", SKILL_APPLIES_TO)
+        .await
+        .unwrap()
+        .expect("Writing a Spec is linked to spec");
+    assert_eq!(record.properties["weight"], json!(3));
 
     let editing = seed("Editing an Issue");
     let completing = seed("Completing an Issue");
