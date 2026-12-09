@@ -1341,7 +1341,11 @@ describe('what stops the session: the item finished, cancelled or deleted, by a 
     changed(w, 5, 'in_review')
     expect((await check()).context?.[0]).toContain('- status: "in_progress" -> "in_review"')
     changed(w, 6, 'changes_requested')
-    expect((await check()).context?.[0]).toContain('- status: "in_review" -> "changes_requested"')
+    w.attached = [skill('s9', 'Finding: the gauge overflows')]
+    const sentBack = (await check()).context?.[0]
+
+    expect(sentBack).toContain('- status: "in_review" -> "changes_requested"')
+    expect(sentBack).toContain('now applies: skill "Finding: the gauge overflows"')
 
     // An edit to the brief.
     changed(w, 7, 'changes_requested', 'Add the gauge, rescoped')
@@ -1377,6 +1381,64 @@ describe('what stops the session: the item finished, cancelled or deleted, by a 
       expect(seen.tools).toBe(tools + 1)
     })
   }
+
+  test('a cancellation after a note about an earlier change still stops the session', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    changed(w, 4, 'in_review')
+    await clock.advance(60_000)
+    expect((await $.tool.call(bash('ls'))).context?.[0]).toContain('(t1) changed since you read it')
+
+    changed(w, 5, 'cancelled')
+    await clock.advance(60_000)
+    expect((await $.tool.call(bash('ls'))).deny).toContain('(t1) is now cancelled: it went from version 4 to 5')
+  })
+
+  test('an edit to an item that was already done when it was read is a note, not another stop', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    w.item = { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'done' } }
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    changed(w, 4, 'done', 'Add the gauge, with notes')
+    await clock.advance(60_000)
+
+    const ran = await $.tool.call(bash('ls'))
+
+    expect(ran.deny).toBeUndefined()
+    expect(ran.context?.[0]).toContain('(t1) changed since you read it')
+  })
+
+  test('after a stop the user answered, a later edit is a note and a move from done to cancelled stops again', async ($, on) => {
+    const w = world()
+    const { clock } = host(on, w)
+
+    await $.session.start(START)
+    await $.tool.call(bash('nodespace node get t1'))
+
+    changed(w, 4, 'done')
+    await clock.advance(60_000)
+    expect((await $.tool.call(bash('ls'))).deny).toContain('is now done')
+    await $.prompt.submit(prompt('carry on anyway'))
+
+    changed(w, 5, 'done', 'Add the gauge, with notes')
+    await clock.advance(60_000)
+
+    const edited = await $.tool.call(bash('ls'))
+
+    expect(edited.deny).toBeUndefined()
+    expect(edited.context?.[0]).toContain('(t1) changed since you read it')
+
+    changed(w, 6, 'cancelled')
+    await clock.advance(60_000)
+    expect((await $.tool.call(bash('ls'))).deny).toContain('is now cancelled')
+  })
 
   test('a write of its own that leaves the item done is neither noted nor stopped', async ($, on) => {
     const w = world()

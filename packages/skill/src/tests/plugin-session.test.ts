@@ -634,6 +634,38 @@ describe('a session, whichever harness it runs in', () => {
       expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('version 4 to 5') });
     });
 
+    it('notes, and does not stop again, an edit to an item that was already done when it was read', async () => {
+      const w = world({ item: { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'done' } } });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'done', 'Add the gauge, with notes');
+      w.now += 61_000;
+
+      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+    });
+
+    it('notes a later edit to an item it stopped over once the user replied, and stops again when it moves from done to cancelled', async () => {
+      const w = world();
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      changed(w, 4, 'done');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now done') });
+      await session.prompt();
+
+      changed(w, 5, 'done', 'Add the gauge, with notes');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ note: expect.stringContaining('(t1) changed since you read it') });
+
+      changed(w, 6, 'cancelled');
+      w.now += 61_000;
+      expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now cancelled') });
+    });
+
     it('neither notes nor stops a write of its own that leaves the item done', async () => {
       const w = world();
       const session = createSession(hostOf(w), 60_000);

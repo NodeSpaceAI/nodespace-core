@@ -1113,10 +1113,12 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
 
     const ended = endedStatus(now)
 
-    // Only an item nobody wants any more stops the session. A claim, a
-    // review, a finding or an edit is the workflow moving, and a stale read
-    // cannot harm it: a write at the version read is refused.
-    if (ended === null) {
+    // Only an item that has just become one nobody wants any more stops the
+    // session: an edit to one that was already done or cancelled when last
+    // seen does not stop it again. A claim, a review, a finding or an edit is
+    // the workflow moving, and a stale read cannot harm it: a write at the
+    // version read is refused.
+    if (ended === null || ended === endedStatus(item)) {
       await update($, watch, kept => ({ ...kept, item: now }))
 
       return { note: changedNote(item, now, partChanges(item, now, own)) }

@@ -162,9 +162,10 @@ to `<NodeSpace home>/.nodespace/journals/<session>.jsonl`. The journal holds
 ids and versions, never content, and no database records who changed a node.
 When the item's version differs from the one last seen, the plugin reads the
 journal: a version it holds is the session's own, and is neither noted nor
-stopped. Any other version is someone else's change. When it leaves the item
+stopped. Any other version is someone else's change. When it makes the item
 `done` or `cancelled`, nobody wants the item any more, so it stops the session
-until the user replies. Every other change, a claim, an assignment, a move to
+until the user replies; a later edit to an item that was already `done` or
+`cancelled` is a note, and a move from one of them to the other stops again. Every other change, a claim, an assignment, a move to
 review and back, a finding or an edit to the brief, is a note on the next tool
 result, and the work carries on: a stale read cannot harm the item, because a
 write at the version read is refused. An item that no longer exists stops the
