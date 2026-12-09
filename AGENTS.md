@@ -18,19 +18,7 @@ Core holds no Sync code, Sync state or edition branching, and the word "Pro" is 
 
 ## Node Types (CRITICAL)
 
-Any change to a node type, field, relationship, structural rule or subtype, even one enum value, follows "Changing a Core Node Type" (and "Adding a Core Node Type by Kind" for a new type). Beyond those:
-
-- ✅ Stored names are user-visible keys. They appear in `titleTemplate` tokens, CEL selectors, query filters and frontend lookups, so changing one breaks every call site
-- ✅ Avoid user-defined field names that shadow core properties (`status`, `priority`, `due_date`, ...). `create_schema` warns but doesn't rename the field
-- ❌ No deleting core fields from schemas without the sequence and an ADR
-
-## Areas Not Fully Held by the Standards
-
-- **Architecture:** do not infer it from existing code comments, which may be stale; read the design page for the area ("The data layer", "Frontend state and persistence", "Frontend architecture", "NodeSpace system overview", "Technology stack", "Crate boundaries", "Node types").
-- **Effects:** the rule is "Writing Reactive State in the Frontend"; the allowlist check is in "Code Quality Standards". An `EFFECT_ALLOWLIST` entry in `scripts/check-effect-allowlist.ts` names the file and one element per effect it may hold with the external system it drives, counted per file; an effect that writes reactive state is listed only with a `writesState` reason. Delete or lower an entry when you remove an effect.
-- **Extensions:** "Extension points" holds the rules. In addition: a relative `NODESPACE_EXTENSIONS` path resolves against `packages/desktop-app`, and core's own test runs must not set it.
-- **Windows app-lib tests** (the rest is in "Setting Up nodespace-core and Finding Its Commands"): on a machine without `bun`, the nine `skill_setup` tests that run the skill installer (they need `bun` and a built `packages/skill/dist/install.js`, and one uses a unix fake-shell shim) are `ignore`d on Windows with that reason; `bundled_model::the_copy_ignores_nodespace_home` is ignored there too because `dirs` resolves the Windows home from the account, never from `HOME` (`the_home_ignores_nodespace_home` covers the `NODESPACE_HOME` half). The unix-only test helpers are `cfg(unix)`. The supported Windows subset is the app-lib `--lib` tests; the `tests/it` binaries also need a built `nodespaced` (`NODESPACED_TEST_BIN`), which needs libclang, and fail with a message naming that on a machine without one.
-- **Git:** pull request descriptions, like commits, include Claude Code attribution.
+Any change to a node type, field, relationship, structural rule or subtype, even one enum value, follows "Changing a Core Node Type" (and "Adding a Core Node Type by Kind" for a new type).
 
 ## Sub-Agent Commissioning
 
