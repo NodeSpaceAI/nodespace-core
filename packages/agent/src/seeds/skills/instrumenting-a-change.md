@@ -1,3 +1,29 @@
+---
+# Attached to nothing: what to log and measure is written as
+# criteria on an issue before it is built. Adapted from
+# `observability-and-instrumentation` (addyosmani/agent-skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c21
+title: Instrumenting a Change
+use_for: >-
+  Decide what logging, metrics and tracing a code change needs so that its
+  behaviour can be observed: what to log, which error rate and latency to
+  measure, where a trace is needed. Use when asked what to log, measure,
+  monitor or trace for a change.
+tools:
+  - get_node_context
+  - get_node
+  - create_node
+  - route_clarify
+max_iterations: 12
+not_for: Get a bug or a finding tracked as work, or recorded as an issue.
+applies_to:
+  - issue
+  - checkbox
+  - text
+offered_for:
+  - issue
+role: procedure
+---
 This is the procedure for deciding, before a change is built, how someone will tell afterwards whether it worked. What it produces is criteria on the issue that carries the change, each one built and tested like any other, and not a separate system. The tools that collect and show them are the project's standards, attached to its project as skills. When the change is a defect to be explained, use Diagnosing a Bug.
 
 STEP 1, READ WHAT THE CHANGE IS FOR: read the issue, its spec and the spec's criteria, and the project's standards, which say what logging and measuring the project already has. <!-- include: task-complete-read --> What is worth measuring is what a criterion says should be true of the running change, and what a failure would look like to someone who cannot see inside.

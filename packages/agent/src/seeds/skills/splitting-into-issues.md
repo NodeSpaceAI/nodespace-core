@@ -1,3 +1,38 @@
+---
+# Adapted from `to-tickets` and the agent brief of `triage`
+# (mattpocock/skills, MIT). Only a spec is split: a change that needs
+# no spec is one issue, written by Creating an Issue. Attached to
+# "Specs by status".
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0f
+title: Splitting a Spec into Issues
+use_for: >-
+  Split an approved spec into issues, each with an acceptance checklist, a
+  brief and blocking links. Use when the user wants a spec broken down into
+  issues.
+tools:
+  - create_node
+  - create_relationship
+  - get_related_nodes
+  - get_node_context
+  - get_node
+  - search_nodes
+  - route_clarify
+# An issue, its brief's sections, its checklist and its links, for
+# several. A call is an iteration.
+max_iterations: 80
+applies_to:
+  - issue
+  - spec
+  - project
+  - checkbox
+  - header
+  - text
+offered_for:
+  - spec
+attached_to:
+  - Specs by status
+role: procedure
+---
 Splitting turns an approved spec into issues someone can pick up and finish. An issue is one change that one pull request delivers. Each one is a thin vertical slice: a narrow but complete path through every layer the work touches, that can be shown or verified on its own, and small enough to be done in one fresh context window. A slice that cannot be is split again.
 
 ONLY A SPEC IS SPLIT: work that needs no spec is one issue, written with Creating an Issue. Never write a spec only to have something to split. Everything a spec is split into is an issue, linked to the spec; an issue that links a spec cannot be started until that spec is approved.

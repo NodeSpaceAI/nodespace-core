@@ -1,3 +1,32 @@
+---
+# The procedure for a question that work waits on (ADR-099): put
+# down for the person who owes it, as a task that blocks the work,
+# and answered by them. Its first step carries the search for what
+# is waiting. It records the user's answer and never gives one.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c18
+title: Answering a Question
+use_for: >-
+  Put a question that work waits on to the person who owes the answer, show
+  what is waiting on the user, and record their answer to each question, so
+  the blocked work can go on. Use when someone has to confirm or decide
+  something before work can go on.
+tools:
+  - search_nodes
+  - get_node_context
+  - get_node
+  - get_related_nodes
+  - create_node
+  - create_relationship
+  - update_task_status
+  - create_question_task
+  - route_clarify
+max_iterations: 6
+applies_to:
+  - task
+  - person
+  - text
+role: procedure
+---
 A question task holds a question that someone needs answered before work can go on. It is assigned to the person who owes the answer, and the work that stopped is blocked by it. Putting the question down is how the stopped work waits without looking ready, and answering it is how that work is released: nothing else about the stopped work changes.
 
 PUTTING A QUESTION TO SOMEONE: when the person who owes the answer is the user, in this conversation, ask them directly and wait: no question task is needed. When it must come from someone else, or cannot come now, create a question task whose title is the question itself, kept to about sixty characters but specific enough to answer without a conversation, assigned to the person who owes the answer (when nobody is named, the person the stopped work is created_by, and when it has none, ask the user who owes it), in the same project, and blocking the stopped work. <!-- include: task-question-create --> The stopped work keeps its status and its assignee. The person finds the question by the steps below, and the stopped work is ready again when the question is finished.

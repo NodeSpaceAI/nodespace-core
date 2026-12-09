@@ -752,10 +752,10 @@ pub async fn unrouted_services_if_default_refused(
     Ok(Arc::new(build_unrouted_services(shared).await?))
 }
 
-/// Seed the agent-guidance, skill, and tool tables, and link each skill to the
-/// schemas its row names. Runs on every open and reconciles by id: a seed
-/// already in the database is left alone unless its table row changed, and one
-/// that was deleted is created again.
+/// Seed the agent guidance, skills and tools, and link each skill to the
+/// schemas its file names. Runs on every open and reconciles by id: a seed
+/// already in the database is left alone unless what ships for it changed, and
+/// one that was deleted is created again.
 async fn seed_agent_nodes(node_service: &mut CoreNodeService) {
     let prompt_templates = PromptAssembler::seed_agent_guidance_nodes();
     let skill_templates = seed_skill_nodes();

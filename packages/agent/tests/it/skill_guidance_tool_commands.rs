@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use nodespace_agent::local_agent::tools::Tool;
-use nodespace_agent::skill_pipeline::{seed_skill_nodes, seed_tool_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{seed_skill_nodes, seed_tool_nodes, skill_seeds};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
 use nodespace_core::models::{Node, NodeUpdate, SkillFields};
@@ -123,7 +123,7 @@ async fn version(service: &NodeService) -> String {
 async fn a_built_in_skill_is_fetched_by_name_and_by_id_with_its_tool_commands() {
     let (service, _temp) = seeded_service().await;
 
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         let by_name = fetch(&service, seed.title).await;
         let by_id = fetch(&service, seed.id).await;
         assert_eq!(
@@ -165,7 +165,7 @@ async fn a_tool_with_no_command_is_left_out_and_the_fetch_succeeds() {
     let skill = fetch(&service, "Node Creation").await;
 
     assert!(
-        SKILL_SEEDS
+        skill_seeds()
             .iter()
             .any(|s| s.title == "Node Creation" && s.tools.contains(&route_clarify)),
         "Node Creation lists the tool this test is about"
@@ -221,7 +221,7 @@ async fn a_user_written_skill_gets_the_commands_of_the_tools_it_names() {
 #[tokio::test]
 async fn a_user_edited_built_in_skill_gets_the_commands_of_the_tools_it_names() {
     let (service, _temp) = seeded_service().await;
-    let seed = SKILL_SEEDS
+    let seed = skill_seeds()
         .iter()
         .find(|s| s.title == "Bulk Import")
         .expect("Bulk Import is seeded");

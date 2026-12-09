@@ -5324,7 +5324,7 @@ mod tests {
     /// tokens on a 2-schema workspace and scaling with schema count. The copies
     /// are identical rather than differently scoped, because the built-in
     /// skills that write records link to no schema: their rows of
-    /// `skill_pipeline::SKILL_SEEDS` have an empty `applies_to`, so each takes
+    /// `skill_pipeline::skill_seeds()` have an empty `applies_to`, so each takes
     /// the same fallback.
     ///
     /// The assertion here is the invariant behind that measurement — one copy

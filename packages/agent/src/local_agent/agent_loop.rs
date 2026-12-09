@@ -24570,7 +24570,7 @@ mod tests {
 
     impl PlayAuthoringExecutor {
         fn candidate() -> SkillCandidate {
-            let seed = crate::skill_pipeline::SKILL_SEEDS
+            let seed = crate::skill_pipeline::skill_seeds()
                 .iter()
                 .find(|seed| seed.title == "Play Authoring")
                 .expect("Play Authoring is a built-in skill");

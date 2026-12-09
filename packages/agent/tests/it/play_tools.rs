@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nodespace_agent::local_agent::tools::GraphToolExecutor;
-use nodespace_agent::skill_pipeline::{link_seeded_skills, seed_skill_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{link_seeded_skills, seed_skill_nodes, skill_seeds};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
@@ -436,7 +436,7 @@ async fn update_play_never_writes_the_lifecycle_or_the_suspension() {
 #[tokio::test]
 async fn the_play_authoring_skill_is_seeded_and_linked_to_the_play_schema() {
     let (_executor, ns, _tmp) = make_executor().await;
-    let seed = SKILL_SEEDS
+    let seed = skill_seeds()
         .iter()
         .find(|seed| seed.title == "Play Authoring")
         .expect("Play Authoring is a built-in skill");
@@ -470,14 +470,14 @@ async fn the_play_authoring_skill_is_seeded_and_linked_to_the_play_schema() {
         .unwrap();
     assert_eq!(links.get(seed.id), Some(&vec!["play".to_string()]));
 
-    // Every built-in links to the schemas its row names, and to no other.
-    let all: Vec<String> = SKILL_SEEDS.iter().map(|s| s.id.to_string()).collect();
+    // Every built-in links to the schemas its file names, and to no other.
+    let all: Vec<String> = skill_seeds().iter().map(|s| s.id.to_string()).collect();
     let all_links = ns
         .store()
         .get_edge_targets_by_source(&all, SKILL_APPLIES_TO)
         .await
         .unwrap();
-    for row in SKILL_SEEDS {
+    for row in skill_seeds() {
         let mut linked = all_links.get(row.id).cloned().unwrap_or_default();
         linked.sort();
         let mut named: Vec<String> = row.applies_to.iter().map(|id| id.to_string()).collect();

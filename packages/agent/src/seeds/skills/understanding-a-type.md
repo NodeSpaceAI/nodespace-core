@@ -1,3 +1,32 @@
+---
+# Understanding and Changing a Type (ADR-100 §5)
+#
+# The skill a chat bound to a schema pins. It says which case the type
+# is in (built in, with `fields` and `custom_fields`, or the user's own,
+# with every field its own) before it offers a change, guides a well-formed field, and looks up what names
+# a field before a rename or a removal. Schema Creation makes a new
+# type; this one explains and changes one that exists, and is reached
+# only by being pinned, so its description names no request that a
+# request to define a type would match.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1b
+title: Understanding and Changing a Type
+use_for: >-
+  Explain a type: what its fields mean, which values a field takes, what the
+  type extends and what may be changed on it. Change a type: add a field,
+  change a field, add a value to a list, or remove a field, after checking
+  which saved queries, plays and title templates name it.
+tools:
+  - get_node
+  - update_schema
+  - update_node
+  - search_nodes
+  - route_clarify
+# Read the type, a write, and two repairs of a rejected write.
+max_iterations: 5
+# The procedure lane: a chat bound to a type pins it, so retrieval is
+# not how it is reached.
+role: procedure
+---
 This skill explains a type and changes it. A type is a schema: its fields, each with a type, allowed values, a default and a description, the relationships it declares, and the type it extends. Its id is the type's name.
 
 READ THE TYPE FIRST: get the schema node and read it as stored. Its `fields` are the effective set, the type's own and then the ones it inherits, and a field's `protection` says whether it is built in. A built-in type's schema also has `custom_fields`, listed apart from `fields`: the fields users added to it. The read also lists `field_references`: the saved queries, plays and title templates that name each of the type's own fields, and what was searched to find them.

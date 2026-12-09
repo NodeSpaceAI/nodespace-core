@@ -121,6 +121,20 @@ export const TIERS = {
   },
 } satisfies Record<string, StageSpec>;
 
+/**
+ * The Rust tier narrowed to `crates` (gate-scope.ts `rustCrates`): their lib,
+ * bin and integration tests under nextest, with `--no-run` when `build` is
+ * set. The crate list is fixed in gate-scope.ts, so it is safe in a command.
+ */
+export function crateTests(crates: readonly string[], build = false): StageSpec {
+  const packages = crates.map((c) => `-p ${c}`).join(" ");
+  return {
+    label: `${build ? "compile " : ""}rust:test (${crates.join(", ")} only, nextest)`,
+    command: `.tools/bin/cargo-nextest nextest run ${packages} --lib --bins --tests${build ? " --no-run" : ""}`,
+    timeoutMs: (build ? 60 : 20) * MINUTE,
+  };
+}
+
 /** A fresh directory for one run's stage logs, named for the worktree and `kind`. */
 export function createLogDir(kind: string): string {
   const dir = join(

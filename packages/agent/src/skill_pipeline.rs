@@ -1,11 +1,56 @@
-//! The seeded skills and tools: one table row per built-in.
+//! The seeded skills and tools.
 //!
-//! [`SKILL_SEEDS`] is the built-in skill table. A row holds the skill's fixed
-//! id, its retrieval and dispatch config, and its guidance as a plain
-//! Markdown file under `seeds/skills/`. [`seed_skill_nodes`] turns the rows
+//! A built-in skill is one Markdown file under `seeds/skills/`: YAML front
+//! matter that holds every field of the seed that is data, then the skill's
+//! guidance. [`skill_seeds`] reads every file there (the build lists them, so a
+//! skill is added or removed by its file alone), checks each against the code it
+//! names and returns them in file name order. [`seed_skill_nodes`] turns them
 //! into [`NodeTemplate`]s; use
 //! [`nodespace_core::markdown::prepare_nodes_from_template`] to expand one
 //! into the nodes `NodeService::seed_nodes_from_templates` reconciles.
+//!
+//! The front matter's keys:
+//!
+//! - `id` (required): the skill node's fixed id, its identity across versions.
+//! - `title` (required): its name, embedded for retrieval with `use_for`.
+//! - `use_for` (required): what the skill is for, the text retrieval ranks it
+//!   by. Only words for what the skill DOES: an embedding has no negation.
+//! - `not_for`: what it is not for, scored against a request separately.
+//! - `tools` (required): the tools a turn that selects it may call, each a
+//!   [`crate::local_agent::tools::Tool`] by name.
+//! - `max_iterations` (required): its ReAct iteration budget, which external
+//!   agents read and the local agent does not.
+//! - `role` (required): `tool` or `procedure`, the lane skill search ranks it
+//!   in (ADR-038). The workflow procedures are `procedure`.
+//! - `applies_to`: the core types it is about, by type name: each gets an
+//!   `applies_to` link from the skill ([`link_seeded_skills`]). None for a
+//!   skill that is generic across every type, which takes skill search's
+//!   unlinked fallback.
+//! - `offered_for`: the types among `applies_to` whose link carries the
+//!   `offered` mark: a request that brings one into play offers the skill even
+//!   when its own text does not match the request
+//!   (nodespace://915b668f-932b-488b-bb2f-9f37a2b910f7). The spec "Types bring
+//!   their marked skills" lists which shipped links are marked.
+//! - `attached_to`: the saved queries it is handed over with, by title: each
+//!   gets an `attached_to` link from the skill. A procedure names the saved
+//!   queries that are its queues (ADR-094 §3).
+//!
+//! A name that does not resolve (a tool, a type or a saved query), a key the
+//! list above does not have, a missing required key, and an id or title two
+//! files share each fail [`read_skill_seeds`], naming the file, so a mistake
+//! fails a test and never seeds a wrong link. YAML comments in the front
+//! matter hold why a value is what it is, such as what a `use_for` wording was
+//! measured against; they are not seeded.
+//!
+//! The procedures of the spec, issue and decision model (ADR-092 §8) link to
+//! the types their steps read and write, so a turn routed to one alone is held
+//! to them. That includes the content types a step writes beneath a record: a
+//! criterion or checklist item is a `checkbox`, and evidence, a review note and
+//! a decision's body are `text`. Their bodies name no tool: every step that has
+//! to say how it is done is a rule with a form for each reader, and the steps
+//! over saved queries and context reads are rules for the same reason. Where
+//! each `use_for` ranks, and which neighbour it sits closest to, is recorded in
+//! `tests/golden/skill_retrieval/current.tsv`.
 //!
 //! A skill body is read by two audiences: the in-app local agent, and an
 //! agent outside the app that fetches it with `nodespace skill find`. The
@@ -25,17 +70,17 @@
 //! parameter schema; [`seed_tool_nodes`] seeds one node per
 //! [`crate::local_agent::tools::Tool`], under that tool's fixed id.
 
+use crate::local_agent::tools::Tool;
 use crate::skill_rules::{resolve_includes, RuleForm};
 use nodespace_core::markdown::{NodeTemplate, SeedTier};
 use nodespace_core::models::{
     CoreNodeType, SkillFields, SkillRole, SKILL_APPLIES_TO, SKILL_APPLIES_TO_OFFERED,
 };
-use nodespace_core::services::query_service::core_queries::{
-    AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, DECISIONS_BY_STATUS_QUERY_ID,
-    READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
-};
+use nodespace_core::services::query_service::core_queries::{core_query_templates, CORE_QUERY_IDS};
 use nodespace_core::services::{NodeService, NodeServiceError, ShippedLinks};
+use serde::Deserialize;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// The Play Authoring skill's fixed id. A chat opened to edit a play pins it
 /// (ADR-090 §3).
@@ -80,15 +125,17 @@ pub const QUERY_BUILDING_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c19"
 /// schema pins it (ADR-100 §5).
 pub const SCHEMA_CHANGING_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1b";
 
-/// One built-in skill, as its table row.
+/// One built-in skill, as its file declares it. The module documentation
+/// describes each field's front matter key.
 #[derive(Debug, Clone, Copy)]
 pub struct SkillSeed {
+    /// The file under `seeds/skills/` the skill is read from.
+    pub file: &'static str,
     /// The skill node's fixed id.
     pub id: &'static str,
     /// The skill's name, embedded for retrieval with its `use_for`.
     pub title: &'static str,
-    /// What the skill is for. Only words for what the skill DOES: an
-    /// embedding has no negation.
+    /// What the skill is for.
     pub use_for: &'static str,
     /// Tools a turn that selects this skill may call.
     pub tools: &'static [&'static str],
@@ -96,29 +143,22 @@ pub struct SkillSeed {
     pub max_iterations: u32,
     /// What the skill is not for, scored against the query separately.
     pub not_for: Option<&'static str>,
-    /// The schemas the skill is about, by id: each gets an `applies_to` link
-    /// from the skill ([`link_seeded_skills`]). Empty for a skill that is
-    /// generic across every type.
+    /// The schemas the skill is about, by id (a core type's id is its name).
     pub applies_to: &'static [&'static str],
     /// The schemas, among [`Self::applies_to`], whose link carries the
-    /// `offered` mark: a request that brings one into play offers the skill
-    /// even when its own text does not match the request
-    /// (nodespace://915b668f-932b-488b-bb2f-9f37a2b910f7). The spec "Types
-    /// bring their marked skills" lists which shipped links are marked.
+    /// `offered` mark.
     pub offered_for: &'static [&'static str],
-    /// The seeded nodes the skill is handed over with, by id: each gets an
-    /// `attached_to` link from the skill ([`link_seeded_skills`]). A
-    /// procedure names the saved queries that are its queues (ADR-094 §3).
+    /// The saved queries the skill is handed over with, by id.
     pub attached_to: &'static [&'static str],
-    /// The lane skill search ranks the skill in (ADR-038). The eight workflow
-    /// procedures are `Procedure`; every other built-in is `Tool`.
+    /// The lane skill search ranks the skill in (ADR-038).
     pub role: SkillRole,
-    /// The guidance, as plain Markdown with rule includes.
+    /// The guidance, as plain Markdown with rule includes: the file after its
+    /// front matter.
     pub body: &'static str,
 }
 
 impl SkillSeed {
-    /// The seed this row installs, with its rule includes resolved for the
+    /// The seed this skill installs, with its rule includes resolved for the
     /// local agent.
     pub fn template(&self) -> NodeTemplate {
         let mut skill =
@@ -143,1263 +183,168 @@ impl SkillSeed {
     }
 }
 
-/// The built-in skills.
+// Every file under `seeds/skills/`, as `SKILL_FILES`: written by build.rs.
+include!(concat!(env!("OUT_DIR"), "/skill_files.rs"));
+
+/// A skill file's front matter, as written. Names are resolved and checked
+/// by [`read_skill_file`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrontMatter {
+    id: String,
+    title: String,
+    use_for: String,
+    #[serde(default)]
+    not_for: Option<String>,
+    tools: Vec<String>,
+    max_iterations: u32,
+    role: SkillRole,
+    #[serde(default)]
+    applies_to: Vec<String>,
+    #[serde(default)]
+    offered_for: Vec<String>,
+    #[serde(default)]
+    attached_to: Vec<String>,
+}
+
+/// The built-in skills, read from their files once, in file name order.
 ///
-/// Each row produces one skill root node plus ordinary markdown children
-/// (header/text, inferred from the guidance markdown's structure) carrying the
-/// guidance body. Tool whitelists and max_iterations are still stored
-/// as properties on the skill node — they're consumed by external (ACP) agents
-/// that prefer the older skill-scoped flow. The local agent ignores them and
-/// just uses the `use_for`/name returned by `search_skills`.
+/// # Panics
 ///
-/// A row's `applies_to` names the schemas the skill is about; a row with none
-/// is generic across every type and takes skill search's unlinked fallback.
-/// Its `offered_for` names the links among them that carry the `offered`
-/// mark.
-pub const SKILL_SEEDS: &[SkillSeed] = &[
-    SkillSeed {
-        // Research & Search
-        //
-        // Names the retrieval verbs a user says, the way Node Creation
-        // and Node Deletion name theirs. The prior wording ("Search and
-        // explore the knowledge graph to find relevant information…")
-        // lost "find nodes in nodespace" to Organization, Node Creation
-        // and Node Deletion — each of which says "nodes" or "records"
-        // — and was not retrieved at all.
-        //
-        // "Search stored knowledge" is here because the query the system
-        // retrieves a lookup with carries it, after this description's
-        // opening verbs (`routing::lookup_retrieval_query`):
-        // a question has no retrieval verb of its own, and bare, it
-        // embeds nearest whichever skill shares a noun with its topic.
-        // Measured on the locked embedding model, this wording puts
-        // every such query at rank 1 by 0.08 or more unless the topic
-        // is another skill's own subject ("the merge gate" beside Node
-        // Merge), where it places second. A draft without the phrase
-        // scored the bare find verbs about 0.02 higher and those
-        // queries 0.02–0.04 lower.
-        //
-        // Ends at the question forms on purpose. A closing "Explain,
-        // describe, or summarize a topic." added nothing a routed
-        // question needed and cost a write: measured with a workspace's own
-        // guidance skills beside the built-in ones, it put this skill 0.002 above Relationship
-        // Management on "point rebuild task at the decision it has to
-        // respect", taking that skill's place in the top 3 and
-        // `create_relationship` with it. Without the sentence the
-        // margin is 0.006 the right way. A `not_for` naming the
-        // linking verbs was measured too and rejected: it also dropped
-        // this skill out of the top 3 on short lookups ("list specs on
-        // sync"), which score low enough against any description to
-        // sit closer to a `not_for`.
-        //
-        // Guarded in `tests/it/live_skill_retrieval_stability.rs` by
-        // `lookups_route_research_and_search`,
-        // `unrouted_find_requests_still_route_research_and_search`,
-        // `lookups_naming_another_skills_subject_still_reach_research_and_search`,
-        // and `research_and_search_does_not_displace_write_skills`.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c01",
-        title: "Research & Search",
-        use_for: "Find, look up, locate, list, or search for nodes, records, notes, and documents of any type that are already stored. Search stored knowledge to answer a question: how does something work, how is it applied, what is it, what does it do, why was it chosen.",
-        tools: &["search_semantic", "search_nodes", "get_node", "run_query", "get_node_context", "get_related_nodes"],
-        max_iterations: 4,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/research-and-search.md"),
-    },
-    SkillSeed {
-        // Node Creation
-        //
-        // The body includes the shared named-record rule, so an agent
-        // outside the app reads the same rule in its own vocabulary.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c02",
-        title: "Node Creation",
-        use_for: "Create new nodes, records, entries, or instances of any type — tasks, text notes, or custom types like Spec, ADR, Ticket. Use when user wants to add, create, or insert a new item, record, entry, or example of an existing type.",
-        // `update_node` is whitelisted here as well as on Graph
-        // Editing — deliberately, to remove a single point of failure
-        // rather than because this skill is about editing.
-        //
-        // Every write tool in this seed set except `create_relationship`
-        // was reachable from exactly ONE skill, while read tools sat in
-        // six or seven. With RETRIEVAL_TOP_K = 3, that makes a write
-        // tool's availability a lottery: if its sole owner misses the
-        // window, the tool does not exist for that turn and the model
-        // cannot call it however well it reasons.
-        //
-        // Measured on the locked model, 6 reps of the same seeded chain
-        // on a warm index: the write turn failed 3 times, every failure
-        // being a turn where Graph Editing placed 4th or worse and no
-        // other candidate carried `update_node`. The two outcomes were
-        // exactly:
-        //   pass: Node Creation, Node Deletion, Graph Editing
-        //   fail: Schema Creation, Node Deletion, Research & Search
-        // Node Creation is present on the passing shape and is the
-        // nearest neighbour of an update request in embedding space
-        // ("add a record" and "change that record" are one user intent
-        // expressed two ways), so it is the natural second home.
-        //
-        // Blast radius is UNCHANGED, not merely bounded: this skill
-        // already whitelisted `create_node`, so `skill_is_mutating` was
-        // already true for it and `score_bar_for` already returned
-        // MUTATING. Adding another mutating tool moves nothing. The
-        // destructive rung is untouched either way —
-        // `stage2_permitted_names` admits destructive tools only from
-        // the retrieval winner, and neither added tool is destructive.
-        // `route_clarify` is here so this skill can hand an
-        // already-exists collision back to the user rather than
-        // resolving it by guessing. Without it, the guidance below
-        // ("ask which they meant") would name a tool the turn cannot
-        // reach, and the model's only options are to create a
-        // duplicate or to refuse in prose — measured: a request to add a
-        // named record to a list, with that record already in the graph
-        // and rendered in MENTIONED ENTITIES, produced `create_node` and
-        // a silent duplicate on 3 of 3 reps.
-        //
-        // `create_relationship` is here because `create_node` and `update_node`
-        // refuse a relationship given as a field (a task's `assignee`) and tell
-        // the caller to make the edge with it.
-        tools: &["create_node", "update_node", "update_task_status", "create_relationship", "search_semantic", "search_nodes", "get_node", "route_clarify"],
-        max_iterations: 3,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/node-creation.md"),
-    },
-    SkillSeed {
-        // Schema Creation
-        //
-        // Argument shape (which fields to omit, enum value casing, the
-        // `title_template` placeholder rule) lives on `create_schema`'s own
-        // tool-schema descriptions (`local_agent/tools.rs`) — ADR-064 rule 1 — so
-        // the rules that state only that shape (`no-name-title-field`,
-        // `name-placeholder-exception`, `fields-from-request-only`, `enum-format`)
-        // are not included in the body: duplicating a schema-stated rule into
-        // prose is how the two drifted before (the `coreValues`/`core_values`
-        // contradiction ADR-064 records). The worked JSON examples moved the same
-        // way, onto `create_schema`'s own description, per ADR-038 Finding 2 (the
-        // model reproduces the worked example's pattern, so the example belongs
-        // where the model reads it right before calling).
-        //
-        // What the body holds is procedure: which tool to call, in what order, and
-        // facts about the API's response contract (already-exists, validation-error
-        // retry) that a schema cannot express. Those rules are included from
-        // [`crate::skill_rules`], so they cannot drift from what an agent
-        // outside the app reads: this skill fetched in its CLI form, and the
-        // "Schema inspection and management" section of
-        // `packages/skill/references/cli.md`, which renders the same rules.
-        //
-        // `SCHEMA_RULES_NOT_IN_PROMPT` (test-only, below this table) is the
-        // explicit, reviewed record of every `SCHEMA_RULES` entry the body
-        // deliberately does not include — see its own doc comment for why a
-        // hand-maintained list, rather than nothing, is the guard.
-        //
-        // The description opens with the tracking verb itself. It said
-        // "keep track of" and never "start tracking", and "start tracking
-        // planning cycles" placed this skill fourth at 0.778, behind Graph
-        // Editing, Relationship Management and Node Creation:
-        // `create_schema` left the surface and the turn retried
-        // `create_node` until it gave up. With the opening it leads at
-        // 0.872, and leads the other tracking requests measured beside it
-        // by 0.01 to 0.06.
-        //
-        // Two words and no more. "Start tracking or begin tracking a new
-        // kind of thing: …" won the same requests by margins no larger
-        // and also lifted this skill by about 0.03 on requests of every
-        // kind, enough to lead a request to move one record's date over
-        // Graph Editing (0.799 against 0.793). The verb moved inside
-        // the existing sentence ("…a structured way to start tracking,
-        // keep track of…") did not win the tracking requests at all.
-        //
-        // It has two measured costs, both on requests naming a spec, which
-        // this description lists: "mark the offline sync spec as signed
-        // off" led with Graph Editing by 0.017 and now leads with this
-        // skill by 0.001, and "add the offline sync spec to the specs for
-        // this cycle" led with Node Creation by 0.006 and now leads with
-        // this skill by 0.005. The tool each needs is still offered, but
-        // without its declared fields: those come only from the candidates
-        // at the turn's top score (`routing::declare_write_tool_fields`),
-        // and that is now this skill. What Stage 2 does with either
-        // request was not measured.
-        //
-        // A third cost is not of the opening but of the embedding: a new
-        // kind of record whose nouns are another skill's subject leads
-        // with that skill. "keep track of incident postmortems with
-        // severity and review date" leads with Graph Editing, 0.889 to
-        // 0.868. Naming the details a new kind carries here ("…such as a
-        // priority, an owner, or a date") lifted this skill on requests of
-        // every kind, as the longer opening did, and was not kept. No
-        // wording here pays that cost: routing reads the request's shape
-        // off the query and searches for this skill by its capability
-        // (`routing::is_new_kind_shaped`, `routing::retrieve_candidates`).
-        // What was measured is on
-        // `a_new_kind_of_record_with_named_details_leads_with_schema_creation`.
-        // Guarded in `tests/it/live_skill_retrieval_stability.rs` by
-        // `start_tracking_requests_route_schema_creation`,
-        // `tracking_one_existing_record_still_reaches_a_record_skill`,
-        // `updates_to_one_record_do_not_lead_with_schema_creation`,
-        // `adds_to_an_existing_list_keep_a_skill_that_can_create` and
-        // `a_new_kind_of_record_with_named_details_leads_with_schema_creation`.
-        //
-        // The `not_for` names the two requests that share this skill's
-        // nouns and define nothing: one more record of a kind that is
-        // already there, and a saved view. Without it "add a new
-        // customer called Harbor Freight" led with this skill (0.745
-        // over Node Creation's 0.737); with it Node Creation leads and
-        // this skill scores 0.718. Its measured cost is "create a record
-        // of who made which architecture decision", a tracking request
-        // worded as one record, which this skill led at 0.897 and now
-        // ranks third on at 0.844.
-        //
-        // The quoted phrases that end the `use_for` ("…or says 'new
-        // type', 'node type', …, 'rename a field'") read as a list of
-        // trigger words, and they are measured. Without them "add a
-        // priority field to the ticket type" no longer leads with this
-        // skill, "add a priority field to my invoices" leaves it out of
-        // the candidates (Graph Editing 0.820, Organization 0.798, Node
-        // Creation 0.786), and "set up a board of tickets by status", a
-        // saved view, leads with it. They stay.
-        //
-        // Wording is measured here as it was for Graph Editing. "Add
-        // another one of a kind that is already tracked." fixed the same
-        // request and dropped this skill out of the window on four of
-        // its own ("track architecture decisions and who made them"
-        // among them); naming "customer, ticket or invoice" dropped it
-        // on "add a priority field to my invoices". Guarded by
-        // `one_more_record_or_a_saved_view_does_not_lead_with_schema_creation`
-        // and `schema_creation_not_for_leaves_tracking_scores_unchanged`.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c03",
-        title: "Schema Creation",
-        use_for: "Start tracking: set up a structured way to keep track of, log, or maintain records for a kind of thing the user hasn't stored before — specs, sprints, releases, tickets, or any recurring category of item with its own details to fill in. Also covers defining a new entity type or schema with custom fields, enums, and relationships, or modifying an existing schema. Use when the user wants a place to record or organize instances of something new, or says 'new type', 'node type', 'define fields', 'create schema', 'update schema', 'add a field', 'rename a field', or wants to design or change a kind of entity like Spec, Ticket, or ADR.",
-        tools: &["create_schema", "update_schema", "get_node"],
-        max_iterations: 3,
-        not_for: Some("Add one record of a kind that already exists. Save a view, a filter or a query."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/schema-creation.md"),
-    },
-    SkillSeed {
-        // Graph Editing
-        //
-        // The body includes shared interaction rules from
-        // [`crate::skill_rules`] (find-then-act, ambiguity clarification,
-        // dedicated task-status verb, success-means-stop).
-        //
-        // The allowed-values / id-provenance rules are stated in prose there
-        // as well as on `update_node`'s own schema (`local_agent/tools.rs`) — not a
-        // duplication ADR-064 forbids, because this text is procedure (WHEN to
-        // treat a description as already-resolved vs. needing `resolve_query`),
-        // not argument shape. The two invoice worked examples formerly here are
-        // deleted outright rather than reworded: no case exercising this skill
-        // needs a worked clarification example, and a business-domain one taught
-        // nothing this text's own principle didn't already state.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c04",
-        title: "Graph Editing",
-        // Names the completion states users actually say ("mark it
-        // resolved", "mark it paid"). The prior wording ("Modify
-        // existing nodes... update content, properties, titles, and
-        // metadata") missed the top-3 for 5 of 7 such requests on the
-        // locked embedding model, while the conflict skill (then
-        // titled "Conflict Resolution") won them on the shared word
-        // "resolve" and left no write tool on Stage 2's surface. Now
-        // in the top-3 for all 7.
-        //
-        // Kept narrow on purpose. A broader draft listing "closed" and
-        // "paid" as nouns ("the invoice is paid, the ticket is closed")
-        // outranked Node Deletion on "remove the closed tickets",
-        // silently withholding delete_node; "keep it" / "stay" is what
-        // holds deletion requests on Node Deletion. Guarded in
-        // `tests/it/live_skill_retrieval_stability.rs` by
-        // `completion_state_updates_route_graph_editing`,
-        // `control_conflict_requests_still_route_conflict_journal`,
-        // and `control_deletion_requests_are_not_outranked_by_graph_editing`.
-        use_for: "Update a record that already exists and keep it: mark it resolved, done, or paid, or set or change one of its fields, status, title, or content. Use when the user wants an existing item to stay but move to a new state. For tasks, use update_task_status to change status.",
-        // `create_node` is whitelisted here as the mirror of
-        // `update_node` on Node Creation: "record this" and "change
-        // that" are the same user intent inflected two ways, and either
-        // skill can win retrieval on either phrasing. Pairing them means
-        // whichever one places, the turn can still write. See
-        // `no_write_tool_is_reachable_from_only_one_skill`.
-        //
-        // `create_relationship` is here for the same reason as on the skill it
-        // is paired with: the refusal of a relationship given as a field names it.
-        tools: &["update_node", "update_task_status", "create_node", "create_relationship", "get_node", "search_nodes", "search_semantic", "resolve_query", "route_clarify"],
-        max_iterations: 3,
-        // "remove the resolved tickets" still out-ranked Node Deletion
-        // (0.855 vs 0.841) on "mark it resolved": the two requests
-        // differ only in the verb, which the embedding barely weights.
-        // No description wording separates them — every variant that
-        // lowered this skill on the deletion request lowered it by
-        // the same amount on "mark incident resolved", leaving that
-        // completion-state guard 0.003 from falling out of the top 3.
-        //
-        // A `not_for` is scored against the query separately and
-        // costs this skill only on requests closer to it than to the
-        // `use_for` (`skill_ops::not_for_penalized_score`). This
-        // one puts Node Deletion first on "remove the resolved
-        // tickets" by +0.047 and leaves every completion-state score
-        // unchanged. Its one measured cost: "remove the due date from
-        // the launch task" (a field, not a record) loses 0.009 and
-        // stays in the top 3.
-        //
-        // Wording is measured, not intuitive. Two longer drafts ("…or
-        // get rid of records so they no longer exist", "Delete or
-        // remove records.") also lowered "mark the outage report done"
-        // or "record that we decided to use Postgres" by 0.02–0.035;
-        // bare verbs aimed at "them" lowered nothing but deletions.
-        // Guarded in `tests/it/live_skill_retrieval_stability.rs` by
-        // `remove_requests_mentioning_a_state_route_node_deletion`,
-        // `removing_a_field_still_reaches_graph_editing`, and
-        // `graph_editing_not_for_leaves_completion_state_scores_unchanged`.
-        not_for: Some("Remove them, delete them, get rid of them, purge them."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/graph-editing.md"),
-    },
-    SkillSeed {
-        // Relationship Management
-        //
-        // The body of the Relationship Management skill, including the
-        // shared direction, reverse-traversal and success-means-stop rules.
-        // The direction rule is included here as well as stated on
-        // `create_relationship`'s own `from_id`/`to_id` parameter descriptions
-        // (`local_agent/tools.rs`) — a deliberate duplication, not a drift risk left
-        // unguarded: `create_relationship` is whitelisted by BOTH this skill and
-        // Organization (this table's "Organization" row), and Organization's
-        // own guidance does not restate it. A turn routed to Organization instead of
-        // here would see `create_relationship` with only the tool schema's copy of
-        // the rule, so the tool schema alone must already carry it — the same
-        // reachability argument the Graph Editing row's comment makes for its
-        // id-provenance rules.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c05",
-        title: "Relationship Management",
-        // The prior wording ("Create connections between nodes,
-        // explore relationships, and traverse the knowledge graph")
-        // never used the verbs a user actually says for linking two
-        // things, so it lost Stage-2 retrieval outright on "point
-        // rebuild task at the decision it has to respect" — this
-        // skill's own score did not even reach the printed top-3
-        // against that query.
-        //
-        // Measured on the locked embedding model against that exact
-        // query plus the seeded control prompts for Node Creation,
-        // Graph Editing, Node Deletion, Schema Creation, and
-        // Organization: an earlier draft leaning on generic
-        // "link"/"connect"/"associate"/"relates to" vocabulary DID
-        // clear RETRIEVAL_TOP_K on the failing query, but that same
-        // generic vocabulary crowded Organization itself out of its
-        // own top-3 on "Add this note to my reading list collection"
-        // — reproducing this exact defect for a different skill,
-        // since Organization also whitelists create_relationship and
-        // its own description already uses "categorize"/"group",
-        // semantically adjacent to "associate"/"relate". Dropping the
-        // generic verbs and leading with "edge" plus the query's own
-        // "depends on"/"must respect"/"points at" phrasing clears the
-        // failing query (Relationship Management: unranked 6th at
-        // ~0.803 -> 2nd at ~0.837) without displacing Organization's
-        // own top-3 on its control prompt.
-        //
-        // That wording still never led a linking request said in a
-        // user's words: across the confusion matrix it was first on
-        // none of seven and unranked on three ("attach the contract to
-        // the Harbor Freight account": 9th at 0.604 behind Graph
-        // Editing's 0.672). Leading with the verbs themselves, aimed at
-        // "one record to another" where the earlier draft's were bare,
-        // puts it first on that request (0.719), on "connect the retro
-        // notes to the sprint they belong to" (9th at 0.720 -> first at
-        // 0.805) and on "link this invoice to the Acme account" (0.710
-        // -> 0.793), and Organization keeps its control prompt.
-        // Appending the same verbs to the "edge" sentence instead moved
-        // the first of those by 0.026 and changed no rank.
-        //
-        // "record an edge between two nodes" stays, beside the verbs. A
-        // request Stage 1 words that way ("record an edge between the
-        // rebuild task and the storage decision") leads with this skill
-        // by 0.001 with it, and with Graph Editing (0.895) without it,
-        // this skill outside the top three; the phrase moved to the end
-        // of the text did not restore it.
-        //
-        // The phrase has costs of its own against the wording without
-        // it: the lead on "connect the retro notes…" over Node Merge
-        // narrows from 0.025 to 0.004, on "attach the contract…" from
-        // 0.087 to 0.047, and "which tasks depend on the API
-        // migration?" falls from first (0.805) to third (0.783).
-        //
-        // Both sentences of the `not_for` are measured. Without the
-        // first, "start keeping tabs on who owes me money" pushes
-        // Schema Creation out of the window (this skill 0.827, Schema
-        // Creation 0.805). Without the second, this skill led "mark the
-        // outage report done" over Graph Editing by 0.002; with it
-        // Graph Editing leads by 0.032. The second sentence lowers
-        // three linking requests: "link this invoice to the Acme
-        // account" by 0.006 (still first), "point rebuild task at the
-        // decision it has to respect" by 0.024 (second to third, still
-        // in the window) and "this task depends on the API migration"
-        // by 0.020, which this skill does not win either way. Guarded in
-        // `tests/it/live_skill_retrieval_stability.rs` by
-        // `linking_requests_route_relationship_management`,
-        // `add_shaped_requests_for_another_skill_keep_their_leader` and
-        // `relationship_management_not_for_leaves_linking_scores_unchanged`.
-        //
-        // The last sentence of the `use_for` ("Ask which tasks or other
-        // records depend on, are blocked by or are linked to a given
-        // one.") is measured too; the scores below are those of the
-        // earlier sentence, "Show which records depend on or are linked
-        // to one.", and are kept as the evidence for having a sentence. Without it this
-        // skill loses the lead on "record an edge between the rebuild
-        // task and the storage decision" to Graph Editing (0.890 against
-        // 0.895) and on "connect the retro notes to the sprint they
-        // belong to" to Node Merge (0.799 against 0.801), and leaves the
-        // candidates of "which tasks depend on the API migration?".
-        use_for: "Link, connect or attach one record to another, or record an edge between two nodes: say that a task or note depends on, is blocked by, belongs to, must respect, or points at another record. Ask which tasks or other records depend on, are blocked by or are linked to a given one.",
-        tools: &["create_relationship", "delete_relationship", "update_relationship", "get_related_nodes", "get_node", "search_semantic", "search_nodes"],
-        max_iterations: 3,
-        not_for: Some("Start keeping track of a kind of thing. Mark it done, resolved or paid."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/relationship-management.md"),
-    },
-    SkillSeed {
-        // Node Deletion
-        //
-        // The body of the Node Deletion skill, including the
-        // shared find-then-act, single-item-per-call, and success-means-stop rules.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c06",
-        title: "Node Deletion",
-        // Destructive verbs ONLY. Two rules, both learned from
-        // measurement, and both about what an embedding encodes.
-        //
-        // 1. No generic noun tail. An earlier wording ended "...remove,
-        //    delete, or trash a node or record", and that trailing noun
-        //    made this skill an attractor for anything node-shaped: it
-        //    was retrieved on turns that recorded a decision, marked a
-        //    status, set a due date, and asked a plain question. Every
-        //    one of those prompts is *about* a node or record; only the
-        //    verb distinguishes them.
-        //
-        // 2. NO DISCLAIMER NAMING OTHER OPERATIONS. The fix for (1)
-        //    appended "— not to record, update, mark, or look something
-        //    up", which made things worse in a way prose review cannot
-        //    catch: embeddings have no notion of negation. A sentence
-        //    listing "record, update, mark, look up" embeds NEARER those
-        //    intents, not further from them. The disclaimer meant to
-        //    exclude update requests is what pulled this skill onto them.
-        //
-        //    Measured on the locked model, write turn "The five-day one
-        //    got signed off — mark it that way": this skill was in the
-        //    Stage-2 top-3 on ALL 18 turns of a 6-rep run, including all
-        //    three that then failed for want of `update_node`. The word
-        //    "mark" in the disclaimer is in the user's prompt.
-        //
-        // The rule this encodes: a retrieval description may contain only
-        // words for what the skill DOES. Scoping ("use this only when…")
-        // belongs in the instruction subtree, which the model reads as
-        // text — not in the description, which is what gets embedded.
-        use_for: "Delete, remove, erase, purge, discard, trash, drop, or get rid of stored content. Take something out of the knowledge graph permanently.",
-        // `delete_comment` is here, not on Commenting on a Node: it removes
-        // what a person wrote, so the skill that offers it takes the
-        // destructive score bar, and a request to delete is routed here by
-        // its verb. Commenting on a Node keeps the ordinary bar for reading
-        // and writing comments.
-        tools: &["delete_node", "delete_comment", "get_node", "search_semantic", "search_nodes"],
-        max_iterations: 3,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/node-deletion.md"),
-    },
-    SkillSeed {
-        // Commenting on a Node
-        //
-        // The one skill that teaches reading and writing a node's comments,
-        // to the local agent through its comment tools and to an agent
-        // outside the app through `nodespace comment` and `node get
-        // --comments`, from the same body. Deleting a comment is Node
-        // Deletion's, which holds the destructive tool.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c24",
-        title: "Commenting on a Node",
-        //
-        // Measured on the locked embedding model with the confusion matrix.
-        // The `use_for` names the act ("comment on", "post a comment") and
-        // not the verb "add": a wording that opened "Add a comment to a
-        // node" won every comment request but led "Add a new task to follow
-        // up with the vendor" and "add a task to call the roofer", taking
-        // `create_node`'s declared fields off those turns. Without the
-        // "post" clause "add a comment to the caching spec" scored 0.760;
-        // with it 0.775, Node Creation 0.780, so that request keeps this
-        // skill in the window without leading. The `not_for` takes "delete
-        // the comment I left on the venue list" from this skill (which led it
-        // at 0.865) to Node Deletion, which holds `delete_comment`. Its second
-        // sentence keeps "Add this note to my reading list collection" with
-        // Organization: without it this skill ranked second there on every
-        // rep and pushed Organization out of the top 3
-        // (`control_prompt_still_routes_organization_every_rep`). Its third
-        // keeps a question waiting on the user away from this skill: Stage 1
-        // writes "deal with pending question for me to reply to" for one, and
-        // with this skill leading on "reply" (0.849, now 0.791) the agent
-        // recorded an answer instead of asking the user. The guards and the
-        // cost to comment requests are in
-        // `commenting_not_for_leaves_comment_scores_unchanged`.
-        use_for: "Comment on a node: post a comment on it or on words in its text, reply to a comment, edit a comment, read its comments and replies and what people said.",
-        tools: &["get_node", "get_node_context", "add_comment", "reply_to_comment", "edit_comment", "search_semantic", "search_nodes"],
-        max_iterations: 5,
-        not_for: Some("Delete a comment. Add a note to a collection, a folder or a list. A pending question waiting on the user to answer."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/commenting-on-a-node.md"),
-    },
-    SkillSeed {
-        // Conflict Journal
-        //
-        // Covers the read tools (`list_conflicts`, `get_conflict`) and the two
-        // non-destructive resolution actions (`dismiss_conflict`,
-        // `adopt_existing_conflict`). `merge_conflict` is deliberately NOT
-        // whitelisted here — it archives a node and re-points its edges, the same
-        // "cannot be undone" shape as `delete_node`, so it stays single-owner (see
-        // `SINGLE_OWNER_BY_DESIGN` in this module's tests) rather than being offered
-        // alongside the lower-stakes actions in this skill.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c07",
-        title: "Conflict Journal",
-        // No form of "resolve" in the title or description. Those two
-        // are what gets embedded (the guidance markdown is not), and
-        // the shared word made this skill the rank-1
-        // attractor for any request mentioning "resolved": "delete
-        // the resolved incidents" ranked it above Node Deletion
-        // (0.978 vs 0.904) on the locked embedding model, and since
-        // `delete_node` is offered only from the top tool-bearing
-        // candidate, the deletion was silently withheld. Rewording
-        // the description alone never fixed it — the title "Conflict
-        // Resolution" carried the pull by itself. Guarded in
-        // `tests/it/live_skill_retrieval_stability.rs` by
-        // `deletion_requests_mentioning_resolved_route_node_deletion`
-        // and `control_conflict_requests_still_route_conflict_journal`.
-        use_for: "List, inspect, or dismiss conflicts between colliding nodes recorded in the conflict journal: two records that claim the same identity, duplicates, or sync collisions.",
-        tools: &["list_conflicts", "get_conflict", "dismiss_conflict", "adopt_existing_conflict", "search_nodes"],
-        max_iterations: 3,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/conflict-journal.md"),
-    },
-    SkillSeed {
-        // Node Merge
-        //
-        // The body of the Node Merge skill, including the shared
-        // success-means-stop rule.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c08",
-        title: "Node Merge",
-        // `merge_conflict` is destructive (archives the loser node,
-        // re-points its edges) the same way delete_node is, so this
-        // skill is single-owner by the same ADR-038 reasoning
-        // (`SINGLE_OWNER_BY_DESIGN` in this module's tests) rather
-        // than being folded into Conflict Journal's lower-stakes
-        // whitelist.
-        use_for: "Merge two nodes that both represent the same real thing into one, combining their data and archiving the loser. Use when the user wants two duplicate or colliding records combined into a single record.",
-        tools: &["merge_conflict", "dismiss_conflict", "adopt_existing_conflict", "get_conflict", "get_node", "search_nodes"],
-        max_iterations: 3,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/node-merge.md"),
-    },
-    SkillSeed {
-        // Play Workflow State
-        //
-        // Covers only `get_workflow_state` — the one Play/Playbook operation that
-        // needs its own tool (list/logs/enable/disable all reduce to `search_nodes`/
-        // `update_node`, which the model already reaches through other skills, per
-        // ADR-035's capability-parity clause).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c09",
-        title: "Play Workflow State",
-        use_for: "Check why a Play automation rule hasn't fired for a node, or what conditions are still unmet, by evaluating that node against every active Play rule that could apply to it. Use when the user asks why an automation, rule, or workflow hasn't triggered, or wants to know what's missing before it will.",
-        tools: &["get_workflow_state", "search_semantic", "search_nodes"],
-        max_iterations: 3,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/play-workflow-state.md"),
-    },
-    SkillSeed {
-        // Play Authoring (ADR-090 §6)
-        //
-        // The one built-in linked to a schema: `applies_to → play`. A turn
-        // that routes to it alone is held to plays, and `get_play` hands it
-        // the schemas of the types the rules walk, since a held turn cannot
-        // search for them.
-        //
-        // The rule shape is stated on `update_play`'s parameter schema
-        // (ADR-064 rule 1). The body holds procedure: read first, ask before
-        // a rules write, write the list whole, repair from the errors. Its two
-        // description rules are the fragments the shipped command reference
-        // renders (`PLAY_RULES`), so both audiences read one text.
-        //
-        // The description names changing a play and switching it, and says
-        // nothing of why a rule has not fired: that is Play Workflow State's
-        // request, and the two share every noun.
-        id: PLAY_AUTHORING_SKILL_ID,
-        title: "Play Authoring",
-        use_for: "Change a Play automation: edit when a rule runs, its conditions, or its actions, add or remove a rule, or turn the Play on or off. Use when the user wants an automation, rule, or workflow to behave differently or to stop running.",
-        // The `not_for` is what separates the two. Without it "why didn't the
-        // play trigger for that story?" led with this skill, 0.887 to Play
-        // Workflow State's 0.863, putting a write skill first on a question
-        // that asks for no change. With it Play Workflow State leads every
-        // such question (that one 0.863 to 0.846), and each request to change
-        // or switch a play scores exactly what it did without one.
-        //
-        // Worded as the diagnosis, not the verb. A first draft, "Why a rule
-        // has not fired, or what is still missing before it runs.", also
-        // lowered "make that rule fire only for high priority tasks" from
-        // 0.883 to 0.838, 0.006 above Play Workflow State: "fire" and "runs"
-        // are how a user asks to change a rule too. Guarded in
-        // `tests/it/live_skill_retrieval_stability.rs` by
-        // `play_change_requests_route_play_authoring` and
-        // `control_why_a_rule_has_not_fired_still_routes_play_workflow_state`.
-        //
-        // `route_clarify` is how the skill asks before a rules write.
-        // `search_nodes` finds a play by name; on a held turn its
-        // `node_type` is limited to `play`.
-        tools: &["get_play", "update_play", "search_nodes", "route_clarify"],
-        // Read, write, and two repairs of a rejected write.
-        max_iterations: 5,
-        not_for: Some("Diagnose why nothing happened for a node: which conditions are still unmet."),
-        applies_to: &[nodespace_core::models::PLAY_NODE_TYPE],
-        offered_for: &[nodespace_core::models::PLAY_NODE_TYPE],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/play-authoring.md"),
-    },
-    SkillSeed {
-        // Building and Changing a View (ADR-100 §6)
-        //
-        // The skill a chat bound to a saved query pins. It explains a view,
-        // answers what it can be filtered and sorted on from the graph, and
-        // changes it after saying what will change. The description names
-        // changing a view, so a request to find nodes still goes to search.
-        id: QUERY_BUILDING_SKILL_ID,
-        title: "Building and Changing a View",
-        use_for: "Explain a saved view or saved query: what it lists, what its filters and sorting are, and why a node is in it. Change the saved view's filters, sorting, row limit or board layout.",
-        tools: &["get_node", "search_nodes", "update_node", "run_query", "route_clarify"],
-        // Read the view, read the type, and a write with two repairs.
-        max_iterations: 5,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        // The procedure lane: a chat bound to a query pins it, so retrieval
-        // is not how it is reached, and in the tool lane its place in the
-        // window cost other skills theirs on requests that name no view.
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/building-a-view.md"),
-    },
-    SkillSeed {
-        // Understanding and Changing a Type (ADR-100 §5)
-        //
-        // The skill a chat bound to a schema pins. It says which case the type
-        // is in (built in, with `fields` and `custom_fields`, or the user's own,
-        // with every field its own) before it offers a change, guides a well-formed field, and looks up what names
-        // a field before a rename or a removal. Schema Creation makes a new
-        // type; this one explains and changes one that exists, and is reached
-        // only by being pinned, so its description names no request that a
-        // request to define a type would match.
-        id: SCHEMA_CHANGING_SKILL_ID,
-        title: "Understanding and Changing a Type",
-        use_for: "Explain a type: what its fields mean, which values a field takes, what the type extends and what may be changed on it. Change a type: add a field, change a field, add a value to a list, or remove a field, after checking which saved queries, plays and title templates name it.",
-        tools: &["get_node", "update_schema", "update_node", "search_nodes", "route_clarify"],
-        // Read the type, a write, and two repairs of a rejected write.
-        max_iterations: 5,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        // The procedure lane: a chat bound to a type pins it, so retrieval is
-        // not how it is reached.
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/understanding-a-type.md"),
-    },
-    SkillSeed {
-        // Bulk Import
-        //
-        // The body of the Bulk Import skill, including the shared
-        // no-followup-search success rule.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0a",
-        title: "Bulk Import",
-        use_for: "Import documents and create node hierarchies from markdown. Use when user wants to import, bulk create, or create nodes from a markdown document, or to put a document, a page or a Google Doc into NodeSpace, copy it here, or save it as nodes.",
-        tools: &["create_nodes_from_markdown"],
-        max_iterations: 2,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/bulk-import.md"),
-    },
-    SkillSeed {
-        // Organization
-        //
-        // The body of the Organization skill, including the shared
-        // find-then-act, collection-at-create-time, and success-means-stop rules.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0b",
-        title: "Organization",
-        // The earlier wording named only "add to a collection,
-        // categorize, or group", and lost the other ways the request
-        // is said: "file these under the Q3 folder" ranked it 10th
-        // (0.737, Bulk Import leading at 0.833) and "move the recipe
-        // notes into the Cooking collection" 3rd (0.790, behind Node
-        // Creation's 0.821). Naming folders, filing and moving puts it
-        // first on both (0.834 and 0.840).
-        //
-        // Both sentences of the `not_for` are measured. Without the
-        // first, the new wording took "start keeping tabs on who owes
-        // me money" from Schema Creation; without the second it led
-        // two raw questions ("explain how the frontend persistence
-        // layer works": 0.774 over Research & Search's 0.761). A
-        // version nearer the old sentence shape ("…file under a
-        // folder, move into a collection, categorize, or group nodes")
-        // dropped the skill out of the window on "Add this note to my
-        // reading list collection". The `not_for` costs it 0.048 on
-        // "categorize these receipts as business expenses" (0.821 to
-        // 0.772, still first) and 0.024 on that reading-list request
-        // (0.833 to 0.809, still in the window). Guarded in
-        // `tests/it/live_skill_retrieval_stability.rs` by
-        // `filing_requests_route_organization`,
-        // `control_prompt_still_routes_organization_every_rep` and
-        // `organization_not_for_leaves_filing_scores_unchanged`.
-        use_for: "Organize nodes into collections, folders and categories: file them under one, move them into it, add them to a collection, categorize, or group them.",
-        // `update_node` and `create_node` are here because the shared rules
-        // tell the model to call them: add an existing node to a collection
-        // with `update_node` and the collection path, and pass the collection
-        // to `create_node` when creating. The turn refuses a call to a tool it
-        // did not offer, so a whitelist without them left both instructions
-        // unreachable when this skill led retrieval.
-        //
-        // Blast radius is unchanged: `create_relationship` already makes this
-        // skill mutating, so `score_bar_for` returns the same bar, and neither
-        // added tool is destructive.
-        tools: &["create_relationship", "delete_relationship", "get_node", "search_semantic", "search_nodes", "update_node", "create_node"],
-        max_iterations: 3,
-        not_for: Some("Start keeping track of a kind of thing. Explain how something works."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Tool,
-        body: include_str!("seeds/skills/organization.md"),
-    },
-    // The procedures of the spec, issue and decision model (ADR-092 §8).
-    //
-    // Each links to the types its steps read and write, so a turn routed to
-    // it alone is held to them. That includes the content types a step
-    // writes beneath a record: a criterion or checklist item is a `checkbox`,
-    // and evidence, a review note and a decision's body are `text`.
-    //
-    // The bodies name no tool: every step that has to say how it is done is
-    // a rule with a form for each reader, and the steps over saved queries
-    // and context reads are rules for the same reason.
-    //
-    // Where each `use_for` ranks, and which neighbour it sits closest to, is
-    // recorded in `tests/golden/skill_retrieval/current.tsv`.
-    SkillSeed {
-        // Writing a Spec
-        //
-        // Adapted from `to-spec` (mattpocock/skills, MIT). Attached to
-        // "Specs by status", so a spec carries it. It names Asking the User.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0d",
-        title: "Writing a Spec",
-        use_for: "Write a spec: capture a feature's objective, boundaries, where its tests go and its success criteria as a draft spec for the user to approve. Use when the user wants to spec out a feature, write its requirements or acceptance criteria, or approve, revise or supersede a spec.",
-        // `route_clarify` is how the skill asks before an approval, and
-        // `create_relationship` links the decisions the spec records.
-        tools: &["create_node", "update_node", "create_relationship", "search_nodes", "get_node", "route_clarify"],
-        // A find, the spec, a header and its items for each section, a
-        // criterion each, and the question. A call is an iteration.
-        max_iterations: 40,
-        not_for: Some("Plan out how to build something."),
-        applies_to: &[
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Spec.as_str()],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/writing-a-spec.md"),
-    },
-    SkillSeed {
-        // Splitting a Spec into Issues
-        //
-        // Adapted from `to-tickets` and the agent brief of `triage`
-        // (mattpocock/skills, MIT). Only a spec is split: a change that needs
-        // no spec is one issue, written by Creating an Issue. Attached to
-        // "Specs by status".
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0f",
-        title: "Splitting a Spec into Issues",
-        use_for: "Split an approved spec into issues, each with an acceptance checklist, a brief and blocking links. Use when the user wants a spec broken down into issues.",
-        tools: &["create_node", "create_relationship", "get_related_nodes", "get_node_context", "get_node", "search_nodes", "route_clarify"],
-        // An issue, its brief's sections, its checklist and its links, for
-        // several. A call is an iteration.
-        max_iterations: 80,
-        not_for: None,
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Project.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Spec.as_str()],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/splitting-into-issues.md"),
-    },
-    SkillSeed {
-        // Asking the User
-        //
-        // Adapted from `grilling` (mattpocock/skills, MIT) with the decision
-        // brief of gstack (MIT). Attached to the board the planning
-        // procedures are attached to, so a spec carries it, and
-        // named by those procedures. Its description finds it with no task.
-        id: ASKING_THE_USER_SKILL_ID,
-        title: "Asking the User",
-        use_for: "Work through something unclear with the user, one question at a time, until nothing is assumed. Use when the user says this is unclear or they are not sure what they want, when a request is ambiguous, or when they want to think something through.",
-        tools: &["route_clarify", "search_nodes", "get_node", "get_node_context"],
-        // A lookup, and a question per round.
-        max_iterations: 6,
-        // Separates it from Explaining on the request that is not a decision.
-        not_for: Some("The user does not understand something or asks what it means."),
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/asking-the-user.md"),
-    },
-    SkillSeed {
-        // Explaining
-        //
-        // Adapted from `wait-what` and `teach` (mattpocock/skills, MIT).
-        // Writes nothing. Named by Asking the User.
-        id: EXPLAINING_SKILL_ID,
-        title: "Explaining",
-        use_for: "Explain something in plain words: re-pitch the one part the user did not follow, with a little context and an example. Use when the user says they do not understand or do not follow, or asks what something means.",
-        tools: &["get_node", "search_nodes", "search_semantic"],
-        max_iterations: 4,
-        not_for: None,
-        applies_to: &[],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/explaining.md"),
-    },
-    SkillSeed {
-        // Implementing an Issue
-        //
-        // One procedure start to finish, attached to nothing: it has no node
-        // of its own to attach to, and is found by what it is for (ADR-094,
-        // amendment of 2026-11-03). Its first step carries the search for the
-        // ready issues. Adapted from `implement`, `implement-spec` and `tdd`
-        // (mattpocock/skills, MIT).
-        id: IMPLEMENTING_AN_ISSUE_SKILL_ID,
-        title: "Implementing an Issue",
-        use_for: "Implement an issue from the ready queue: take the next ready issue, start it, work through its checklist with evidence, record the pull request, and see it through review. Use when the user says to pick up the next issue or task, do the ready work, or continue or resume the issue or task in progress.",
-        tools: &["search_nodes", "get_node_context", "update_task_status", "update_node", "create_node", "get_node", "create_relationship", "delete_relationship", "route_clarify"],
-        // A list, a read, a start, and per item a tick and its evidence.
-        max_iterations: 40,
-        not_for: None,
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/implementing-an-issue.md"),
-    },
-    SkillSeed {
-        // Reviewing an Issue
-        //
-        // The procedure of the "Awaiting review" queue, for whoever works
-        // it, and never the session that implemented the issue. Adapted from
-        // `code-review` (mattpocock/skills, MIT), the review triage of
-        // OneRedOak/claude-code-workflows (MIT) and the plan-completion
-        // audit of garrytan/gstack (MIT).
-        id: REVIEWING_AN_ISSUE_SKILL_ID,
-        title: "Reviewing an Issue",
-        use_for: "Review an issue that is awaiting review: check the pull request and the evidence against the issue's checklist and the project's standards, record each finding and the review's outcome, and approve it or send it back. Use when the user asks for a review of finished work, or to work the review queue.",
-        tools: &["run_query", "get_node_context", "get_node", "update_task_status", "update_node", "create_node", "route_clarify"],
-        // The reads, a note, a section and its items, and per finding a
-        // write and a decision.
-        max_iterations: 40,
-        // Separates it from Recording a Decision in the procedure lane on a
-        // request to point an issue at a decision; the matrix holds it.
-        not_for: Some("Link or point one record at another."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[AWAITING_REVIEW_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/reviewing-an-issue.md"),
-    },
-    SkillSeed {
-        // Addressing Review Findings
-        //
-        // The procedure of the "Changes requested" queue, for the session
-        // that implemented the issue. Adapted from the address step of
-        // `review-triage` (OneRedOak/claude-code-workflows, MIT).
-        id: ADDRESSING_REVIEW_FINDINGS_SKILL_ID,
-        title: "Addressing Review Findings",
-        use_for: "Fix what a code review found: work through each finding it left on the pull request, check each fix with evidence, and send the change back to be reviewed again. Use when the user says the review came back with changes requested, or to work the changes requested queue.",
-        tools: &["run_query", "get_node_context", "get_node", "update_node", "create_node", "update_task_status", "route_clarify"],
-        // The reads, and per finding a test, its tick and its evidence.
-        max_iterations: 40,
-        not_for: Some("Find out why something happened, or write up what was found as a new issue or bug."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[CHANGES_REQUESTED_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/addressing-review-findings.md"),
-    },
-    SkillSeed {
-        // Creating an Issue
-        //
-        // Adapted from the triage procedure of `mattpocock/skills` (MIT
-        // licensed). Found by the skill match whenever a change that did not
-        // come from a spec is about to be recorded. Shaping happens here, at
-        // creation: nothing is triaged later.
-        id: CREATING_AN_ISSUE_SKILL_ID,
-        title: "Creating an Issue",
-        use_for: "Record newly found work that has no spec as an issue: a bug report, a chore, or a follow-up found in the middle of other work. Check it is not already built or declined, reproduce the bug, and write its brief and checklist so it is ready the moment it exists.",
-        tools: &["search_nodes", "get_node", "get_related_nodes", "create_node", "update_node", "create_relationship", "update_task_status", "create_question_task", "create_task", "route_clarify"],
-        // Two finds, the issue, its brief and checklist, the project link, and
-        // the question that settles its size.
-        max_iterations: 14,
-        not_for: None,
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Text.as_str(),
-            CoreNodeType::Decision.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/creating-an-issue.md"),
-    },
-    SkillSeed {
-        // Answering a Question
-        //
-        // The procedure for a question that work waits on (ADR-099): put
-        // down for the person who owes it, as a task that blocks the work,
-        // and answered by them. Its first step carries the search for what
-        // is waiting. It records the user's answer and never gives one.
-        id: ANSWERING_A_QUESTION_SKILL_ID,
-        title: "Answering a Question",
-        use_for: "Put a question that work waits on to the person who owes the answer, show what is waiting on the user, and record their answer to each question, so the blocked work can go on. Use when someone has to confirm or decide something before work can go on.",
-        tools: &["search_nodes", "get_node_context", "get_node", "get_related_nodes", "create_node", "create_relationship", "update_task_status", "create_question_task", "route_clarify"],
-        max_iterations: 6,
-        not_for: None,
-        applies_to: &[CoreNodeType::Task.as_str(), CoreNodeType::Person.as_str(), CoreNodeType::Text.as_str()],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/answering-a-question.md"),
-    },
-    SkillSeed {
-        // Completing an Issue
-        //
-        // What the rules on `done` ask for, and what each rejection means,
-        // and the commit that landed recorded before it. It ticks nothing:
-        // an item is ticked by whoever met it.
-        //
-        // Its `not_for` opens with the plain to-do. "close out the task to
-        // buy milk" ranks this skill above every tool skill on retrieval
-        // alone (0.859), so the procedure lane offers it; the penalty applies
-        // only when a request is nearer the `not_for` than the `use_for`, and
-        // the same sentence placed last, or reworded as an errand or a
-        // reminder, left the score where it was.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c12",
-        title: "Completing an Issue",
-        use_for: "Close out an issue whose pull request has merged: record the commit that landed and mark it done, and resolve an issue that cannot be marked done because a blocker or an open item stops it. Use when the user wants an issue closed out, or it won't let them mark an issue done.",
-        tools: &["get_node_context", "update_task_status", "update_node", "get_node", "search_nodes"],
-        // A read, the commit, the status, and a repair.
-        max_iterations: 5,
-        not_for: Some("Close out or tick off a plain to-do or task that is not an issue. File a bug or record new work to be tracked. Find out why something fails and write it up as an issue. Continue or pick up work on an issue."),
-        applies_to: &[CoreNodeType::Issue.as_str(), CoreNodeType::Checkbox.as_str()],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/completing-an-issue.md"),
-    },
-    SkillSeed {
-        // Editing an Issue
-        //
-        // The change to an issue that exists: its text, its checklist, its
-        // priority, its assignee, or cancelling it. Edited in place so its
-        // id and links survive.
-        id: EDITING_AN_ISSUE_SKILL_ID,
-        title: "Editing an Issue",
-        use_for: "Change a filed issue's priority or assignee, retitle it, or cancel it.",
-        tools: &["search_nodes", "get_node", "get_node_context", "update_node", "create_node", "create_relationship", "update_task_status", "route_clarify"],
-        // A find, a read, the change, and a repair.
-        max_iterations: 8,
-        // Its `not_for` is ordered as measured. "rename the to-do to buy oat
-        // milk" ranks this skill above every tool skill unless the plain
-        // to-do is named, and named anywhere but second it fails to lower
-        // that score or lets this skill take "mark the export issue done"
-        // from Completing an Issue. "or keeps going wrong" keeps "find out
-        // why the sync keeps dropping edits" with Diagnosing a Bug, which
-        // holds it by a narrow margin.
-        not_for: Some("It won't let me mark an issue done. Rename or change a plain to-do. Find out why something fails or keeps going wrong. Pick up, continue or close out an issue. Write requirements or a spec."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-            CoreNodeType::Person.as_str(),
-        ],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/editing-an-issue.md"),
-    },
-    SkillSeed {
-        // Recording a Decision
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c13",
-        title: "Recording a Decision",
-        use_for: "Record an architecture or design decision the team has made: the choice, the alternatives rejected and the reasons. Also supersede an earlier decision with a new one.",
-        tools: &["create_node", "update_node", "create_relationship", "search_nodes", "get_node", "create_task", "route_clarify"],
-        max_iterations: 12,
-        not_for: Some("Pick up, continue or close out an issue, or mark it done. Write requirements or a spec. Find out why something fails."),
-        applies_to: &[
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Decision.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/recording-a-decision.md"),
-    },
-    SkillSeed {
-        // Authoring a Skill (ADR-093 §2)
-        //
-        // The sibling of Play Authoring: what a skill can be, a `use_for`
-        // that will be found, the body's shape, when to link a schema, and
-        // looking for an existing skill first.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c14",
-        title: "Authoring a Skill",
-        use_for: "Write or change a skill: an instruction, a procedure or a convention the agent finds and follows later. Use when the user wants to save how something is done, teach the agent a procedure or a team rule, or change what a skill says.",
-        tools: &["search_skills", "create_node", "update_node", "create_relationship", "update_relationship", "search_nodes", "get_node"],
-        max_iterations: 8,
-        not_for: None,
-        applies_to: &[CoreNodeType::Skill.as_str(), CoreNodeType::Text.as_str()],
-        offered_for: &[CoreNodeType::Skill.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/skill-authoring.md"),
-    },
-    SkillSeed {
-        // Diagnosing a Bug
-        //
-        // Attached to nothing: a defect typed in by hand arrives with no
-        // reproduction and no cause, which is what the procedure supplies
-        // before the work is shaped. Adapted from
-        // `diagnosing-bugs` (mattpocock/skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1c",
-        title: "Diagnosing a Bug",
-        use_for: "Explain why a program fails: reproduce the failure, narrow it to the smallest failing case, and find its root cause by testing one hypothesis at a time. Use when the user asks why something crashes, what is causing a failure or regression, or to track down a root cause.",
-        tools: &["search_nodes", "get_node", "get_node_context", "create_node", "create_relationship", "create_task", "route_clarify"],
-        max_iterations: 24,
-        not_for: Some("File or record a bug report as an issue."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/diagnosing-a-bug.md"),
-    },
-    SkillSeed {
-        // Prototyping
-        //
-        // Attached to "Specs by status": a design question that running
-        // code answers comes up while a spec is written, and its answer is
-        // a decision the spec links. Adapted from `prototype`
-        // (mattpocock/skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1d",
-        title: "Prototyping",
-        use_for: "Build a quick throwaway prototype or spike to try candidate approaches and measure which one works, then discard it. Use when the user asks to prototype, spike or experiment with an approach to see whether it is feasible or faster.",
-        tools: &["search_nodes", "get_node", "create_node", "create_relationship", "route_clarify"],
-        max_iterations: 16,
-        not_for: Some("Link or point one record at another."),
-        applies_to: &[
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/prototyping.md"),
-    },
-    SkillSeed {
-        // Researching
-        //
-        // Attached to "Decisions by status": a proposed decision is waiting
-        // on facts, and the cited answer is what settles it. Adapted from
-        // `research` (mattpocock/skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1e",
-        title: "Researching",
-        use_for: "Look up an external technical fact in primary sources, such as a library's documentation, a standard or a licence, and cite the source of each claim. Use when the user asks to research what a library, standard or licence says.",
-        tools: &["search_nodes", "search_semantic", "get_node", "create_node", "create_relationship", "route_clarify"],
-        max_iterations: 16,
-        not_for: Some("Write requirements or a spec."),
-        applies_to: &[
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Header.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[],
-        attached_to: &[DECISIONS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/researching.md"),
-    },
-    SkillSeed {
-        // Deprecating and Migrating
-        //
-        // Attached to "Specs by status": the sequence it writes is a spec's
-        // to carry, and Splitting a Spec into Issues, attached there too,
-        // slices it. Adapted from `deprecation-and-migration`
-        // (addyosmani/agent-skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1f",
-        title: "Deprecating and Migrating",
-        use_for: "Deprecate, phase out or sunset an old API, data format or feature in software that has users: find who still uses it, move them to its replacement in stages, then remove it, with a rollback for every step.",
-        tools: &["search_nodes", "get_node", "create_node", "create_relationship", "route_clarify"],
-        max_iterations: 16,
-        not_for: Some("Supersede a recorded decision, or merge or delete a record. Ask which tasks or records depend on something."),
-        applies_to: &[
-            CoreNodeType::Decision.as_str(),
-            CoreNodeType::Spec.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[],
-        attached_to: &[SPECS_BY_STATUS_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/deprecating-and-migrating.md"),
-    },
-    SkillSeed {
-        // Shipping a Change
-        //
-        // Attached to "Ready to merge", the stage that precedes a release.
-        // It runs no pipeline: what lands a change stays the team's own.
-        // Adapted from `shipping-and-launch` (addyosmani/agent-skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c20",
-        title: "Shipping a Change",
-        use_for: "Ship a reviewed code change to its users in stages with a rollback plan, and record how the launch went. Use when asked to ship, release, launch or roll out a code change.",
-        tools: &["get_node_context", "get_node", "create_node", "update_node", "route_clarify"],
-        max_iterations: 24,
-        // A plain to-do renamed or rescheduled is a change too, and
-        // "rename the to-do to buy oat milk" ranked this skill above every
-        // tool skill until its `not_for` named one.
-        not_for: Some("Rename, reschedule or change a plain to-do or task. Write or change a skill or an instruction."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[READY_TO_MERGE_QUERY_ID],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/shipping-a-change.md"),
-    },
-    SkillSeed {
-        // Instrumenting a Change
-        //
-        // Attached to nothing: what to log and measure is written as
-        // criteria on an issue before it is built. Adapted from
-        // `observability-and-instrumentation` (addyosmani/agent-skills, MIT).
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c21",
-        title: "Instrumenting a Change",
-        use_for: "Decide what logging, metrics and tracing a code change needs so that its behaviour can be observed: what to log, which error rate and latency to measure, where a trace is needed. Use when asked what to log, measure, monitor or trace for a change.",
-        tools: &["get_node_context", "get_node", "create_node", "route_clarify"],
-        max_iterations: 12,
-        not_for: Some("Get a bug or a finding tracked as work, or recorded as an issue."),
-        applies_to: &[
-            CoreNodeType::Issue.as_str(),
-            CoreNodeType::Checkbox.as_str(),
-            CoreNodeType::Text.as_str(),
-        ],
-        offered_for: &[CoreNodeType::Issue.as_str()],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/instrumenting-a-change.md"),
-    },
-    SkillSeed {
-        // Setting Up Agents and Repositories
-        //
-        // Applies to the software project: linking a checkout to its project
-        // is the step that writes to the graph, and the coding plugins find
-        // the project by its repository link. The other steps install or
-        // configure on the user's machine, which the local agent cannot do,
-        // so its rule forms hand the user the command to run. Reaching
-        // NodeSpace the first time is not here: an agent cannot fetch a
-        // skill before it reaches NodeSpace.
-        //
-        // The title names no "NodeSpace": skill search is cosine over the
-        // title and description, and that word in the title drew "put this
-        // document into NodeSpace" from Bulk Import. The description leads
-        // with linking a repository, which a procedure otherwise lost to
-        // Researching in its lane.
-        id: "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c23",
-        title: "Setting Up Agents and Repositories",
-        use_for: "Link a code repository to its software project, and set NodeSpace up for the user's agents: see which coding agents have the NodeSpace skill and install it, connect a desktop chat app, and choose the default database.",
-        tools: &["search_nodes", "get_node", "update_node", "create_node", "route_clarify"],
-        max_iterations: 12,
-        not_for: None,
-        applies_to: &[CoreNodeType::SoftwareProject.as_str()],
-        offered_for: &[],
-        attached_to: &[],
-        role: SkillRole::Procedure,
-        body: include_str!("seeds/skills/setting-up-agents-and-repositories.md"),
-    },
-];
+/// When a shipped file does not read: [`read_skill_seeds`] says why. A test
+/// reads every file, so a build whose files do not read fails its tests first.
+pub fn skill_seeds() -> &'static [SkillSeed] {
+    static SEEDS: LazyLock<Vec<SkillSeed>> = LazyLock::new(|| {
+        read_skill_seeds(SKILL_FILES).unwrap_or_else(|errors| {
+            panic!(
+                "the built-in skill files do not read:\n{}",
+                errors.join("\n")
+            )
+        })
+    });
+    &SEEDS
+}
+
+/// Read skill files, each a file name and its text, into seeds. Every problem
+/// is returned, each naming its file: front matter that is missing or does not
+/// parse, a missing required key or one that is not known, a tool, type or
+/// saved query that does not exist, an `offered_for` type the skill does not
+/// apply to, and an id or title two files share.
+///
+/// What a seed holds lives as long as the process, as the built-in skills do:
+/// its strings are leaked once, when it is read.
+pub fn read_skill_seeds(
+    files: &[(&'static str, &'static str)],
+) -> Result<Vec<SkillSeed>, Vec<String>> {
+    let mut errors = Vec::new();
+    let mut seeds: Vec<SkillSeed> = Vec::new();
+    for &(file, text) in files {
+        match read_skill_file(file, text) {
+            Ok(seed) => {
+                if let Some(other) = seeds.iter().find(|s| s.id == seed.id) {
+                    errors.push(format!("{file}: id {} is also {}'s", seed.id, other.file));
+                }
+                if let Some(other) = seeds.iter().find(|s| s.title == seed.title) {
+                    errors.push(format!(
+                        "{file}: title {:?} is also {}'s",
+                        seed.title, other.file
+                    ));
+                }
+                seeds.push(seed);
+            }
+            Err(e) => errors.push(format!("{file}: {e}")),
+        }
+    }
+    if errors.is_empty() {
+        Ok(seeds)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Read one skill file: its front matter, between a `---` first line and the
+/// next `---` line, and its body, everything after.
+fn read_skill_file(file: &'static str, text: &'static str) -> Result<SkillSeed, String> {
+    let mut lines = text.split_inclusive('\n');
+    if lines.next().map(str::trim_end) != Some("---") {
+        return Err("does not open with a `---` front matter line".to_string());
+    }
+    let start = text.find('\n').map_or(text.len(), |i| i + 1);
+    let mut offset = start;
+    let mut close = None;
+    for line in lines {
+        if line.trim_end() == "---" {
+            close = Some((offset, offset + line.len()));
+            break;
+        }
+        offset += line.len();
+    }
+    let (yaml_end, body_start) = close.ok_or("its front matter has no closing `---` line")?;
+    let front: FrontMatter = serde_yaml_ng::from_str(&text[start..yaml_end])
+        .map_err(|e| format!("front matter: {e}"))?;
+
+    let tools = front
+        .tools
+        .iter()
+        .map(|name| {
+            Tool::ALL
+                .iter()
+                .map(|tool| tool.name())
+                .find(|tool| tool == name)
+                .ok_or_else(|| format!("`tools` names `{name}`, which is not a tool"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let applies_to = front
+        .applies_to
+        .iter()
+        .map(|name| {
+            CoreNodeType::from_id(name)
+                .map(CoreNodeType::as_str)
+                .ok_or_else(|| format!("`applies_to` names `{name}`, which is not a core type"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let offered_for = front
+        .offered_for
+        .iter()
+        .map(|name| {
+            applies_to
+                .iter()
+                .find(|ty| *ty == name)
+                .copied()
+                .ok_or_else(|| format!("`offered_for` names `{name}`, which `applies_to` does not"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let queries = core_query_templates();
+    let attached_to = front
+        .attached_to
+        .iter()
+        .map(|title| {
+            queries
+                .iter()
+                .find(|query| &query.title == title)
+                .and_then(|query| CORE_QUERY_IDS.iter().find(|id| **id == query.id))
+                .copied()
+                .ok_or_else(|| {
+                    format!("`attached_to` names `{title}`, which is not a saved query that ships")
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(SkillSeed {
+        file,
+        id: front.id.leak(),
+        title: front.title.leak(),
+        use_for: front.use_for.leak(),
+        tools: tools.leak(),
+        max_iterations: front.max_iterations,
+        not_for: front.not_for.map(|text| &*text.leak()),
+        applies_to: applies_to.leak(),
+        offered_for: offered_for.leak(),
+        attached_to: attached_to.leak(),
+        role: front.role,
+        body: &text[body_start..],
+    })
+}
 
 /// `SCHEMA_RULES` entries deliberately NOT included in the Schema Creation
 /// skill's body — the in-app agent prompt — with the reason recorded inline.
@@ -1450,18 +395,18 @@ const SCHEMA_RULES_NOT_IN_PROMPT: &[&str] = &[
     "enum-edge-fields",
 ];
 
-/// The built-in skill seeds, one per row of [`SKILL_SEEDS`], in table order.
+/// The built-in skill seeds, one per [`skill_seeds`] entry, in its order.
 pub fn seed_skill_nodes() -> Vec<NodeTemplate> {
-    SKILL_SEEDS.iter().map(SkillSeed::template).collect()
+    skill_seeds().iter().map(SkillSeed::template).collect()
 }
 
-/// Link each built-in skill to the schemas its row names, through
+/// Link each built-in skill to the schemas its file names, through
 /// `applies_to`, and to the seeded nodes it is handed over with, through
 /// `attached_to`.
 ///
 /// Runs after the skills are seeded, on every open. The `applies_to` links
 /// are reasserted each time: one that was removed is made again, and a link
-/// the row marks gets its `offered` mark back. The
+/// the file marks gets its `offered` mark back. The
 /// `attached_to` links follow the rule every other seeded aspect follows
 /// (ADR-072): one the user deleted stays deleted, a shipped change to them is
 /// put to the user as pending when they edited them, and a reset of the skill
@@ -1476,7 +421,7 @@ pub async fn link_seeded_skills(node_service: &NodeService) -> Result<(), NodeSe
 /// What every built-in skill ships attached to, a skill with none included so
 /// that a shipped change removing its last link reaches an existing database.
 pub fn shipped_attached_to() -> Vec<ShippedLinks<'static>> {
-    SKILL_SEEDS
+    skill_seeds()
         .iter()
         .map(|seed| ShippedLinks {
             skill_id: seed.id,
@@ -1493,10 +438,10 @@ pub fn shipped_attached_to_for(skill_id: &str) -> Option<ShippedLinks<'static>> 
         .find(|links| links.skill_id == skill_id)
 }
 
-/// Make the `applies_to` links each seed's row names, with the `offered` mark
+/// Make the `applies_to` links each seed's file names, with the `offered` mark
 /// on the ones its `offered_for` names.
 async fn link_applies_to(node_service: &NodeService) -> Result<(), NodeServiceError> {
-    let linked: Vec<&SkillSeed> = SKILL_SEEDS
+    let linked: Vec<&SkillSeed> = skill_seeds()
         .iter()
         .filter(|seed| !seed.applies_to.is_empty())
         .collect();
@@ -1597,7 +542,7 @@ pub fn external_skill_body(skill_id: &str, stored: &str) -> Option<String> {
             .map(str::trim_end)
             .filter(|l| !l.is_empty())
     }
-    let seed = SKILL_SEEDS.iter().find(|seed| seed.id == skill_id)?;
+    let seed = skill_seeds().iter().find(|seed| seed.id == skill_id)?;
     lines(stored)
         .eq(lines(&seed.template().markdown_content))
         .then(|| seed.external_body())
@@ -1643,6 +588,204 @@ pub fn seed_tool_nodes() -> Vec<NodeTemplate> {
 }
 
 #[cfg(test)]
+mod skill_file_tests {
+    use super::*;
+
+    /// A skill file with every key set, whose `key: value` lines a test can
+    /// remove or replace.
+    const COMPLETE: &str = "---\n\
+id: 00000000-0000-4000-8000-000000000001\n\
+title: A Test Skill\n\
+use_for: Do a test thing.\n\
+not_for: Do another thing.\n\
+tools:\n  - get_node\n\
+max_iterations: 3\n\
+role: procedure\n\
+applies_to:\n  - issue\n  - text\n\
+offered_for:\n  - issue\n\
+attached_to:\n  - Awaiting review\n\
+---\n\
+The body.\n";
+
+    fn leak(text: String) -> &'static str {
+        text.leak()
+    }
+
+    fn read_one(text: &str) -> Result<Vec<SkillSeed>, Vec<String>> {
+        read_skill_seeds(&[("test.md", leak(text.to_string()))])
+    }
+
+    fn errors_of(text: &str) -> String {
+        read_one(text)
+            .err()
+            .unwrap_or_else(|| panic!("must not read:\n{text}"))
+            .join("\n")
+    }
+
+    #[test]
+    fn every_shipped_skill_file_reads() {
+        assert_eq!(
+            read_skill_seeds(SKILL_FILES).map(|seeds| seeds.len()),
+            Ok(SKILL_FILES.len())
+        );
+        assert!(!skill_seeds().is_empty());
+    }
+
+    #[test]
+    fn a_complete_file_reads_with_its_names_resolved() {
+        let seeds = read_one(COMPLETE).expect("reads");
+        let seed = &seeds[0];
+        assert_eq!(seed.file, "test.md");
+        assert_eq!(seed.id, "00000000-0000-4000-8000-000000000001");
+        assert_eq!(seed.title, "A Test Skill");
+        assert_eq!(seed.use_for, "Do a test thing.");
+        assert_eq!(seed.not_for, Some("Do another thing."));
+        assert_eq!(seed.tools, ["get_node"]);
+        assert_eq!(seed.max_iterations, 3);
+        assert_eq!(seed.role, SkillRole::Procedure);
+        assert_eq!(seed.applies_to, ["issue", "text"]);
+        assert_eq!(seed.offered_for, ["issue"]);
+        assert_eq!(
+            seed.attached_to,
+            [nodespace_core::services::query_service::core_queries::AWAITING_REVIEW_QUERY_ID]
+        );
+        assert_eq!(seed.body, "The body.\n");
+    }
+
+    #[test]
+    fn the_optional_keys_default_to_none_and_empty() {
+        let text = COMPLETE
+            .replace("not_for: Do another thing.\n", "")
+            .replace("applies_to:\n  - issue\n  - text\n", "")
+            .replace("offered_for:\n  - issue\n", "")
+            .replace("attached_to:\n  - Awaiting review\n", "");
+        let seed = read_one(&text).expect("reads")[0];
+        assert_eq!(seed.not_for, None);
+        assert!(seed.applies_to.is_empty());
+        assert!(seed.offered_for.is_empty());
+        assert!(seed.attached_to.is_empty());
+    }
+
+    #[test]
+    fn a_file_without_a_required_key_does_not_read() {
+        for (line, key) in [
+            ("id: 00000000-0000-4000-8000-000000000001\n", "id"),
+            ("title: A Test Skill\n", "title"),
+            ("use_for: Do a test thing.\n", "use_for"),
+            ("tools:\n  - get_node\n", "tools"),
+            ("max_iterations: 3\n", "max_iterations"),
+            ("role: procedure\n", "role"),
+        ] {
+            let errors = errors_of(&COMPLETE.replace(line, ""));
+            assert!(
+                errors.contains("test.md") && errors.contains(&format!("missing field `{key}`")),
+                "{key}: {errors}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_files_with_one_id_or_one_title_do_not_read() {
+        let other_title = leak(COMPLETE.replace("title: A Test Skill", "title: Another"));
+        let errors =
+            read_skill_seeds(&[("a.md", leak(COMPLETE.to_string())), ("b.md", other_title)])
+                .unwrap_err()
+                .join("\n");
+        assert!(
+            errors.contains("b.md: id 00000000-0000-4000-8000-000000000001 is also a.md's"),
+            "{errors}"
+        );
+
+        let other_id = leak(COMPLETE.replace("-000000000001", "-000000000002"));
+        let errors = read_skill_seeds(&[("a.md", leak(COMPLETE.to_string())), ("b.md", other_id)])
+            .unwrap_err()
+            .join("\n");
+        assert!(
+            errors.contains("b.md: title \"A Test Skill\" is also a.md's"),
+            "{errors}"
+        );
+    }
+
+    #[test]
+    fn a_name_that_does_not_resolve_does_not_read() {
+        for (from, to, expected) in [
+            (
+                "  - issue\n  - text\n",
+                "  - issue\n  - txet\n",
+                "`applies_to` names `txet`, which is not a core type",
+            ),
+            (
+                "  - Awaiting review\n",
+                "  - Awaiting reveiw\n",
+                "`attached_to` names `Awaiting reveiw`, which is not a saved query that ships",
+            ),
+            (
+                "  - get_node\n",
+                "  - get_nod\n",
+                "`tools` names `get_nod`, which is not a tool",
+            ),
+            (
+                "offered_for:\n  - issue\n",
+                "offered_for:\n  - spec\n",
+                "`offered_for` names `spec`, which `applies_to` does not",
+            ),
+        ] {
+            let errors = errors_of(&COMPLETE.replace(from, to));
+            assert!(errors.contains(expected), "{expected}: {errors}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_file_does_not_read() {
+        for (text, expected) in [
+            (
+                COMPLETE.replacen("---\n", "", 1),
+                "does not open with a `---`",
+            ),
+            (
+                COMPLETE.replace("---\nThe body.", "The body."),
+                "no closing `---` line",
+            ),
+            (
+                COMPLETE.replace("role: procedure", "role: procedure\nuse-for: typo"),
+                "unknown field `use-for`",
+            ),
+            (
+                COMPLETE.replace("role: procedure", "role: procedure\nrole: tool"),
+                "duplicate field `role`",
+            ),
+            (COMPLETE.replace("role: procedure", "role: lane"), "role"),
+        ] {
+            let errors = errors_of(&text);
+            assert!(errors.contains(expected), "{expected}: {errors}");
+        }
+    }
+
+    /// The ids code names a skill by are ids of shipped skill files.
+    #[test]
+    fn every_named_skill_id_is_a_shipped_skill() {
+        for id in [
+            PLAY_AUTHORING_SKILL_ID,
+            IMPLEMENTING_AN_ISSUE_SKILL_ID,
+            REVIEWING_AN_ISSUE_SKILL_ID,
+            ADDRESSING_REVIEW_FINDINGS_SKILL_ID,
+            ASKING_THE_USER_SKILL_ID,
+            EXPLAINING_SKILL_ID,
+            CREATING_AN_ISSUE_SKILL_ID,
+            EDITING_AN_ISSUE_SKILL_ID,
+            ANSWERING_A_QUESTION_SKILL_ID,
+            QUERY_BUILDING_SKILL_ID,
+            SCHEMA_CHANGING_SKILL_ID,
+        ] {
+            assert!(
+                skill_seeds().iter().any(|seed| seed.id == id),
+                "{id} names no shipped skill"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use nodespace_core::markdown::prepare_nodes_from_template;
 
@@ -1684,7 +827,7 @@ mod tests {
     /// read.
     #[test]
     fn skill_bodies_are_plain_markdown_files_whose_includes_resolve() {
-        for seed in SKILL_SEEDS {
+        for seed in skill_seeds() {
             assert!(
                 !seed.body.starts_with("---"),
                 "{} starts with frontmatter",
@@ -1746,7 +889,7 @@ mod tests {
     /// ones [`SCHEMA_RULES_NOT_IN_PROMPT`] names.
     #[test]
     fn every_interaction_and_procedure_rule_reaches_a_seed_skill() {
-        let included: std::collections::HashSet<&str> = SKILL_SEEDS
+        let included: std::collections::HashSet<&str> = skill_seeds()
             .iter()
             .map(|seed| seed.body)
             .chain(
@@ -1781,7 +924,7 @@ mod tests {
     #[test]
     fn every_skill_that_handles_pull_requests_or_commits_links_them() {
         let mut handles = Vec::new();
-        for seed in SKILL_SEEDS {
+        for seed in skill_seeds() {
             let mut reaches = false;
             for (audience, resolved) in [
                 ("local agent", seed.template().markdown_content),
@@ -1849,7 +992,7 @@ mod tests {
         let prompt_blocks = ["MENTIONED ENTITIES", "EXISTING SCHEMAS"];
 
         let mut leaks = Vec::new();
-        for seed in SKILL_SEEDS {
+        for seed in skill_seeds() {
             let body = without_action_types(&seed.external_body());
             for token in body.split(|c: char| !c.is_alphanumeric() && c != '_') {
                 if tools.contains(&token) {
@@ -1895,7 +1038,7 @@ mod tests {
             .iter()
             .map(|t| t.name())
             .collect();
-        let naming_a_tool: Vec<&str> = SKILL_SEEDS
+        let naming_a_tool: Vec<&str> = skill_seeds()
             .iter()
             .filter(|seed| {
                 seed.use_for
@@ -1911,7 +1054,7 @@ mod tests {
     /// and rendered for it only while its stored guidance is the seed's.
     #[test]
     fn external_skill_body_is_served_for_a_seed_whose_guidance_is_untouched() {
-        for seed in SKILL_SEEDS {
+        for seed in skill_seeds() {
             let stored = seed.template().markdown_content;
             assert_eq!(
                 external_skill_body(seed.id, &stored),
@@ -1942,7 +1085,7 @@ mod tests {
     /// reads them in its own vocabulary.
     #[test]
     fn relationship_rules_reach_both_audiences_from_one_fragment() {
-        let seed = SKILL_SEEDS
+        let seed = skill_seeds()
             .iter()
             .find(|s| s.title == "Relationship Management")
             .expect("Relationship Management must be seeded");
@@ -3285,7 +2428,7 @@ mod tests {
         use crate::local_agent::tools::Tool;
         use nodespace_core::ops::skill_ops::names_identifier;
 
-        for seed in SKILL_SEEDS {
+        for seed in skill_seeds() {
             let body = seed.template().markdown_content;
             for tool in Tool::ALL {
                 let named =

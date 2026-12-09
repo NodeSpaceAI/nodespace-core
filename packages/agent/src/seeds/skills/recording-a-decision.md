@@ -1,3 +1,31 @@
+---
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c13
+title: Recording a Decision
+use_for: >-
+  Record an architecture or design decision the team has made: the choice, the
+  alternatives rejected and the reasons. Also supersede an earlier decision
+  with a new one.
+tools:
+  - create_node
+  - update_node
+  - create_relationship
+  - search_nodes
+  - get_node
+  - create_task
+  - route_clarify
+max_iterations: 12
+not_for: >-
+  Pick up, continue or close out an issue, or mark it done. Write requirements
+  or a spec. Find out why something fails.
+applies_to:
+  - decision
+  - spec
+  - issue
+  - text
+offered_for:
+  - decision
+role: procedure
+---
 A decision records a choice that later work has to respect, and why it was made: what was chosen, what was turned down, and what follows from it. Its title states the decision, and its body is the text beneath it.
 
 WHEN A CHOICE DESERVES A DECISION: record one when a choice limits work beyond the issue it came up in, when it turned down an alternative someone would reasonably propose again, or when undoing it later would be costly. A detail of one issue that nothing else depends on is not a decision: it belongs in that issue.

@@ -22,7 +22,7 @@ import { reportBranchBehind } from "./check-branch-behind";
 import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, registerLockRelease } from "./gate-lock";
 import { describeScope, gateScope } from "./gate-scope";
 import { formatDepsResult, formatPruneResult, freeGiB, freeSpaceRefusal, pruneDeps, pruneIncremental, WORKTREE_INCREMENTAL } from "./gate-disk";
-import { createLogDir, GATE_INFRA_EXIT, runStage, TIERS, type StageSpec } from "./gate-stage";
+import { crateTests, createLogDir, GATE_INFRA_EXIT, runStage, TIERS, type StageSpec } from "./gate-stage";
 
 const MINUTE = 60_000;
 
@@ -83,14 +83,20 @@ if (scope.rust) {
     console.error(refusal);
     process.exit(GATE_INFRA_EXIT);
   }
-  await run(TIERS.typesCheck);
-  await run({ ...TIERS.shapeCheck, timeoutMs: 60 * MINUTE });
-  // First to compile nodespace-core in a fresh worktree, so it gets the cold
-  // build's time, like the Rust tier below.
-  await run({ ...TIERS.nodeTypesCheck, timeoutMs: 60 * MINUTE });
-  // Unlike the merge gate's, this tier compiles as well as tests, in this
-  // worktree's own incremental build — a cold one can take many minutes.
-  await run({ ...TIERS.rust, timeoutMs: 60 * MINUTE });
+  if (scope.rustCrates !== null) {
+    // A change only those crates' tests can see: none of the workspace checks
+    // below reads it. Compiles as well as tests, like the whole tier.
+    await run({ ...crateTests(scope.rustCrates), timeoutMs: 60 * MINUTE });
+  } else {
+    await run(TIERS.typesCheck);
+    await run({ ...TIERS.shapeCheck, timeoutMs: 60 * MINUTE });
+    // First to compile nodespace-core in a fresh worktree, so it gets the cold
+    // build's time, like the Rust tier below.
+    await run({ ...TIERS.nodeTypesCheck, timeoutMs: 60 * MINUTE });
+    // Unlike the merge gate's, this tier compiles as well as tests, in this
+    // worktree's own incremental build — a cold one can take many minutes.
+    await run({ ...TIERS.rust, timeoutMs: 60 * MINUTE });
+  }
   slot.release();
 }
 

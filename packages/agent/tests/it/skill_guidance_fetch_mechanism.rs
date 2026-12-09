@@ -36,7 +36,7 @@
 
 use std::sync::Arc;
 
-use nodespace_agent::skill_pipeline::{external_skill_body, seed_skill_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{external_skill_body, seed_skill_nodes, skill_seeds};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::prepare_nodes_from_template;
 use nodespace_core::models::NodeUpdate;
@@ -78,7 +78,7 @@ async fn seeded_service() -> (NodeService, TempDir) {
 async fn an_untouched_built_in_skill_read_from_the_store_is_served_in_its_cli_form() {
     let (node_service, _temp) = seeded_service().await;
 
-    for seed in SKILL_SEEDS {
+    for seed in skill_seeds() {
         let (_root, node_map, adjacency) = node_service
             .get_subtree_data(seed.id)
             .await

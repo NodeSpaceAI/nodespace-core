@@ -6,9 +6,10 @@
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
 // bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { describe, expect, test } from "bun:test";
-import { classify, describeScope } from "./gate-scope";
+import { $ } from "bun";
+import { AGENT_CRATES, classify, describeScope, isSeedSkillTextOnly, parseBase } from "./gate-scope";
 
-const NONE = { frontend: false, rust: false, skill: false, scripts: false };
+const NONE = { frontend: false, rust: false, skill: false, scripts: false, rustCrates: null };
 
 describe("classify", () => {
   test("a Svelte component change runs the frontend tiers and the scripts tests (the effect allowlist scan)", () => {
@@ -102,6 +103,37 @@ describe("classify", () => {
     expect(classify(["packages/cli/README.md"]).rust).toBe(true);
   });
 
+  test("a seeded skill's text alone runs only the tests of the crates that link nodespace-agent", () => {
+    const files = ["packages/agent/src/seeds/skills/graph-editing.md", "packages/agent/src/seeds/skills/new-skill.md"];
+    expect(isSeedSkillTextOnly(files)).toBe(true);
+    expect(classify(files)).toEqual({ fullReason: null, ...NONE, rust: true, rustCrates: AGENT_CRATES });
+    expect(describeScope(classify(files))).toContain("rust (nodespace-agent, nodespace-daemon, nodespace-cli only)");
+  });
+
+  test.each([
+    [[]],
+    [["packages/agent/src/seeds/skills/graph-editing.md", "packages/agent/src/skill_pipeline.rs"]],
+    [["packages/agent/src/seeds/rules/agent/find-then-act.md"]],
+    [["packages/agent/src/seeds/guidance/identity.md"]],
+    [["packages/agent/src/seeds/skills/example/body.md"]],
+    [["packages/agent/src/seeds/skills/notes.txt"]],
+  ])("%j is not a seeded skill's text alone, so it is not narrowed", (files) => {
+    expect(isSeedSkillTextOnly(files)).toBe(false);
+    expect(classify(files).rustCrates).toBeNull();
+  });
+
+  test("the crates a seeded skill reaches are nodespace-agent and every crate that links it", async () => {
+    const metadata = await $`cargo metadata --format-version 1 --no-deps`.quiet().json();
+    const deps = new Map<string, string[]>(
+      metadata.packages.map((p: { name: string; dependencies: { name: string }[] }) => [p.name, p.dependencies.map((d) => d.name)])
+    );
+    const reaches = (name: string, seen = new Set<string>()): boolean =>
+      name === "nodespace-agent" ||
+      (!seen.has(name) && (deps.get(name) ?? []).some((d) => deps.has(d) && reaches(d, seen.add(name))));
+    const linking = [...deps.keys()].filter((name) => reaches(name)).sort();
+    expect([...AGENT_CRATES].sort()).toEqual(linking);
+  }, 60_000);
+
   test("Markdown outside the Rust crates stays inert", () => {
     expect(classify(["packages/desktop-app/README.md", "docs/guide.md"])).toEqual({ fullReason: null, ...NONE });
   });
@@ -143,4 +175,17 @@ test("describeScope names what runs, what is skipped, and the override", () => {
   expect(text).toContain("running: frontend, scripts");
   expect(text).toContain("skipping: rust, skill");
   expect(text).toContain("NODESPACE_TEST_ALL=1");
+});
+
+describe("parseBase", () => {
+  test("reads the merge gate's base commit", () => {
+    expect(parseBase(["--mode=merge", "--base=2ceadb8b3e"])).toBe("2ceadb8b3e");
+  });
+
+  test.each([[["--mode=merge"]], [["--base="]], [["--base=main"]], [["--base=abc; rm -rf ."]]])(
+    "%j has no usable base, so the full gate runs",
+    (argv) => {
+      expect(parseBase(argv)).toBeNull();
+    }
+  );
 });

@@ -1,3 +1,35 @@
+---
+# The procedure of the "Changes requested" queue, for the session
+# that implemented the issue. Adapted from the address step of
+# `review-triage` (OneRedOak/claude-code-workflows, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a
+title: Addressing Review Findings
+use_for: >-
+  Fix what a code review found: work through each finding it left on the pull
+  request, check each fix with evidence, and send the change back to be
+  reviewed again. Use when the user says the review came back with changes
+  requested, or to work the changes requested queue.
+tools:
+  - run_query
+  - get_node_context
+  - get_node
+  - update_node
+  - create_node
+  - update_task_status
+  - route_clarify
+# The reads, and per finding a test, its tick and its evidence.
+max_iterations: 40
+not_for: Find out why something happened, or write up what was found as a new issue or bug.
+applies_to:
+  - issue
+  - checkbox
+  - text
+offered_for:
+  - issue
+attached_to:
+  - Changes requested
+role: procedure
+---
 This is the whole procedure for dealing with what a review sent back, in the session that implemented the issue and so holds its context. The review is another session's work: do not review the issue again yourself, and do not mark it ready to merge or done.
 
 STEP 1, READ THE FINDINGS: when the user names the issue, read that one. <!-- include: task-context-read --> Otherwise take the next one waiting on its fixes: <!-- include: task-fix-take --> Read the issue with its findings, each with the evidence under it. <!-- include: task-review-read --> The findings are the checkboxes whose text opens with Finding, and each states its source, its confidence, its severity, its decision and its reason. Text nodes that open with Suggestion are optional improvements: take one if it is small and you hold its context, and leave it otherwise. Never record a decision on one.

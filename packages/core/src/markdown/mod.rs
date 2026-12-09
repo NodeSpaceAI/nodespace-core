@@ -1309,9 +1309,10 @@ pub async fn handle_create_nodes_from_markdown(
 // ============================================================================
 //
 // The one input to seeding (ADR-086 §10). Each kind of seeded node is defined
-// by a `const` table in the crate that owns it; a table row becomes a
-// `NodeTemplate`, and `prepare_nodes_from_template` expands that into the
-// nodes `NodeService::seed_nodes_from_templates` reconciles.
+// in the crate that owns it, by a `const` table or, for a built-in skill, by
+// its Markdown file; each entry becomes a `NodeTemplate`, and
+// `prepare_nodes_from_template` expands that into the nodes
+// `NodeService::seed_nodes_from_templates` reconciles.
 
 /// Seeding tier for a [`NodeTemplate`] — labels the node's intended role
 /// (engineering artifact vs. example/workspace content). Reconciliation

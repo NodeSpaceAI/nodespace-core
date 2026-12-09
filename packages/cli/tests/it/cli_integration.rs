@@ -693,7 +693,7 @@ async fn skill_guidance_with_no_task_lists_every_skill_without_a_model() {
             .expect("a listing needs no embedding model")
             .into_inner();
 
-        let mut expected: Vec<(&str, &str)> = nodespace_agent::skill_pipeline::SKILL_SEEDS
+        let mut expected: Vec<(&str, &str)> = nodespace_agent::skill_pipeline::skill_seeds()
             .iter()
             .map(|seed| (seed.title, seed.use_for))
             .collect();
@@ -736,7 +736,7 @@ async fn skill_get_fetches_one_skill_by_name_or_id_with_its_tool_commands() {
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
-    let seed = nodespace_agent::skill_pipeline::SKILL_SEEDS
+    let seed = nodespace_agent::skill_pipeline::skill_seeds()
         .iter()
         .find(|s| s.title == "Node Deletion")
         .expect("Node Deletion is seeded");

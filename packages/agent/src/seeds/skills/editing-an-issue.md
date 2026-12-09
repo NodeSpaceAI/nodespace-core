@@ -1,3 +1,40 @@
+---
+# The change to an issue that exists: its text, its checklist, its
+# priority, its assignee, or cancelling it. Edited in place so its
+# id and links survive.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c22
+title: Editing an Issue
+use_for: Change a filed issue's priority or assignee, retitle it, or cancel it.
+tools:
+  - search_nodes
+  - get_node
+  - get_node_context
+  - update_node
+  - create_node
+  - create_relationship
+  - update_task_status
+  - route_clarify
+# A find, a read, the change, and a repair.
+max_iterations: 8
+# Its `not_for` is ordered as measured. "rename the to-do to buy oat
+# milk" ranks this skill above every tool skill unless the plain
+# to-do is named, and named anywhere but second it fails to lower
+# that score or lets this skill take "mark the export issue done"
+# from Completing an Issue. "or keeps going wrong" keeps "find out
+# why the sync keeps dropping edits" with Diagnosing a Bug, which
+# holds it by a narrow margin.
+not_for: >-
+  It won't let me mark an issue done. Rename or change a plain to-do. Find out
+  why something fails or keeps going wrong. Pick up, continue or close out an
+  issue. Write requirements or a spec.
+applies_to:
+  - issue
+  - checkbox
+  - header
+  - text
+  - person
+role: procedure
+---
 An issue that exists is changed in place, never deleted and written again, so that its id, its links and every mention of it survive. This covers its title, its brief, its checklist, its priority and cancelling it. Filing new work is Creating an Issue, and closing finished work is Completing an Issue.
 
 STEP 1, FIND THE ISSUE: when the user names it by id, read that one. Otherwise look it up. <!-- include: issue-find --> When more than one could be meant, ask the user which with Asking the User. Then read it whole, with each part's id and version. <!-- include: section-read -->

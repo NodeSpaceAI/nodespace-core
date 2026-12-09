@@ -2,7 +2,7 @@
 //!
 //! The guidance itself is seed content: the resident prompt's sections are
 //! the Markdown bodies of [`crate::prompt_assembler::GUIDANCE_SEEDS`], and the
-//! skills' are those of [`crate::skill_pipeline::SKILL_SEEDS`]. This module
+//! skills' are those of [`crate::skill_pipeline::skill_seeds()`]. This module
 //! holds what must stay true of that text: what the resident sections may and
 //! may not say, and the eval-contamination check across every model-facing
 //! guidance string.

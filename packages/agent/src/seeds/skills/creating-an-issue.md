@@ -1,3 +1,39 @@
+---
+# Adapted from the triage procedure of `mattpocock/skills` (MIT
+# licensed). Found by the skill match whenever a change that did not
+# come from a spec is about to be recorded. Shaping happens here, at
+# creation: nothing is triaged later.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c17
+title: Creating an Issue
+use_for: >-
+  Record newly found work that has no spec as an issue: a bug report, a chore,
+  or a follow-up found in the middle of other work. Check it is not already
+  built or declined, reproduce the bug, and write its brief and checklist so
+  it is ready the moment it exists.
+tools:
+  - search_nodes
+  - get_node
+  - get_related_nodes
+  - create_node
+  - update_node
+  - create_relationship
+  - update_task_status
+  - create_question_task
+  - create_task
+  - route_clarify
+# Two finds, the issue, its brief and checklist, the project link, and
+# the question that settles its size.
+max_iterations: 14
+applies_to:
+  - issue
+  - spec
+  - checkbox
+  - text
+  - decision
+offered_for:
+  - issue
+role: procedure
+---
 An issue is one change that one pull request delivers. Work that did not come out of a spec still has to be shaped before anyone can take it: a bug, a chore, something found in the middle of other work, a finding that was deferred. It is shaped when it is created, by whoever creates it, so that it is ready the moment it exists: one issue with a brief and a checklist, in its software project.
 
 This procedure is adapted from the triage procedure of `mattpocock/skills` (MIT licensed), with its labels and state machine left out: whether an issue is ready is a search the procedure Implementing an Issue runs (an open issue with a checklist, no unfinished blocker, and nothing a rule would refuse to start), and its category is whatever its brief says.

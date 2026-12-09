@@ -1,3 +1,28 @@
+---
+# Adapted from `grilling` (mattpocock/skills, MIT) with the decision
+# brief of gstack (MIT). Attached to the board the planning
+# procedures are attached to, so a spec carries it, and
+# named by those procedures. Its description finds it with no task.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c15
+title: Asking the User
+use_for: >-
+  Work through something unclear with the user, one question at a time, until
+  nothing is assumed. Use when the user says this is unclear or they are not
+  sure what they want, when a request is ambiguous, or when they want to think
+  something through.
+tools:
+  - route_clarify
+  - search_nodes
+  - get_node
+  - get_node_context
+# A lookup, and a question per round.
+max_iterations: 6
+# Separates it from Explaining on the request that is not a decision.
+not_for: The user does not understand something or asks what it means.
+attached_to:
+  - Specs by status
+role: procedure
+---
 Use this to reach a shared understanding with the user by working through the open decisions with them, and to act on none of them until they have answered. It is for a request that is ambiguous, for a user who says they are not sure what they want or asks to think something through, and before a spec is written.
 
 MAP THE OPEN DECISIONS: list every decision the work needs and what each one depends on, as a tree in which one decision opens others. The questions you can ask now are the ones whose prerequisites are already settled: that is the frontier. A question whose answer depends on one still open waits for a later round.

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nodespace_agent::local_agent::tools::{GraphToolExecutor, Tool};
-use nodespace_agent::skill_pipeline::{seed_tool_nodes, SKILL_SEEDS};
+use nodespace_agent::skill_pipeline::{seed_tool_nodes, skill_seeds};
 use nodespace_agent::{AgentToolExecutor, ToolResult};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::Node;
@@ -197,7 +197,7 @@ fn run_query_is_registered_seeded_and_offered() {
     assert_eq!(seeded.root_properties["cli_command"], "nodespace query run");
 
     assert!(
-        SKILL_SEEDS
+        skill_seeds()
             .iter()
             .any(|skill| skill.tools.contains(&"run_query")),
         "no seeded skill offers run_query, so the built-in agent could never call it"

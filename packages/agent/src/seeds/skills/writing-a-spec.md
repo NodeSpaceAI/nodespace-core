@@ -1,3 +1,38 @@
+---
+# Adapted from `to-spec` (mattpocock/skills, MIT). Attached to
+# "Specs by status", so a spec carries it. It names Asking the User.
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0d
+title: Writing a Spec
+use_for: >-
+  Write a spec: capture a feature's objective, boundaries, where its tests go
+  and its success criteria as a draft spec for the user to approve. Use when
+  the user wants to spec out a feature, write its requirements or acceptance
+  criteria, or approve, revise or supersede a spec.
+# `route_clarify` is how the skill asks before an approval, and
+# `create_relationship` links the decisions the spec records.
+tools:
+  - create_node
+  - update_node
+  - create_relationship
+  - search_nodes
+  - get_node
+  - route_clarify
+# A find, the spec, a header and its items for each section, a
+# criterion each, and the question. A call is an iteration.
+max_iterations: 40
+not_for: Plan out how to build something.
+applies_to:
+  - spec
+  - decision
+  - checkbox
+  - header
+  - text
+offered_for:
+  - spec
+attached_to:
+  - Specs by status
+role: procedure
+---
 A spec is a proposal for a change that needs more than one issue: what is being built, what is out of bounds, and the conditions the finished work must meet. It is written and approved before the work, and its issues are cut from it. Write it from what the user has told you and what already exists, never from a guess.
 
 WHAT EACH RECORD IS FOR: a spec proposes a change and is judged once, when it is approved. A design page describes how a part of the system works as decided, in the present tense, whether or not the code does it yet; what is not built yet is tracked by issues, never marked on the page. A decision records one choice and its reason. An issue is one change that one pull request delivers.

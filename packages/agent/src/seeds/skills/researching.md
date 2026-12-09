@@ -1,3 +1,32 @@
+---
+# Attached to "Decisions by status": a proposed decision is waiting
+# on facts, and the cited answer is what settles it. Adapted from
+# `research` (mattpocock/skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1e
+title: Researching
+use_for: >-
+  Look up an external technical fact in primary sources, such as a library's
+  documentation, a standard or a licence, and cite the source of each claim.
+  Use when the user asks to research what a library, standard or licence says.
+tools:
+  - search_nodes
+  - search_semantic
+  - get_node
+  - create_node
+  - create_relationship
+  - route_clarify
+max_iterations: 16
+not_for: Write requirements or a spec.
+applies_to:
+  - decision
+  - spec
+  - issue
+  - header
+  - text
+attached_to:
+  - Decisions by status
+role: procedure
+---
 This is the procedure for a question whose answer is a fact that has to be found in sources outside the conversation: how a library behaves, what a standard requires, what the code does today. It ends in an answer with its sources, written down where the user can find it. When the answer is the user's own preference, use Asking the User. When the answer is already in the user's own notes and records, searching them is enough and needs no procedure. When running code would answer it faster than reading, use Prototyping.
 
 STEP 1, STATE THE QUESTION AND WHAT WOULD COUNT AS AN ANSWER: write the question so that it has an answer a source can give, and say what the answer will be used for. A question too wide to answer is split, and the parts are researched in turn.

@@ -1,3 +1,32 @@
+---
+# Attached to "Specs by status": a design question that running
+# code answers comes up while a spec is written, and its answer is
+# a decision the spec links. Adapted from `prototype`
+# (mattpocock/skills, MIT).
+id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1d
+title: Prototyping
+use_for: >-
+  Build a quick throwaway prototype or spike to try candidate approaches and
+  measure which one works, then discard it. Use when the user asks to
+  prototype, spike or experiment with an approach to see whether it is
+  feasible or faster.
+tools:
+  - search_nodes
+  - get_node
+  - create_node
+  - create_relationship
+  - route_clarify
+max_iterations: 16
+not_for: Link or point one record at another.
+applies_to:
+  - decision
+  - spec
+  - issue
+  - text
+attached_to:
+  - Specs by status
+role: procedure
+---
 This is the procedure for a design question that running code answers faster than asking does. A prototype is a throwaway built to answer one stated question, and it is discarded when the question is answered. What it leaves behind is a recorded decision, never the prototype. When the question is what the user wants, use Asking the User: no prototype answers a preference. When the answer is a fact in a source, use Researching.
 
 STEP 1, STATE THE ONE QUESTION: write the question the prototype answers, as a sentence that has a result, such as "does the sync of ten thousand rows finish in under a second with the batched call". If you cannot state one question, you do not have a prototype to build yet: use Asking the User. Say what each possible answer would change, and if no answer would change anything, do not build it.
