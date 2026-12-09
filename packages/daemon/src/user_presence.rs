@@ -45,7 +45,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 // Tokio's clock, so the tests can pause and advance it; outside a paused test
-// it reads the system's monotonic clock, as `std::time::Instant` does.
+// it reads the system's monotonic clock, as `std::time::Instant` does. `Open`
+// reads it when dropped on a `spawn_blocking` thread, which has the runtime
+// entered and so reads the same clock; a bare `std::thread` would not.
 use tokio::time::Instant;
 
 /// How long the person has to answer before the dialog is closed.
@@ -1019,9 +1021,13 @@ mod tests {
         kept_back_for(&presence, Duration::from_millis(40), "b").await;
         kept_back_for(&presence, Duration::from_millis(80), "c").await;
         kept_back_for(&presence, Duration::from_millis(160), "d").await;
-        // Twice 160 ms would be 320: the cap holds it at 160.
-        kept_back_for(&presence, Duration::from_millis(160), "e").await;
-        assert_eq!(fake.asked(), ["a", "b", "c", "d", "e"]);
+        // Twice 160 ms would be 320: the cap holds it at 160, and it stays
+        // there past the point where the doubling stops growing (17 dialogs).
+        for _ in 0..20 {
+            kept_back_for(&presence, Duration::from_millis(160), "more").await;
+        }
+        assert_eq!(fake.asked().len(), 24);
+        assert_eq!(fake.asked()[..4], ["a", "b", "c", "d"]);
     }
 
     /// Right after a confirmed dialog no new one is shown for a moment, so a
