@@ -1075,16 +1075,18 @@ fn leads_with(ranked: &[SkillCandidate], can: impl Fn(&SkillCandidate) -> bool) 
 ///
 /// What follows the record is what the question is about or the answer the
 /// user dictated, and those words rank the skills of the record's own
-/// subject: "answer the question in comments on the hiring plan about whether
-/// the two backend roles will open in March if the budget is approved" ranked
-/// Commenting on a Node 9th, behind Answering a Question and Graph Editing,
-/// and the agent once wrote such an answer onto the record with
-/// `update_node`. Stage 1 copies dictated words into the query on the
-/// locked model, and every wording measured that kept them out broke other
-/// Stage-1 routing, so the shape is read here instead.
+/// subject, which cannot reply to a comment: "answer the question in comments
+/// on the hiring plan about whether the two backend roles will open in March
+/// if the budget is approved" ranks Commenting on a Node 9th (0.720), with
+/// Answering a Question first (0.879). Stage 1 copies dictated words into the
+/// query on the locked model, and every wording measured that kept them out
+/// broke other Stage-1 routing, so the shape is read here instead.
 ///
 /// English only. "Answer the question Priya asked" with no comment named is
-/// not this shape: an open question can be a task or a lookup.
+/// not this shape: an open question can be a task or a lookup. What it takes
+/// wrongly is a read that opens with one of the verbs: "respond with a
+/// summary of the comments on the caching spec" leads with the commenting
+/// skill, which can read comments too.
 pub fn is_reply_shaped(query: &str) -> bool {
     const REPLYING_VERBS: [&str; 3] = ["answer", "reply", "respond"];
     let lowered = query.trim().to_lowercase();
@@ -1179,7 +1181,8 @@ where
     let ranked = retrieve(query.to_string(), RETRIEVAL_FETCH).await?;
     // Asked for as many as an add's second search, for the same reason:
     // only one of them is kept, and a workspace's own types can fill the
-    // first places of a shorter ranking.
+    // first places of a shorter ranking. The two shapes open with different
+    // verbs, so at most one of them applies.
     if is_new_kind_shaped(query) && !leads_with(&ranked, skill_can_define_a_type) {
         let second = retrieve(new_kind_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
         return Ok(with_the_best_match(
@@ -3353,6 +3356,14 @@ mod tests {
         ] {
             assert!(!is_reply_shaped(query), "{query:?}");
         }
+    }
+
+    #[test]
+    fn a_read_that_opens_with_a_replying_verb_is_reply_shaped() {
+        // Taken wrongly, and documented on `is_reply_shaped`.
+        assert!(is_reply_shaped(
+            "respond with a summary of the comments on the caching spec"
+        ));
     }
 
     const REPLY: &str =

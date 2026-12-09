@@ -1206,7 +1206,7 @@ async fn stage1_reformulation_for_a_question_put_down_for_someone() {
             let decision = run_stage1(&engine, message).await;
             println!(
                 "QTASK[{rep}] {:?} -> {decision:?}",
-                &message[..message.len().min(48)]
+                message.chars().take(48).collect::<String>()
             );
         }
     }
@@ -1243,7 +1243,7 @@ async fn stage1_dictated_replies_lead_with_the_commenting_skill() {
             let decision = run_stage1(&engine, message).await;
             println!(
                 "DICTATED[{rep}] {:?} -> {decision:?}",
-                &message[..message.len().min(48)]
+                message.chars().take(48).collect::<String>()
             );
             let Some(RouteDecision::Query(query)) = decision else {
                 failures.push(format!(

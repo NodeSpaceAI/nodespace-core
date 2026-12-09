@@ -234,9 +234,9 @@ const FIXTURES: TaskScenario[] = [
     expected: { kind: "comment-reply", under: "reviewComment", says: /staging/i },
   },
   // The answer is dictated, and Stage 1 copies it into the routing query,
-  // where it outranked the comment skill: the agent then wrote the answer
-  // onto the decision with update_node. Retrieval reads the query's reply
-  // shape and adds the commenting skill (routing::is_reply_shaped).
+  // where it ranks the decision's own skills above the comment skill.
+  // Retrieval reads the query's reply shape and adds the commenting skill
+  // (routing::is_reply_shaped).
   {
     id: "comment-reply-dictated",
     scenario: "A question in a decision's comments is answered with a reply under it, the answer dictated",
