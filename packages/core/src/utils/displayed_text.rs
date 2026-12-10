@@ -40,8 +40,22 @@ static HEADER_MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{1,6}\s+"
 /// the box instead.
 static CHECKBOX_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^- \[[ xX]\] ").unwrap());
 
-/// An ordered-list line's stored `1.`, which the app renumbers.
-static LIST_LINE_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^1\.\s?").unwrap());
+/// An ordered-list line's stored number and dot (`1.`, `2.`, `10.`), which the app
+/// replaces with the line's position; see `without_list_mark`.
+static LIST_LINE_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+\.").unwrap());
+
+/// An ordered-list line without its stored number, dot and one following space.
+/// A dot followed by a digit is a decimal in the line's text (`3.5 cups`), not a
+/// mark, as the app's `ORDERED_LIST_LINE_NUMBER` reads it.
+fn without_list_mark(line: &str) -> &str {
+    match LIST_LINE_MARK.find(line) {
+        Some(mark) if !line[mark.end()..].starts_with(|c: char| c.is_ascii_digit()) => {
+            let rest = &line[mark.end()..];
+            rest.strip_prefix(char::is_whitespace).unwrap_or(rest)
+        }
+        _ => line,
+    }
+}
 
 /// A `[[id]]` or `[[node/id]]` wikilink; the app shows it as a mention when
 /// the id is a UUID or a date.
@@ -110,7 +124,7 @@ fn display_source(core: Option<CoreNodeType>, content: &str) -> Cow<'_, str> {
             content
                 .split('\n')
                 .enumerate()
-                .map(|(i, line)| format!("{}. {}", i + 1, LIST_LINE_MARK.replace(line, "")))
+                .map(|(i, line)| format!("{}. {}", i + 1, without_list_mark(line)))
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),

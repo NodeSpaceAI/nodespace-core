@@ -538,3 +538,59 @@ export function markHighlights(
   };
   return walk(nodes);
 }
+
+/** One line of a numbered list as the view shows it: its number mark and its text. */
+export interface NumberedLine {
+  /** The line's leading `N. `, empty when the line has none. */
+  mark: string;
+  children: ViewNode[];
+}
+
+const NUMBERED_LINE_MARK = /^\d+\. /;
+
+/**
+ * Split rendered ViewNodes into the lines of a numbered list, one per line break at any
+ * depth (a highlight or bold that runs over a break is split with it), and take each
+ * line's leading `N. ` into its own `mark`, so the view can set the numbers in a column
+ * of their own. The text is kept as it is, in order: the marks, the lines' text and one
+ * break between lines read as the same rendered text.
+ */
+export function splitNumberedLines(nodes: ViewNode[]): NumberedLine[] {
+  return splitAtBreaks(nodes).map((line) => takeLineMark(line));
+}
+
+function splitAtBreaks(nodes: ViewNode[]): ViewNode[][] {
+  const lines: ViewNode[][] = [[]];
+  for (const node of nodes) {
+    if (node.type === 'br') {
+      lines.push([]);
+    } else if ('children' in node) {
+      splitAtBreaks(node.children).forEach((part, index) => {
+        if (index > 0) lines.push([]);
+        if (part.length > 0) lines[lines.length - 1].push({ ...node, children: part });
+      });
+    } else {
+      lines[lines.length - 1].push(node);
+    }
+  }
+  return lines;
+}
+
+function takeLineMark(line: ViewNode[]): NumberedLine {
+  const [first, ...rest] = line;
+  if (first?.type === 'text') {
+    const mark = NUMBERED_LINE_MARK.exec(first.content)?.[0];
+    if (mark) {
+      const text = first.content.slice(mark.length);
+      return { mark, children: text ? [{ type: 'text', content: text }, ...rest] : rest };
+    }
+  } else if (first && 'children' in first) {
+    const inner = takeLineMark(first.children);
+    if (inner.mark) {
+      const children =
+        inner.children.length > 0 ? [{ ...first, children: inner.children }, ...rest] : rest;
+      return { mark: inner.mark, children };
+    }
+  }
+  return { mark: '', children: line };
+}

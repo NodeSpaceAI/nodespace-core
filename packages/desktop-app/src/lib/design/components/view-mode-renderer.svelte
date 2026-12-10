@@ -34,6 +34,7 @@
   import {
     markHighlights,
     parseContent,
+    splitNumberedLines,
     type ViewHighlight,
     type ViewNode
   } from './view-mode-parser';
@@ -46,6 +47,11 @@
     displayContent?: string | null;
     disableMarkdown?: boolean;
     enableBlockElements?: boolean; // Enable h2, bullet lists for quote-blocks
+    /**
+     * Set each line as a numbered list item: its leading `N. ` in a column of its own,
+     * its text, wrapped lines included, in the column beside it (ordered lists).
+     */
+    numberedLines?: boolean;
     /** The daemon's displayed text of the node, which the highlights' positions count. */
     displayedText?: string | null;
     /** Where the node's range comments are highlighted in its displayed text. */
@@ -59,6 +65,7 @@
     displayContent = null,
     disableMarkdown = false,
     enableBlockElements = false,
+    numberedLines = false,
     displayedText = null,
     highlights = [],
     activeCommentId = null
@@ -127,10 +134,20 @@
   {/if}
 {/snippet}
 
-<!-- Render all nodes -->
-{#each viewNodes as node}
-  {@render renderNode(node)}
-{/each}
+<!--
+  Render all nodes. Numbered lines keep the rendered text the same as the flat form
+  (each mark's text, each line's text and one <br> between lines), so offsets read from
+  the DOM do not change; the markup stays on one line so no whitespace text is added.
+-->
+{#if numberedLines}
+  {@const lines = splitNumberedLines(viewNodes)}
+  {@const markDigits = Math.max(1, ...lines.map((line) => line.mark.length - 2))}
+  <span class="numbered-lines" style:--numbered-mark-width="{markDigits + 1.5}ch">{#each lines as line, index}<span class="numbered-line__mark">{line.mark}</span>{#each line.children as child}{@render renderNode(child)}{/each}{#if index < lines.length - 1}<br>{/if}{/each}</span>
+{:else}
+  {#each viewNodes as node}
+    {@render renderNode(node)}
+  {/each}
+{/if}
 
 <style>
   /* A range comment's highlight: the muted fill behind the text, no underline, since
@@ -220,5 +237,31 @@
   /* Last paragraph shouldn't have bottom margin */
   .quote-paragraph:last-child {
     margin-bottom: 0;
+  }
+
+  /*
+    Numbered lines: each number is set right-aligned in a box exactly
+    --numbered-mark-width wide (wider than the widest number), and every line wrapped
+    after a line's first hangs by that same width, so a line's text and each of its
+    wrapped lines start at one column and nothing is set under a number. The lines stay
+    one run of text with a <br> between them, so they copy as "1. first\n2. second".
+  */
+  .numbered-lines {
+    display: block;
+    text-indent: var(--numbered-mark-width) hanging each-line;
+  }
+
+  .numbered-line__mark {
+    display: inline-block;
+    width: var(--numbered-mark-width);
+    text-align: right;
+    text-indent: 0;
+    white-space: pre; /* the mark's trailing space is kept */
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* An inline-block inside a line (a mention chip) sets its own text without the hang */
+  .numbered-lines :global(*) {
+    text-indent: 0;
   }
 </style>

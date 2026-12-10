@@ -2,30 +2,30 @@
   OrderedListNode - Wraps BaseNode with ordered list-specific functionality
 
   Responsibilities:
-  - Manages "1. " prefix for ordered list items
-  - Provides auto-numbering (sequential 1, 2, 3...) in display mode
-  - Multiline editing with Shift+Enter to add new list items
+  - Stores each line with the number it was written with ("2. second" stays as typed);
+    a line with no number gets the next one
+  - Shows the lines numbered by position (1, 2, 3...) whatever numbers are stored
+  - Multiline editing with Shift+Enter to add the next numbered line
+  - Shows each item with its text and every wrapped line at one column after the
+    number, never under it (numberedLines in ViewModeRenderer); the editing textbox
+    shows the raw lines
   - Forwards all other events to BaseNode
-
-  Integration:
-  - Uses icon registry for proper OrderedListIcon rendering
-  - Maintains compatibility with BaseNode API
-  - Works seamlessly in node tree structure
 -->
 
 <script lang="ts">
-  import { getContext } from 'svelte';
   import BaseNode from './base-node.svelte';
-  import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
   import type {
     ContentChangedDetail,
     CreateNewNodeDetail,
     NodeCallbackProps
   } from '$lib/design/components/node-row-types';
   import { rowNodeFor } from '$lib/design/components/row-node.svelte';
-
-  // Get paneId from context (set by PaneContent)
-  const paneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
+  import {
+    ORDERED_LIST_LINE_NUMBER,
+    insertOrderedListLineBreak,
+    numberOrderedListLines,
+    orderedListDisplayLines
+  } from '$lib/types/ordered-list-node';
 
   // The node is read from the store by id; edits go to the parent through onContentChanged
   let {
@@ -42,121 +42,59 @@
   const nodeType = $derived(row.nodeType);
   const children = $derived(row.children);
 
-  // Cursor positioning constants for Shift+Enter behavior
-  const NEWLINE_LENGTH = 1; // \n character
-  const LIST_PREFIX_LENGTH = 3; // "1. " prefix length
-
-  // Track if we just added prefixes (for cursor adjustment)
-  let pendingCursorAdjustment = $state<number | null>(null);
-
-  // Ordered lists use multiline editing (Shift+Enter for new lines with auto "1. " prefix)
+  // Ordered lists use multiline editing (Shift+Enter adds the next numbered line)
   // Merging into ordered-lists is refused by the plugin's acceptsContentMerge: false
   const editableConfig = { allowMultiline: true };
 
   // Ordered list metadata - enable markdown for inline formatting (bold, italic, code)
   // Note: List structure (1. 2. 3.) is preserved as plain text by marked-config.ts
   let listMetadata = $derived({
-    disableMarkdown: false // Allow inline formatting like **bold**, *italic*, `code`
+    disableMarkdown: false, // Allow inline formatting like **bold**, *italic*, `code`
+    numberedLines: true // Numbers in a column of their own, wrapped lines beside them
   });
 
-  /**
-   * Extract list content for display and add auto-numbering
-   * Edit mode: 1. First item\n1. Second item\n1. Third item
-   * Display mode: 1. First item\n2. Second item\n3. Third item
-   */
-  function extractListForDisplay(content: string): string {
-    // Strip "1. " or "1." from the beginning of each line
-    // Then add sequential numbering (1, 2, 3...)
-    const lines = content.split('\n');
-    const numberedLines = lines.map((line, index) => {
-      const strippedLine = line.replace(/^1\.\s?/, '');
-      return `${index + 1}. ${strippedLine}`;
-    });
-
-    // Join with newlines, preserving structure
-    return numberedLines.join('\n');
-  }
-
-  // Display content: Add sequential numbering for view mode
-  let displayContent = $derived(extractListForDisplay(content));
+  // Display content: lines numbered by position
+  let displayContent = $derived(orderedListDisplayLines(content));
 
   /**
-   * Handle content changes from BaseNode
-   * Add "1. " prefix to all lines before saving (users only type it on first line)
+   * Handle content changes from BaseNode: each line keeps the number typed on it,
+   * and a line with none gets the next one.
    */
   function handleContentChange(detail: ContentChangedDetail) {
-    const userContent = detail.content;
-
-    // Add "1. " prefix to every line that doesn't have it
-    const lines = userContent.split('\n');
-    const prefixedLines = lines.map((line) => {
-      const trimmed = line.trim();
-
-      // Empty line - preserve placeholder with proper spacing
-      if (trimmed === '') {
-        return '1. ';
-      }
-
-      // Already properly formatted with "1. " prefix
-      if (trimmed.startsWith('1. ')) {
-        return line;
-      }
-
-      // Missing space after period: "1." → "1. "
-      if (trimmed.startsWith('1.')) {
-        return line.replace(/^1\./, '1. ');
-      }
-
-      // Malformed prefix (missing dot and/or space): "1Item", "1 Item", "1" → "1. Item"
-      // This handles edge cases from backspace operations where user deletes characters
-      // between "1" and the content, creating intermediate states like "1Item"
-      if (trimmed.startsWith('1')) {
-        return line.replace(/^1\.?\s?/, '1. ');
-      }
-
-      // Missing prefix entirely - add "1. " before content
-      return `1. ${line}`;
-    });
-    const prefixedContent = prefixedLines.join('\n');
-
-    callbacks.onContentChanged?.({ content: prefixedContent });
-
-    // If we have a pending cursor adjustment (from Shift+Enter), apply it
-    if (pendingCursorAdjustment !== null) {
-      import('$lib/services/focus-manager.svelte').then(({ focusManager }) => {
-        focusManager.focusNodeAtPosition(nodeId, pendingCursorAdjustment!, paneId);
-        pendingCursorAdjustment = null; // Clear after use
-      });
-    }
+    callbacks.onContentChanged?.({ content: numberOrderedListLines(detail.content) });
   }
 
   /**
-   * Handle Shift+Enter to position cursor after auto-added "1. " prefix
+   * Handle Shift+Enter: insert a newline followed by the next number with the caret
+   * after it, then notify the controller through an input event. The browser default
+   * is cancelled so the bare newline is not inserted too.
    */
   function handleKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Enter' && event.shiftKey) {
-      // Let the default happen (inserts \n), but track cursor position
-      // After handleContentChange adds "1. ", we'll reposition cursor
-      const textarea = event.target as HTMLTextAreaElement;
-      const cursorPos = textarea.selectionStart;
-
-      // After the \n is inserted and "1. " is added, cursor should be at:
-      // current position + NEWLINE_LENGTH + LIST_PREFIX_LENGTH
-      pendingCursorAdjustment = cursorPos + NEWLINE_LENGTH + LIST_PREFIX_LENGTH;
-    }
+    if (event.key !== 'Enter' || !event.shiftKey) return;
+    if (event.isComposing || event.defaultPrevented) return;
+    const textarea = event.target as HTMLTextAreaElement;
+    if (!(textarea instanceof HTMLTextAreaElement)) return;
+    event.preventDefault();
+    const result = insertOrderedListLineBreak(
+      textarea.value,
+      textarea.selectionStart,
+      textarea.selectionEnd
+    );
+    textarea.value = result.value;
+    textarea.setSelectionRange(result.caret, result.caret);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   /**
    * Handle createNewNode - check if we should convert back to text
    */
   function handleCreateNewNode(detail: CreateNewNodeDetail) {
-
-    // If the content no longer starts with "1.", convert to text node
-    if (detail.currentContent && !detail.currentContent.trim().startsWith('1.')) {
-      // Remove all "1. " prefixes from all lines
+    // If the content no longer starts with a number mark, convert to text node
+    if (detail.currentContent && !ORDERED_LIST_LINE_NUMBER.test(detail.currentContent.trim())) {
+      // Remove the number mark from every line
       const cleanedContent = detail.currentContent
         .split('\n')
-        .map((line: string) => line.replace(/^1\.\s?/, ''))
+        .map((line: string) => line.replace(ORDERED_LIST_LINE_NUMBER, ''))
         .join('\n');
 
       detail.currentContent = cleanedContent;
@@ -201,7 +139,7 @@
     /* width: 100% handled by parent .node-content-wrapper flex child rule */
   }
 
-  /* Apply ordered list styling to the content area only (BaseNode wraps it) */
+  /* The view sets the numbers and the hang of wrapped lines (numberedLines in ViewModeRenderer) */
   .ordered-list-node-wrapper :global(.node__content) {
     display: block;
     position: relative;

@@ -575,10 +575,10 @@ pub fn prepare_nodes_from_markdown(
                     }
                 }
                 ("quote-block", quote_lines.join("\n"), None, None)
-            } else if let Some(num_end) = detect_ordered_list(content_line) {
-                // Ordered list
-                let first_item_content = &content_line[num_end + 2..];
-                let mut list_items = vec![format!("1. {}", first_item_content)];
+            } else if detect_ordered_list(content_line).is_some() {
+                // Ordered list: each line keeps the number it is written with; the
+                // app shows the lines numbered by position
+                let mut list_items = vec![content_line.to_string()];
                 let mut j = i + 1;
                 while j < lines.len() {
                     if lines[j].trim().is_empty() {
@@ -586,9 +586,9 @@ pub fn prepare_nodes_from_markdown(
                         continue;
                     }
                     let next_line = lines[j].trim_start();
-                    if let Some(next_num_end) = detect_ordered_list(next_line) {
+                    if detect_ordered_list(next_line).is_some() {
                         i = j;
-                        list_items.push(format!("1. {}", &next_line[next_num_end + 2..]));
+                        list_items.push(next_line.to_string());
                         j += 1;
                     } else {
                         break;

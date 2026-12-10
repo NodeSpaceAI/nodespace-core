@@ -966,8 +966,9 @@ impl NodeBehavior for QuoteBlockNodeBehavior {
 
 /// Built-in behavior for ordered list nodes
 ///
-/// Ordered list nodes represent auto-numbered list items with CSS counter-based
-/// numbering in the UI. Content includes the "1. " prefix (e.g., "1. First item").
+/// An ordered list node holds a numbered list, one item per line, each line
+/// stored with the number it was written with (e.g. "1. First\n2. Second"). The
+/// app shows the lines numbered by position, whatever numbers are stored.
 ///
 /// # Examples
 ///

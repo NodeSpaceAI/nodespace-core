@@ -210,9 +210,8 @@ fn build_markdown_recursive(
             }
             output.push('\n');
         }
-        Some(crate::models::CoreNodeType::OrderedList) => {
-            output.push_str(&format!("1. {}\n", node.content));
-        }
+        // Everything else, an ordered list included (it stores each line with its
+        // number, so its content is already a markdown list), is its content.
         _ => {
             output.push_str(&node.content);
             output.push_str("\n\n");
@@ -1540,5 +1539,17 @@ mod tests {
             include_title_matches: None,
         };
         assert!(!input.graph_boost.unwrap_or(false));
+    }
+
+    #[test]
+    fn an_ordered_list_renders_as_the_list_it_stores() {
+        let list = Node::new(
+            "ordered-list".to_string(),
+            "1. one\n2. two".to_string(),
+            serde_json::json!({}),
+        );
+        let mut output = String::new();
+        build_markdown_recursive(&list, &HashMap::new(), &HashMap::new(), &mut output, 0, 1);
+        assert_eq!(output, "1. one\n2. two\n\n");
     }
 }
