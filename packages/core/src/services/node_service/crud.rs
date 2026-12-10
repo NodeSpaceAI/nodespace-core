@@ -1659,7 +1659,7 @@ impl NodeService {
             node_type: Some(updated.node_type.clone()),
             content: Some(updated.content.clone()),
             properties: Some(updated.properties.clone()),
-            title: title_update,
+            title: title_update.clone(),
             lifecycle_status: None, // Schema update doesn't change lifecycle_status
             ..Default::default()
         };
@@ -1679,6 +1679,17 @@ impl NodeService {
             .map_err(NodeServiceError::from_store)?;
 
         // NOTE: NodeUpdated event is now automatically emitted by store notifier
+
+        #[cfg(feature = "nlp")]
+        {
+            let mut stored = updated.clone();
+            if let Some(title) = title_update {
+                stored.title = title;
+            }
+            if self.update_changes_embedded_text(&existing, &stored).await {
+                self.queue_root_for_embedding(id).await;
+            }
+        }
 
         // Sync mentions if content changed
         if content_changed {
@@ -1812,6 +1823,11 @@ impl NodeService {
         // `SqliteStore::update_node_in_tx` (mirrors `update_node`'s own
         // "exactly one version bump per call" statement).
         updated.version += 1;
+
+        #[cfg(feature = "nlp")]
+        if self.update_changes_embedded_text(&existing, &updated).await {
+            tx.defer_embedding_queue(id);
+        }
 
         self.emit_event_in_tx(
             tx,
@@ -1965,6 +1981,11 @@ impl NodeService {
             NodeServiceError::version_conflict(id, existing.version, actual_version)
         })?;
 
+        #[cfg(feature = "nlp")]
+        if self.update_changes_embedded_text(&existing, &node).await {
+            tx.defer_embedding_queue(id);
+        }
+
         self.emit_event_in_tx(
             tx,
             DomainEvent::NodeUpdated {
@@ -2087,17 +2108,24 @@ impl NodeService {
                 .await;
         }
 
-        // Queue root for embedding regeneration if content changed (root-aggregate model),
-        // or if the node was archived or unarchived: an unarchived node is
-        // embedded again, and an archived child leaves its root's aggregate
-        // (ADR-087 §2). An archived root's own vectors went with the write.
+        // Queue the root for embedding regeneration (root-aggregate model)
+        // when the update changed the text the node puts into it: its
+        // content, or a property its behavior embeds, such as a skill's
+        // `use_for`. Archiving or unarchiving counts as well: an unarchived
+        // node is embedded again, and an archived child leaves its root's
+        // aggregate (ADR-087 §2). An archived root's own vectors went with
+        // the write.
         // Fire-and-forget: don't block the update response on embedding queue operations
         #[cfg(feature = "nlp")]
-        let participation_changed = previous.as_ref().is_some_and(|previous| {
-            crate::governance::participation_changed(previous, &updated_node)
-        });
+        let embedded_text_changed = match previous.as_ref() {
+            Some(previous) => {
+                self.update_changes_embedded_text(previous, &updated_node)
+                    .await
+            }
+            None => content_changed,
+        };
         #[cfg(feature = "nlp")]
-        if content_changed || participation_changed {
+        if embedded_text_changed {
             let store = self.store.clone();
             let behaviors = self.behaviors.clone();
             let node_id = id.to_string();

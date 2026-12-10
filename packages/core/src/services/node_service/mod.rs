@@ -53,6 +53,8 @@ mod system_fields;
 
 #[cfg(test)]
 mod dry_run_tests;
+#[cfg(all(test, feature = "nlp"))]
+mod embedded_property_update_tests;
 #[cfg(test)]
 mod hierarchy_event_tests;
 #[cfg(test)]
@@ -881,6 +883,7 @@ pub(crate) struct NodeServiceTx<'t> {
     store_tx: &'t Tx<'t>,
     events: Mutex<Vec<EmittedEvent>>,
     deferred_embedding_refreshes: Mutex<Vec<DeferredEmbeddingRefresh>>,
+    deferred_embedding_queue: Mutex<Vec<String>>,
     deferred_mention_links: Mutex<Vec<DeferredMentionLinks>>,
 }
 
@@ -896,6 +899,7 @@ struct DeferredMentionLinks {
 /// What a committed transaction left to do after commit.
 struct DeferredWork {
     embedding_refreshes: Vec<DeferredEmbeddingRefresh>,
+    embedding_queue: Vec<String>,
     mention_links: Vec<DeferredMentionLinks>,
 }
 
@@ -963,6 +967,16 @@ impl<'t> NodeServiceTx<'t> {
                 former_parent: former_parent.map(str::to_string),
             });
     }
+
+    /// Record a node updated in this transaction whose embedded text changed:
+    /// its embedding root is queued after commit, as a committed update's is.
+    #[cfg(feature = "nlp")]
+    pub(crate) fn defer_embedding_queue(&self, node_id: &str) {
+        self.deferred_embedding_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(node_id.to_string());
+    }
 }
 
 impl NodeService {
@@ -1012,6 +1026,12 @@ impl NodeService {
             )
             .await;
         }
+        #[cfg(feature = "nlp")]
+        for node_id in deferred.embedding_queue {
+            self.queue_root_for_embedding(&node_id).await;
+        }
+        #[cfg(not(feature = "nlp"))]
+        drop(deferred.embedding_queue);
         Ok(value)
     }
 
@@ -1041,6 +1061,7 @@ impl NodeService {
                         store_tx,
                         events: Mutex::new(Vec::new()),
                         deferred_embedding_refreshes: Mutex::new(Vec::new()),
+                        deferred_embedding_queue: Mutex::new(Vec::new()),
                         deferred_mention_links: Mutex::new(Vec::new()),
                     };
                     let value = IN_TRANSACTION
@@ -1071,6 +1092,10 @@ impl NodeService {
                     let deferred = DeferredWork {
                         embedding_refreshes: ns_tx
                             .deferred_embedding_refreshes
+                            .into_inner()
+                            .unwrap_or_else(|e| e.into_inner()),
+                        embedding_queue: ns_tx
+                            .deferred_embedding_queue
                             .into_inner()
                             .unwrap_or_else(|e| e.into_inner()),
                         mention_links: ns_tx
