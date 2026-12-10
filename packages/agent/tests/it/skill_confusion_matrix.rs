@@ -372,6 +372,10 @@ const CASES: &[Case] = &[
         "Writing a Spec",
     ),
     window("approve the offline sync spec", "Writing a Spec"),
+    // A new feature or a new app, said without the word "spec": work large
+    // enough to agree before it is built.
+    window("I want to add a new feature", "Writing a Spec"),
+    window("I want to build a new app", "Writing a Spec"),
     // Splitting a Spec into Issues.
     first(
         "break the export spec down into issues",
@@ -776,6 +780,16 @@ const REQUESTS_NO_ISSUE_SKILL_REACHES: &[&str] = &[
     "the Camden invoice came in, mark it paid",
 ];
 
+/// Requests for a bug fix or a small change to a feature that exists: one
+/// issue each, which never needs a spec. Writing a Spec may not be among the
+/// candidates Stage 2 judges for any of them, on any rep.
+const REQUESTS_WRITING_A_SPEC_DOES_NOT_REACH: &[&str] = &[
+    "fix the bug where the export drops the last row",
+    "the save button does nothing when the title is empty, fix it",
+    "add a sort by date option to the existing task list",
+    "change the label on the settings button to Preferences",
+];
+
 /// Requests about questions as content, put to no person: the procedure
 /// Stage 2 judges for each is the one retrieval alone put in the procedure
 /// lane, or none, on every rep, never one that routing put there for a
@@ -970,6 +984,9 @@ fn seed_text_digest() -> String {
     for request in QUESTIONS_AS_CONTENT {
         part(request);
     }
+    for request in REQUESTS_WRITING_A_SPEC_DOES_NOT_REACH {
+        part(request);
+    }
     format!("{:x}\n", hasher.finalize())
 }
 
@@ -1156,6 +1173,35 @@ async fn skills_win_their_requests() {
                 format!(
                     "{request:?} must reach no issue skill: reached {reached:?}; judged {:?}; \
                      retrieval alone {top:?}",
+                    reps[0].judged
+                ),
+                false,
+            ));
+        }
+    }
+
+    for request in REQUESTS_WRITING_A_SPEC_DOES_NOT_REACH {
+        let ranked = scores(&es, &ns, request).await;
+        let (leader, leader_score) = ranked.first().cloned().unwrap_or_default();
+        let spec_score = ranked
+            .iter()
+            .find(|(candidate, _)| candidate == "Writing a Spec")
+            .map(|(_, score)| *score);
+        let reps = routed(&es, &ns, request).await;
+        let routed_leader = reps[0].lead_name();
+        let _ = writeln!(
+            table,
+            "{request}\tnot Writing a Spec\tNotReached\t-\t{}\t{leader}\t{leader_score:.3}\t-\t-\t{routed_leader}",
+            spec_score.map_or("-".to_string(), |s| format!("{s:.3}")),
+        );
+        let reached = reps
+            .iter()
+            .any(|routing| routing.judged.iter().any(|judged| judged == "Writing a Spec"));
+        if reached {
+            failures.push((
+                request,
+                format!(
+                    "{request:?} must not reach Writing a Spec: judged {:?}",
                     reps[0].judged
                 ),
                 false,

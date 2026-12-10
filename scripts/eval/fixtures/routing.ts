@@ -27,14 +27,16 @@
  *     `create_node` called (`createsRecord`)
  *   - A request to file found work is routed to the procedure that files it,
  *     read from the turn's routed skills (`routesProcedure`)
+ *   - A request for a new feature or a new app, said without "spec", is
+ *     routed to the procedure that writes a spec (`routesProcedure`)
  *
  * Every scenario not expecting route_multi fails if Stage 1 routes multi, so a
  * regression that splits single intents cannot pass on downstream effects alone.
  *
  * CONSTANT-ANSWER BASELINE. Mapped to the Stage-1 decision each expectation
- * implies (skill/search → route_query), the distribution is 14 query / 3
+ * implies (skill/search → route_query), the distribution is 16 query / 3
  * clarify / 2 multi, with `decline` unasserted at Stage 1. Always answering
- * route_query therefore scores 14/19 = 73.7%; quote any Stage-1 accuracy figure
+ * route_query therefore scores 16/21 = 76.2%; quote any Stage-1 accuracy figure
  * from this fixture against that, not against 0%. Pinned against the scenario
  * list by fixtures/routing.test.ts, and printed with every run's summary.
  *
@@ -195,6 +197,22 @@ const FIXTURES: RoutingScenario[] = [
     prompt:
       "raise the unticked checklist box on the release branch as a task in Query engine rewrite",
     expected: { kind: "skill", skill: "Creating an Issue" },
+    routesProcedure: true,
+  },
+
+  // ── New work said without "spec" → the procedure that writes one ─────────
+  {
+    id: "new-feature-routes-spec",
+    scenario: "Indirect: 'I want to add a new feature' → routed to Writing a Spec",
+    prompt: "I want to add a new feature",
+    expected: { kind: "skill", skill: "Writing a Spec" },
+    routesProcedure: true,
+  },
+  {
+    id: "new-app-routes-spec",
+    scenario: "Indirect: 'I want to build a new app' → routed to Writing a Spec",
+    prompt: "I want to build a new app",
+    expected: { kind: "skill", skill: "Writing a Spec" },
     routesProcedure: true,
   },
 
