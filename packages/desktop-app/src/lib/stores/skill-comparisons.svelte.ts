@@ -11,14 +11,24 @@
  *
  * Saves are compared as they persist, which can be while the user is still
  * typing, so the store also knows which skills are being edited: a skill
- * whose name, `use_for` or `not_for` field has focus somewhere. Its toast is
- * hidden while that lasts and shown, for a full SHOW_MS, once focus leaves.
+ * whose name, `use_for` or `not_for` field has focus somewhere (reported
+ * through beginEditing and endEditing), or whose row in an outline is the
+ * node being edited (focusManager.editingNodeId). Its toast is hidden while
+ * that lasts and shown, for a full SHOW_MS, once editing ends.
  */
 
 import type { SkillComparison } from '$lib/services/adapter-core';
+import { focusManager } from '$lib/services/focus-manager.svelte';
 
 /** How long a toast stays once shown, long enough to read the names and pick one. */
 export const SHOW_MS = 10_000;
+
+/**
+ * How often a hidden toast checks whether its skill's row is still being
+ * edited. A row reports no end of editing to this store: its text box can
+ * unmount without a blur, so focusManager is read instead.
+ */
+const EDIT_CHECK_MS = 250;
 
 export interface ShownComparison {
   nodeId: string;
@@ -51,7 +61,7 @@ class SkillComparisons {
       return;
     }
     this.byNode[nodeId] = { skillName, comparison };
-    if (!this.isEditing(nodeId)) this.startTimer(nodeId);
+    this.schedule(nodeId);
   }
 
   dismiss(nodeId: string): void {
@@ -74,12 +84,12 @@ class SkillComparisons {
       return;
     }
     delete this.editingKeys[nodeId];
-    if (this.byNode[nodeId]) this.startTimer(nodeId);
+    if (this.byNode[nodeId]) this.schedule(nodeId);
   }
 
-  /** Whether the user is editing the node's name, `use_for` or `not_for`. */
+  /** Whether the user is editing the node's name, `use_for` or `not_for`, or its outline row. */
   isEditing(nodeId: string): boolean {
-    return (this.editingKeys[nodeId]?.length ?? 0) > 0;
+    return (this.editingKeys[nodeId]?.length ?? 0) > 0 || focusManager.editingNodeId === nodeId;
   }
 
   clear(): void {
@@ -89,11 +99,19 @@ class SkillComparisons {
     this.editingKeys = {};
   }
 
-  private startTimer(nodeId: string): void {
+  /**
+   * Dismiss the comparison SHOW_MS after it is shown. While its skill is
+   * being edited it is not shown, so check again shortly instead; a field
+   * that reports its end of editing reschedules at once.
+   */
+  private schedule(nodeId: string): void {
     this.stopTimer(nodeId);
+    const editing = this.isEditing(nodeId);
     this.timers.set(
       nodeId,
-      setTimeout(() => this.dismiss(nodeId), SHOW_MS)
+      editing
+        ? setTimeout(() => this.schedule(nodeId), EDIT_CHECK_MS)
+        : setTimeout(() => this.dismiss(nodeId), SHOW_MS)
     );
   }
 

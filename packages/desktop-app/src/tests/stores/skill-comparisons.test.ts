@@ -2,10 +2,12 @@
  * skillComparisons: what the close-skills toast shows and for how long. A
  * comparison is shown only while its skill is not being edited, for SHOW_MS
  * from when it is shown; editing hides it and stops the clock, and leaving
- * the field shows it again for a full SHOW_MS.
+ * the field shows it again for a full SHOW_MS. A skill whose outline row is
+ * the node being edited counts as being edited too.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { skillComparisons, SHOW_MS } from '$lib/stores/skill-comparisons.svelte';
+import { focusManager } from '$lib/services/focus-manager.svelte';
 import type { SkillComparison } from '$lib/services/adapter-core';
 
 const close: SkillComparison = {
@@ -23,6 +25,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  focusManager.clearEditing();
   skillComparisons.clear();
   vi.useRealTimers();
 });
@@ -63,6 +66,24 @@ describe('skillComparisons', () => {
     skillComparisons.endEditing('s1', 'field');
 
     expect(shownIds()).toEqual(['s1']);
+  });
+
+  it('hides it while the skill is the outline row being edited, then shows it for a full SHOW_MS', () => {
+    focusManager.focusNode('s1', 'pane-1');
+    skillComparisons.record('s1', 'Expense reports', close);
+    expect(shownIds()).toEqual([]);
+
+    // A rename typed in the row: the clock does not run out while it lasts.
+    vi.advanceTimersByTime(SHOW_MS * 2);
+    expect(shownIds()).toEqual([]);
+
+    focusManager.clearEditing();
+    expect(shownIds()).toEqual(['s1']);
+    // The store notices within one check, then counts a full SHOW_MS.
+    vi.advanceTimersByTime(250 + SHOW_MS - 1);
+    expect(shownIds()).toEqual(['s1']);
+    vi.advanceTimersByTime(1);
+    expect(shownIds()).toEqual([]);
   });
 
   it('stays hidden until every field editing the skill has let go', () => {
