@@ -1619,6 +1619,39 @@ mod tests {
         assert_eq!(tool.program_sha256, Some(sha_of("/test/bin/git")));
     }
 
+    /// An ACP launch that is given credentials stands on this same approval:
+    /// only a tool the gate admits, with its record in effect, gives one, and
+    /// it carries the program content that record pinned.
+    #[tokio::test]
+    async fn an_acp_launch_is_confirmed_only_by_an_approval_in_effect() {
+        use crate::acp::{AcpApproval, AcpLaunch};
+        let (ns, key, _tmp) = rig().await;
+        let id = tool(&ns, "lookup").await;
+        assert!(AcpApproval::confirmed(&ns, &key, &id).await.is_err());
+        let p = preview(&ns, &key, &id).await.unwrap();
+        approve(&ns, &key, &id, &p.digest).await.unwrap();
+        let launch = AcpLaunch {
+            program: "/test/bin/git".into(),
+            args: vec!["log".into(), "{q}".into()],
+            secrets: vec![nodespace_types::EnvSecret {
+                name: "TOKEN".into(),
+                secret: "keychain:tok".into(),
+            }],
+            approval: Some(AcpApproval::confirmed(&ns, &key, &id).await.unwrap()),
+            ..AcpLaunch::default()
+        };
+        assert_eq!(
+            launch.confirmed_pin().await.unwrap(),
+            Some(sha_of("/test/bin/git"))
+        );
+        // Turned off and on again: the approval ended, and a confirmation
+        // taken before stands for nothing.
+        set_properties(&ns, &id, json!({ "enabled": false })).await;
+        set_properties(&ns, &id, json!({ "enabled": true })).await;
+        assert!(AcpApproval::confirmed(&ns, &key, &id).await.is_err());
+        assert!(launch.confirmed_pin().await.is_err());
+    }
+
     /// A write that fails takes back the record it made, so nothing it left
     /// behind can make a later state count as approved.
     #[tokio::test]
