@@ -90,6 +90,26 @@ describe('SkillComparisonPanel', () => {
     expect(other.queryByTestId('skill-comparison')).toBeNull();
   });
 
+  it('is hidden while the skill is being edited, and shows the latest list after', async () => {
+    skillComparisons.record('s1', {
+      closest: [{ id: 'a', name: 'Travel claims', similarity: 0.8, useFor: 'x', notFor: null }],
+      unavailable: null
+    });
+    skillComparisons.beginEditing('s1', 'field');
+    const { queryByTestId, getByTestId } = render(SkillComparisonPanel, { nodeId: 's1' });
+    expect(queryByTestId('skill-comparison')).toBeNull();
+
+    skillComparisons.record('s1', {
+      closest: [{ id: 'b', name: 'Invoices', similarity: 0.7, useFor: 'y', notFor: null }],
+      unavailable: null
+    });
+    skillComparisons.endEditing('s1', 'field');
+    await tick();
+
+    expect(getByTestId('skill-comparison').textContent).toContain('Invoices');
+    expect(getByTestId('skill-comparison').textContent).not.toContain('Travel claims');
+  });
+
   it('hides the list when dismissed', async () => {
     skillComparisons.record('s1', {
       closest: [{ id: 'a', name: 'Travel claims', similarity: 0.8, useFor: 'x', notFor: null }],

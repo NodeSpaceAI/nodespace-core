@@ -4,7 +4,10 @@
   in the other pane, with what it is for and not for, most similar first. No
   score is shown: the similarity orders the list and is not a pass mark. When
   the comparison could not run, it says why. It stays until dismissed or until
-  a later save replaces it, and never blocks or changes a save
+  a later save replaces it, and never blocks or changes a save. It is hidden
+  while the skill's name, use_for or not_for is being edited, so nothing shows
+  while the user is still typing; when they leave the field it shows the
+  latest save's list
   ([Saving a skill returns its closest skills for review](nodespace://6b18516f-3b82-4989-99d8-c0470d431f04)).
 
   Props:
@@ -26,7 +29,7 @@
   }
 </script>
 
-{#if comparison && (comparison.closest.length > 0 || comparison.unavailable)}
+{#if comparison && !skillComparisons.isEditing(nodeId) && (comparison.closest.length > 0 || comparison.unavailable)}
   <Alert variant="warning" class="mt-3" data-testid="skill-comparison">
     <CopyIcon class="h-4 w-4" />
     {#if comparison.unavailable}

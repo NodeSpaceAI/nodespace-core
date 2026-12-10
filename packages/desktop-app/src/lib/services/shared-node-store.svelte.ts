@@ -1774,12 +1774,6 @@ export class SharedNodeStore {
   }
 
   /**
-   * Persist a create, then apply the store's order keys from its reply: the new
-   * edge's and any siblings' a re-spread rewrote. The reply is this client's only
-   * source of those keys — its own relationship events are echo-suppressed — so
-   * without it the optimistic, locally computed key would never be replaced.
-   */
-  /**
    * A generic update of a skill that asks for the skills closest to it, and
    * holds what comes back for the skill's form. Returns the saved node.
    */
@@ -1793,6 +1787,12 @@ export class SharedNodeStore {
     return saved.node;
   }
 
+  /**
+   * Persist a create, then apply the store's order keys from its reply: the new
+   * edge's and any siblings' a re-spread rewrote. The reply is this client's only
+   * source of those keys — its own relationship events are echo-suppressed — so
+   * without it the optimistic, locally computed key would never be replaced.
+   */
   private async persistCreate(
     input: import('$lib/services/backend-adapter').CreateNodeInput
   ): Promise<void> {

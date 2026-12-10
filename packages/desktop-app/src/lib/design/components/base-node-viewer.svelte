@@ -47,6 +47,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   import { updateSchemaField } from '$lib/design/components/schema-field-update';
   import { normalizeCodeBlockContent } from '$lib/design/components/fallback-node-render';
   import { blankRowNode, outlineChildIds } from '$lib/design/components/row-node-read';
+  import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
   import type {
     ContentChangedDetail,
     NodeTypeChangedDetail,
@@ -161,6 +162,27 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
 
   // Track if the viewer header input is being edited (for view/edit mode display)
   let isHeaderBeingEdited = $state(false);
+
+  // While the header is being edited the node's name is being typed, so a
+  // skill's close skills stay hidden until it loses focus (skillComparisons).
+  // The node is the one the edit began on; a viewer closed mid-edit never
+  // reports its blur, so it ends the edit as it goes.
+  const headerEditKey = `viewer-header-${paneId}`;
+  let headerEditNodeId: string | null = null;
+
+  function beginHeaderEdit() {
+    if (!nodeId) return;
+    headerEditNodeId = nodeId;
+    skillComparisons.beginEditing(nodeId, headerEditKey);
+  }
+
+  function endHeaderEdit() {
+    if (!headerEditNodeId) return;
+    skillComparisons.endEditing(headerEditNodeId, headerEditKey);
+    headerEditNodeId = null;
+  }
+
+  onDestroy(endHeaderEdit);
 
   /** A visible row: only its id and how deep it sits. The node itself is read by id. */
   type OutlineRow = { id: string; depth: number };
@@ -1216,9 +1238,14 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         value={isHeaderBeingEdited ? currentViewedNode?.content || '' : headerDisplayValue}
         oninput={(value) => !schemaFormLoader.hasTitleTemplate && handleHeaderInput(value)}
         onfocus={() => {
-          if (!schemaFormLoader.hasTitleTemplate) isHeaderBeingEdited = true;
+          if (schemaFormLoader.hasTitleTemplate) return;
+          isHeaderBeingEdited = true;
+          beginHeaderEdit();
         }}
-        onblur={() => (isHeaderBeingEdited = false)}
+        onblur={() => {
+          isHeaderBeingEdited = false;
+          endHeaderEdit();
+        }}
         readonly={schemaFormLoader.hasTitleTemplate}
         placeholder={schemaFormLoader.hasTitleTemplate
           ? (schemaFormLoader.genericSchema?.titleTemplate ?? 'Untitled')
