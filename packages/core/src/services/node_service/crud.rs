@@ -889,7 +889,7 @@ impl NodeService {
             node.title = self.compute_title(&node, Some(is_root)).await?;
         }
 
-        self.stamp_task_started(None, &mut node).await?;
+        self.stamp_task_dates(None, &mut node).await?;
 
         if self
             .type_is_a(&node.node_type, crate::models::CoreNodeType::Play)
@@ -1639,8 +1639,7 @@ impl NodeService {
 
         self.settle_play_update(&existing, &mut updated, enables_play)
             .await?;
-        self.stamp_task_started(Some(&existing), &mut updated)
-            .await?;
+        self.stamp_task_dates(Some(&existing), &mut updated).await?;
 
         // Sync title when content, node_type, or properties change
         // Schema-driven title_template — also trigger on properties_changed
@@ -1786,8 +1785,7 @@ impl NodeService {
 
         self.settle_play_update(&existing, &mut updated, enables_play)
             .await?;
-        self.stamp_task_started(Some(&existing), &mut updated)
-            .await?;
+        self.stamp_task_dates(Some(&existing), &mut updated).await?;
 
         if content_changed || node_type_changed {
             self.validate_templated_content(&updated).await?;
@@ -1936,8 +1934,7 @@ impl NodeService {
 
         self.settle_play_update(&existing, &mut updated, enables_play)
             .await?;
-        self.stamp_task_started(Some(&existing), &mut updated)
-            .await?;
+        self.stamp_task_dates(Some(&existing), &mut updated).await?;
 
         if content_changed || node_type_changed {
             self.validate_templated_content(&updated).await?;
@@ -2239,8 +2236,7 @@ impl NodeService {
         let play_rules_changed = self
             .settle_play_update(existing, &mut updated, enables_play)
             .await?;
-        self.stamp_task_started(Some(existing), &mut updated)
-            .await?;
+        self.stamp_task_dates(Some(existing), &mut updated).await?;
 
         // Synchronous play validation gate — reject invalid rule changes
         // before persist. Only a write that changes the rules runs it: a
@@ -3213,15 +3209,21 @@ impl NodeService {
         Ok(rules_changed)
     }
 
-    /// Record when work on a task began: a write that moves a task into a
-    /// started status (`in_progress`, or `in_review`, which is work already
-    /// done) sets `started_at` to today when the task has none (ADR-092 §5).
-    /// Every write pipeline that creates or updates a node calls this once
-    /// the properties are re-bucketed. `existing` is `None` on a create.
+    /// Record when work on a task began and when it finished
+    /// ([A task's start and finish dates are stamped in code](nodespace://4cb51772-ad46-4dd5-9a0a-1455a889c68e)):
+    /// a write that moves a task into a started status (`in_progress`, or
+    /// `in_review`, which is work already done) sets `started_at` to today,
+    /// and one that moves it to `done` sets `completed_at` to today, each
+    /// when the task has none. Every write pipeline that creates or updates
+    /// a node calls this once the properties are re-bucketed, so every
+    /// workspace has both dates with nothing to seed or switch on. `existing`
+    /// is `None` on a create, so a task created already started or done is
+    /// stamped too.
     ///
-    /// Only the first start is recorded: a task that already has a
-    /// `started_at`, or whose write sets one, keeps it. A node that is not a
-    /// task is left alone.
+    /// Only the first start and the first finish are recorded: a task that
+    /// already has the date, or whose write sets one, keeps it. A move to
+    /// any other status stamps nothing and clears nothing. A node that is
+    /// not a task is left alone.
     ///
     /// A subtype of `task` is a task here. Each field is read in the bucket
     /// of the schema that declares it for the node's type: a type that adds
@@ -3232,7 +3234,7 @@ impl NodeService {
     ///
     /// A batch create handed properties outside their buckets stores them as
     /// given, and such a node has no status here to read.
-    pub(crate) async fn stamp_task_started(
+    pub(crate) async fn stamp_task_dates(
         &self,
         existing: Option<&Node>,
         updated: &mut Node,
@@ -3240,6 +3242,7 @@ impl NodeService {
         use crate::models::{CoreNodeType, TaskStatus};
         const STATUS: &str = "status";
         const STARTED_AT: &str = "started_at";
+        const COMPLETED_AT: &str = "completed_at";
 
         if !self
             .type_is_a(&updated.node_type, CoreNodeType::Task)
@@ -3248,7 +3251,7 @@ impl NodeService {
             return Ok(());
         }
         let task = CoreNodeType::Task.as_str();
-        // A plain task keeps both fields in its own bucket, which is every
+        // A plain task keeps every field in its own bucket, which is every
         // task write but a subtype's: only a subtype's ownership is resolved.
         let (fields, owners) = if CoreNodeType::Task.is_exactly(&updated.node_type) {
             (Vec::new(), std::collections::HashMap::new())
@@ -3258,7 +3261,6 @@ impl NodeService {
         };
         let bucket_of = |field: &str| owners.get(field).map(String::as_str).unwrap_or(task);
         let status_bucket = bucket_of(STATUS).to_string();
-        let started_bucket = bucket_of(STARTED_AT).to_string();
         let stored = |node: &Node, bucket: &str, field: &str| -> Option<serde_json::Value> {
             node.properties
                 .get(bucket)
@@ -3276,8 +3278,7 @@ impl NodeService {
         let Some(status) = status_of(updated) else {
             return Ok(());
         };
-        let moved = existing.and_then(status_of).as_ref() != Some(&status);
-        if !moved || stored(updated, &started_bucket, STARTED_AT).is_some() {
+        if existing.and_then(status_of).as_ref() == Some(&status) {
             return Ok(());
         }
         // What the status reads as on a task. Only a type that declares the
@@ -3293,7 +3294,18 @@ impl NodeService {
                 &task_fields,
             )
         };
-        if !as_task_status.is_some_and(|status| TaskStatus::from_value(&status).is_started()) {
+        let Some(as_task_status) = as_task_status.map(|s| TaskStatus::from_value(&s)) else {
+            return Ok(());
+        };
+        let stamped = if as_task_status.is_started() {
+            STARTED_AT
+        } else if as_task_status == TaskStatus::Done {
+            COMPLETED_AT
+        } else {
+            return Ok(());
+        };
+        let bucket = bucket_of(stamped).to_string();
+        if stored(updated, &bucket, stamped).is_some() {
             return Ok(());
         }
         let today = chrono::Local::now()
@@ -3302,17 +3314,14 @@ impl NodeService {
             .to_string();
         if let Some(fields) = updated
             .properties
-            .get_mut(&started_bucket)
+            .get_mut(&bucket)
             .and_then(|b| b.as_object_mut())
         {
-            fields.insert(STARTED_AT.to_string(), serde_json::json!(today));
+            fields.insert(stamped.to_string(), serde_json::json!(today));
         } else if let Some(properties) = updated.properties.as_object_mut() {
             // The write named no field of the base type, so its bucket is
             // not there yet.
-            properties.insert(
-                started_bucket.clone(),
-                serde_json::json!({ STARTED_AT: today }),
-            );
+            properties.insert(bucket, serde_json::json!({ stamped: today }));
         }
         Ok(())
     }

@@ -897,6 +897,61 @@ async fn started_at_is_stamped_on_an_issues_first_start() -> Result<()> {
     Ok(())
 }
 
+/// `completed_at` is stamped on an issue's first move to `done`, in the
+/// bucket a task keeps it in, and none of the issue's own statuses stamps it.
+#[tokio::test]
+async fn completed_at_is_stamped_on_an_issues_first_finish() -> Result<()> {
+    let h = Harness::start().await?;
+    let today = chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let id = issue(&h).await?;
+    for status in [
+        "in_progress",
+        "in_review",
+        "changes_requested",
+        "ready_to_merge",
+        "cancelled",
+    ] {
+        h.set_status(&id, status).await?;
+        assert_eq!(
+            h.field(&id, "task", "completed_at").await?,
+            None,
+            "{status}"
+        );
+    }
+    h.set_status(&id, "done").await?;
+    assert_eq!(
+        h.field(&id, "task", "completed_at").await?,
+        Some(json!(today))
+    );
+    assert_eq!(typed(&h, &id).await["completedAt"], json!(today));
+
+    // Only the first finish is recorded.
+    let kept = h
+        .create(
+            "issue",
+            json!({ "status": "open", "completed_at": "2026-01-02" }),
+        )
+        .await?;
+    h.set_status(&kept, "done").await?;
+    assert_eq!(
+        h.field(&kept, "task", "completed_at").await?,
+        Some(json!("2026-01-02"))
+    );
+
+    // Created already done, an issue is stamped as it is created.
+    let born = h.create("issue", json!({ "status": "done" })).await?;
+    assert_eq!(
+        h.field(&born, "task", "completed_at").await?,
+        Some(json!(today))
+    );
+    h.stop().await;
+    Ok(())
+}
+
 /// A status a user adds to `issue` maps to one the issue already has, and a
 /// task rule reads it through both hops.
 #[tokio::test]

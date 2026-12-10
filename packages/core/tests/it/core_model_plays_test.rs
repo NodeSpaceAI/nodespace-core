@@ -2123,3 +2123,102 @@ async fn started_at_is_stamped_on_the_first_start() -> Result<()> {
     h.stop().await;
     Ok(())
 }
+
+/// `completed_at` is stamped on the first move to `done`, and only then, on
+/// every write path that stamps `started_at`.
+#[tokio::test]
+async fn completed_at_is_stamped_on_the_first_finish() -> Result<()> {
+    let h = Harness::start().await?;
+    let today = chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+    let completed = |id: &str| {
+        let id = id.to_string();
+        let h = &h;
+        async move { h.field(&id, "task", "completed_at").await }
+    };
+
+    // Through the update path: open, started, then done.
+    let task = h.task().await?;
+    for status in ["in_progress", "in_review", "cancelled", "open"] {
+        h.set_status(&task, status).await?;
+        assert_eq!(completed(&task).await?, None, "{status}");
+    }
+    h.set_status(&task, "done").await?;
+    assert_eq!(completed(&task).await?, Some(json!(today)));
+
+    // A task finished straight from open is stamped too.
+    let straight = h.task().await?;
+    h.set_status(&straight, "done").await?;
+    assert_eq!(completed(&straight).await?, Some(json!(today)));
+
+    // Only the first finish is recorded: a date already there is kept
+    // through a reopen and a later finish, and a write that names its own
+    // date keeps that one. A reopen leaves the date as it is.
+    let refinished = h
+        .create(
+            "task",
+            json!({ "status": "open", "completed_at": "2026-01-02" }),
+        )
+        .await?;
+    h.set_status(&refinished, "done").await?;
+    h.set_status(&refinished, "in_progress").await?;
+    assert_eq!(completed(&refinished).await?, Some(json!("2026-01-02")));
+    h.set_status(&refinished, "done").await?;
+    assert_eq!(completed(&refinished).await?, Some(json!("2026-01-02")));
+
+    let explicit = h.task().await?;
+    h.set(
+        &explicit,
+        json!({ "status": "done", "completed_at": "2026-02-03" }),
+    )
+    .await?;
+    assert_eq!(completed(&explicit).await?, Some(json!("2026-02-03")));
+
+    // A task created already done is stamped as it is created, on the
+    // single-node path and on the batch and hierarchy ones.
+    let born_done = h.create("task", json!({ "status": "done" })).await?;
+    assert_eq!(completed(&born_done).await?, Some(json!(today)));
+
+    let batch = h
+        .service
+        .bulk_create(vec![Node::new(
+            "task".to_string(),
+            "Batch".to_string(),
+            json!({ "task": { "status": "done" } }),
+        )])
+        .await?
+        .remove(0);
+    assert_eq!(completed(&batch).await?, Some(json!(today)));
+
+    let row = |id: &str, status: &str| {
+        (
+            id.to_string(),
+            "task".to_string(),
+            "Imported".to_string(),
+            None,
+            1.0,
+            json!({ "status": status }),
+        )
+    };
+    let (imported, trusted, unfinished) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    h.service
+        .bulk_create_hierarchy(vec![
+            row(&imported, "done"),
+            row(&unfinished, "in_progress"),
+        ])
+        .await?;
+    h.service
+        .bulk_create_hierarchy_trusted(vec![row(&trusted, "done")])
+        .await?;
+    assert_eq!(completed(&imported).await?, Some(json!(today)));
+    assert_eq!(completed(&trusted).await?, Some(json!(today)));
+    assert_eq!(completed(&unfinished).await?, None);
+    h.stop().await;
+    Ok(())
+}
