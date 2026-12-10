@@ -177,6 +177,9 @@ file a bug: the export button does nothing	Creating an Issue	Window	1	0.878	Crea
 record a chore to upgrade the build tooling	Creating an Issue	Window	1	0.944	Creating an Issue	0.944	Graph Editing	+0.009	Graph Editing
 ask Priya to confirm the API rate limit before I finish the SDK docs	Answering a Question	Window	-	-	Researching	0.847	Researching	-	Schema Creation
 put a question to Marcus about which database region we picked, the deploy checklist waits on his answer	Answering a Question	Window	1	0.902	Answering a Question	0.902	Play Workflow State	+0.019	Play Workflow State
+put down a question for Anoop about whether the migration guide covers v1 export format or only v2	Answering a Question	Window	-	-	Deprecating and Migrating	0.894	Deprecating and Migrating	-	Bulk Import
+ask Anoop about migration guide coverage for v1 export format or just v2 and wait until he replies before writing the migration guide	Answering a Question	Window	-	-	Deprecating and Migrating	0.920	Deprecating and Migrating	-	Bulk Import
+create a question for Anoop to decide between v1 exports and v2 only before Write the migration guide can move	Answering a Question	Window	-	-	Building and Changing a View	0.878	Building and Changing a View	-	Bulk Import
 create an issue for Anoop regarding v1 export format or only v2 coverage of the migration guide	Creating an Issue	Window	1	0.914	Creating an Issue	0.914	Bulk Import	+0.016	Bulk Import
 create an issue for Priya to confirm the API rate limit before finishing SDK docs	Creating an Issue	Window	1	0.922	Creating an Issue	0.922	Node Creation	+0.065	Node Creation
 create an issue for Marcus about which database region we picked that is blocking the deploy checklist	Creating an Issue	Window	1	0.911	Creating an Issue	0.911	Play Workflow State	+0.043	Graph Editing
@@ -225,3 +228,6 @@ move the dentist reminder to Tuesday	no issue skill	NotReached	-	-	Answering a Q
 cancel the to-do to buy milk	no issue skill	NotReached	-	-	Answering a Question	0.806	-	-	Node Deletion
 never mind the roofer task, drop it	no issue skill	NotReached	-	-	Answering a Question	0.855	-	-	Graph Editing
 the Camden invoice came in, mark it paid	no issue skill	NotReached	-	-	Answering a Question	0.769	-	-	Graph Editing
+add these questions to the interview template	its own procedure	KeepsProcedure	-	-	Answering a Question	0.849	Answering a Question	-	Node Creation
+convert this question to a task	its own procedure	KeepsProcedure	-	-	Answering a Question	0.928	Answering a Question	-	Research & Search
+ask AI to summarise the launch notes	its own procedure	KeepsProcedure	-	-	Prototyping	0.879	Prototyping	-	Play Authoring

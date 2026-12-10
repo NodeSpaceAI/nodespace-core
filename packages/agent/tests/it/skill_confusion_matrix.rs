@@ -562,6 +562,21 @@ const CASES: &[Case] = &[
         "put a question to Marcus about which database region we picked, the deploy checklist waits on his answer",
         "Answering a Question",
     ),
+    // The same, as Stage 1 words it when the request names a work item and
+    // the subject of the question: the subject's nouns ("migration guide",
+    // "v1 export format") are what the query shares with other skills.
+    window(
+        "put down a question for Anoop about whether the migration guide covers v1 export format or only v2",
+        "Answering a Question",
+    ),
+    window(
+        "ask Anoop about migration guide coverage for v1 export format or just v2 and wait until he replies before writing the migration guide",
+        "Answering a Question",
+    ),
+    window(
+        "create a question for Anoop to decide between v1 exports and v2 only before Write the migration guide can move",
+        "Answering a Question",
+    ),
     // Work put down for a person, as Stage 1 words it: an issue for them.
     window(
         "create an issue for Anoop regarding v1 export format or only v2 coverage of the migration guide",
@@ -761,6 +776,16 @@ const REQUESTS_NO_ISSUE_SKILL_REACHES: &[&str] = &[
     "the Camden invoice came in, mark it paid",
 ];
 
+/// Requests about questions as content, put to no person: the procedure
+/// Stage 2 judges for each is the one retrieval alone put in the procedure
+/// lane, or none, on every rep, never one that routing put there for a
+/// question to a person (`routing::is_question_for_a_person_shaped`).
+const QUESTIONS_AS_CONTENT: &[&str] = &[
+    "add these questions to the interview template",
+    "convert this question to a task",
+    "ask AI to summarise the launch notes",
+];
+
 /// Requests in the matrix that their owner does not yet win on the candidates
 /// routing judges: measured and recorded, not asserted. Most score under 0.75
 /// for every skill, where a proper noun or an amount decides the order more
@@ -772,9 +797,6 @@ const REQUESTS_NO_ISSUE_SKILL_REACHES: &[&str] = &[
 /// miss and nothing else: a request listed here that is also in
 /// [`REQUESTS_ANOTHER_SKILL_MUST_NOT_LEAD`] still fails if that skill leads it.
 const NOT_YET_WON: &[&str] = &[
-    // A question for someone worded as "ask <person> to confirm": Researching
-    // leads at 0.847 and Answering a Question is outside the four it keeps.
-    "ask Priya to confirm the API rate limit before I finish the SDK docs",
     // Diagnosing a Bug leads the procedure lane: the request opens with
     // investigating why, which is that skill's own vocabulary.
     "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite",
@@ -943,6 +965,9 @@ fn seed_text_digest() -> String {
         part(skill);
     }
     for request in REQUESTS_NO_ISSUE_SKILL_REACHES {
+        part(request);
+    }
+    for request in QUESTIONS_AS_CONTENT {
         part(request);
     }
     format!("{:x}\n", hasher.finalize())
@@ -1132,6 +1157,39 @@ async fn skills_win_their_requests() {
                     "{request:?} must reach no issue skill: reached {reached:?}; judged {:?}; \
                      retrieval alone {top:?}",
                     reps[0].judged
+                ),
+                false,
+            ));
+        }
+    }
+
+    for request in QUESTIONS_AS_CONTENT {
+        let ranked = scores(&es, &ns, request).await;
+        let (leader, leader_score) = ranked.first().cloned().unwrap_or_default();
+        let retrieved_procedure = ranked
+            .iter()
+            .find(|(skill, _)| procedures.contains(skill))
+            .map(|(skill, _)| skill.as_str());
+        let reps = routed(&es, &ns, request).await;
+        let routed_leader = reps[0].lead_name();
+        let _ = writeln!(
+            table,
+            "{request}\tits own procedure\tKeepsProcedure\t-\t-\t{leader}\t{leader_score:.3}\t{}\t-\t{routed_leader}",
+            retrieved_procedure.unwrap_or("-"),
+        );
+        let swapped: Vec<&str> = reps
+            .iter()
+            .flat_map(|routing| routing.judged.iter())
+            .filter(|skill| procedures.contains(skill))
+            .map(String::as_str)
+            .filter(|skill| Some(*skill) != retrieved_procedure)
+            .collect();
+        if !swapped.is_empty() {
+            failures.push((
+                request,
+                format!(
+                    "{request:?} must keep the procedure retrieval ranked \
+                     ({retrieved_procedure:?}): judged {swapped:?}"
                 ),
                 false,
             ));
