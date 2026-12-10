@@ -582,6 +582,22 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "findings-under-review-findings-heading",
+      "after": "0.3.16",
+      "covers": [
+        "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The Play \"Require every finding to be decided and fixed before an issue moves on\" reads a finding as a checkbox opening with `Finding (` under a header child of the issue named Review Findings (any level, any letter case), instead of a checkbox directly under the issue, and gains a third rule that refuses `done` while such a finding is unchecked, because the task criteria Play does not read that heading. A Play nobody edited is replaced on open; a user who edited it keeps the edit and the shipped change is recorded for them to decide on. Nothing is rewritten: a finding already written directly under an issue stays there, the findings Play no longer reads it, and the task criteria Play still counts it as a direct checkbox, so an unchecked one still holds the issue from done. Older builds: v0.3.15 and later resolve a header's children inside a Play condition (the Acceptance Criteria heading Plays rely on it), so an older daemon running this config enforces it as shipped; an older build reopening a database replaces an unedited Play back to its own config, under which findings under the heading are not read.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

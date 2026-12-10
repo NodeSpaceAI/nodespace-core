@@ -1529,6 +1529,11 @@ const TO_FIX: &str =
 const FIXED: &str =
     "- [x] Finding (spec, high): rows are not streamed. Decision: fix. Reason: spec item one.";
 
+/// The heading a review writes its findings under, made under `issue`.
+async fn findings_heading(h: &Harness, issue: &str) -> String {
+    h.child(issue, "header", "## Review Findings").await
+}
+
 /// Tick both checklist items of a planned work item and move it into review.
 async fn into_review(h: &Harness, work: &Work) {
     into_review_node(h, &work.task).await;
@@ -1587,13 +1592,14 @@ async fn an_issue_moves_through_review_by_its_findings() {
 
     // A finding that has no decision stops the issue leaving review, in
     // either direction.
-    let finding = h.child(&work.task, "checkbox", UNDECIDED).await;
+    let findings = findings_heading(&h, &work.task).await;
+    let finding = h.child(&findings, "checkbox", UNDECIDED).await;
     for status in ["changes_requested", "ready_to_merge"] {
         let refused = try_status(&h, &work.task, status).await.unwrap_err();
         assert!(refused.contains("no decision"), "{status}: {refused}");
     }
-    // Done is held by the findings rule too, and not only by the unchecked
-    // box: a ticked finding with no decision is refused for that alone.
+    // Done is held by the findings rule too: a ticked finding with no
+    // decision is refused for that alone.
     rewrite(
         &h,
         &finding,
@@ -1661,7 +1667,7 @@ async fn an_issue_moves_through_review_by_its_findings() {
     // A deferred finding is settled, so it holds nothing back, and the
     // issue is ready to merge, listed to be landed and no longer awaiting.
     h.child(
-        &work.task,
+        &findings,
         "checkbox",
         "- [x] Finding (standards, low): a name. Decision: defer. Reason: renamed later.",
     )
@@ -1677,8 +1683,7 @@ async fn an_issue_moves_through_review_by_its_findings() {
     assert_eq!(awaiting["count"], 0, "{awaiting}");
 
     // The landing is the team's: done is set when the change lands, and an
-    // unfixed finding could not have got here, since it is an unchecked
-    // checkbox.
+    // unfixed finding could not have got here.
     try_status(&h, &work.task, "done").await.unwrap();
 }
 
@@ -1699,9 +1704,10 @@ async fn a_suggestion_does_not_hold_the_issue_in_review() {
     .await;
     // A reviewer's finding with its severity opens the same way and still
     // needs its decision.
+    let findings = findings_heading(&h, &work.task).await;
     let finding = h
         .child(
-            &work.task,
+            &findings,
             "checkbox",
             "- [ ] Finding (change, high, important): rows are not streamed. Principle: bound memory.",
         )
@@ -1721,19 +1727,55 @@ async fn a_suggestion_does_not_hold_the_issue_in_review() {
     try_status(&h, &work.task, "done").await.unwrap();
 }
 
-/// A finding decided fix cannot be skipped on the way to done either: it is
-/// an unchecked checkbox, so the criteria rule that already stands refuses.
+/// A finding decided fix cannot be skipped on the way to done either. The
+/// criteria rule does not read the Review Findings heading, so the findings
+/// rule refuses it; once the finding is fixed and checked, done is allowed.
 #[tokio::test]
 async fn an_unfixed_finding_cannot_reach_done() {
     let h = start().await;
     let work = planned_issue(&h).await;
     into_review(&h, &work).await;
-    h.child(&work.task, "checkbox", TO_FIX).await;
+    let findings = findings_heading(&h, &work.task).await;
+    let finding = h.child(&findings, "checkbox", TO_FIX).await;
     try_status(&h, &work.task, "changes_requested")
         .await
         .unwrap();
     let refused = try_status(&h, &work.task, "done").await.unwrap_err();
-    assert!(refused.contains("unchecked item"), "{refused}");
+    assert!(refused.contains("unchecked finding"), "{refused}");
+
+    rewrite(&h, &finding, FIXED).await;
+    try_status(&h, &work.task, "done").await.unwrap();
+}
+
+/// A finding is read under the Review Findings heading only. A checkbox
+/// directly under the issue, such as a finding written there before the
+/// heading, is a checklist item: the findings rule does not read it, and the
+/// criteria rule still keeps the issue from done while it is unchecked.
+#[tokio::test]
+async fn a_finding_directly_under_the_issue_is_a_checklist_item() {
+    let h = start().await;
+    let work = planned_issue(&h).await;
+    into_review(&h, &work).await;
+
+    // Ticked with no decision: under the heading this would be refused.
+    let direct = h
+        .child(
+            &work.task,
+            "checkbox",
+            "- [x] Finding (spec, high): rows are not streamed.",
+        )
+        .await;
+    try_status(&h, &work.task, "ready_to_merge").await.unwrap();
+
+    // Unchecked, it holds done as any checklist item does.
+    rewrite(&h, &direct, TO_FIX).await;
+    let refused = try_status(&h, &work.task, "done").await.unwrap_err();
+    assert!(
+        refused.contains("unchecked item") && !refused.contains("finding"),
+        "{refused}"
+    );
+    rewrite(&h, &direct, FIXED).await;
+    try_status(&h, &work.task, "done").await.unwrap();
 }
 
 /// The review rules are written against `issue`: a plain task is touched by
@@ -1749,15 +1791,9 @@ async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
     };
     into_review(&h, &work).await;
 
-    h.child(&work.task, "checkbox", TO_FIX).await;
-    h.child(&work.task, "checkbox", UNDECIDED).await;
-    // A task with a checklist item still unchecked is held by the criteria
-    // rule, as before; that is its checklist and not a finding.
-    let refused = try_status(&h, &work.task, "done").await.unwrap_err();
-    assert!(
-        refused.contains("unchecked item") && !refused.contains("finding"),
-        "{refused}"
-    );
+    let findings = findings_heading(&h, &work.task).await;
+    h.child(&findings, "checkbox", TO_FIX).await;
+    h.child(&findings, "checkbox", UNDECIDED).await;
 
     // Moves the findings rules guard on an issue are free on a task.
     try_status(&h, &work.task, "in_progress").await.unwrap();
@@ -1766,6 +1802,7 @@ async fn a_plain_task_is_touched_by_none_of_the_review_rules() {
         .ok("run_query", json!({ "query": "Awaiting review" }))
         .await;
     assert_eq!(awaiting["count"], 0, "the queue lists issues: {awaiting}");
+    try_status(&h, &work.task, "done").await.unwrap();
 }
 
 /// What the decision guidance tells an agent about a status, in both forms:
