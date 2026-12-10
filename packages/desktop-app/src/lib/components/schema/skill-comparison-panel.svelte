@@ -30,7 +30,13 @@
 </script>
 
 {#if comparison && !skillComparisons.isEditing(nodeId) && (comparison.closest.length > 0 || comparison.unavailable)}
-  <Alert variant="warning" class="mt-3" data-testid="skill-comparison">
+  <!-- It sits in the viewer's capped form area under the form, so it takes the
+       height left there and scrolls a long list inside itself. -->
+  <Alert
+    variant="warning"
+    class="mt-3 min-h-0 shrink overflow-y-auto"
+    data-testid="skill-comparison"
+  >
     <CopyIcon class="h-4 w-4" />
     {#if comparison.unavailable}
       <AlertDescription class="skill-comparison-message">

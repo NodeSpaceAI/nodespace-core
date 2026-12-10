@@ -281,11 +281,13 @@
 
 <style>
   /* A column that can shrink inside the viewer's height cap, so the header row
-     keeps its height and the fields take what is left and scroll. */
+     keeps its height and the fields take what is left and scroll. It never
+     shrinks below its header row, so content placed under it in the same
+     form area (a skill's close-skills panel) gives up height instead. */
   .schema-form-wrapper {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    min-height: var(--viewer-form-header-height);
     width: calc(100% + (var(--viewer-padding-horizontal) * 2));
     margin-left: calc(-1 * var(--viewer-padding-horizontal));
     padding: 0 var(--viewer-padding-horizontal);
