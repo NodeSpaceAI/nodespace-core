@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import BaseNodeViewerInPane from '../fixtures/base-node-viewer-in-pane.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
-import { focusManager } from '$lib/services/focus-manager.svelte';
+import { extractRenderedText } from '$lib/utils/rendered-text-offset';
 import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
@@ -123,40 +123,30 @@ describe('Ordered list hanging indent (Browser Mode)', () => {
     }
   });
 
-  it('sets the same hanging indent while the list is edited', async () => {
-    const host = await mountList(`1. first ${LONG}\n2. second ${LONG}`);
-    const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
-    const shown = getComputedStyle(view).textIndent;
-    expect(parseFloat(shown)).toBeGreaterThan(0);
-
-    focusManager.focusNode(LIST, DEFAULT_PANE_ID);
-    const textarea = await waitFor(() => {
-      const found = host.querySelector<HTMLTextAreaElement>(
-        `#textarea__${DEFAULT_PANE_ID}__${LIST}`
-      );
-      expect(found).toBeTruthy();
-      return found!;
-    });
-    expect(getComputedStyle(textarea).textIndent).toBe(shown);
-  });
-
-  it('hangs the textarea at the stored marks and the view at the shown ones', async () => {
-    // Ten lines stored as "1." each: the view shows "10." on the last, the textarea
-    // shows "1." on every line, so the textarea hangs one digit less far in.
+  it('starts the text of items 1 to 10 at one column, wrapped lines too', async () => {
     const host = await mountList(Array.from({ length: 10 }, () => `1. ${LONG}`).join('\n'));
     const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
-    const shown = parseFloat(getComputedStyle(view).textIndent);
+    const rows = visualRows(view);
 
-    focusManager.focusNode(LIST, DEFAULT_PANE_ID);
-    const textarea = await waitFor(() => {
-      const found = host.querySelector<HTMLTextAreaElement>(
-        `#textarea__${DEFAULT_PANE_ID}__${LIST}`
-      );
-      expect(found).toBeTruthy();
-      return found!;
-    });
-    const stored = parseFloat(getComputedStyle(textarea).textIndent);
-    expect(stored).toBeGreaterThan(0);
-    expect(stored).toBeLessThan(shown);
+    const firsts = rows.filter((row) => /^\d+\. /.test(row.text));
+    expect(firsts.map((row) => /^\d+\. /.exec(row.text)![0])).toEqual(
+      Array.from({ length: 10 }, (_, i) => `${i + 1}. `)
+    );
+    const column = textStart(firsts[9]);
+    for (const row of firsts) {
+      expect(textStart(row)).toBeCloseTo(column, 0);
+    }
+    const wrapped = rows.filter((row) => !/^\d+\. /.test(row.text));
+    expect(wrapped.length).toBeGreaterThanOrEqual(20);
+    for (const row of wrapped) {
+      expect(Math.min(...row.lefts)).toBeCloseTo(column, 0);
+    }
+  });
+
+  it('renders the same text as the lines it shows, so offsets read from it hold', async () => {
+    const content = `1. first **bold** ${LONG}\n1. second\n1. `;
+    const host = await mountList(content);
+    const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
+    expect(extractRenderedText(view)).toBe(`1. first bold ${LONG}\n2. second\n3. `);
   });
 });

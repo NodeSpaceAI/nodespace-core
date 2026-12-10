@@ -6,7 +6,14 @@
  * becoming a `noderef`, or not surviving emphasis) can't ship green.
  */
 import { describe, it, expect } from 'vitest';
-import { parseContent, flattenToText, type ViewNode } from '$lib/design/components/view-mode-parser';
+import {
+  parseContent,
+  flattenToText,
+  markHighlights,
+  splitNumberedLines,
+  viewDisplayedText,
+  type ViewNode
+} from '$lib/design/components/view-mode-parser';
 
 /** Recursively collect noderef ids, code spans, and concatenated text so tests
  *  assert on outcomes without pinning the exact block/inline nesting. */
@@ -119,5 +126,47 @@ describe('view-mode-parser link scheme allow-list', () => {
   it('keeps a safe link as a link node', () => {
     const nodes = parseContent('[ok](https://a.test)', true, false);
     expect(collect(nodes).kinds.has('link')).toBe(true);
+  });
+});
+
+describe('splitNumberedLines', () => {
+  /** The rendered text of split lines: each mark, the line's text, one break between. */
+  const rendered = (content: string, nodes = parseContent(content, true, false)) =>
+    splitNumberedLines(nodes)
+      .map((line) => line.mark + viewDisplayedText(line.children))
+      .join('\n');
+
+  it('takes each line number into a mark of its own', () => {
+    // The view is given the lines numbered by position, as orderedListDisplayLines does
+    const content = Array.from({ length: 10 }, (_, i) => `${i + 1}. item **${i + 1}**`).join('\n');
+    const lines = splitNumberedLines(parseContent(content, true, false));
+    expect(lines.map((line) => line.mark)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `${i + 1}. `)
+    );
+    expect(viewDisplayedText(lines[9].children)).toBe('item 10');
+  });
+
+  it('keeps the rendered text the same as the flat lines', () => {
+    for (const content of ['1. a\n2. b', '1. **bold** and *it*\n2. ', '1. x\n2. `code`\n3. y']) {
+      const nodes = parseContent(content, true, false);
+      expect(rendered(content, nodes)).toBe(viewDisplayedText(nodes));
+    }
+  });
+
+  it('splits a highlight that runs over a line break, keeping it on both lines', () => {
+    const content = '1. first\n2. second';
+    const nodes = markHighlights(parseContent(content, true, false), content, [
+      { commentId: 'c1', start: 5, end: 13 }
+    ]);
+    const lines = splitNumberedLines(nodes);
+    expect(lines.map((line) => line.mark)).toEqual(['1. ', '2. ']);
+    expect(lines.every((line) => line.children.some((node) => node.type === 'mark'))).toBe(true);
+    expect(rendered(content, nodes)).toBe(content);
+  });
+
+  it('leaves a line with no number mark whole', () => {
+    expect(splitNumberedLines(parseContent('plain', true, false))).toEqual([
+      { mark: '', children: [{ type: 'text', content: 'plain' }] }
+    ]);
   });
 });

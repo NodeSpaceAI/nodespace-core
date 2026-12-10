@@ -34,6 +34,7 @@
   import {
     markHighlights,
     parseContent,
+    splitNumberedLines,
     type ViewHighlight,
     type ViewNode
   } from './view-mode-parser';
@@ -46,6 +47,11 @@
     displayContent?: string | null;
     disableMarkdown?: boolean;
     enableBlockElements?: boolean; // Enable h2, bullet lists for quote-blocks
+    /**
+     * Set each line as a numbered list item: its leading `N. ` in a column of its own,
+     * its text, wrapped lines included, in the column beside it (ordered lists).
+     */
+    numberedLines?: boolean;
     /** The daemon's displayed text of the node, which the highlights' positions count. */
     displayedText?: string | null;
     /** Where the node's range comments are highlighted in its displayed text. */
@@ -59,6 +65,7 @@
     displayContent = null,
     disableMarkdown = false,
     enableBlockElements = false,
+    numberedLines = false,
     displayedText = null,
     highlights = [],
     activeCommentId = null
@@ -127,10 +134,19 @@
   {/if}
 {/snippet}
 
-<!-- Render all nodes -->
-{#each viewNodes as node}
-  {@render renderNode(node)}
-{/each}
+<!--
+  Render all nodes. Numbered lines keep the rendered text the same as the flat form
+  (each mark's text, each line's text and one <br> between lines), so offsets read from
+  the DOM do not change; the markup stays on one line so no whitespace text is added.
+-->
+{#if numberedLines}
+  {@const lines = splitNumberedLines(viewNodes)}
+  <span class="numbered-lines">{#each lines as line, index}<span class="numbered-line__mark">{line.mark}</span><span class="numbered-line__text">{#each line.children as child}{@render renderNode(child)}{/each}{#if index < lines.length - 1}<br>{/if}</span>{/each}</span>
+{:else}
+  {#each viewNodes as node}
+    {@render renderNode(node)}
+  {/each}
+{/if}
 
 <style>
   /* A range comment's highlight: the muted fill behind the text, no underline, since
@@ -220,5 +236,27 @@
   /* Last paragraph shouldn't have bottom margin */
   .quote-paragraph:last-child {
     margin-bottom: 0;
+  }
+
+  /*
+    Numbered lines: the numbers in a column as wide as the widest of them, right
+    aligned, and each line's text in the column beside it, so every wrapped line of an
+    item starts where its first line's text does and nothing is set under a number.
+  */
+  .numbered-lines {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+
+  .numbered-line__mark {
+    justify-self: end;
+    white-space: pre; /* the mark's trailing space is kept and counted in its width */
+    font-variant-numeric: tabular-nums;
+  }
+
+  .numbered-line__text {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
   }
 </style>

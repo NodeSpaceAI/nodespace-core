@@ -992,6 +992,7 @@
           {displayContent}
           disableMarkdown={metadata?.disableMarkdown === true}
           enableBlockElements={metadata?.enableBlockElements === true}
+          numberedLines={metadata?.numberedLines === true}
           displayedText={nodeHighlights?.displayedText ?? null}
           highlights={viewHighlights}
           activeCommentId={openCommentId}

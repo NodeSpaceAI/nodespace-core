@@ -6,7 +6,8 @@
     a line with no number gets the next one
   - Shows the lines numbered by position (1, 2, 3...) whatever numbers are stored
   - Multiline editing with Shift+Enter to add the next numbered line
-  - Sets each line as a hanging indent: wrapped lines start under the text, not the number
+  - Shows each item as a row: the number in a column of its own, the text and its
+    wrapped lines beside it, never under the number
   - Forwards all other events to BaseNode
 -->
 
@@ -47,24 +48,12 @@
   // Ordered list metadata - enable markdown for inline formatting (bold, italic, code)
   // Note: List structure (1. 2. 3.) is preserved as plain text by marked-config.ts
   let listMetadata = $derived({
-    disableMarkdown: false // Allow inline formatting like **bold**, *italic*, `code`
+    disableMarkdown: false, // Allow inline formatting like **bold**, *italic*, `code`
+    numberedLines: true // Numbers in a column of their own, wrapped lines beside them
   });
 
   // Display content: lines numbered by position
   let displayContent = $derived(orderedListDisplayLines(content));
-
-  // The hanging indent is the width of the widest number mark, in digits, measured
-  // by the rulers below in the content's own font: the widest mark the view shows
-  // (the line count) for the view, and the widest mark stored for the textarea,
-  // which shows the stored marks. With tabular figures every digit has the same
-  // width, so a run of zeros of that length measures as wide as any number of it.
-  const lines = $derived(content.split('\n'));
-  const viewMarkDigits = $derived(String(lines.length).length);
-  const storedMarkDigits = $derived(
-    Math.max(...lines.map((line) => ORDERED_LIST_LINE_NUMBER.exec(line)?.[1].length ?? 1))
-  );
-  let viewMarkWidth = $state(0);
-  let storedMarkWidth = $state(0);
 
   /**
    * Handle content changes from BaseNode: each line keeps the number typed on it,
@@ -124,17 +113,9 @@
 <div
   class="ordered-list-node-wrapper"
   data-node-type="ordered-list"
-  style:--ordered-list-view-mark-width="{viewMarkWidth}px"
-  style:--ordered-list-stored-mark-width="{storedMarkWidth}px"
   onkeydown={handleKeyDown}
   role="presentation"
 >
-  <span class="ordered-list-mark-ruler" aria-hidden="true" bind:offsetWidth={viewMarkWidth}
-    >{'0'.repeat(viewMarkDigits)}.{' '}</span
-  >
-  <span class="ordered-list-mark-ruler" aria-hidden="true" bind:offsetWidth={storedMarkWidth}
-    >{'0'.repeat(storedMarkDigits)}.{' '}</span
-  >
   <BaseNode
     {nodeId}
     {nodeType}
@@ -157,35 +138,11 @@
     /* width: 100% handled by parent .node-content-wrapper flex child rule */
   }
 
-  /* Measures the widest number mark ("10. ") in the content's font; never shown */
-  .ordered-list-mark-ruler {
-    position: absolute;
-    visibility: hidden;
-    pointer-events: none;
-    white-space: pre;
-    font-size: 1rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /*
-    Each line is a hanging indent, in the textarea and in the view: the first line of
-    each item starts at the number, and every line it wraps onto starts at the text,
-    one number mark's width in. "each-line" restarts that after every line break.
-  */
+  /* The view sets each item as a row of its own (numberedLines in ViewModeRenderer) */
   .ordered-list-node-wrapper :global(.node__content) {
     display: block;
     position: relative;
     white-space: pre-wrap;
     font-variant-numeric: tabular-nums; /* Use monospaced numbers for consistent alignment */
-    text-indent: var(--ordered-list-view-mark-width) hanging each-line;
-  }
-
-  .ordered-list-node-wrapper :global(textarea.node__content) {
-    text-indent: var(--ordered-list-stored-mark-width) hanging each-line;
-  }
-
-  /* An inline-block inside a line (a mention chip) sets its own text without the hang */
-  .ordered-list-node-wrapper :global(.node__content *) {
-    text-indent: 0;
   }
 </style>
