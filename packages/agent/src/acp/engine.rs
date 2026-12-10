@@ -23,7 +23,8 @@ use super::events::{
 use super::launch::AcpLaunch;
 use super::wire::{write_message, AcpError, AcpLimits, Frame, LineReader};
 use crate::local_agent::process::{
-    credentials_within, reap, resolve_env_credentials, spawn_isolated, stop, EnvLookup, Isolated,
+    check_program_file, credentials_within, reap, resolve_env_credentials, spawn_isolated, stop,
+    EnvLookup, Isolated,
 };
 use crate::local_agent::redaction::{sanitize, MIN_REDACTABLE_BYTES};
 
@@ -826,6 +827,8 @@ impl AcpSession {
         limits: AcpLimits,
     ) -> Result<(Self, mpsc::Receiver<AcpEvent>), AcpError> {
         launch.validate()?;
+        // Before any credential is read: the person confirmed this program.
+        let pin = launch.confirmed_pin()?;
         let lookup: EnvLookup = Arc::new(daemon_env);
         let (mut credentials, left) = credentials_within(
             limits.startup,
@@ -848,6 +851,12 @@ impl AcpSession {
                 .map(|(_, v)| v.clone())
                 .collect(),
         );
+        // The file must still be the one the confirmation pinned.
+        if let Some(pin) = pin {
+            check_program_file(&launch.program, Some(pin))
+                .await
+                .map_err(|e| AcpError::NotApproved(e.0))?;
+        }
         let mut process = spawn_isolated(
             &launch.program,
             &launch.args,

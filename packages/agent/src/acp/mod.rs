@@ -24,7 +24,7 @@ pub use events::{
     AcpEvent, AcpUpdate, EndReason, PermissionOption, PermissionOptionKind, PermissionRequest,
     PermissionResolution, StopReason, ToolKind, ToolStatus,
 };
-pub use launch::AcpLaunch;
+pub use launch::{AcpApproval, AcpLaunch};
 pub use wire::{AcpError, AcpLimits};
 
 #[cfg(all(test, unix))]

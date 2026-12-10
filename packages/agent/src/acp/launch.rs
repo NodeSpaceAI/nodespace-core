@@ -1,8 +1,9 @@
 //! What it takes to start an ACP agent: a descriptor with no shell syntax in it.
 
-use nodespace_types::EnvSecret;
+use nodespace_types::{EnvSecret, ToolCliFields, ToolMcpFields};
 
 use super::wire::AcpError;
+use crate::local_agent::remote_tools::{starts_a_program, RemoteTool, RemoteToolKind};
 
 /// Most arguments, environment entries and credential references one launch has.
 const MAX_ENTRIES: usize = 64;
@@ -23,21 +24,74 @@ pub struct AcpLaunch {
     /// Names of daemon variables passed through when set (beyond the base set).
     pub daemon_env: Vec<String>,
     /// Environment entries whose values are credentials, read from the secret
-    /// store inside the startup time limit.
-    ///
-    /// **No approval stands in front of this.** Whatever `program` names gets
-    /// these credential values in its environment: nothing pins the program
-    /// (by path or content), and nobody is asked at the screen. Nothing sets a
-    /// launch from data a model or another program can write today. Before
-    /// anything does, the launch needs the gate a remote tool has: an approval
-    /// confirmed by the person at the screen that pins the program file's
-    /// content, checked again right before the program starts (see
-    /// `local_agent::tool_approval` and `local_agent::process::check_program_file`).
-    ///
-    /// Requirement for ACP stage 2: when it wires this field, the launch must
-    /// go through that same on-screen confirmation and content pin as remote
-    /// tools, so credentials never reach a program the person has not approved.
+    /// store inside the startup time limit, and only for a launch that carries
+    /// an [`AcpApproval`] covering this program and every one of them: one
+    /// without is refused before any credential is read.
     pub secrets: Vec<EnvSecret>,
+    /// What the person confirmed at the screen for this program, with the
+    /// program file's content pinned. Required when `secrets` names any.
+    pub approval: Option<AcpApproval>,
+}
+
+/// The confirmation a launch that is given credentials needs: the same one a
+/// remote tool has. It is taken from a remote tool the offering gate admitted
+/// (`local_agent::remote_tools::assess_stored`): one the person approved at the
+/// screen (`local_agent::tool_approval`), whose approval record is still in
+/// effect, and which carries the SHA-256 of the program file that record
+/// pinned. The launch must run exactly the program that tool runs, and may be
+/// given only credentials that tool lists; the file's content is checked again
+/// right before the program starts (`local_agent::process::check_program_file`),
+/// so a file replaced since the confirmation (an update included) is not
+/// started and gets nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpApproval {
+    /// The program's full path, as the approval wrote it.
+    program: String,
+    /// SHA-256 of the program file, as the approval recorded it.
+    program_sha256: String,
+    /// The credentials the person was shown.
+    secrets: Vec<EnvSecret>,
+}
+
+impl AcpApproval {
+    /// The confirmation `tool` holds for the program it starts. Refused for a
+    /// tool that starts no program, has no pinned content (a tool that did not
+    /// come through the gate with its approval record in effect) or whose
+    /// binding cannot be read.
+    pub fn from_approved_tool(tool: &RemoteTool) -> Result<Self, AcpError> {
+        let refused = |why: &str| {
+            AcpError::NotApproved(format!(
+                "the tool `{}` cannot stand for the agent: {why}",
+                tool.name
+            ))
+        };
+        let Some(program_sha256) = tool.program_sha256.clone() else {
+            return Err(refused(
+                "no program content is pinned by an approval in effect",
+            ));
+        };
+        if !starts_a_program(tool.kind, tool.binding()) {
+            return Err(refused("it starts no program"));
+        }
+        let (program, secrets) = match tool.kind {
+            RemoteToolKind::Cli => ToolCliFields::from_bucket(tool.binding())
+                .map(|f| (f.program, f.env))
+                .map_err(|e| e.0),
+            RemoteToolKind::Mcp => ToolMcpFields::from_bucket(tool.binding())
+                .map(|f| (f.command, f.env))
+                .map_err(|e| e.0),
+            RemoteToolKind::Rest => return Err(refused("it starts no program")),
+        }
+        .map_err(|why| refused(&format!("its binding is not valid ({why})")))?;
+        let Some(program) = program else {
+            return Err(refused("its binding names no program"));
+        };
+        Ok(Self {
+            program,
+            program_sha256,
+            secrets: secrets.unwrap_or_default(),
+        })
+    }
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -92,5 +146,39 @@ impl AcpLaunch {
             return bad("an environment value is too long or has a NUL byte");
         }
         Ok(())
+    }
+
+    /// The program content the person confirmed, when the launch is given
+    /// credentials (`None` when it is given none): refused, before any
+    /// credential is read, when nobody confirmed this program at the screen,
+    /// when the confirmation was for another program, or when it did not show
+    /// a credential the launch asks for.
+    pub(crate) fn confirmed_pin(&self) -> Result<Option<&str>, AcpError> {
+        if self.secrets.is_empty() {
+            return Ok(None);
+        }
+        let Some(approval) = &self.approval else {
+            return Err(AcpError::NotApproved(
+                "the agent's launch asks for credentials, and nobody has confirmed this \
+                 program at the screen: approve it as a tool with `nodespace tool approve` \
+                 first; no credential was read"
+                    .to_string(),
+            ));
+        };
+        if approval.program != self.program {
+            return Err(AcpError::NotApproved(format!(
+                "the agent's launch runs `{}`, but the program confirmed at the screen is `{}`; \
+                 no credential was read",
+                self.program, approval.program
+            )));
+        }
+        if let Some(extra) = self.secrets.iter().find(|s| !approval.secrets.contains(s)) {
+            return Err(AcpError::NotApproved(format!(
+                "the agent's launch asks for the credential `{}` for `{}`, which was not \
+                 confirmed at the screen with the program; no credential was read",
+                extra.secret, extra.name
+            )));
+        }
+        Ok(Some(&approval.program_sha256))
     }
 }

@@ -85,6 +85,10 @@ pub enum AcpError {
     Launch(String),
     #[error("{0}")]
     Credential(String),
+    /// The launch was not confirmed at the screen, or its program changed
+    /// since: no credential reaches it.
+    #[error("the agent was not started: {0}")]
+    NotApproved(String),
     #[error("the agent did not finish {0} within {1} seconds")]
     Timeout(&'static str, u64),
     #[error("the agent broke the protocol: {0}")]
