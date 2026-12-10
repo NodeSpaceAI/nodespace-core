@@ -16,8 +16,19 @@ describe('adapter-core: buildCreateNodeFields', () => {
       mentions: [],
       parentId: null,
       insertPosition: null,
+      compareSkills: false,
     });
     expect('collectionId' in fields).toBe(false);
+  });
+
+  it('carries a request for the closest skills', () => {
+    const fields = buildCreateNodeFields({
+      id: 's1',
+      nodeType: 'skill',
+      content: 'A skill',
+      compareSkills: true,
+    });
+    expect(fields.compareSkills).toBe(true);
   });
 
   it('carries the collection to file the new node into', () => {

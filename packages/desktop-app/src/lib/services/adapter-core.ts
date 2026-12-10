@@ -80,6 +80,12 @@ export interface CreateNodeInput {
    * membership in one transaction, so a failed join leaves no node behind.
    */
   collectionId?: string | null;
+  /**
+   * Ask for the skills closest to the new node when it is a skill, in
+   * `CreatedNode.skillComparison`. Comparing embeds every skill of its role,
+   * so only a caller that shows the list sets it.
+   */
+  compareSkills?: boolean;
 }
 
 export interface UpdateNodeInput {
@@ -139,6 +145,37 @@ export interface ChildPlacement {
 export interface CreatedNode {
   id: string;
   placement: ChildPlacement | null;
+  /** The skills closest to the new skill, when the create asked for them. */
+  skillComparison?: SkillComparison | null;
+}
+
+/** A skill close to one just saved. `similarity` orders the list; it is not a pass mark. */
+export interface CloseSkill {
+  id: string;
+  name: string;
+  similarity: number;
+  useFor: string;
+  notFor: string | null;
+}
+
+/**
+ * The skills closest to one just saved, of its role, most similar first, or
+ * why the comparison could not run (`closest` is then empty). The save went
+ * through either way.
+ */
+export interface SkillComparison {
+  closest: CloseSkill[];
+  unavailable: string | null;
+}
+
+/**
+ * Result of a save that can ask for the closest skills: the saved node, and
+ * the comparison when the save asked for it and changed a skill's name,
+ * `use_for` or `not_for`.
+ */
+export interface SavedNode<T extends Node = Node> {
+  node: T;
+  skillComparison: SkillComparison | null;
 }
 
 /** Result of `moveNode`: the node with its bumped version. `placement` is null for a move to root. */
@@ -158,6 +195,15 @@ export interface BackendAdapter {
   createNode(input: CreateNodeInput | Node): Promise<CreatedNode>;
   getNode(id: string): Promise<Node | null>;
   updateNode(id: string, version: number, update: UpdateNodeInput): Promise<Node>;
+  /**
+   * `updateNode`, asking for the skills closest to the node when the update
+   * changes a skill's name.
+   */
+  updateNodeComparingSkills(
+    id: string,
+    version: number,
+    update: UpdateNodeInput
+  ): Promise<SavedNode>;
   updateTaskNode(id: string, version: number, update: TaskNodeUpdate): Promise<TaskNode>;
   updateIssueNode(id: string, version: number, update: IssueNodeUpdate): Promise<IssueNode>;
   updatePersonNode(id: string, version: number, update: PersonNodeUpdate): Promise<PersonNode>;
@@ -174,7 +220,13 @@ export interface BackendAdapter {
     version: number,
     update: CollectionNodeUpdate
   ): Promise<CollectionNode>;
-  updateSkillNode(id: string, version: number, update: SkillNodeUpdate): Promise<SkillNode>;
+  /** With `compareSkills`, an update that changes `useFor` or `notFor` returns the closest skills. */
+  updateSkillNode(
+    id: string,
+    version: number,
+    update: SkillNodeUpdate,
+    compareSkills: boolean
+  ): Promise<SavedNode<SkillNode>>;
   updateSpecNode(id: string, version: number, update: SpecNodeUpdate): Promise<SpecNode>;
   updateDecisionNode(
     id: string,
@@ -319,6 +371,7 @@ export interface CreateNodeFields {
   insertPosition: InsertPosition | null;
   /** Present only when the node is to be filed into a collection. */
   collectionId?: string;
+  compareSkills: boolean;
 }
 
 export function buildCreateNodeFields(input: CreateNodeInput | Node): CreateNodeFields {
@@ -333,6 +386,7 @@ export function buildCreateNodeFields(input: CreateNodeInput | Node): CreateNode
     ...((input as CreateNodeInput).collectionId
       ? { collectionId: (input as CreateNodeInput).collectionId as string }
       : {}),
+    compareSkills: (input as CreateNodeInput).compareSkills ?? false,
   };
 }
 

@@ -26,6 +26,7 @@ fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeI
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 

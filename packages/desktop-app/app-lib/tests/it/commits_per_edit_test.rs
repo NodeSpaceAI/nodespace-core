@@ -24,6 +24,7 @@ fn text_input(id: &str, content: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -55,9 +56,11 @@ async fn one_coalesced_edit_produces_exactly_one_version_increment() {
             content: Some("hello".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_node failed");
+    .expect("update_node failed")
+    .node;
 
     assert_eq!(
         result["version"],
@@ -93,9 +96,11 @@ async fn second_coalesced_edit_uses_the_confirmed_version_not_a_stale_guess() {
             content: Some("hello".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("first update_node failed");
+    .expect("first update_node failed")
+    .node;
     let confirmed_version = first["version"].as_i64().expect("version must be a number");
     assert_eq!(confirmed_version, 2);
 
@@ -109,9 +114,11 @@ async fn second_coalesced_edit_uses_the_confirmed_version_not_a_stale_guess() {
             content: Some("hello world".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("second update_node (using confirmed version) failed");
+    .expect("second update_node (using confirmed version) failed")
+    .node;
     assert_eq!(
         second["version"],
         json!(3),
@@ -130,6 +137,7 @@ async fn second_coalesced_edit_uses_the_confirmed_version_not_a_stale_guess() {
             content: Some("stale write".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await;
     assert!(

@@ -304,7 +304,12 @@ describe('updateNode routing for typed core types', () => {
         query: vi.spyOn(backendAdapter, 'updateQueryNode').mockImplementation(respond),
         play: vi.spyOn(backendAdapter, 'updatePlayNode').mockImplementation(respond),
         collection: vi.spyOn(backendAdapter, 'updateCollectionNode').mockImplementation(respond),
-        skill: vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(respond),
+        skill: vi
+          .spyOn(backendAdapter, 'updateSkillNode')
+          .mockImplementation(async (id, version) => ({
+            node: await respond(id, version),
+            skillComparison: null
+          })),
         spec: vi.spyOn(backendAdapter, 'updateSpecNode').mockImplementation(respond),
         decision: vi.spyOn(backendAdapter, 'updateDecisionNode').mockImplementation(respond),
         'database-settings': vi

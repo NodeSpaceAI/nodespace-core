@@ -21,6 +21,9 @@
   A field declaring `unique` gets the suggest-don't-block duplicate suggestion
   on blur (ADR-065, UniqueFieldCheck) — for any type, driven by the schema flag.
 
+  A skill shows the skills closest to it after a save that compared them
+  (SkillComparisonPanel).
+
   Shell chrome (Collapsible, trigger row, Relationships gate, NestedPropertyModal) is owned
   by TypedFormShell — this component supplies only the field grid.
 
@@ -43,6 +46,8 @@
   import SchemaFieldLeaf from './schema-field-leaf.svelte';
   import NestedFieldTrigger from './nested-field-trigger.svelte';
   import UniqueFieldSuggestion from './unique-field-suggestion.svelte';
+  import SkillComparisonPanel from './skill-comparison-panel.svelte';
+  import { isA } from '$lib/types/core-node-types';
   import { UniqueFieldCheck, isUniqueField } from './unique-field-check.svelte';
   import { isNestedField } from '$lib/utils/nested-property-ops';
   import {
@@ -202,4 +207,9 @@
       </div>
     {/snippet}
   </TypedFormShell>
+  <!-- Outside the collapsible shell, so a rename made in the header shows its
+       close skills while the fields are collapsed. -->
+  {#if isA(node.nodeType, 'skill')}
+    <SkillComparisonPanel {nodeId} />
+  {/if}
 {/if}

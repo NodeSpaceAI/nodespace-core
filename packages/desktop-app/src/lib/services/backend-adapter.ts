@@ -76,6 +76,7 @@ import {
   type CreatedNode,
   type MovedChildren,
   type MovedNode,
+  type SavedNode,
 } from './adapter-core';
 
 const log = createLogger('BackendAdapter');
@@ -94,6 +95,9 @@ export type {
   CreatedNode,
   MovedChildren,
   MovedNode,
+  CloseSkill,
+  SkillComparison,
+  SavedNode,
 } from './adapter-core';
 export { insertPosition } from './adapter-core';
 
@@ -121,9 +125,22 @@ class TauriAdapter implements BackendAdapter {
   }
 
   async updateNode(id: string, version: number, update: UpdateNodeInput): Promise<Node> {
-    return withDiagnosticLogging(
+    const saved = await withDiagnosticLogging(
       'updateNode',
-      () => invoke<Node>('update_node', { id, version, update }),
+      () => invoke<SavedNode>('update_node', { id, version, update, compareSkills: false }),
+      [id, version, update]
+    );
+    return saved.node;
+  }
+
+  async updateNodeComparingSkills(
+    id: string,
+    version: number,
+    update: UpdateNodeInput
+  ): Promise<SavedNode> {
+    return withDiagnosticLogging(
+      'updateNodeComparingSkills',
+      () => invoke<SavedNode>('update_node', { id, version, update, compareSkills: true }),
       [id, version, update]
     );
   }
@@ -210,11 +227,17 @@ class TauriAdapter implements BackendAdapter {
     );
   }
 
-  async updateSkillNode(id: string, version: number, update: SkillNodeUpdate): Promise<SkillNode> {
+  async updateSkillNode(
+    id: string,
+    version: number,
+    update: SkillNodeUpdate,
+    compareSkills: boolean
+  ): Promise<SavedNode<SkillNode>> {
     return withDiagnosticLogging(
       'updateSkillNode',
-      () => invoke<SkillNode>('update_skill_node', { id, version, update }),
-      [id, version, update]
+      () =>
+        invoke<SavedNode<SkillNode>>('update_skill_node', { id, version, update, compareSkills }),
+      [id, version, update, compareSkills]
     );
   }
 
@@ -690,6 +713,13 @@ class MockAdapter implements BackendAdapter {
   async updateNode(_id: string, _version: number, _update: UpdateNodeInput): Promise<Node> {
     return {} as Node;
   }
+  async updateNodeComparingSkills(
+    _id: string,
+    _version: number,
+    _update: UpdateNodeInput
+  ): Promise<SavedNode> {
+    return { node: {} as Node, skillComparison: null };
+  }
   async updateTaskNode(_id: string, _version: number, _update: TaskNodeUpdate): Promise<TaskNode> {
     return {} as TaskNode;
   }
@@ -742,9 +772,10 @@ class MockAdapter implements BackendAdapter {
   async updateSkillNode(
     _id: string,
     _version: number,
-    _update: SkillNodeUpdate
-  ): Promise<SkillNode> {
-    return {} as SkillNode;
+    _update: SkillNodeUpdate,
+    _compareSkills: boolean
+  ): Promise<SavedNode<SkillNode>> {
+    return { node: {} as SkillNode, skillComparison: null };
   }
   async updateSpecNode(
     _id: string,

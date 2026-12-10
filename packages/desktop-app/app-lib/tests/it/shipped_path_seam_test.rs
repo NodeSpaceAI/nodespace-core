@@ -40,6 +40,7 @@ fn input(
         insert_position: position,
         properties,
         collection_id: None,
+        compare_skills: false,
     }
 }
 

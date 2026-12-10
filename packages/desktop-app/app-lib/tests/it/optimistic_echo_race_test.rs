@@ -54,6 +54,7 @@ fn text_input(id: &str, content: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -167,6 +168,7 @@ async fn newer_local_write_is_not_clobbered_by_a_late_echo_of_an_older_write() {
             content: Some("stale content".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
     .expect("first update_node failed");
@@ -181,6 +183,7 @@ async fn newer_local_write_is_not_clobbered_by_a_late_echo_of_an_older_write() {
             content: Some("newest content".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
     .expect("second update_node failed");

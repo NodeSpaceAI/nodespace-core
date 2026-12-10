@@ -108,6 +108,11 @@ pub struct CreateNodeInput {
     /// its membership in one transaction.
     #[serde(default)]
     pub collection_id: Option<String>,
+    /// Ask for the skills closest to the new node when it is a skill, in
+    /// `skill_comparison`. Comparing embeds every skill of its role, so only
+    /// a caller that shows the list sets it.
+    #[serde(default)]
+    pub compare_skills: bool,
 }
 
 /// Structured error type for Tauri commands
@@ -384,6 +389,58 @@ impl From<nodespace_proto::nodespace::ChildPlacement> for ChildPlacementOutput {
 pub struct CreatedNodeOutput {
     pub id: String,
     pub placement: Option<ChildPlacementOutput>,
+    /// The skills closest to the new skill, when the create asked for them.
+    pub skill_comparison: Option<SkillComparisonOutput>,
+}
+
+/// Result of a save that can ask for the closest skills: the saved node, and
+/// the skills closest to it when the save asked for them and changed a
+/// skill's name, `use_for` or `not_for`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedNodeOutput {
+    pub node: Value,
+    pub skill_comparison: Option<SkillComparisonOutput>,
+}
+
+/// The skills closest to one just saved, of its role, most similar first, or
+/// why the comparison could not run (`closest` is then empty). The save went
+/// through either way.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillComparisonOutput {
+    pub closest: Vec<CloseSkillOutput>,
+    pub unavailable: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseSkillOutput {
+    pub id: String,
+    pub name: String,
+    /// Orders the list; it is not a pass mark.
+    pub similarity: f64,
+    pub use_for: String,
+    pub not_for: Option<String>,
+}
+
+impl From<nodespace_proto::nodespace::SkillComparison> for SkillComparisonOutput {
+    fn from(c: nodespace_proto::nodespace::SkillComparison) -> Self {
+        Self {
+            closest: c
+                .closest
+                .into_iter()
+                .map(|s| CloseSkillOutput {
+                    id: s.id,
+                    name: s.name,
+                    similarity: s.similarity,
+                    use_for: s.use_for,
+                    not_for: s.not_for,
+                })
+                .collect(),
+            unavailable: c.unavailable,
+        }
+    }
 }
 
 /// Result of `move_node`: the node with its bumped version, and its placement
@@ -499,7 +556,7 @@ pub async fn create_node(
         .and_then(InsertPositionInput::into_create_proto_position);
     let resp = c
         .create_node(Request::new(CreateNodeRequest {
-            compare_skills: false,
+            compare_skills: node.compare_skills,
             id: if node.id.is_empty() {
                 None
             } else {
@@ -522,6 +579,7 @@ pub async fn create_node(
     Ok(CreatedNodeOutput {
         id: resp.node_id,
         placement: resp.placement.map(Into::into),
+        skill_comparison: resp.skill_comparison.map(Into::into),
     })
 }
 
@@ -727,14 +785,16 @@ fn content_preview(content: &str) -> String {
     }
 }
 
-/// Update an existing node
+/// Update an existing node. With `compare_skills`, an update that changes a
+/// skill's name, `use_for` or `not_for` returns the skills closest to it.
 #[tauri::command]
 pub async fn update_node(
     client: State<'_, GrpcClient>,
     id: String,
     version: i64,
     update: NodeUpdate,
-) -> Result<Value, CommandError> {
+    compare_skills: bool,
+) -> Result<SavedNodeOutput, CommandError> {
     let mut c = client.echo_suppressed_client().await;
 
     tracing::debug!(
@@ -756,15 +816,18 @@ pub async fn update_node(
         remove_from_collection_ids: Vec::new(),
         lifecycle_status: update.lifecycle_status,
         typed_client: true,
+        compare_skills,
         ..Default::default()
     };
 
-    let resp = c
+    let mut resp = c
         .update_node(Request::new(req))
         .await
-        .map_err(status_to_command_error)?;
+        .map_err(status_to_command_error)?
+        .into_inner();
 
-    let node = proto_node_response_to_node(resp.into_inner())?;
+    let skill_comparison = resp.skill_comparison.take().map(Into::into);
+    let node = proto_node_response_to_node(resp)?;
 
     tracing::debug!(
         "update_node: SUCCESS id={}, new_version={}",
@@ -772,7 +835,10 @@ pub async fn update_node(
         node.version
     );
 
-    node_to_typed_value(node)
+    Ok(SavedNodeOutput {
+        node: node_to_typed_value(node)?,
+        skill_comparison,
+    })
 }
 
 /// Delete a node by ID with cascade deletion
@@ -1459,28 +1525,35 @@ pub async fn update_collection_node(
 }
 
 /// Update a skill's core fields (use_for, not_for, tool whitelist, max
-/// iterations, node types).
+/// iterations, node types). With `compare_skills`, an update that changes its
+/// `use_for` or `not_for` returns the skills closest to it.
 #[tauri::command]
 pub async fn update_skill_node(
     client: State<'_, GrpcClient>,
     id: String,
     version: i64,
     update: SkillNodeUpdate,
-) -> Result<Value, CommandError> {
+    compare_skills: bool,
+) -> Result<SavedNodeOutput, CommandError> {
     let mut c = client.echo_suppressed_client().await;
     let req = UpdateSkillNodeRequest {
-        compare_skills: false,
+        compare_skills,
         node_id: id,
         version,
         update_json: typed_update_json(&update, "skill")?,
     };
-    let resp = c
+    let mut resp = c
         .update_skill_node(Request::new(req))
         .await
-        .map_err(status_to_command_error)?;
+        .map_err(status_to_command_error)?
+        .into_inner();
 
-    let node = proto_node_response_to_node(resp.into_inner())?;
-    node_to_typed_value(node)
+    let skill_comparison = resp.skill_comparison.take().map(Into::into);
+    let node = proto_node_response_to_node(resp)?;
+    Ok(SavedNodeOutput {
+        node: node_to_typed_value(node)?,
+        skill_comparison,
+    })
 }
 
 /// Update the database-settings node's core field (required extensions).

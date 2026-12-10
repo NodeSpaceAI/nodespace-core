@@ -41,6 +41,7 @@ fn text_input(id: &str, content: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 

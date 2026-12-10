@@ -80,6 +80,7 @@ fn text_input(id: &str, content: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -153,6 +154,7 @@ async fn a_windows_store_writes_still_do_not_echo_back() {
             content: Some("v1".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
     .expect("update_node failed");
