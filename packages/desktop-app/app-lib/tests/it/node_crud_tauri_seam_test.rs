@@ -21,6 +21,7 @@ fn text_input(id: &str, content: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -70,9 +71,11 @@ async fn updates_a_node_and_increments_version_each_time() {
             content: Some("v2".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_node (v1 -> v2) failed");
+    .expect("update_node (v1 -> v2) failed")
+    .node;
     assert_eq!(v2["version"], json!(2));
     assert_eq!(v2["content"], json!("v2"));
 
@@ -84,9 +87,11 @@ async fn updates_a_node_and_increments_version_each_time() {
             content: Some("v3".to_string()),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_node (v2 -> v3) failed");
+    .expect("update_node (v2 -> v3) failed")
+    .node;
     assert_eq!(v3["version"], json!(3));
 
     let fetched = get_node(state.clone(), id.clone())

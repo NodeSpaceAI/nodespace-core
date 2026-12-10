@@ -8,12 +8,12 @@
 
 use nodespace_app_lib::commands::nodes::{
     create_node, get_children, get_node, move_node, update_collection_node,
-    update_database_settings_node, update_person_node, update_play_node, update_query_node,
-    update_skill_node, update_task_node, CreateNodeInput, InsertPositionInput,
+    update_database_settings_node, update_node, update_person_node, update_play_node,
+    update_query_node, update_skill_node, update_task_node, CreateNodeInput, InsertPositionInput,
 };
 use nodespace_app_lib::types::{
-    CollectionNodeUpdate, DatabaseSettingsNodeUpdate, PersonNodeUpdate, PlayNodeUpdate, Priority,
-    QueryNodeUpdate, SkillNodeUpdate, TaskNodeUpdate, TaskStatus,
+    CollectionNodeUpdate, DatabaseSettingsNodeUpdate, NodeUpdate, PersonNodeUpdate, PlayNodeUpdate,
+    Priority, QueryNodeUpdate, SkillNodeUpdate, TaskNodeUpdate, TaskStatus,
 };
 use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
 use serde_json::json;
@@ -27,6 +27,7 @@ fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeI
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -39,6 +40,7 @@ fn task_input(id: &str) -> CreateNodeInput {
         insert_position: None,
         properties: json!({}),
         collection_id: None,
+        compare_skills: false,
     }
 }
 
@@ -115,6 +117,7 @@ async fn person_typed_update_through_the_command_layer() {
             insert_position: None,
             properties: json!({ "first_name": "Ada" }),
             collection_id: None,
+            compare_skills: false,
         },
     )
     .await
@@ -176,6 +179,7 @@ async fn query_typed_update_through_the_command_layer() {
             parent_id: None,
             insert_position: None,
             collection_id: None,
+            compare_skills: false,
             properties: json!({
                 "target_type": "task",
                 "filters": [],
@@ -243,6 +247,7 @@ async fn play_typed_update_through_the_command_layer() {
             insert_position: None,
             properties: json!({ "rules": [] }),
             collection_id: None,
+            compare_skills: false,
         },
     )
     .await
@@ -315,6 +320,7 @@ async fn collection_typed_update_through_the_command_layer() {
             insert_position: None,
             properties: json!({}),
             collection_id: None,
+            compare_skills: false,
         },
     )
     .await
@@ -370,6 +376,7 @@ async fn skill_typed_update_through_the_command_layer() {
             parent_id: None,
             insert_position: None,
             collection_id: None,
+            compare_skills: false,
             properties: json!({
                 "use_for": "Update a record",
                 "tool_whitelist": ["update_node"],
@@ -389,9 +396,11 @@ async fn skill_typed_update_through_the_command_layer() {
             max_iterations: Some(Some(4)),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_skill_node (set) failed");
+    .expect("update_skill_node (set) failed")
+    .node;
     assert_eq!(updated["useFor"], json!("Update a record"));
     assert_eq!(updated["notFor"], json!("Delete records"));
     assert_eq!(updated["toolWhitelist"], json!(["update_node", "get_node"]));
@@ -410,9 +419,11 @@ async fn skill_typed_update_through_the_command_layer() {
             max_iterations: Some(None),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_skill_node (clear) failed");
+    .expect("update_skill_node (clear) failed")
+    .node;
     assert!(
         cleared.get("notFor").is_none(),
         "cleared not_for must be absent"
@@ -420,6 +431,124 @@ async fn skill_typed_update_through_the_command_layer() {
     // A cleared number reads as the schema's default.
     assert_eq!(cleared["maxIterations"], json!(2));
     assert_eq!(cleared["toolWhitelist"], json!(["update_node", "get_node"]));
+}
+
+/// Each save of a skill through the command layer that asks for the closest
+/// skills and changes the skill's name, use_for or not_for returns a
+/// comparison: on create, on the typed update and on a rename through the
+/// generic update. A save that does not ask, or that changes something else,
+/// returns none. The daemon here may have no embedding model, so the
+/// comparison can be the "could not run" kind; either kind is returned.
+#[tokio::test]
+async fn skill_saves_return_the_closest_skills_when_asked() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+
+    let skill_input = |id: &str, compare_skills: bool| CreateNodeInput {
+        id: id.to_string(),
+        node_type: "skill".to_string(),
+        content: "Comparison Skill".to_string(),
+        parent_id: None,
+        insert_position: None,
+        collection_id: None,
+        compare_skills,
+        properties: json!({
+            "use_for": "File an expense report",
+            "tool_whitelist": ["update_node"],
+        }),
+    };
+
+    let unasked_id = uuid::Uuid::new_v4().to_string();
+    let unasked = create_node(state.clone(), skill_input(&unasked_id, false))
+        .await
+        .expect("create skill (not asking) failed");
+    assert!(
+        unasked.skill_comparison.is_none(),
+        "a create that does not ask gets no comparison"
+    );
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let created = create_node(state.clone(), skill_input(&id, true))
+        .await
+        .expect("create skill (asking) failed");
+    assert!(
+        created.skill_comparison.is_some(),
+        "a create of a skill that asks gets a comparison"
+    );
+
+    let tools_only = update_skill_node(
+        state.clone(),
+        id.clone(),
+        1,
+        SkillNodeUpdate {
+            tool_whitelist: Some(vec!["get_node".to_string()]),
+            ..Default::default()
+        },
+        true,
+    )
+    .await
+    .expect("update_skill_node (tools) failed");
+    assert!(
+        tools_only.skill_comparison.is_none(),
+        "a save that changes only the tools gets no comparison"
+    );
+
+    let use_for = update_skill_node(
+        state.clone(),
+        id.clone(),
+        2,
+        SkillNodeUpdate {
+            use_for: Some("File and submit an expense report".to_string()),
+            ..Default::default()
+        },
+        true,
+    )
+    .await
+    .expect("update_skill_node (use_for) failed");
+    assert!(
+        use_for.skill_comparison.is_some(),
+        "a typed save that changes use_for and asks gets a comparison"
+    );
+    assert_eq!(
+        use_for.node["useFor"],
+        json!("File and submit an expense report")
+    );
+
+    let renamed = update_node(
+        state.clone(),
+        id.clone(),
+        3,
+        NodeUpdate {
+            content: Some("Expense Reports".to_string()),
+            ..Default::default()
+        },
+        true,
+    )
+    .await
+    .expect("update_node (rename) failed");
+    assert!(
+        renamed.skill_comparison.is_some(),
+        "a rename that asks gets a comparison"
+    );
+
+    let renamed_unasked = update_node(
+        state.clone(),
+        id.clone(),
+        4,
+        NodeUpdate {
+            content: Some("Expense Report Filing".to_string()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .expect("update_node (rename, not asking) failed");
+    assert!(
+        renamed_unasked.skill_comparison.is_none(),
+        "a rename that does not ask gets no comparison"
+    );
+    assert_eq!(renamed_unasked.node["version"], json!(5));
 }
 
 /// typed database-settings update → read back carries the typed list. The list is cleared again before the daemon

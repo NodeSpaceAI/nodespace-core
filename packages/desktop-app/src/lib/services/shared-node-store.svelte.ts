@@ -65,6 +65,8 @@ import {
 } from '$lib/stores/conflict-notifications.svelte';
 import { normalizeNodeData, mergeProperties, promoteTypedFields } from './node-normalize';
 import { decideRemoteUpdate, shouldSkipStaleAiChatUpdate } from './remote-update-policy';
+import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
+import { isA, isExactly } from '$lib/types/core-node-types';
 
 const CONFLICT_MESSAGE: Record<ConflictNotification['conflictType'], string> = {
   'version-mismatch': 'Your edit conflicted with a remote change',
@@ -852,6 +854,17 @@ interface PendingTypedWrite {
   callbacks: Array<Pick<UpdateOptions, 'onPersistSuccess' | 'onPersistError'>>;
 }
 
+/** The typed skill fields a skill is found by, besides its name (`content`). */
+const SKILL_TEXT_FIELDS = ['useFor', 'notFor'];
+
+/**
+ * Whether a typed skill write changes what the skill is found by, so its save
+ * asks for the closest skills.
+ */
+function changesSkillText(fields: Record<string, unknown>): boolean {
+  return SKILL_TEXT_FIELDS.some((field) => field in fields);
+}
+
 /** Send a typed update through the backend update for its type. */
 function sendTypedUpdate(
   nodeType: TypedNodeType,
@@ -882,8 +895,16 @@ const TYPED_UPDATERS: Record<
     backendAdapter.updateSpecNode(nodeId, version, payload as SpecNodeUpdate),
   decision: (nodeId, version, payload) =>
     backendAdapter.updateDecisionNode(nodeId, version, payload as DecisionNodeUpdate),
-  skill: (nodeId, version, payload) =>
-    backendAdapter.updateSkillNode(nodeId, version, payload as SkillNodeUpdate),
+  skill: async (nodeId, version, payload) => {
+    const saved = await backendAdapter.updateSkillNode(
+      nodeId,
+      version,
+      payload as SkillNodeUpdate,
+      changesSkillText(payload)
+    );
+    skillComparisons.record(nodeId, saved.skillComparison);
+    return saved.node;
+  },
   'database-settings': (nodeId, version, payload) =>
     backendAdapter.updateDatabaseSettingsNode(
       nodeId,
@@ -1753,6 +1774,20 @@ export class SharedNodeStore {
   }
 
   /**
+   * A generic update of a skill that asks for the skills closest to it, and
+   * holds what comes back for the skill's form. Returns the saved node.
+   */
+  private async updateComparingSkills(
+    nodeId: string,
+    version: number,
+    update: import('$lib/services/backend-adapter').UpdateNodeInput
+  ): Promise<Node> {
+    const saved = await backendAdapter.updateNodeComparingSkills(nodeId, version, update);
+    skillComparisons.record(nodeId, saved.skillComparison);
+    return saved.node;
+  }
+
+  /**
    * Persist a create, then apply the store's order keys from its reply: the new
    * edge's and any siblings' a re-spread rewrote. The reply is this client's only
    * source of those keys — its own relationship events are echo-suppressed — so
@@ -1761,7 +1796,11 @@ export class SharedNodeStore {
   private async persistCreate(
     input: import('$lib/services/backend-adapter').CreateNodeInput
   ): Promise<void> {
-    const { id, placement } = await backendAdapter.createNode(this.withTypedFields(input));
+    const { id, placement, skillComparison } = await backendAdapter.createNode({
+      ...this.withTypedFields(input),
+      compareSkills: isA(input.nodeType, 'skill')
+    });
+    skillComparisons.record(id, skillComparison);
     // A tree read in flight leaves the new node's edge as this create placed it.
     stampChange('edge', id);
     if (placement && structureTree) {
@@ -2306,11 +2345,13 @@ export class SharedNodeStore {
                     // Typed core fields go through `updateTypedNode()` instead;
                     // this path carries content, type conversions and extension
                     // `properties`.
-                    const updatedNodeFromBackend: Node | null = await backendAdapter.updateNode(
-                      nodeId,
-                      currentVersion,
-                      updatePayload
-                    );
+                    // A skill's rename asks for the skills closest to it, once
+                    // per persisted save: this write runs after the debounce
+                    // that collapses the keystrokes.
+                    const updatedNodeFromBackend: Node | null =
+                      isA(currentNode.nodeType, 'skill') && 'content' in updatePayload
+                        ? await this.updateComparingSkills(nodeId, currentVersion, updatePayload)
+                        : await backendAdapter.updateNode(nodeId, currentVersion, updatePayload);
                     if ('content' in updatePayload) this.notifyContentPersisted(nodeId);
 
                     // Update local node with the backend's version AND typed
@@ -4007,13 +4048,17 @@ export class SharedNodeStore {
     // Not created yet: the create path sends the staged fields once it lands.
     if (!this.persistedNodeIds.has(nodeId)) return;
 
+    // A select or a toggle is one discrete edit and is sent at once. A skill's
+    // use_for or not_for is typed a keystroke at a time and its save asks for
+    // the closest skills, which embeds every skill of its role, so it waits
+    // out the debounce like a content edit and is compared once per save.
     const handle = PersistenceCoordinator.getInstance().persist(
       nodeId,
       async () => {
         await this.sendPendingTypedFields(nodeId);
       },
       {
-        mode: 'immediate' // Typed field edits are discrete (selects, blurs), not keystrokes
+        mode: isExactly(nodeType, 'skill') && changesSkillText(update) ? 'debounce' : 'immediate'
       }
     );
     // Superseded (OperationCancelledError) is expected — the replacing write
@@ -4058,6 +4103,7 @@ export class SharedNodeStore {
    */
   clearAll(): void {
     this.databaseEpoch++;
+    skillComparisons.clear();
     const evicted = [...this.nodes.values()];
     this.nodesClear();
     this.versions.clear();

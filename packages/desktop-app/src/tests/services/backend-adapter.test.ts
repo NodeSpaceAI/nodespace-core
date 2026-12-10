@@ -336,7 +336,8 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
           properties: { key: 'value' },
           mentions: ['mention-1'],
           parentId: 'parent-1',
-          insertPosition: { type: 'after', siblingId: 'sibling-1' }
+          insertPosition: { type: 'after', siblingId: 'sibling-1' },
+          compareSkills: false
         }
       });
     });
@@ -403,7 +404,7 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
         properties: {}
       };
 
-      mockInvoke.mockResolvedValueOnce(mockNode);
+      mockInvoke.mockResolvedValueOnce({ node: mockNode, skillComparison: null });
 
       const update: UpdateNodeInput = { content: 'Updated' };
       const result = await adapter.updateNode('node-1', 1, update);
@@ -412,7 +413,56 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       expect(mockInvoke).toHaveBeenCalledWith('update_node', {
         id: 'node-1',
         version: 1,
-        update
+        update,
+        compareSkills: false
+      });
+    });
+
+    it('asks for the closest skills on an update comparing skills, and returns them', async () => {
+      const { getBackendAdapter } = await import('$lib/services/backend-adapter');
+      const adapter = getBackendAdapter();
+
+      const saved = {
+        node: { id: 'skill-1', nodeType: 'skill', content: 'Renamed', version: 2 },
+        skillComparison: { closest: [], unavailable: 'the embedding model is not loaded' }
+      };
+      mockInvoke.mockResolvedValueOnce(saved);
+
+      const update: UpdateNodeInput = { content: 'Renamed' };
+      const result = await adapter.updateNodeComparingSkills('skill-1', 1, update);
+
+      expect(result).toEqual(saved);
+      expect(mockInvoke).toHaveBeenCalledWith('update_node', {
+        id: 'skill-1',
+        version: 1,
+        update,
+        compareSkills: true
+      });
+    });
+
+    it('passes compareSkills to the typed skill update and returns the comparison', async () => {
+      const { getBackendAdapter } = await import('$lib/services/backend-adapter');
+      const adapter = getBackendAdapter();
+
+      const saved = {
+        node: { id: 'skill-1', nodeType: 'skill', content: 'Skill', version: 2 },
+        skillComparison: {
+          closest: [
+            { id: 'skill-2', name: 'Other', similarity: 0.8, useFor: 'Other work', notFor: null }
+          ],
+          unavailable: null
+        }
+      };
+      mockInvoke.mockResolvedValueOnce(saved);
+
+      const result = await adapter.updateSkillNode('skill-1', 1, { useFor: 'Work' }, true);
+
+      expect(result).toEqual(saved);
+      expect(mockInvoke).toHaveBeenCalledWith('update_skill_node', {
+        id: 'skill-1',
+        version: 1,
+        update: { useFor: 'Work' },
+        compareSkills: true
       });
     });
 

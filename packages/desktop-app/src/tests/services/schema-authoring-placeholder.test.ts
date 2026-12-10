@@ -7,6 +7,7 @@ import {
 } from '$lib/services/schema-authoring';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
 import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
 
 function field(overrides: Partial<SchemaField> & { name: string }): SchemaField {
@@ -139,6 +140,30 @@ describe('createInstancePlaceholder', () => {
     expect(sharedNodeStore.isUnsavedPlaceholder(node.id)).toBe(false);
   });
 
+  it('asks for the closest skills when it creates the skill, and holds what comes back', async () => {
+    const node = createInstancePlaceholder(skillLike);
+    const comparison = {
+      closest: [{ id: 'other', name: 'Other', similarity: 0.9, useFor: 'Summaries', notFor: null }],
+      unavailable: null
+    };
+    createNodeSpy.mockImplementation(async (input) => ({
+      id: (input as { id: string }).id,
+      placement: null,
+      skillComparison: comparison
+    }));
+
+    sharedNodeStore.updateNode(node.id, { useFor: 'Summarises a thread' } as never, {
+      type: 'viewer',
+      viewerId: 'test'
+    });
+
+    await vi.waitFor(() => expect(createNodeSpy).toHaveBeenCalledTimes(1));
+    expect(createNodeSpy.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ nodeType: 'skill', compareSkills: true })
+    );
+    await vi.waitFor(() => expect(skillComparisons.get(node.id)).toEqual(comparison));
+  });
+
   it('creates the skill at the first character and saves the rest, one keystroke at a time', async () => {
     // The form writes on every keystroke. The first character completes the
     // placeholder and starts its create, which must carry `use_for` or
@@ -153,7 +178,7 @@ describe('createInstancePlaceholder', () => {
     });
     vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(async (id, version, update) => {
       order.push(`typed:${JSON.stringify(update)}`);
-      return { ...node, ...update, id, version: version + 1 } as never;
+      return { node: { ...node, ...update, id, version: version + 1 }, skillComparison: null } as never;
     });
 
     for (const useFor of ['S', 'Su', 'Sum']) {
@@ -176,7 +201,10 @@ describe('createInstancePlaceholder', () => {
       .spyOn(backendAdapter, 'updateSkillNode')
       .mockImplementation(async (id, version, update) => {
         if (update.useFor === null) throw new Error('useFor cannot be cleared');
-        return { ...node, ...update, id, version: version + 1 } as never;
+        return {
+          node: { ...node, ...update, id, version: version + 1 },
+          skillComparison: null
+        } as never;
       });
 
     sharedNodeStore.updateNode(node.id, { useFor: 'S' } as never, viewer);

@@ -21,6 +21,9 @@
   A field declaring `unique` gets the suggest-don't-block duplicate suggestion
   on blur (ADR-065, UniqueFieldCheck) — for any type, driven by the schema flag.
 
+  A skill shows the skills closest to it after a save that compared them
+  (SkillComparisonPanel).
+
   Shell chrome (Collapsible, trigger row, Relationships gate, NestedPropertyModal) is owned
   by TypedFormShell — this component supplies only the field grid.
 
@@ -28,6 +31,11 @@
   - nodeId: ID of the node to display properties for
   - schema: SchemaNode definition to render fields from
 -->
+
+<script lang="ts" module>
+  // Numbers each form, for the keys it reports focus under.
+  let formInstances = 0;
+</script>
 
 <script lang="ts">
   import { declaredFields } from '$lib/types/schema-node';
@@ -43,6 +51,10 @@
   import SchemaFieldLeaf from './schema-field-leaf.svelte';
   import NestedFieldTrigger from './nested-field-trigger.svelte';
   import UniqueFieldSuggestion from './unique-field-suggestion.svelte';
+  import SkillComparisonPanel from './skill-comparison-panel.svelte';
+  import { isA } from '$lib/types/core-node-types';
+  import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
+  import { onDestroy } from 'svelte';
   import { UniqueFieldCheck, isUniqueField } from './unique-field-check.svelte';
   import { isNestedField } from '$lib/utils/nested-property-ops';
   import {
@@ -62,6 +74,37 @@
   const visibleFields = $derived(declaredFields(schema).filter(isUserVisibleField));
 
   const node = $derived<Node | null>(nodeId ? (sharedNodeStore.getNode(nodeId) ?? null) : null);
+
+  // A skill's use_for and not_for report focus to skillComparisons, so its
+  // close skills stay hidden while either is being typed in. The key names
+  // this form, since another pane may show the same skill.
+  const SKILL_TEXT_FIELDS = ['use_for', 'not_for'];
+  const editKey = `generic-schema-form-${++formInstances}`;
+
+  // The node each field's edit began on, so the edit ends on that node even
+  // if the form has moved to another since.
+  const editingNodeIds = new Map<string, string>();
+
+  function beginSkillEdit(field: SchemaField) {
+    if (!node || !isA(node.nodeType, 'skill') || !SKILL_TEXT_FIELDS.includes(field.name)) return;
+    const key = `${editKey}-${field.name}`;
+    editingNodeIds.set(key, nodeId);
+    skillComparisons.beginEditing(nodeId, key);
+  }
+
+  function endSkillEdit(field: SchemaField) {
+    const key = `${editKey}-${field.name}`;
+    const id = editingNodeIds.get(key);
+    if (id === undefined) return;
+    editingNodeIds.delete(key);
+    skillComparisons.endEditing(id, key);
+  }
+
+  // A form that goes away with a field focused never reports its blur.
+  onDestroy(() => {
+    for (const [key, id] of editingNodeIds) skillComparisons.endEditing(id, key);
+    editingNodeIds.clear();
+  });
 
   // One duplicate check per `unique` field, rebuilt whenever the schema or
   // the node changes — the instance can be reused across nodes, and a
@@ -166,7 +209,11 @@
         {#each visibleFields as field (field.name)}
           {@const fieldId = `generic-${nodeId}-${field.name}`}
           {@const uniqueCheck = uniqueChecks.get(field.name)}
-          <div class="space-y-2">
+          <div
+            class="space-y-2"
+            onfocusin={() => beginSkillEdit(field)}
+            onfocusout={() => endSkillEdit(field)}
+          >
             <label for={fieldId} class="text-sm font-medium">
               {labelForField(field)}
               {#if pendingFieldNames.includes(field.name)}
@@ -202,4 +249,9 @@
       </div>
     {/snippet}
   </TypedFormShell>
+  <!-- Outside the collapsible shell, so a rename made in the header shows its
+       close skills while the fields are collapsed. -->
+  {#if isA(node.nodeType, 'skill')}
+    <SkillComparisonPanel {nodeId} />
+  {/if}
 {/if}

@@ -52,6 +52,7 @@ fn ai_chat_input(id: &str, provider_model: &str, turn_status: &str) -> CreateNod
         parent_id: None,
         insert_position: None,
         collection_id: None,
+        compare_skills: false,
         properties: json!({
             "agent": "nodespace",
             "provider": "native",
@@ -170,6 +171,7 @@ async fn ai_chat_send_reaches_idle_with_no_stuck_processing_state() {
             insert_position: None,
             properties: json!({ "role": "user" }),
             collection_id: None,
+            compare_skills: false,
         },
     )
     .await
@@ -198,9 +200,11 @@ async fn ai_chat_send_reaches_idle_with_no_stuck_processing_state() {
             })),
             ..Default::default()
         },
+        false,
     )
     .await
-    .expect("update_node (send message) failed");
+    .expect("update_node (send message) failed")
+    .node;
     assert_eq!(
         after_send["turnStatus"],
         json!("processing"),
