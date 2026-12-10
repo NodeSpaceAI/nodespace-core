@@ -40,8 +40,9 @@ static HEADER_MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{1,6}\s+"
 /// the box instead.
 static CHECKBOX_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^- \[[ xX]\] ").unwrap());
 
-/// An ordered-list line's stored `1.`, which the app renumbers.
-static LIST_LINE_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^1\.\s?").unwrap());
+/// An ordered-list line's stored number and dot (`1.`, `2.`, `10.`), which the app
+/// replaces with the line's position.
+static LIST_LINE_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+\.\s?").unwrap());
 
 /// A `[[id]]` or `[[node/id]]` wikilink; the app shows it as a mention when
 /// the id is a UUID or a date.

@@ -1337,7 +1337,7 @@ Text under section 1
                 (1, "1. Download deps"),
                 (1, "bun"),
                 (1, "cargo"),
-                (1, "1. Build"),
+                (1, "2. Build"),
                 (1, "continuation line"),
                 (1, "Run"),
                 (2, "quickly"),
@@ -1396,6 +1396,32 @@ Text under section 1
         // Graph Architecture Note: Parent-child relationships are now managed via graph edges
         // in the relationships table, not via parent_id fields. Both bullet nodes are children
         // of the text paragraph, represented by edges in the graph.
+    }
+
+    /// A numbered list imports with each line's number as written, from 10 on too.
+    #[tokio::test]
+    async fn test_ordered_list_keeps_its_numbers() {
+        let (node_service, _temp_dir) = setup_test_service().await;
+
+        let result = handle_create_nodes_from_markdown(
+            &node_service,
+            json!({
+                "markdown_content": "1. one\n2. two\n10. ten",
+                "sync_import": true,
+                "title": "# Container"
+            }),
+        )
+        .await
+        .unwrap();
+
+        let nodes = result["nodes"].as_array().unwrap();
+        let list = node_service
+            .get_node(nodes[1]["id"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(list.node_type, "ordered-list");
+        assert_eq!(list.content, "1. one\n2. two\n10. ten");
     }
 
     #[tokio::test]

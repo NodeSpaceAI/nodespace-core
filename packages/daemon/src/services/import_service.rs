@@ -2181,7 +2181,7 @@ mod tests {
                 (1, "1. Download deps"),
                 (1, "bun"),
                 (1, "cargo"),
-                (1, "1. Build"),
+                (1, "2. Build"),
                 (1, "continuation line"),
                 (1, "Run"),
                 (2, "quickly"),

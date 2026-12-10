@@ -95,6 +95,11 @@ fn a_type_shows_the_text_its_view_shows() {
         displayed_text(Some(CoreNodeType::OrderedList), "1. first\n1. **second**").as_deref(),
         Some("1. first\n2. second")
     );
+    // A list stored as written, `1. 2. 3.` or from 10 on, shows numbered by position
+    assert_eq!(
+        displayed_text(Some(CoreNodeType::OrderedList), "1. a\n2. b\n10. c").as_deref(),
+        Some("1. a\n2. b\n3. c")
+    );
     assert_eq!(
         displayed_text(Some(CoreNodeType::Issue), "Fix **it**").as_deref(),
         Some("Fix it")
