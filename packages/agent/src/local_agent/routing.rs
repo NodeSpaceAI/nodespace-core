@@ -1155,10 +1155,103 @@ pub fn skill_can_reply_to_a_comment(candidate: &SkillCandidate) -> bool {
         .any(|t| Tool::from_name(t) == Some(Tool::ReplyToComment))
 }
 
+/// Whether a routing query puts a question to a person: it names a question
+/// for or to someone ("put down a question for Anoop", "create a question for
+/// Anoop"), or it opens with "ask" and a name ("ask Priya to confirm ...").
+///
+/// What follows is what the question is about and the work that waits on it,
+/// and those words rank the skills of that subject instead. Measured on the
+/// locked embedding model, with each query as Stage 1 wrote it, "put down a
+/// question for Anoop about whether the migration guide covers v1 export
+/// format or only v2" scores Answering a Question 0.755 and Deprecating and
+/// Migrating 0.894, "ask Anoop about migration guide coverage for v1 export
+/// format or just v2 ..." 0.818 against 0.920, and "create a question for
+/// Anoop to decide between v1 exports and v2 only ..." 0.835 against Building
+/// and Changing a View at 0.878. The procedure lane keeps one procedure, so
+/// the tool that creates the question is never offered. Neither a wording of
+/// Answering a Question's `use_for` nor a `not_for` on Deprecating and
+/// Migrating moved any of the three into the lane.
+///
+/// The person must be named: the word after "ask", or after "question for"
+/// or "question to", reads as a name ([`reads_as_a_name`]). Without that,
+/// questions as content took the lane from the procedure their own words
+/// ranked: "ask AI to summarise the launch notes" lost Prototyping to
+/// Answering a Question, and "add these questions to the interview template"
+/// and "convert this question to a task" matched as well.
+///
+/// English only. A Stage-1 query that lowercases the name, or names the
+/// person by a role ("the platform team"), is not this shape. A reply to a
+/// comment is not this shape either: [`is_reply_shaped`] reads it first.
+pub fn is_question_for_a_person_shaped(query: &str) -> bool {
+    if is_reply_shaped(query) {
+        return false;
+    }
+    let words: Vec<&str> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let asks_someone = matches!(
+        words.as_slice(),
+        [ask, name, ..] if ask.eq_ignore_ascii_case("ask") && reads_as_a_name(name)
+    );
+    let names_a_question_for_someone = words.windows(3).any(|w| {
+        let question = w[0].to_lowercase();
+        let preposition = w[1].to_lowercase();
+        (question == "question" || question == "questions")
+            && (preposition == "for" || preposition == "to")
+            && reads_as_a_name(w[2])
+    });
+    asks_someone || names_a_question_for_someone
+}
+
+/// Whether `word` reads as a person's name: a capital letter followed by
+/// lowercase ones ("Anoop", "Priya"). An acronym ("AI", "Q3"), the pronoun
+/// "I" and a lowercase word ("the", "a") do not. A title-cased page, product
+/// or day reads as a name too ("copy the questions to Notion", "move the
+/// open questions to Roadmap"), and such a request takes the question step:
+/// the word alone cannot tell them apart.
+fn reads_as_a_name(word: &str) -> bool {
+    let mut chars = word.chars();
+    chars.next().is_some_and(char::is_uppercase)
+        && word.chars().count() > 1
+        && chars.all(char::is_lowercase)
+}
+
+/// The retrieval query for a question put to a person whose ranking did not
+/// put a procedure able to create one in the procedure lane: the capability
+/// alone.
+///
+/// Not the capability and then the request, as [`create_retrieval_query`]
+/// is: the lane keeps one procedure per search, and the request's subject
+/// still decides which one. Measured on the locked embedding model,
+/// "put a question to a person that work waits on: ask Anoop about migration
+/// guide coverage for v1 export format or just v2 ..." ranked Deprecating and
+/// Migrating 0.928 over Answering a Question 0.926.
+pub const QUESTION_RETRIEVAL_QUERY: &str = "put a question to a person that work waits on";
+
+/// Whether a skill can put a question down for a person.
+pub fn skill_can_put_a_question(candidate: &SkillCandidate) -> bool {
+    candidate
+        .tools
+        .iter()
+        .any(|t| Tool::from_name(t) == Some(Tool::CreateQuestionTask))
+}
+
+/// Whether the procedure `ranked` puts in the procedure lane, its best one,
+/// `can` do what a request's shape asks for.
+fn procedure_lane_holds(ranked: &[SkillCandidate], can: impl Fn(&SkillCandidate) -> bool) -> bool {
+    ranked
+        .iter()
+        .filter(|c| c.role == SkillRole::Procedure)
+        .max_by(|a, b| a.score.total_cmp(&b.score))
+        .is_some_and(can)
+}
+
 /// Retrieval's ranking for one routing query, through `retrieve`: a search for
 /// a query, asked for a number of candidates.
 ///
-/// A query of neither shape below is one search, returned as it came back.
+/// A query of none of the shapes below is one search, returned as it came
+/// back.
 ///
 /// A request to add something ([`is_add_shaped`]) differs in two ways:
 ///
@@ -1191,11 +1284,87 @@ pub fn skill_can_reply_to_a_comment(candidate: &SkillCandidate) -> bool {
 ///
 /// A second search that fails leaves the first ranking as it was.
 ///
+/// A request that puts a question to a person
+/// ([`is_question_for_a_person_shaped`]) is read after those, whichever of
+/// them applied, since "create a question for Anoop" is an add as well: when
+/// the procedure lane holds no procedure that can create a question, retrieval
+/// runs once more on [`QUESTION_RETRIEVAL_QUERY`], and the best procedure that
+/// can takes the lane in place of the procedures the first search ranked. It
+/// replaces them rather than joining them because the lane keeps one
+/// procedure and the one it displaces was ranked for the question's subject,
+/// not for what the request asks. Its score is the one the capability alone
+/// gave it, so it does not depend on the request's words. The tool skills
+/// are left as they were.
+///
 /// `agent_loop`'s `route` and the live retrieval guards both call this, so
 /// what the guards measure is the ranking a turn runs on.
 pub async fn retrieve_candidates<F, Fut, E>(
     query: &str,
     retrieve: F,
+) -> Result<Vec<SkillCandidate>, E>
+where
+    F: Fn(String, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<SkillCandidate>, E>>,
+    E: std::fmt::Display,
+{
+    let ranked = retrieve_for_the_verb(query, &retrieve).await?;
+    if !is_question_for_a_person_shaped(query)
+        || procedure_lane_holds(&ranked, skill_can_put_a_question)
+    {
+        return Ok(ranked);
+    }
+    let second = retrieve(QUESTION_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH).await;
+    Ok(with_the_procedure(
+        ranked,
+        second,
+        skill_can_put_a_question,
+        query,
+    ))
+}
+
+/// `ranked` with its procedures replaced by the best procedure of a second
+/// search that `can` do what the request's shape asks for, at the score that
+/// search gave it. A second search that failed, or held no such procedure
+/// above its score bar, leaves `ranked` as it was.
+fn with_the_procedure<E: std::fmt::Display>(
+    mut ranked: Vec<SkillCandidate>,
+    second: Result<Vec<SkillCandidate>, E>,
+    can: impl Fn(&SkillCandidate) -> bool,
+    query: &str,
+) -> Vec<SkillCandidate> {
+    match second {
+        Ok(second) => {
+            let found = second
+                .into_iter()
+                .find(|c| c.role == SkillRole::Procedure && clears_score_gate(c) && can(c));
+            if let Some(found) = found {
+                tracing::debug!(
+                    skill = %found.name,
+                    score = found.score,
+                    "the procedure lane lacked a procedure for what the request's shape asks; \
+                     put one there"
+                );
+                ranked.retain(|c| c.role != SkillRole::Procedure);
+                ranked.push(found);
+                ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+            }
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                query,
+                "the second retrieval for a request's shape failed; continuing without it"
+            );
+        }
+    }
+    ranked
+}
+
+/// [`retrieve_candidates`] for the shapes read from the request's verb: an
+/// add, a new kind of record and a reply to a comment.
+async fn retrieve_for_the_verb<F, Fut, E>(
+    query: &str,
+    retrieve: &F,
 ) -> Result<Vec<SkillCandidate>, E>
 where
     F: Fn(String, usize) -> Fut,
@@ -3549,6 +3718,181 @@ mod tests {
         let ranked = failing.run(REPLY).await.unwrap();
         assert_eq!(failing.asked().len(), 2);
         assert_eq!(names(&ranked), names(&reply_ranking()));
+    }
+
+    #[test]
+    fn a_question_for_someone_or_asking_someone_is_question_shaped() {
+        // The first three as Stage 1 wrote them on the locked model.
+        for query in [
+            "put down a question for Anoop about whether the migration guide covers v1 \
+             export format or only v2",
+            "ask Anoop about migration guide coverage for v1 export format or just v2 and \
+             wait until he replies before writing the migration guide",
+            "create a question for Anoop to decide between v1 exports and v2 only before \
+             Write the migration guide can move",
+            "ask Priya to confirm the API rate limit before I finish the SDK docs",
+            "put a question to Marcus about which database region we picked",
+        ] {
+            assert!(is_question_for_a_person_shaped(query), "{query:?}");
+        }
+    }
+
+    #[test]
+    fn an_ask_with_no_name_or_a_reply_to_a_comment_is_not_question_shaped() {
+        for query in [
+            // "ask" with no name after it.
+            "ask about the pricing decision",
+            "ask me questions until the spec is clear",
+            "ask I guess",
+            // A question that is not put to anyone.
+            "show me the questions I still have to answer",
+            "what is waiting on me?",
+            // A reply to a comment is its own shape.
+            "answer the question for Priya in the comments on the pricing page",
+            // "question" and "for" must be next to each other.
+            "the question is for later",
+            // Questions as content: what follows is no person.
+            "add these questions to the interview template",
+            "convert this question to a task",
+            "move the open questions for the Q3 review into the spec",
+            "ask AI to summarise the launch notes",
+            // Taken wrongly, and documented on the function: a person named
+            // by a role is not read as a name.
+            "questions for the platform team about the rollout",
+        ] {
+            assert!(!is_question_for_a_person_shaped(query), "{query:?}");
+        }
+    }
+
+    const QUESTION: &str = "ask Anoop about migration guide coverage for v1 export format or \
+         just v2 and wait until he replies before writing the migration guide";
+
+    /// The ranking measured for [`QUESTION`] on the locked embedding model:
+    /// the three tool skills and the one procedure `find_skills` returns.
+    fn question_ranking() -> Vec<SkillCandidate> {
+        vec![
+            procedure("Deprecating and Migrating", 0.920, &["create_node"]),
+            candidate("Bulk Import", 0.887, &["create_node"]),
+            candidate("Schema Creation", 0.850, &["create_schema"]),
+            candidate("Graph Editing", 0.844, &["update_node"]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_question_for_someone_puts_the_procedure_that_creates_it_in_the_lane() {
+        let searches = Searches::new(vec![
+            (QUESTION, question_ranking()),
+            (
+                QUESTION_RETRIEVAL_QUERY,
+                vec![
+                    candidate("Node Creation", 0.86, &["create_node"]),
+                    procedure(
+                        "Answering a Question",
+                        0.97,
+                        &["create_question_task", "search_nodes"],
+                    ),
+                ],
+            ),
+        ]);
+        let ranked = searches.run(QUESTION).await.unwrap();
+        // The procedure the subject ranked is replaced, not kept beside it,
+        // and the tool skills are as the first search left them.
+        assert_eq!(
+            names(&ranked),
+            [
+                "Answering a Question",
+                "Bulk Import",
+                "Schema Creation",
+                "Graph Editing"
+            ]
+        );
+        let judged = select_candidates(ranked);
+        assert!(stage2_permitted_names(&judged).contains("create_question_task"));
+        assert_eq!(
+            searches.asked(),
+            [
+                (QUESTION.to_string(), RETRIEVAL_FETCH),
+                (QUESTION_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_added_question_for_someone_is_searched_for_its_procedure_too() {
+        // "create" makes it an add as well; the add's own search runs first.
+        let query = "create a question for Anoop to decide between v1 exports and v2 only";
+        let searches = Searches::new(vec![
+            (
+                query,
+                vec![
+                    procedure("Building and Changing a View", 0.878, &["create_node"]),
+                    candidate("Bulk Import", 0.868, &["create_node"]),
+                    candidate("Node Creation", 0.865, &["create_node"]),
+                ],
+            ),
+            (
+                QUESTION_RETRIEVAL_QUERY,
+                vec![procedure(
+                    "Answering a Question",
+                    0.97,
+                    &["create_question_task"],
+                )],
+            ),
+        ]);
+        let ranked = searches.run(query).await.unwrap();
+        assert_eq!(
+            names(&ranked),
+            ["Answering a Question", "Bulk Import", "Node Creation"]
+        );
+        assert_eq!(
+            searches.asked()[0],
+            (query.to_string(), ADD_RETRIEVAL_FETCH)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_lane_already_creates_it_is_not_searched_twice() {
+        let query = "put a question to Marcus about which database region we picked";
+        let searches = Searches::new(vec![(
+            query,
+            vec![
+                procedure("Answering a Question", 0.902, &["create_question_task"]),
+                candidate("Play Workflow State", 0.883, &["get_workflow_state"]),
+            ],
+        )]);
+        let ranked = searches.run(query).await.unwrap();
+        assert_eq!(
+            names(&ranked),
+            ["Answering a Question", "Play Workflow State"]
+        );
+        assert_eq!(searches.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_second_search_fails_or_finds_no_such_procedure_keeps_its_ranking() {
+        // No ranking is registered for the second query, so that search errs.
+        let failing = Searches::new(vec![(QUESTION, question_ranking())]);
+        assert_eq!(
+            names(&failing.run(QUESTION).await.unwrap()),
+            names(&question_ranking())
+        );
+        assert_eq!(failing.asked().len(), 2);
+        // A procedure that cannot create a question, or a tool skill that
+        // can, does not take the lane.
+        let unhelpful = Searches::new(vec![
+            (QUESTION, question_ranking()),
+            (
+                QUESTION_RETRIEVAL_QUERY,
+                vec![
+                    procedure("Asking the User", 0.95, &["route_clarify"]),
+                    candidate("Questions", 0.94, &["create_question_task"]),
+                ],
+            ),
+        ]);
+        assert_eq!(
+            names(&unhelpful.run(QUESTION).await.unwrap()),
+            names(&question_ranking())
+        );
     }
 
     #[test]
