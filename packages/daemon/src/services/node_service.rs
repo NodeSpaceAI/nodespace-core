@@ -7450,7 +7450,12 @@ mod tests {
         assert_eq!(data.lifecycle_status, "archived");
         assert_eq!(data.version, 2);
         // The stored shape: the extension field sits beside the core fields
-        // in the `task` bucket, and a cleared field holds `null`.
+        // in the `task` bucket, a cleared field holds `null`, and the move to
+        // `done` stamped the finish date.
+        let today = chrono::Local::now()
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
         let properties: serde_json::Value = serde_json::from_str(&data.properties).unwrap();
         assert_eq!(
             properties,
@@ -7458,7 +7463,8 @@ mod tests {
                 "task": {
                     "status": "done",
                     "priority": null,
-                    "estimate": 3
+                    "estimate": 3,
+                    "completed_at": today
                 }
             })
         );
