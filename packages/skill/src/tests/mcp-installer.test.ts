@@ -37,9 +37,12 @@ describe('MCP_CLIENTS config', () => {
     expect(claudeDesktop.serverKey).toBe('nodespace');
   });
 
-  it('configPath sits inside detectionDir', () => {
-    for (const client of MCP_CLIENTS) {
-      expect(client.configPath.startsWith(client.detectionDir)).toBe(true);
+  // The packaged Windows app is detected by its package folder while it may
+  // read the real roaming file, so there the two differ (tested below).
+  it('reads its config from the folder it is detected by on macOS, Linux and the classic Windows install', () => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const { detectionDir, configDir } = claudeDesktopLocation(platform, TMP, {});
+      expect(configDir).toBe(detectionDir);
     }
   });
 });
