@@ -53,6 +53,56 @@ impl NodeService {
         }
     }
 
+    /// Whether an update from `before` to `after` changed the text the node
+    /// puts into its embedding root's vector, so the root must be re-embedded.
+    ///
+    /// The node's behavior decides that text
+    /// ([A node type's behavior decides what is embedded](nodespace://2f3cb1c3-ef3f-5e8e-91fd-cc3f2bdb2c9a)),
+    /// and it can read properties as well as content: a skill embeds its
+    /// `use_for`, a tool its `description`. So the comparison is of what the
+    /// behavior returns, as a root (`get_embeddable_content`) and as a child
+    /// (`get_parent_contribution`), not of `content` alone. The title is
+    /// compared too, since it heads a root's embedded text and a title
+    /// template can read properties. A content or archive change always
+    /// counts. A retype counts when the behavior of the new type embeds the
+    /// node differently from the old type's, so each side is read through
+    /// its own type's behavior.
+    #[cfg(feature = "nlp")]
+    pub(crate) async fn update_changes_embedded_text(&self, before: &Node, after: &Node) -> bool {
+        if before.content != after.content
+            || before.title != after.title
+            || crate::governance::participation_changed(before, after)
+        {
+            return true;
+        }
+        let after_behavior = self.embedding_behavior_for(&after.node_type).await;
+        let before_behavior = if before.node_type == after.node_type {
+            after_behavior.clone()
+        } else {
+            self.embedding_behavior_for(&before.node_type).await
+        };
+        before_behavior.get_embeddable_content(before)
+            != after_behavior.get_embeddable_content(after)
+            || before_behavior.get_parent_contribution(before)
+                != after_behavior.get_parent_contribution(after)
+    }
+
+    /// The behavior that decides how a node of `node_type` is embedded: the
+    /// nearest one registered in its `extends` chain. An unreadable chain
+    /// falls back to the type alone, as the embedding processor does: the
+    /// embedding queue is derived state.
+    #[cfg(feature = "nlp")]
+    async fn embedding_behavior_for(
+        &self,
+        node_type: &str,
+    ) -> std::sync::Arc<dyn crate::behaviors::NodeBehavior> {
+        let chain = self
+            .type_chain(node_type)
+            .await
+            .unwrap_or_else(|_| vec![node_type.to_string()]);
+        self.behaviors.resolve(&chain)
+    }
+
     /// Queue a node's root for embedding regeneration
     ///
     /// Finds the root of the given node and marks its embedding as stale.

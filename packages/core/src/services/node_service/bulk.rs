@@ -1179,7 +1179,7 @@ impl NodeService {
                 updated.lifecycle_status = status.clone();
             }
             #[cfg(feature = "nlp")]
-            if content_changed || crate::governance::participation_changed(existing, &updated) {
+            if self.update_changes_embedded_text(existing, &updated).await {
                 requeue_for_embedding.push(id.clone());
             }
             pending_events.push((id.clone(), updated, changed_properties));
@@ -1223,7 +1223,8 @@ impl NodeService {
         })
         .await?;
 
-        // A content change is embedded again in its root's aggregate. An
+        // A change to the text a node embeds (its content, or a property its
+        // behavior embeds) is embedded again in its root's aggregate. An
         // unarchived node is embedded again, and an archived child leaves its
         // root's aggregate; an archived root's own vectors went with the
         // write. Each root is queued once, however many of its nodes the
