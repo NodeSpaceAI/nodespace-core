@@ -1747,6 +1747,39 @@ async fn an_unfixed_finding_cannot_reach_done() {
     try_status(&h, &work.task, "done").await.unwrap();
 }
 
+/// The Review Findings heading is matched at any level and in any letter
+/// case, and a finding under any other heading, such as the Acceptance
+/// Criteria one, is not read by the findings rule.
+#[tokio::test]
+async fn the_findings_heading_is_matched_by_its_words_alone() {
+    let h = start().await;
+    let work = planned_issue(&h).await;
+    into_review(&h, &work).await;
+
+    let findings = h.child(&work.task, "header", "#### review findings").await;
+    let finding = h.child(&findings, "checkbox", UNDECIDED).await;
+    let refused = try_status(&h, &work.task, "ready_to_merge")
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no decision"), "{refused}");
+    rewrite(&h, &finding, FIXED).await;
+
+    // Ticked with no decision: under the Review Findings heading this would
+    // be refused, and under the Acceptance Criteria heading it is a ticked
+    // criterion.
+    let criteria = h
+        .child(&work.task, "header", "## Acceptance Criteria")
+        .await;
+    h.child(
+        &criteria,
+        "checkbox",
+        "- [x] Finding (spec, high): rows are not streamed.",
+    )
+    .await;
+    try_status(&h, &work.task, "ready_to_merge").await.unwrap();
+    try_status(&h, &work.task, "done").await.unwrap();
+}
+
 /// A finding is read under the Review Findings heading only. A checkbox
 /// directly under the issue, such as a finding written there before the
 /// heading, is a checklist item: the findings rule does not read it, and the
