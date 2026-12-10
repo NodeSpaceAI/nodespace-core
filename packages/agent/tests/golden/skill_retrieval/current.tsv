@@ -92,10 +92,10 @@ categorize these receipts as business expenses	Organization	First	1	0.772	Organi
 add the roofing quote to the House collection	Organization	First	6	0.720	Researching	0.796	Researching	-0.076	Play Authoring
 delete the note about the plumber	Node Deletion	First	1	0.862	Node Deletion	0.862	Editing an Issue	+0.045	Node Deletion
 trash the old meeting notes	Node Deletion	First	1	0.853	Node Deletion	0.853	Node Merge	+0.004	Node Deletion
-erase that draft	Node Deletion	First	1	0.884	Node Deletion	0.884	Writing a Spec	+0.023	Node Deletion
+erase that draft	Node Deletion	First	1	0.884	Node Deletion	0.884	Editing an Issue	+0.029	Node Deletion
 drop the cancelled gigs	Node Deletion	First	1	0.817	Node Deletion	0.817	Shipping a Change	+0.023	Node Deletion
 delete the comment I left on the venue list	Node Deletion	First	1	0.851	Node Deletion	0.851	Commenting on a Node	+0.036	Node Deletion
-add a comment to the caching spec saying the TTL looks too long	Commenting on a Node	Window	3	0.775	Writing a Spec	0.852	Writing a Spec	-0.077	Node Creation
+add a comment to the caching spec saying the TTL looks too long	Commenting on a Node	Window	3	0.775	Writing a Spec	0.848	Writing a Spec	-0.073	Node Creation
 answer the question Priya asked in the comments on the pricing page	Commenting on a Node	First	2	0.839	Answering a Question	0.885	Answering a Question	-0.046	Commenting on a Node
 answer the question in comments on the hiring plan about whether the two backend roles will open in March if the budget is approved	Commenting on a Node	First	9	0.720	Answering a Question	0.879	Answering a Question	-0.159	Commenting on a Node
 reply to Dana's comment on the rollout plan	Commenting on a Node	First	2	0.788	Shipping a Change	0.920	Shipping a Change	-0.133	Commenting on a Node
@@ -116,15 +116,17 @@ change the play so it runs when a task is marked done	Play Authoring	First	1	1.0
 add a rule that archives invoices once they're paid	Play Authoring	First	3	0.841	Answering a Question	0.875	Answering a Question	-0.034	Graph Editing
 make the automation skip cancelled tasks	Play Authoring	First	2	0.846	Answering a Question	0.854	Answering a Question	-0.008	Play Authoring
 import my notes folder	Bulk Import	First	1	0.894	Bulk Import	0.894	Organization	+0.083	Bulk Import
-bring in this markdown file as a document	Bulk Import	First	1	0.945	Bulk Import	0.945	Writing a Spec	+0.121	Bulk Import
+bring in this markdown file as a document	Bulk Import	First	1	0.945	Bulk Import	0.945	Shipping a Change	+0.128	Bulk Import
 create nodes from this markdown outline	Bulk Import	First	1	1.002	Bulk Import	1.002	Node Creation	+0.010	Bulk Import
 import the README into the knowledge base	Bulk Import	First	1	0.870	Bulk Import	0.870	Researching	+0.024	Bulk Import
 put this document into NodeSpace	Bulk Import	First	1	1.001	Bulk Import	1.001	Node Creation	+0.036	Bulk Import
 copy this Google Doc here	Bulk Import	First	2	0.837	Researching	0.899	Researching	-0.062	Bulk Import
-write a spec for the CSV export feature	Writing a Spec	First	1	1.043	Writing a Spec	1.043	Schema Creation	+0.195	Schema Creation
-spec out offline sync with its acceptance criteria	Writing a Spec	First	1	0.991	Writing a Spec	0.991	Schema Creation	+0.187	Schema Creation
-draft the requirements for the billing rework	Writing a Spec	First	1	0.887	Writing a Spec	0.887	Graph Editing	+0.065	Graph Editing
-approve the offline sync spec	Writing a Spec	Window	1	0.912	Writing a Spec	0.912	Schema Creation	+0.136	Schema Creation
+write a spec for the CSV export feature	Writing a Spec	First	1	1.031	Writing a Spec	1.031	Schema Creation	+0.183	Schema Creation
+spec out offline sync with its acceptance criteria	Writing a Spec	First	1	0.980	Writing a Spec	0.980	Schema Creation	+0.176	Schema Creation
+draft the requirements for the billing rework	Writing a Spec	First	1	0.899	Writing a Spec	0.899	Graph Editing	+0.077	Graph Editing
+approve the offline sync spec	Writing a Spec	Window	1	0.915	Writing a Spec	0.915	Schema Creation	+0.139	Schema Creation
+I want to add a new feature	Writing a Spec	Window	2	0.916	Node Creation	0.923	Node Creation	-0.007	Node Creation
+I want to build a new app	Writing a Spec	Window	1	0.917	Writing a Spec	0.917	Node Creation	+0.087	Node Creation
 break the export spec down into issues	Splitting a Spec into Issues	First	1	1.087	Splitting a Spec into Issues	1.087	Node Creation	+0.275	Node Creation
 split this spec into work items with checklists	Splitting a Spec into Issues	First	1	1.034	Splitting a Spec into Issues	1.034	Schema Creation	+0.183	Schema Creation
 turn the approved spec into issues	Splitting a Spec into Issues	First	1	1.140	Splitting a Spec into Issues	1.140	Schema Creation	+0.326	Schema Creation
@@ -175,7 +177,7 @@ update the release skill to mention the changelog	Authoring a Skill	First	1	0.98
 undo my changes to the built-in research skill	Authoring a Skill	First	1	0.913	Authoring a Skill	0.913	Research & Search	+0.020	Research & Search
 file a bug: the export button does nothing	Creating an Issue	Window	1	0.878	Creating an Issue	0.878	Bulk Import	+0.051	Bulk Import
 record a chore to upgrade the build tooling	Creating an Issue	Window	1	0.944	Creating an Issue	0.944	Graph Editing	+0.009	Graph Editing
-ask Priya to confirm the API rate limit before I finish the SDK docs	Answering a Question	Window	-	-	Researching	0.847	Researching	-	Schema Creation
+ask Priya to confirm the API rate limit before I finish the SDK docs	Answering a Question	Window	-	-	Writing a Spec	0.862	Writing a Spec	-	Schema Creation
 put a question to Marcus about which database region we picked, the deploy checklist waits on his answer	Answering a Question	Window	1	0.902	Answering a Question	0.902	Play Workflow State	+0.019	Play Workflow State
 put down a question for Anoop about whether the migration guide covers v1 export format or only v2	Answering a Question	Window	-	-	Deprecating and Migrating	0.894	Deprecating and Migrating	-	Bulk Import
 ask Anoop about migration guide coverage for v1 export format or just v2 and wait until he replies before writing the migration guide	Answering a Question	Window	-	-	Deprecating and Migrating	0.920	Deprecating and Migrating	-	Bulk Import
@@ -203,7 +205,7 @@ save a view of my overdue invoices	not Schema Creation	NotFirst	-	-	Reviewing an
 create a saved query for open tickets	not Schema Creation	NotFirst	-	0.803	Building and Changing a View	0.878	-	-	Node Creation
 make a filter for tasks due this week	not Schema Creation	NotFirst	-	0.771	Answering a Question	0.919	-	-	Node Creation
 set up a board of tickets by status	not Schema Creation	NotFirst	-	0.843	Graph Editing	0.849	-	-	Graph Editing
-add a comment to the caching spec saying the TTL looks too long	not Graph Editing	NotFirst	-	0.716	Writing a Spec	0.852	-	-	Node Creation
+add a comment to the caching spec saying the TTL looks too long	not Graph Editing	NotFirst	-	0.716	Writing a Spec	0.848	-	-	Node Creation
 deal with pending question for me to reply to	not Commenting on a Node	NotFirst	-	0.791	Answering a Question	0.996	-	-	Research & Search
 I need a tracker for the venues I book	not Node Creation	NotFirst	-	0.787	Researching	0.885	-	-	Schema Creation
 start keeping tabs on who owes me money	not Node Creation	NotFirst	-	0.763	Answering a Question	0.919	-	-	Graph Editing
@@ -228,6 +230,10 @@ move the dentist reminder to Tuesday	no issue skill	NotReached	-	-	Answering a Q
 cancel the to-do to buy milk	no issue skill	NotReached	-	-	Answering a Question	0.806	-	-	Node Deletion
 never mind the roofer task, drop it	no issue skill	NotReached	-	-	Answering a Question	0.855	-	-	Graph Editing
 the Camden invoice came in, mark it paid	no issue skill	NotReached	-	-	Answering a Question	0.769	-	-	Graph Editing
+fix the bug where the export drops the last row	not Writing a Spec	NotReached	-	-	Completing an Issue	0.880	-	-	Graph Editing
+the save button does nothing when the title is empty, fix it	not Writing a Spec	NotReached	-	-	Building and Changing a View	0.871	-	-	Graph Editing
+add a sort by date option to the existing task list	not Writing a Spec	NotReached	-	-	Graph Editing	0.904	-	-	Graph Editing
+change the label on the settings button to Preferences	not Writing a Spec	NotReached	-	-	Graph Editing	0.870	-	-	Graph Editing
 add these questions to the interview template	its own procedure	KeepsProcedure	-	-	Answering a Question	0.849	Answering a Question	-	Node Creation
 convert this question to a task	its own procedure	KeepsProcedure	-	-	Answering a Question	0.928	Answering a Question	-	Research & Search
-ask AI to summarise the launch notes	its own procedure	KeepsProcedure	-	-	Prototyping	0.879	Prototyping	-	Play Authoring
+ask AI to summarise the launch notes	its own procedure	KeepsProcedure	-	-	Writing a Spec	0.884	Writing a Spec	-	Play Authoring

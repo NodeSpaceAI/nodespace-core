@@ -637,6 +637,15 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// whether it names one anywhere (the type line of Stage 1's prompt is not
 /// empty), not whether the type is what is listed: "list open conflicts on
 /// the spec" is a lookup too, which costs a read-only turn at most.
+///
+/// A clarification Stage 1 makes of a request for new work
+/// ([`is_new_work_shaped`]) is a query of the message itself. Stage 1 sees
+/// the skills' names and not what they are for, and measured on the locked
+/// model it asked about "I want to add a new feature" and "I want to build a
+/// new app" three times in three, offering Authoring a Skill, Creating an
+/// Issue and Building and Changing a View and never the spec. The procedure
+/// that writes a spec settles what is open with the user itself, so it is
+/// where such a request goes to be asked about.
 pub fn decision_on_the_message_alone(
     message: &str,
     names_a_type: bool,
@@ -654,6 +663,9 @@ pub fn decision_on_the_message_alone(
             if is_only_a_greeting(message) =>
         {
             None
+        }
+        Some(RouteDecision::Clarify { .. }) if is_new_work_shaped(message) => {
+            Some(RouteDecision::Query(message.trim().to_string()))
         }
         other => other,
     }
@@ -1237,6 +1249,57 @@ pub fn skill_can_put_a_question(candidate: &SkillCandidate) -> bool {
         .any(|t| Tool::from_name(t) == Some(Tool::CreateQuestionTask))
 }
 
+/// Whether a request asks for new work as a whole: a new feature or a new
+/// app ("I want to add a new feature", "build a new app for tracking our
+/// releases"), which is agreed as a spec before it is built.
+///
+/// Said that way, the request names no spec, and its other words rank the
+/// skills of its subject instead. Measured on the locked model, Stage 1 wrote
+/// "add a new feature recurring tasks that repeat every week" for a feature
+/// it was told about, and retrieval routed Node Creation, Graph Editing,
+/// Schema Creation and Answering a Question; for "I want to build a new app
+/// for tracking our releases" it routed Schema Creation first, and both
+/// turns created types.
+///
+/// "New" must follow "a" or "an" and come right before "feature", "app" or
+/// "application": "the new feature" is one that exists, and changing it is
+/// an issue. A request that names a bug, a fix or something broken, or that
+/// adds to something existing or already shipped ("add a new feature to the
+/// existing task list: sort by date"), is not this shape: that is one issue.
+/// Nor is a feature request or a feature flag, which are records.
+///
+/// English only.
+pub fn is_new_work_shaped(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "bug" | "bugs" | "fix" | "fixes" | "fixing" | "broken" | "existing" | "shipped"
+        )
+    }) {
+        return false;
+    }
+    words.windows(3).enumerate().any(|(i, w)| {
+        matches!(w[0], "a" | "an")
+            && w[1] == "new"
+            && matches!(w[2], "feature" | "app" | "application")
+            && !matches!(
+                words.get(i + 3),
+                Some(&("request" | "requests" | "flag" | "flags"))
+            )
+    })
+}
+
+/// The retrieval query for a request for new work ([`is_new_work_shaped`]):
+/// the capability alone, so the request's subject does not decide which
+/// procedure takes the lane.
+pub const NEW_WORK_RETRIEVAL_QUERY: &str =
+    "write a spec for a new feature or a new app before it is built";
+
 /// Whether the procedure `ranked` puts in the procedure lane, its best one,
 /// `can` do what a request's shape asks for.
 fn procedure_lane_holds(ranked: &[SkillCandidate], can: impl Fn(&SkillCandidate) -> bool) -> bool {
@@ -1296,6 +1359,13 @@ fn procedure_lane_holds(ranked: &[SkillCandidate], can: impl Fn(&SkillCandidate)
 /// gave it, so it does not depend on the request's words. The tool skills
 /// are left as they were.
 ///
+/// A request for new work ([`is_new_work_shaped`]) that puts no question to a
+/// person is handled the same way, always: retrieval runs once more on
+/// [`NEW_WORK_RETRIEVAL_QUERY`], and the best procedure of that search takes
+/// the lane. No tool tells the procedure that writes a spec from the others,
+/// so the capability's own ranking chooses it; the live retrieval guards hold
+/// that it is Writing a Spec.
+///
 /// `agent_loop`'s `route` and the live retrieval guards both call this, so
 /// what the guards measure is the ranking a turn runs on.
 pub async fn retrieve_candidates<F, Fut, E>(
@@ -1308,18 +1378,23 @@ where
     E: std::fmt::Display,
 {
     let ranked = retrieve_for_the_verb(query, &retrieve).await?;
-    if !is_question_for_a_person_shaped(query)
-        || procedure_lane_holds(&ranked, skill_can_put_a_question)
-    {
-        return Ok(ranked);
+    if is_question_for_a_person_shaped(query) {
+        if procedure_lane_holds(&ranked, skill_can_put_a_question) {
+            return Ok(ranked);
+        }
+        let second = retrieve(QUESTION_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH).await;
+        return Ok(with_the_procedure(
+            ranked,
+            second,
+            skill_can_put_a_question,
+            query,
+        ));
     }
-    let second = retrieve(QUESTION_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH).await;
-    Ok(with_the_procedure(
-        ranked,
-        second,
-        skill_can_put_a_question,
-        query,
-    ))
+    if is_new_work_shaped(query) {
+        let second = retrieve(NEW_WORK_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH).await;
+        return Ok(with_the_procedure(ranked, second, |_| true, query));
+    }
+    Ok(ranked)
 }
 
 /// `ranked` with its procedures replaced by the best procedure of a second
@@ -3817,6 +3892,122 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_new_feature_or_a_new_app_is_new_work_shaped() {
+        for text in [
+            "I want to add a new feature",
+            "I want to build a new app",
+            // As Stage 1 wrote them on the locked model.
+            "add a new feature recurring tasks that repeat every week",
+            "build a new app for tracking releases",
+            "we need an application? no, a new application for field crews",
+            "plan A New Feature for exports",
+        ] {
+            assert!(is_new_work_shaped(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_to_existing_work_a_bug_or_a_record_is_not_new_work_shaped() {
+        for text in [
+            // A feature that exists.
+            "rename the new feature's settings page",
+            "add a sort by date option to the existing task list",
+            // A small addition to something that exists, said as "a new
+            // feature": one issue.
+            "add a new feature to the existing task list: sort by date",
+            // A bug, even in new work.
+            "fix the bug where the export drops the last row",
+            "there is a bug in a new feature we shipped",
+            "the export is broken in a new feature we shipped",
+            // Records whose names hold the words.
+            "add a new feature request from Acme",
+            "create a new feature flag for dark mode",
+            // "New" must be right before the noun.
+            "add a new idea for the app",
+            "write a spec for the CSV export feature",
+            "make a new task",
+        ] {
+            assert!(!is_new_work_shaped(text), "{text:?}");
+        }
+    }
+
+    const NEW_WORK: &str = "build a new app for tracking releases";
+
+    #[tokio::test]
+    async fn a_request_for_new_work_puts_the_capabilitys_procedure_in_the_lane() {
+        let searches = Searches::new(vec![
+            (
+                NEW_WORK,
+                // The ranking measured for it on the locked embedding model:
+                // the subject ranks the type skill and a release procedure.
+                vec![
+                    candidate("Schema Creation", 0.907, &["create_schema"]),
+                    procedure("Shipping a Change", 0.907, &["update_node"]),
+                    candidate("Node Creation", 0.879, &["create_node"]),
+                    candidate("Graph Editing", 0.863, &["update_node"]),
+                ],
+            ),
+            (
+                NEW_WORK_RETRIEVAL_QUERY,
+                vec![
+                    procedure("Writing a Spec", 1.02, &["create_node"]),
+                    procedure("Splitting a Spec into Issues", 0.93, &["create_node"]),
+                    candidate("Schema Creation", 0.80, &["create_schema"]),
+                ],
+            ),
+        ]);
+        let ranked = searches.run(NEW_WORK).await.unwrap();
+        // The procedure the subject ranked is replaced; the tool skills are
+        // as the first search left them, and no tool skill of the second
+        // search joins.
+        assert_eq!(
+            names(&ranked),
+            [
+                "Writing a Spec",
+                "Schema Creation",
+                "Node Creation",
+                "Graph Editing"
+            ]
+        );
+        assert_eq!(
+            searches.asked(),
+            [
+                (NEW_WORK.to_string(), RETRIEVAL_FETCH),
+                (NEW_WORK_RETRIEVAL_QUERY.to_string(), ADD_RETRIEVAL_FETCH)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_not_new_work_gets_no_second_search() {
+        let query = "add a sort by date option to the existing task list";
+        let searches = Searches::new(vec![(
+            query,
+            vec![
+                candidate("Graph Editing", 0.904, &["update_node"]),
+                candidate("Node Creation", 0.85, &["create_node"]),
+            ],
+        )]);
+        searches.run(query).await.unwrap();
+        assert!(searches
+            .asked()
+            .iter()
+            .all(|(q, _)| q != NEW_WORK_RETRIEVAL_QUERY));
+    }
+
+    #[tokio::test]
+    async fn a_failed_second_search_for_new_work_leaves_the_ranking() {
+        let first = vec![
+            candidate("Schema Creation", 0.907, &["create_schema"]),
+            procedure("Shipping a Change", 0.907, &["update_node"]),
+        ];
+        // No ranking is known for the capability query, so that search fails.
+        let searches = Searches::new(vec![(NEW_WORK, first.clone())]);
+        let ranked = searches.run(NEW_WORK).await.unwrap();
+        assert_eq!(names(&ranked), names(&first));
+    }
+
     #[tokio::test]
     async fn an_added_question_for_someone_is_searched_for_its_procedure_too() {
         // "create" makes it an add as well; the add's own search runs first.
@@ -4775,6 +4966,47 @@ mod tests {
         let query = Some(RouteDecision::Query("greet".to_string()));
         assert_eq!(
             decision_on_the_message_alone("hi", false, query.clone()),
+            query
+        );
+    }
+
+    #[test]
+    fn a_clarification_of_a_request_for_new_work_is_a_query_of_the_message() {
+        let clarify = || {
+            Some(RouteDecision::Clarify {
+                question: "Which do you mean?".to_string(),
+                options: vec![
+                    "Authoring a Skill".to_string(),
+                    "Creating an Issue".to_string(),
+                ],
+            })
+        };
+        assert_eq!(
+            decision_on_the_message_alone(" I want to add a new feature ", false, clarify()),
+            Some(RouteDecision::Query(
+                "I want to add a new feature".to_string()
+            ))
+        );
+        // A clarification of anything else stands.
+        assert_eq!(
+            decision_on_the_message_alone("fix it", false, clarify()),
+            clarify()
+        );
+        assert_eq!(
+            decision_on_the_message_alone("help me manage our roadmap", false, clarify()),
+            clarify()
+        );
+        // So does a query Stage 1 made of new work: it already goes to
+        // retrieval, which reads the shape.
+        let query = Some(RouteDecision::Query(
+            "build a new app for tracking releases".to_string(),
+        ));
+        assert_eq!(
+            decision_on_the_message_alone(
+                "I want to build a new app for tracking our releases",
+                false,
+                query.clone()
+            ),
             query
         );
     }

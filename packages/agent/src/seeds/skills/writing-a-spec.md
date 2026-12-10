@@ -3,11 +3,19 @@
 # "Specs by status", so a spec carries it. It names Asking the User.
 id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0d
 title: Writing a Spec
+# A user rarely says "spec": they say they want to add a new feature or
+# build a new app, so the description names both in those words. Without
+# them neither request placed this skill in the top ten, behind Node
+# Creation and Prototyping; with them it is second (0.916, Node Creation
+# 0.923) and first (0.917) and is judged on both. Opening with the verbs
+# ("Add a new feature or build a new app: ...") also won both, but put
+# this skill in the procedure slot of eight unrelated requests.
 use_for: >-
-  Write a spec: capture a feature's objective, boundaries, where its tests go
-  and its success criteria as a draft spec for the user to approve. Use when
-  the user wants to spec out a feature, write its requirements or acceptance
-  criteria, or approve, revise or supersede a spec.
+  Write a spec for a new feature or a new app: capture its objective,
+  boundaries, where its tests go and its success criteria as a draft for the
+  user to approve. Use when the user wants to add a new feature or build a new
+  app, spec out a feature, write its requirements or acceptance criteria, or
+  approve, revise or supersede a spec.
 # `route_clarify` is how the skill asks before an approval, and
 # `create_relationship` links the decisions the spec records.
 tools:
@@ -20,7 +28,10 @@ tools:
 # A find, the spec, a header and its items for each section, a
 # criterion each, and the question. A call is an iteration.
 max_iterations: 40
-not_for: Plan out how to build something.
+# A bug or one small change is an issue with no spec. Worded as "a change
+# to a feature that already exists", it lost "draft the requirements for
+# the billing rework", which reads as one.
+not_for: "Fix a bug or make one small change: that is an issue, not a spec."
 applies_to:
   - spec
   - decision
