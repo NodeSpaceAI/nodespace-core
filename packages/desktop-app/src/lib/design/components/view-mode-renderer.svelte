@@ -16,8 +16,7 @@
   - Blank lines (\n\n) → multiple <br>
   - Leading/trailing newlines preserved
   - disableMarkdown mode (raw text with line breaks only)
-  - Header syntax preserved as text (# Header stays as text)
-  - List syntax preserved as text (1. Item stays as text)
+  - Without block elements, header and list syntax stay text (# Header, 1. Item)
 
   Range comment highlights (highlights + displayedText):
   - Each highlight is drawn as <mark class="comment-highlight"> over the text it covers,
@@ -25,10 +24,10 @@
   - Drawn only when the rendered text is the daemon's displayed text (markHighlights)
 
   Block-level rendering (enableBlockElements: true):
-  - Used by quote-blocks to render full markdown within quoted content
+  - Used by quote blocks and by a comment's text in the comment thread, which render
+    full markdown
   - ## Heading → <h2 class="quote-heading">
   - - item → <ul><li> bullet list
-  - Enables proper display of rich content in quote blocks
 -->
 
 <script lang="ts">
