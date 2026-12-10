@@ -79,26 +79,38 @@ function detectMcpClients(): McpClientName[] {
 }
 
 /**
- * Resolves the `nodespace` binary's absolute path via `which`, rather than
- * returning the bare command name `isNodespaceBinaryOnPath` checks for. GUI
- * apps on macOS/Linux (Claude Desktop among them) spawn child processes
- * without the interactive shell's `$PATH` -- a bare `"nodespace"` `command`
- * in `claude_desktop_config.json` is a well-known way for an MCP server
- * entry to silently fail to launch. Returns `null` (never throws) when
- * `which` itself is unavailable or `nodespace` isn't found.
+ * Resolves the `nodespace` binary's absolute path via `which` (`where.exe` on
+ * Windows, which has no `which`), rather than returning the bare command name
+ * `isNodespaceBinaryOnPath` checks for. GUI apps on macOS/Linux (Claude
+ * Desktop among them) spawn child processes without the interactive shell's
+ * `$PATH` -- a bare `"nodespace"` `command` in `claude_desktop_config.json`
+ * is a well-known way for an MCP server entry to silently fail to launch.
+ * Returns `null` (never throws) when the lookup command itself is unavailable
+ * or `nodespace` isn't found.
  */
-export function resolveNodespaceBinaryPath(): string | null {
+export function resolveNodespaceBinaryPath(platform: NodeJS.Platform = process.platform): string | null {
+  const [command, args] = platform === 'win32' ? ['where.exe', ['nodespace.exe']] : ['which', ['nodespace']];
   try {
-    const out = execFileSync('which', ['nodespace'], {
+    const out = execFileSync(command, args, {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 3000,
-    })
-      .toString()
-      .trim();
-    return out.length > 0 ? out : null;
+    }).toString();
+    return firstPathLine(out);
   } catch {
     return null;
   }
+}
+
+/**
+ * The first path a lookup printed: `where.exe` prints every match on the
+ * `PATH`, one per line with CRLF endings, in the order a shell would run them.
+ */
+function firstPathLine(out: string): string | null {
+  const first = out
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(line => line.length > 0);
+  return first ?? null;
 }
 
 /**

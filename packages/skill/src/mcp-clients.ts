@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -26,26 +27,77 @@ export interface McpClientConfig {
   serverKey: string;
 }
 
-const home = homedir();
+/** Where an installed client is found, and the folder holding the config it reads. */
+export interface McpClientLocation {
+  detectionDir: string;
+  configDir: string;
+}
+
+const CLAUDE_DESKTOP_CONFIG_FILE = 'claude_desktop_config.json';
 
 /**
- * Claude Desktop's config directory on macOS and Linux. Its Windows location
- * is not resolved here, so Claude Desktop is not detected on Windows.
+ * Prefix of the folder Windows gives the packaged (MSIX) Claude Desktop under
+ * `%LOCALAPPDATA%\Packages`: the package name, `_`, then the publisher hash.
  */
-function claudeDesktopConfigDir(): string {
-  if (process.platform === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'Claude');
+const CLAUDE_DESKTOP_PACKAGE_PREFIX = 'Claude_';
+
+/** The packaged Claude Desktop's folder under `packagesDir`, if it is installed. */
+function claudeDesktopPackageDir(packagesDir: string): string | null {
+  let names: string[];
+  try {
+    names = readdirSync(packagesDir);
+  } catch {
+    return null;
+  }
+  const match = names.filter(name => name.startsWith(CLAUDE_DESKTOP_PACKAGE_PREFIX)).sort()[0];
+  return match === undefined ? null : join(packagesDir, match);
+}
+
+/**
+ * Where Claude Desktop is installed on `platform`, and which folder holds the
+ * `claude_desktop_config.json` it reads.
+ *
+ * On Windows the classic installer keeps it in `%APPDATA%\Claude`. The
+ * packaged (MSIX) app runs with its application data redirected: a file it
+ * creates under `%APPDATA%` lands in its package's `LocalCache\Roaming`
+ * folder, and that private copy hides the real one, while a file that already
+ * existed in the real `%APPDATA%` is read and changed in place. So the file it
+ * reads is the private copy when there is one, the real one when only that
+ * exists, and with neither, a new private copy, which the app reads before the
+ * real folder.
+ */
+export function claudeDesktopLocation(
+  platform: NodeJS.Platform,
+  home: string,
+  env: NodeJS.ProcessEnv
+): McpClientLocation {
+  if (platform === 'darwin') {
+    const dir = join(home, 'Library', 'Application Support', 'Claude');
+    return { detectionDir: dir, configDir: dir };
+  }
+  if (platform === 'win32') {
+    const roaming = join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'Claude');
+    const packages = join(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Packages');
+    const packageDir = claudeDesktopPackageDir(packages);
+    if (packageDir === null) return { detectionDir: roaming, configDir: roaming };
+    const privateDir = join(packageDir, 'LocalCache', 'Roaming', 'Claude');
+    const onlyRoaming =
+      !existsSync(join(privateDir, CLAUDE_DESKTOP_CONFIG_FILE)) && existsSync(join(roaming, CLAUDE_DESKTOP_CONFIG_FILE));
+    return { detectionDir: packageDir, configDir: onlyRoaming ? roaming : privateDir };
   }
   // Linux community builds of Claude Desktop use the XDG config convention.
-  return join(home, '.config', 'Claude');
+  const dir = join(home, '.config', 'Claude');
+  return { detectionDir: dir, configDir: dir };
 }
+
+const claudeDesktop = claudeDesktopLocation(process.platform, homedir(), process.env);
 
 export const MCP_CLIENTS: McpClientConfig[] = [
   {
     name: 'claude-desktop',
     displayName: 'Claude Desktop',
-    detectionDir: claudeDesktopConfigDir(),
-    configPath: join(claudeDesktopConfigDir(), 'claude_desktop_config.json'),
+    detectionDir: claudeDesktop.detectionDir,
+    configPath: join(claudeDesktop.configDir, CLAUDE_DESKTOP_CONFIG_FILE),
     serverKey: 'nodespace',
   },
 ];
