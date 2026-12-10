@@ -141,7 +141,8 @@
 -->
 {#if numberedLines}
   {@const lines = splitNumberedLines(viewNodes)}
-  <span class="numbered-lines">{#each lines as line, index}<span class="numbered-line__mark">{line.mark}</span><span class="numbered-line__text">{#each line.children as child}{@render renderNode(child)}{/each}{#if index < lines.length - 1}<br>{/if}</span>{/each}</span>
+  {@const markDigits = Math.max(1, ...lines.map((line) => line.mark.length - 2))}
+  <span class="numbered-lines" style:--numbered-mark-width="{markDigits + 1.5}ch">{#each lines as line, index}<span class="numbered-line__mark">{line.mark}</span>{#each line.children as child}{@render renderNode(child)}{/each}{#if index < lines.length - 1}<br>{/if}{/each}</span>
 {:else}
   {#each viewNodes as node}
     {@render renderNode(node)}
@@ -239,24 +240,28 @@
   }
 
   /*
-    Numbered lines: the numbers in a column as wide as the widest of them, right
-    aligned, and each line's text in the column beside it, so every wrapped line of an
-    item starts where its first line's text does and nothing is set under a number.
+    Numbered lines: each number is set right-aligned in a box exactly
+    --numbered-mark-width wide (wider than the widest number), and every line wrapped
+    after a line's first hangs by that same width, so a line's text and each of its
+    wrapped lines start at one column and nothing is set under a number. The lines stay
+    one run of text with a <br> between them, so they copy as "1. first\n2. second".
   */
   .numbered-lines {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    display: block;
+    text-indent: var(--numbered-mark-width) hanging each-line;
   }
 
   .numbered-line__mark {
-    justify-self: end;
-    white-space: pre; /* the mark's trailing space is kept and counted in its width */
+    display: inline-block;
+    width: var(--numbered-mark-width);
+    text-align: right;
+    text-indent: 0;
+    white-space: pre; /* the mark's trailing space is kept */
     font-variant-numeric: tabular-nums;
   }
 
-  .numbered-line__text {
-    min-width: 0;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
+  /* An inline-block inside a line (a mention chip) sets its own text without the hang */
+  .numbered-lines :global(*) {
+    text-indent: 0;
   }
 </style>

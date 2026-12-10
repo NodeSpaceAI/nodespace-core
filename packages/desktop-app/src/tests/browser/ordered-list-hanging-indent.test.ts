@@ -149,4 +149,14 @@ describe('Ordered list hanging indent (Browser Mode)', () => {
     const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
     expect(extractRenderedText(view)).toBe(`1. first bold ${LONG}\n2. second\n3. `);
   });
+
+  it('copies each item as one line, its number and text together', async () => {
+    const host = await mountList(`1. first ${LONG}\n1. second`);
+    const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(view);
+    // A selection reads as the browser copies it as plain text
+    expect(selection.toString().trim()).toBe(`1. first ${LONG}\n2. second`);
+    selection.removeAllRanges();
+  });
 });
