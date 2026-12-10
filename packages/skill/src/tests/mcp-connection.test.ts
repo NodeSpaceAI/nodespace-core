@@ -19,6 +19,9 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => TMP };
 });
+// Windows resolves Claude Desktop's folder from these, not the home folder.
+vi.stubEnv('APPDATA', join(TMP, 'AppData', 'Roaming'));
+vi.stubEnv('LOCALAPPDATA', join(TMP, 'AppData', 'Local'));
 
 const { MCP_CLIENTS } = await import('../mcp-clients.js');
 const { installMcp, uninstallMcp, describeMcpClients } = await import('../mcp-installer.js');

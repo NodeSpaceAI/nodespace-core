@@ -9,8 +9,11 @@ vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => TMP };
 });
+// Windows resolves Claude Desktop's folder from these, not the home folder.
+vi.stubEnv('APPDATA', join(TMP, 'AppData', 'Roaming'));
+vi.stubEnv('LOCALAPPDATA', join(TMP, 'AppData', 'Local'));
 
-const { MCP_CLIENTS } = await import('../mcp-clients.js');
+const { MCP_CLIENTS, claudeDesktopLocation } = await import('../mcp-clients.js');
 const { installMcp, uninstallMcp, checkMcpInstalled, describeMcpClients, resolveNodespaceBinaryPath } = await import(
   '../mcp-installer.js'
 );
@@ -336,6 +339,61 @@ describe('resolveNodespaceBinaryPath', () => {
     expect(resolve()).toBeNull();
     vi.doUnmock('node:child_process');
     vi.resetModules();
+  });
+
+  it('asks `where.exe` on Windows and takes the first of the paths it prints', async () => {
+    vi.resetModules();
+    const calls: [string, string[]][] = [];
+    vi.doMock('node:child_process', () => ({
+      execFileSync: (command: string, args: string[]) => {
+        calls.push([command, args]);
+        return Buffer.from('C:\\Users\\me\\.nodespace\\bin\\nodespace.exe\r\nC:\\old\\nodespace.exe\r\n');
+      },
+    }));
+    const { resolveNodespaceBinaryPath: resolve } = await import('../mcp-installer.js');
+    expect(resolve('win32')).toBe('C:\\Users\\me\\.nodespace\\bin\\nodespace.exe');
+    expect(calls).toEqual([['where.exe', ['nodespace.exe']]]);
+    vi.doUnmock('node:child_process');
+    vi.resetModules();
+  });
+});
+
+describe('claudeDesktopLocation on Windows', () => {
+  const appData = join(TMP, 'AppData', 'Roaming');
+  const localAppData = join(TMP, 'AppData', 'Local');
+  const env = { APPDATA: appData, LOCALAPPDATA: localAppData };
+  const roaming = join(appData, 'Claude');
+  const packageDir = join(localAppData, 'Packages', 'Claude_pzs8sxrjxfjjc');
+  const privateDir = join(packageDir, 'LocalCache', 'Roaming', 'Claude');
+  const writeConfig = (dir: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'claude_desktop_config.json'), '{}', 'utf8');
+  };
+
+  it('uses the roaming application data folder for the classic install', () => {
+    mkdirSync(join(localAppData, 'Packages', 'Microsoft.WindowsTerminal_8wekyb3d8bbwe'), { recursive: true });
+    expect(claudeDesktopLocation('win32', TMP, env)).toEqual({ detectionDir: roaming, configDir: roaming });
+  });
+
+  it('detects the packaged app by its package folder and writes its private copy', () => {
+    mkdirSync(packageDir, { recursive: true });
+    expect(claudeDesktopLocation('win32', TMP, env)).toEqual({ detectionDir: packageDir, configDir: privateDir });
+  });
+
+  it('keeps to the private copy when both exist, since it hides the real one', () => {
+    writeConfig(privateDir);
+    writeConfig(roaming);
+    expect(claudeDesktopLocation('win32', TMP, env).configDir).toBe(privateDir);
+  });
+
+  it('uses the real file when the packaged app has no private copy of it', () => {
+    mkdirSync(packageDir, { recursive: true });
+    writeConfig(roaming);
+    expect(claudeDesktopLocation('win32', TMP, env)).toEqual({ detectionDir: packageDir, configDir: roaming });
+  });
+
+  it('falls back to folders under the home folder when the variables are unset', () => {
+    expect(claudeDesktopLocation('win32', TMP, {}).configDir).toBe(roaming);
   });
 });
 

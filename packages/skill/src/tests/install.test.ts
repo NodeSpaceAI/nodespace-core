@@ -97,15 +97,24 @@ describe('mcpSkipReasonText', () => {
 // The desktop app reads `mcp-clients` as JSON and passes the binary to write.
 describe('the mcp commands the desktop app runs', () => {
   const home = join(tmpdir(), `nodespace-skill-cli-mcp-test-${process.pid}`);
+  const appData = join(home, 'AppData', 'Roaming');
   const claudeDir =
     process.platform === 'darwin'
       ? join(home, 'Library', 'Application Support', 'Claude')
-      : join(home, '.config', 'Claude');
+      : process.platform === 'win32'
+        ? join(appData, 'Claude')
+        : join(home, '.config', 'Claude');
   const configPath = join(claudeDir, 'claude_desktop_config.json');
 
   function run(...args: string[]): string {
     const result = spawnSync('bun', [join(import.meta.dirname, '..', 'install.ts'), ...args], {
-      env: { ...envWithoutHarnessHomes(), HOME: home, USERPROFILE: home },
+      env: {
+        ...envWithoutHarnessHomes(),
+        HOME: home,
+        USERPROFILE: home,
+        APPDATA: appData,
+        LOCALAPPDATA: join(home, 'AppData', 'Local'),
+      },
       encoding: 'utf8',
     });
     expect(result.status).toBe(0);
