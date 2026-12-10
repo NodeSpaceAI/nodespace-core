@@ -1194,9 +1194,12 @@ async fn skills_win_their_requests() {
             "{request}\tnot Writing a Spec\tNotReached\t-\t{}\t{leader}\t{leader_score:.3}\t-\t-\t{routed_leader}",
             spec_score.map_or("-".to_string(), |s| format!("{s:.3}")),
         );
-        let reached = reps
-            .iter()
-            .any(|routing| routing.judged.iter().any(|judged| judged == "Writing a Spec"));
+        let reached = reps.iter().any(|routing| {
+            routing
+                .judged
+                .iter()
+                .any(|judged| judged == "Writing a Spec")
+        });
         if reached {
             failures.push((
                 request,

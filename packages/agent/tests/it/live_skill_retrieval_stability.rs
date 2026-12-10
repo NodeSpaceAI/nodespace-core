@@ -29,9 +29,10 @@ use std::sync::Arc;
 
 use nodespace_agent::agent_types::SkillCandidate;
 use nodespace_agent::local_agent::routing::{
-    is_add_shaped, is_new_kind_shaped, leading_tool_bearing_candidate, lookup_retrieval_query,
-    retrieve_candidates, select_candidates, skill_can_create_a_record, skill_can_define_a_type,
-    skill_is_destructive, RETRIEVAL_FETCH, RETRIEVAL_TOP_K,
+    is_add_shaped, is_new_kind_shaped, is_new_work_shaped, leading_tool_bearing_candidate,
+    lookup_retrieval_query, retrieve_candidates, select_candidates, skill_can_create_a_record,
+    skill_can_define_a_type, skill_is_destructive, NEW_WORK_RETRIEVAL_QUERY, RETRIEVAL_FETCH,
+    RETRIEVAL_TOP_K,
 };
 use nodespace_agent::skill_pipeline::seed_skill_nodes;
 use nodespace_core::db::SqliteStore;
@@ -2321,5 +2322,68 @@ async fn add_shaped_requests_for_another_skill_keep_their_leader() {
         judged.iter().any(|c| c.name == "Organization"),
         "Organization must reach Stage 2 for {query:?}; judged: {:?}",
         judged.iter().map(|c| &c.name).collect::<Vec<_>>()
+    );
+}
+
+/// The capability alone ranks the procedure that writes a spec first among
+/// the procedures: no tool tells it from the others, so
+/// `routing::retrieve_candidates` puts the best procedure of
+/// `NEW_WORK_RETRIEVAL_QUERY` in the lane of a request for new work, and this
+/// is what makes that procedure Writing a Spec.
+#[tokio::test]
+#[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
+async fn the_new_work_capability_ranks_writing_a_spec_first_among_procedures() {
+    let Some((embedding_service, node_service, _tmp)) = seed_and_embed().await else {
+        return;
+    };
+    let ranked = retrieved_candidates(
+        &embedding_service,
+        &node_service,
+        NEW_WORK_RETRIEVAL_QUERY,
+        RETRIEVAL_FETCH,
+    )
+    .await;
+    let best_procedure = ranked
+        .iter()
+        .filter(|c| c.role == SkillRole::Procedure)
+        .max_by(|a, b| a.score.total_cmp(&b.score))
+        .map(|c| c.name.as_str());
+    assert_eq!(
+        best_procedure,
+        Some("Writing a Spec"),
+        "ranked: {:?}",
+        ranked
+            .iter()
+            .map(|c| format!("{}={:.3}", c.name, c.score))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A request for new work that names its subject reaches Writing a Spec, as
+/// Stage 1 writes the query on the locked model: without the second search
+/// the subject's own skills took every place.
+#[tokio::test]
+#[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
+async fn new_work_naming_its_subject_reaches_writing_a_spec() {
+    let Some((embedding_service, node_service, _tmp)) = seed_and_embed().await else {
+        return;
+    };
+    let mut misses = Vec::new();
+    for query in [
+        "add a new feature recurring tasks that repeat every week",
+        "build a new app for tracking releases",
+    ] {
+        assert!(is_new_work_shaped(query), "{query:?}");
+        let judged = routed_candidates(&embedding_service, &node_service, query).await;
+        if !judged.iter().any(|c| c.name == "Writing a Spec") {
+            misses.push((
+                query,
+                judged.into_iter().map(|c| c.name).collect::<Vec<_>>(),
+            ));
+        }
+    }
+    assert!(
+        misses.is_empty(),
+        "Writing a Spec not judged for {misses:?}"
     );
 }
