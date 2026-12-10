@@ -3227,7 +3227,7 @@
       "tier": "system"
     },
     "b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20": {
-      "configVersion": "683cde7b5fc5d302368d48c7426e49b293e108efe84800a8d3596e49e1798d7f",
+      "configVersion": "a4c875910754cc5b02bccc4d95e33b88f22caf1cee7b2bb299913789d86f33f0",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Require every finding to be decided and fixed before an issue moves on",
       "nodeType": "play",

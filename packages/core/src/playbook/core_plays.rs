@@ -717,26 +717,52 @@ pub fn task_criteria_rules() -> serde_json::Value {
     ])
 }
 
-// Findings are not read under an Acceptance Criteria heading: a review writes
-// them as direct children of the issue, and the criteria heading is where its
-// requirements sit, so the two stay apart. An open finding still holds the issue open
-// through the task criteria rule: a finding is a checkbox directly under the issue.
-//
-// A finding is a direct checkbox child whose text opens with `Finding (`
-// after its `- [ ] ` or `- [x] ` marker (ADR-092 §8), so a checklist item
-// that merely mentions a finding is not one. A decision is one of the three
-// tokens `Decision: fix.`, `Decision: defer.` and `Decision: reject.`.
+/// A header whose text is `Review Findings`, at any level and in any letter
+/// case (`## Review Findings`). A review writes its findings under it, apart
+/// from the issue's Acceptance Criteria heading, where its requirements sit.
+/// The words are part of the Play, as with [`AC_HEADING`].
+pub(crate) const FINDINGS_HEADING: &str = concat!(
+    "'header' in h.type_chain && ",
+    r"h.content.matches('(?i)^#+\\s*review findings\\s*$')"
+);
+
+// A finding is a checkbox under the issue's Review Findings heading
+// ([`FINDINGS_HEADING`]) whose text opens with `Finding (` after its `- [ ] `
+// or `- [x] ` marker (ADR-092 §8), so a checklist item that merely mentions a
+// finding is not one. A decision is one of the three tokens
+// `Decision: fix.`, `Decision: defer.` and `Decision: reject.`. The task
+// criteria rule does not read that heading, so the findings rule guards
+// `done` itself.
+
+/// Whether an issue has a finding under its Review Findings heading that
+/// satisfies `condition`, a CEL expression over the finding `c`.
+fn has_finding(condition: &str) -> String {
+    format!(
+        "has(node.has_child) && node.has_child.exists(h, {FINDINGS_HEADING} && \
+         h.has_child.exists(c, {condition}))"
+    )
+}
 
 /// Whether an issue has a finding with no decision: one whose text has none
 /// of the three decision tokens.
-const HAS_UNDECIDED_FINDING: &str = "has(node.has_child) && node.has_child.exists(c, \
-     (c.content.startsWith('- [ ] Finding (') || c.content.startsWith('- [x] Finding (')) \
-     && !c.content.contains('Decision: fix.') && !c.content.contains('Decision: defer.') \
-     && !c.content.contains('Decision: reject.'))";
+fn has_undecided_finding() -> String {
+    has_finding(
+        "(c.content.startsWith('- [ ] Finding (') || c.content.startsWith('- [x] Finding (')) \
+         && !c.content.contains('Decision: fix.') && !c.content.contains('Decision: defer.') \
+         && !c.content.contains('Decision: reject.')",
+    )
+}
 
 /// Whether an issue has a finding decided "fix" that is still unchecked.
-const HAS_OPEN_FIX: &str = "has(node.has_child) && node.has_child.exists(c, \
-     c.content.startsWith('- [ ] Finding (') && c.content.contains('Decision: fix.'))";
+fn has_open_fix() -> String {
+    has_finding("c.content.startsWith('- [ ] Finding (') && c.content.contains('Decision: fix.')")
+}
+
+/// Whether an issue has an unchecked finding, whatever its decision. A
+/// finding decided defer or reject is checked when it is decided.
+fn has_unchecked_finding() -> String {
+    has_finding("c.content.startsWith('- [ ] Finding (')")
+}
 
 /// Keep the findings of a review honest as an issue moves through it.
 ///
@@ -750,8 +776,10 @@ const HAS_OPEN_FIX: &str = "has(node.has_child) && node.has_child.exists(c, \
 /// - **No open fix goes back to review or on to merge.** The moves to
 ///   `in_review` and to `ready_to_merge` are refused while a finding decided
 ///   "fix" is unchecked. The move to `changes_requested` is what carries open
-///   fixes, so it is not refused. An unfixed finding cannot reach `done`
-///   either, by the task criteria rule: a finding is a checkbox.
+///   fixes, so it is not refused.
+/// - **No unchecked finding is finished.** The move to `done` is refused
+///   while any finding is unchecked. The task criteria rule does not read
+///   the Review Findings heading, so this rule is what holds it.
 pub fn issue_findings_rules() -> serde_json::Value {
     json!([
         reject_change(
@@ -768,8 +796,8 @@ pub fn issue_findings_rules() -> serde_json::Value {
                     "description": "The issue is leaving review: sent back, passed, or finished",
                 },
                 {
-                    "expr": HAS_UNDECIDED_FINDING,
-                    "description": "A checkbox child records a finding with no decision",
+                    "expr": has_undecided_finding(),
+                    "description": "A finding under the Review Findings heading has no decision",
                 },
             ]),
             "Refuse the change and say each finding needs a decision and a reason",
@@ -790,7 +818,7 @@ pub fn issue_findings_rules() -> serde_json::Value {
                     "description": "The issue is going back to review or on to merge",
                 },
                 {
-                    "expr": HAS_OPEN_FIX,
+                    "expr": has_open_fix(),
                     "description": "A finding decided fix is still unchecked",
                 },
             ]),
@@ -798,6 +826,27 @@ pub fn issue_findings_rules() -> serde_json::Value {
             "This issue has a finding decided fix that is not checked, so it cannot go back to \
              review or on to merge. Fix it, check it with what shows it fixed written under \
              it, then move the issue again. Follow the Addressing Review Findings skill.",
+        ),
+        reject_change(
+            "reject-finishing-an-issue-with-an-unchecked-finding",
+            "Refuse to mark an issue done while a finding of its review is unchecked",
+            "issue",
+            "status",
+            json!([
+                {
+                    "expr": "node.status == 'done'",
+                    "description": "The issue is being marked done",
+                },
+                {
+                    "expr": has_unchecked_finding(),
+                    "description": "A finding under the Review Findings heading is unchecked",
+                },
+            ]),
+            "Refuse the change and say every finding must be settled first",
+            "This issue has an unchecked finding under its `## Review Findings` heading, so it \
+             cannot be marked done. Fix a finding decided fix and check it with what shows it \
+             fixed written under it; a finding decided defer or reject is checked when it is \
+             decided. Follow the Addressing Review Findings skill.",
         ),
     ])
 }
@@ -917,9 +966,10 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
             ISSUE_FINDINGS_PLAY_ID,
             "Require every finding to be decided and fixed before an issue moves on",
             "Rejects moving an issue to changes_requested, ready_to_merge or done while a \
-             finding of its review has no decision, and rejects moving it to in_review or \
-             ready_to_merge while a finding decided fix is unchecked. A finding is a checkbox \
-             directly under the issue whose text opens with Finding. A plain task is never \
+             finding of its review has no decision, rejects moving it to in_review or \
+             ready_to_merge while a finding decided fix is unchecked, and rejects moving it to \
+             done while any finding is unchecked. A finding is a checkbox under the issue's \
+             Review Findings heading whose text opens with Finding. A plain task is never \
              checked.",
             issue_findings_rules(),
         ),
@@ -1006,7 +1056,7 @@ mod tests {
             // status for a decision.
             (superseded_lock_rules(), 4),
             (task_spec_rules(), 1),
-            (issue_findings_rules(), 2),
+            (issue_findings_rules(), 3),
             (issue_assignment_rules(), 1),
         ] {
             let props = json!({ "play": { "rules": rules } });
