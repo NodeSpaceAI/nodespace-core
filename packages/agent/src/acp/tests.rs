@@ -6,12 +6,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nodespace_core::secrets::{InMemorySecretBackend, SecretStore};
+use nodespace_core::db::SqliteStore;
+use nodespace_core::models::{Node, NodeUpdate};
+use nodespace_core::secrets::{ApprovalKey, InMemorySecretBackend, SecretStore};
+use nodespace_core::services::NodeService;
 use nodespace_types::EnvSecret;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::Receiver;
 
 use super::*;
+use crate::local_agent::tool_approval;
 
 const FAKE: &str = r#"
 import sys, json, os, time
@@ -166,25 +170,78 @@ fn fixture() -> Fixture {
     }
 }
 
-/// The confirmation a `tool-cli` approved for `program` and `secrets`
-/// carries, with the program file's content as it is now.
-fn approval_for(program: &str, secrets: &[EnvSecret]) -> AcpApproval {
-    use crate::local_agent::remote_tools::{RemoteTool, RemoteToolKind};
-    let env: Vec<Value> = secrets
-        .iter()
-        .map(|s| json!({"name": s.name, "secret": s.secret}))
-        .collect();
-    let tool = RemoteTool {
-        node_id: "n".into(),
-        name: "agent".into(),
-        kind: RemoteToolKind::Cli,
-        description: String::new(),
-        parameter_schema: json!({"type": "object", "additionalProperties": false}),
-        properties: json!({ (RemoteToolKind::Cli.bucket()): {"program": program, "env": env} }),
-        approval_tag: "t".into(),
-        program_sha256: Some(crate::local_agent::process::file_sha256(program).unwrap()),
-    };
-    AcpApproval::from_approved_tool(&tool).unwrap()
+/// A database with remote tools in it, and the daemon's approval key.
+struct Gate {
+    ns: Arc<NodeService>,
+    key: Arc<ApprovalKey>,
+    _dir: tempfile::TempDir,
+}
+
+async fn gate() -> Gate {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db: Arc<SqliteStore> =
+        Arc::new(SqliteStore::new(dir.path().join("t.db")).await.unwrap());
+    let ns = Arc::new(NodeService::new(&mut db).await.unwrap());
+    Gate {
+        ns,
+        key: Arc::new(ApprovalKey::generate().unwrap()),
+        _dir: dir,
+    }
+}
+
+impl Gate {
+    /// A `tool-cli` that runs `program` with `args` and `secrets`, approved
+    /// as the daemon approves one (the preview, its review and the write;
+    /// the person's confirmation at the screen is the daemon's), and the
+    /// confirmation a launch takes from it.
+    async fn approve(&self, program: &str, args: &[String], secrets: &[EnvSecret]) -> AcpApproval {
+        let env: Vec<Value> = secrets
+            .iter()
+            .map(|s| json!({"name": s.name, "secret": s.secret}))
+            .collect();
+        let id = self
+            .ns
+            .create_node(Node::new(
+                "tool-cli".into(),
+                "acp_agent".into(),
+                json!({
+                    "program": program,
+                    "args": args,
+                    "env": env,
+                    "description": "An ACP agent",
+                    "parameter_schema": {"type": "object", "additionalProperties": false, "properties": {}},
+                    "enabled": false,
+                }),
+            ))
+            .await
+            .unwrap();
+        let shown = tool_approval::preview(&self.ns, Some(&self.key), &id)
+            .await
+            .unwrap();
+        let reviewed = tool_approval::review(&self.ns, &self.key, &id, &shown.digest)
+            .await
+            .unwrap();
+        tool_approval::write(&self.ns, &self.key, reviewed)
+            .await
+            .unwrap();
+        AcpApproval::confirmed(&self.ns, &self.key, &id)
+            .await
+            .unwrap()
+    }
+
+    /// Turns the one tool off, as the person can at any time.
+    async fn turn_off(&self, approval: &AcpApproval) {
+        let id = approval.node_id().to_string();
+        let node = self.ns.get_node(&id).await.unwrap().unwrap();
+        self.ns
+            .update_node(
+                &id,
+                node.version,
+                NodeUpdate::new().with_properties(json!({"enabled": false})),
+            )
+            .await
+            .unwrap();
+    }
 }
 
 fn acp_token() -> Vec<EnvSecret> {
@@ -257,14 +314,14 @@ impl Fixture {
         }
     }
 
-    /// The launch run through a wrapper script, confirmed at the screen as a
-    /// remote tool the gate admitted would be: for the wrapper and `secrets`,
-    /// with the wrapper's content pinned.
-    fn approved(&self, mode: &str, secrets: Vec<EnvSecret>) -> AcpLaunch {
-        let wrapper = self.wrapper();
+    /// The launch run through a wrapper script with no environment entries
+    /// of its own, confirmed at the screen as a tool for the wrapper, these
+    /// arguments and `secrets`, with the wrapper's content pinned.
+    async fn approved(&self, gate: &Gate, mode: &str, secrets: Vec<EnvSecret>) -> AcpLaunch {
         let mut launch = self.launch(mode);
-        launch.program = wrapper.clone();
-        launch.approval = Some(approval_for(&wrapper, &secrets));
+        launch.program = self.wrapper();
+        launch.literal_env.clear();
+        launch.approval = Some(gate.approve(&launch.program, &launch.args, &secrets).await);
         launch.secrets = secrets;
         launch
     }
@@ -1182,50 +1239,90 @@ async fn a_reader_that_stops_reading_events_ends_the_session() {
 
 // -- credentials -----------------------------------------------------------
 
-#[tokio::test]
-async fn a_launch_that_names_a_credential_nobody_confirmed_is_refused_before_it_is_read() {
-    let f = fixture();
+/// Starts `launch` against a store that counts its reads; expects a refusal
+/// that says `says`, before any credential was read and before anything ran.
+async fn refused_before_any_read(f: &Fixture, launch: &AcpLaunch, says: &str) {
     let (secrets, reads) = counted();
-    let mut launch = f.launch("ok");
-    launch.secrets = acp_token();
-    let result = AcpSession::start(&launch, &secrets, daemon_env, limits()).await;
+    let result = AcpSession::start(launch, &secrets, daemon_env, limits()).await;
     let Err(AcpError::NotApproved(why)) = result else {
         panic!("not refused: {:?}", result.err());
     };
-    assert!(why.contains("nobody has confirmed"), "{why}");
+    assert!(why.contains(says), "{why}");
     assert!(why.contains("no credential was read"), "{why}");
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert!(!f.log.exists(), "nothing was started");
+    assert!(!f.log.exists(), "the agent was started");
 }
 
 #[tokio::test]
-async fn a_confirmation_of_another_program_or_without_the_credential_is_refused_before_it_is_read()
-{
+async fn a_launch_that_names_a_credential_nobody_confirmed_is_refused_before_it_is_read() {
     let f = fixture();
-    let (secrets, reads) = counted();
-    // Confirmed for another program.
-    let mut launch = f.approved("ok", acp_token());
-    launch.approval = Some(approval_for("/bin/sh", &acp_token()));
-    assert!(matches!(
-        AcpSession::start(&launch, &secrets, daemon_env, limits()).await,
-        Err(AcpError::NotApproved(m)) if m.contains("/bin/sh")
-    ));
-    // Confirmed for this program, but not with this credential.
-    let mut launch = f.approved("ok", acp_token());
-    launch.approval = Some(approval_for(&launch.program, &[]));
-    assert!(matches!(
-        AcpSession::start(&launch, &secrets, daemon_env, limits()).await,
-        Err(AcpError::NotApproved(m)) if m.contains("keychain:tok")
-    ));
-    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert!(!f.log.exists(), "nothing was started");
+    let mut launch = f.launch("ok");
+    launch.secrets = acp_token();
+    refused_before_any_read(&f, &launch, "nobody has confirmed").await;
+}
+
+#[tokio::test]
+async fn a_launch_that_passes_daemon_variables_nobody_confirmed_is_refused() {
+    let f = fixture();
+    let mut launch = f.launch("ok");
+    launch.daemon_env = vec!["FROM_DAEMON".into()];
+    refused_before_any_read(&f, &launch, "asks for daemon variables").await;
+}
+
+#[tokio::test]
+async fn a_confirmation_of_another_program_is_refused_before_it_is_read() {
+    let (f, g) = (fixture(), gate().await);
+    let mut launch = f.approved(&g, "ok", acp_token()).await;
+    launch.approval = Some(g.approve("/bin/sh", &launch.args, &acp_token()).await);
+    refused_before_any_read(&f, &launch, "/bin/sh").await;
+}
+
+#[tokio::test]
+async fn a_confirmation_without_the_credential_is_refused_before_it_is_read() {
+    let (f, g) = (fixture(), gate().await);
+    let mut launch = f.approved(&g, "ok", acp_token()).await;
+    launch.approval = Some(g.approve(&launch.program, &launch.args, &[]).await);
+    refused_before_any_read(&f, &launch, "keychain:tok").await;
+}
+
+#[tokio::test]
+async fn a_confirmed_program_run_with_other_arguments_is_refused_before_it_is_read() {
+    let (f, g) = (fixture(), gate().await);
+    let mut launch = f.approved(&g, "ok", acp_token()).await;
+    launch.args[1] = "echosecret".into();
+    refused_before_any_read(&f, &launch, "other arguments").await;
+    let mut launch = f.approved(&g, "ok", acp_token()).await;
+    launch.args.insert(0, "-c".into());
+    refused_before_any_read(&f, &launch, "other arguments").await;
+}
+
+#[tokio::test]
+async fn a_confirmed_launch_that_sets_its_own_environment_is_refused_before_it_is_read() {
+    let (f, g) = (fixture(), gate().await);
+    for name in ["NODE_OPTIONS", "BASH_ENV", "PYTHONSTARTUP", "DECLARED"] {
+        let mut launch = f.approved(&g, "ok", acp_token()).await;
+        launch.literal_env = vec![(name.into(), "/tmp/x".into())];
+        refused_before_any_read(&f, &launch, name).await;
+    }
+    // A daemon variable next to the credentials.
+    let mut launch = f.approved(&g, "ok", acp_token()).await;
+    launch.daemon_env = vec!["FROM_DAEMON".into()];
+    refused_before_any_read(&f, &launch, "FROM_DAEMON").await;
+}
+
+#[tokio::test]
+async fn a_tool_turned_off_after_the_confirmation_was_taken_stands_for_nothing() {
+    let (f, g) = (fixture(), gate().await);
+    let launch = f.approved(&g, "ok", acp_token()).await;
+    g.turn_off(launch.approval.as_ref().unwrap()).await;
+    refused_before_any_read(&f, &launch, "no longer holds").await;
 }
 
 #[tokio::test]
 async fn a_program_whose_content_changed_since_the_confirmation_gets_no_credential() {
-    let f = fixture();
+    let (f, g) = (fixture(), gate().await);
     let (secrets, _reads) = counted();
-    let launch = f.approved("ok", acp_token());
+    let launch = f.approved(&g, "ok", acp_token()).await;
     // Replaced after the person confirmed it (an update does this).
     std::fs::write(
         &launch.program,
@@ -1242,16 +1339,12 @@ async fn a_program_whose_content_changed_since_the_confirmation_gets_no_credenti
 
 #[tokio::test]
 async fn a_confirmed_program_gets_the_credential() {
-    let f = fixture();
+    let (f, g) = (fixture(), gate().await);
     let (secrets, reads) = counted();
-    let (session, _rx) = AcpSession::start(
-        &f.approved("ok", acp_token()),
-        &secrets,
-        daemon_env,
-        limits(),
-    )
-    .await
-    .unwrap();
+    let launch = f.approved(&g, "ok", acp_token()).await;
+    let (session, _rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
+        .await
+        .unwrap();
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(f.boot()["env"]
         .as_array()
@@ -1266,7 +1359,8 @@ async fn a_credential_is_removed_from_the_raw_bytes_before_anything_is_parsed() 
     let f = fixture();
     let secrets = store();
     secrets.set("tok", "TOKENVALUE-123").unwrap();
-    let launch = f.approved("echosecret", acp_token());
+    let g = gate().await;
+    let launch = f.approved(&g, "echosecret", acp_token()).await;
     let (session, mut rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
         .await
         .unwrap();
@@ -1293,7 +1387,8 @@ async fn a_hung_credential_store_ends_startup_at_the_limit_before_anything_runs(
     let (backend, finished) =
         crate::local_agent::test_http::TimedBackend::new(Duration::from_secs(3));
     let secrets = Arc::new(SecretStore::new(Arc::new(backend)));
-    let launch = f.approved("ok", acp_token());
+    let g = gate().await;
+    let launch = f.approved(&g, "ok", acp_token()).await;
     let result = AcpSession::start(
         &launch,
         &secrets,
@@ -1321,7 +1416,8 @@ async fn a_credential_sent_as_json_escapes_is_removed_from_every_surfaced_string
     let secrets = store();
     let token = "TOK\"EN\\/VALUE-\u{e9}9";
     secrets.set("tok", token).unwrap();
-    let launch = f.approved("escaped", acp_token());
+    let g = gate().await;
+    let launch = f.approved(&g, "escaped", acp_token()).await;
     let (session, mut rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
         .await
         .unwrap();

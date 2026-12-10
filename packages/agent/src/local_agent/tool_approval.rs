@@ -1620,44 +1620,36 @@ mod tests {
     }
 
     /// An ACP launch that is given credentials stands on this same approval:
-    /// the record in effect, with the program content it pinned. A tool read
-    /// without its record in effect (the tag alone) carries no pin and cannot
-    /// stand for a launch.
+    /// only a tool the gate admits, with its record in effect, gives one, and
+    /// it carries the program content that record pinned.
     #[tokio::test]
     async fn an_acp_launch_is_confirmed_only_by_an_approval_in_effect() {
         use crate::acp::{AcpApproval, AcpLaunch};
         let (ns, key, _tmp) = rig().await;
         let id = tool(&ns, "lookup").await;
+        assert!(AcpApproval::confirmed(&ns, &key, &id).await.is_err());
         let p = preview(&ns, &key, &id).await.unwrap();
         approve(&ns, &key, &id, &p.digest).await.unwrap();
-        let (node, chain) = load(&ns, &id).await.unwrap();
-        let tag_only = remote_tools::assess(
-            &node.id,
-            &node.content,
-            &chain,
-            &node.properties,
-            Some(&key),
-        )
-        .unwrap();
-        assert!(AcpApproval::from_approved_tool(&tag_only).is_err());
-        let admitted = assess_stored(&ns, &node, &chain, Some(&key)).unwrap();
         let launch = AcpLaunch {
             program: "/test/bin/git".into(),
+            args: vec!["log".into(), "{q}".into()],
             secrets: vec![nodespace_types::EnvSecret {
                 name: "TOKEN".into(),
                 secret: "keychain:tok".into(),
             }],
-            approval: Some(AcpApproval::from_approved_tool(&admitted).unwrap()),
+            approval: Some(AcpApproval::confirmed(&ns, &key, &id).await.unwrap()),
             ..AcpLaunch::default()
         };
-        let pin = sha_of("/test/bin/git");
-        assert_eq!(launch.confirmed_pin().unwrap(), Some(pin.as_str()));
-        // Turned off after the approval: the record ends, and with it the
-        // confirmation a launch could take from it.
+        assert_eq!(
+            launch.confirmed_pin().await.unwrap(),
+            Some(sha_of("/test/bin/git"))
+        );
+        // Turned off and on again: the approval ended, and a confirmation
+        // taken before stands for nothing.
         set_properties(&ns, &id, json!({ "enabled": false })).await;
         set_properties(&ns, &id, json!({ "enabled": true })).await;
-        let (node, chain) = load(&ns, &id).await.unwrap();
-        assert!(assess_stored(&ns, &node, &chain, Some(&key)).is_err());
+        assert!(AcpApproval::confirmed(&ns, &key, &id).await.is_err());
+        assert!(launch.confirmed_pin().await.is_err());
     }
 
     /// A write that fails takes back the record it made, so nothing it left

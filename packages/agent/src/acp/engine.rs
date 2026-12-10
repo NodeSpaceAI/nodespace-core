@@ -828,14 +828,29 @@ impl AcpSession {
     ) -> Result<(Self, mpsc::Receiver<AcpEvent>), AcpError> {
         launch.validate()?;
         // Before any credential is read: the person confirmed this program.
-        let pin = launch.confirmed_pin()?;
+        let started = Instant::now();
+        let pin = tokio::time::timeout(limits.startup, launch.confirmed_pin())
+            .await
+            .map_err(|_| {
+                AcpError::Timeout("checking its confirmation", limits.startup.as_secs())
+            })??;
         let lookup: EnvLookup = Arc::new(daemon_env);
         let (mut credentials, left) = credentials_within(
-            limits.startup,
+            limits.startup.saturating_sub(started.elapsed()),
             resolve_env_credentials(secrets, &lookup, &launch.secrets),
         )
         .await
-        .map_err(|e| AcpError::Credential(e.0))?;
+        .map_err(|e| {
+            // Out of time: say so against the whole startup limit.
+            AcpError::Credential(if started.elapsed() >= limits.startup {
+                format!(
+                    "the credential store did not answer within {} seconds",
+                    limits.startup.as_secs()
+                )
+            } else {
+                e.0
+            })
+        })?;
         for (name, value) in &launch.literal_env {
             credentials.push((name.clone(), Zeroizing::new(value.clone())));
         }
@@ -853,7 +868,7 @@ impl AcpSession {
         );
         // The file must still be the one the confirmation pinned.
         if let Some(pin) = pin {
-            check_program_file(&launch.program, Some(pin))
+            check_program_file(&launch.program, Some(&pin))
                 .await
                 .map_err(|e| AcpError::NotApproved(e.0))?;
         }
