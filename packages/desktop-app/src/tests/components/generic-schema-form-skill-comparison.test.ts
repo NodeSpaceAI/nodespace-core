@@ -1,8 +1,8 @@
 /**
- * GenericSchemaForm on a skill: the close skills its saves returned are shown
- * under the form, and hidden while the skill's use_for or not_for is being
- * typed in, so nothing appears mid-typing. Focus in any other field leaves
- * them shown.
+ * GenericSchemaForm on a skill: the toast of the close skills its saves
+ * returned is hidden while the skill's use_for or not_for is being typed in,
+ * so nothing appears mid-typing, and shown once the user leaves the field.
+ * Focus in any other field leaves it shown.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/svelte';
@@ -20,6 +20,7 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 }));
 
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
+import SkillComparisonToast from '$lib/components/skill-comparison-toast.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
 
@@ -59,7 +60,7 @@ beforeEach(() => {
   vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(skill);
   vi.spyOn(sharedNodeStore, 'updateNode').mockImplementation(() => {});
   loadNodeRelationshipsView.mockResolvedValue({ nodeType: 'skill', groups: [] });
-  skillComparisons.record('skill-1', {
+  skillComparisons.record('skill-1', 'Expense reports', {
     closest: [{ id: 'other', name: 'Travel claims', similarity: 0.8, useFor: 'File a claim', notFor: null }],
     unavailable: null
   });
@@ -71,29 +72,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('GenericSchemaForm close skills', () => {
-  it('hides them while use_for or not_for is being edited, and shows them after', async () => {
+describe('GenericSchemaForm close-skills toast', () => {
+  it('hides it while use_for or not_for is being edited, and shows it after', async () => {
+    render(SkillComparisonToast);
     render(GenericSchemaForm, { props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true } });
-    expect(screen.queryByTestId('skill-comparison')).not.toBeNull();
+    expect(screen.queryByTestId('skill-comparison-toast')).not.toBeNull();
 
     for (const field of ['use_for', 'not_for']) {
       await fireEvent.focusIn(input(field));
       await tick();
-      expect(screen.queryByTestId('skill-comparison')).toBeNull();
+      expect(screen.queryByTestId('skill-comparison-toast')).toBeNull();
 
       await fireEvent.focusOut(input(field));
       await tick();
-      expect(screen.queryByTestId('skill-comparison')).not.toBeNull();
+      expect(screen.queryByTestId('skill-comparison-toast')).not.toBeNull();
     }
   });
 
-  it('leaves them shown while another field is edited', async () => {
+  it('leaves it shown while another field is edited', async () => {
+    render(SkillComparisonToast);
     render(GenericSchemaForm, { props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true } });
 
     await fireEvent.focusIn(input('notes'));
     await tick();
 
-    expect(screen.queryByTestId('skill-comparison')).not.toBeNull();
+    expect(screen.queryByTestId('skill-comparison-toast')).not.toBeNull();
   });
 
   it('ends its editing when the form goes away with the field focused', async () => {
