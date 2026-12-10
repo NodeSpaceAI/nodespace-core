@@ -307,3 +307,129 @@ describe('CommentsPanel', () => {
     await waitFor(() => expect(mockReply).toHaveBeenCalledWith('c1', 'Two'));
   });
 });
+
+/**
+ * A comment's text is markdown: a comment and a reply render it as a node's text is
+ * rendered, raw HTML in it stays text, an edit opens the raw text, line breaks are kept,
+ * and a range comment's quote is shown as it was quoted.
+ */
+describe('CommentThread markdown', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    detach?.();
+    detach = null;
+  });
+
+  /** The rendered body of the comment or reply `id`. */
+  function body(container: HTMLElement, id: string): HTMLElement {
+    return container.querySelector(`[data-comment-id="${id}"] .comment__body`) as HTMLElement;
+  }
+
+  const cases: Array<[string, string, (el: HTMLElement) => void]> = [
+    [
+      'inline code',
+      'Run `bun run test` here',
+      (el) => expect(el.querySelector('code.markdown-code-inline')?.textContent).toBe('bun run test')
+    ],
+    [
+      'bold',
+      'This is **important**',
+      (el) => expect(el.querySelector('.markdown-bold')?.textContent).toBe('important')
+    ],
+    [
+      'italics',
+      'This is *subtle*',
+      (el) => expect(el.querySelector('.markdown-italic')?.textContent).toBe('subtle')
+    ],
+    [
+      'a link',
+      'See [the docs](https://example.com/docs)',
+      (el) => {
+        const link = el.querySelector('a');
+        expect(link?.getAttribute('href')).toBe('https://example.com/docs');
+        expect(link?.textContent).toBe('the docs');
+      }
+    ],
+    [
+      'a list',
+      '- first\n- second',
+      (el) => {
+        const items = [...el.querySelectorAll('ul > li')].map((li) => li.textContent);
+        expect(items).toEqual(['first', 'second']);
+      }
+    ]
+  ];
+
+  for (const [what, text, check] of cases) {
+    it(`renders ${what} in a comment`, async () => {
+      const { container } = await openPanel([thread('c1', 'root', text)]);
+      check(body(container, 'c1'));
+      expect(body(container, 'c1').textContent).not.toContain(text);
+    });
+
+    it(`renders ${what} in a reply`, async () => {
+      const { container } = await openPanel([
+        thread('c1', 'root', 'Parent', [node('r1', 'comment-reply', text)])
+      ]);
+      check(body(container, 'r1'));
+      expect(body(container, 'r1').textContent).not.toContain(text);
+    });
+  }
+
+  it('shows an HTML tag or a script in a comment as text and runs nothing', async () => {
+    const text = '<b>bold?</b> <script>window.__commentRan = true</script><img src=x onerror="window.__commentRan = true">';
+    const { container } = await openPanel([thread('c1', 'root', text)]);
+    const el = body(container, 'c1');
+
+    expect(el.querySelector('b, script, img')).toBeNull();
+    expect(el.textContent).toContain('<b>bold?</b>');
+    expect(el.textContent).toContain('<script>window.__commentRan = true</script>');
+    expect(el.textContent).toContain('<img src=x onerror=');
+    expect((window as unknown as { __commentRan?: boolean }).__commentRan).toBeUndefined();
+  });
+
+  it('opens an edit on the raw markdown and saves the text as written', async () => {
+    const raw = 'Run `bun run test` and **check**\n- one';
+    const { container, getByRole } = await openPanel([thread('c1', 'root', raw)]);
+    mockEdit.mockResolvedValue(node('c1', 'comment', `${raw}\n- two`, 4));
+    const comment = () => container.querySelector('[data-comment-id="c1"]') as HTMLElement;
+
+    await fireEvent.click(comment().querySelector('[aria-label="Edit"]') as HTMLElement);
+    const editor = within(comment()).getByLabelText('Edit comment') as HTMLTextAreaElement;
+    expect(editor.value).toBe(raw);
+
+    await fireEvent.input(editor, { target: { value: `${raw}\n- two` } });
+    await fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockEdit).toHaveBeenCalledWith('c1', `${raw}\n- two`, 3));
+  });
+
+  it('keeps the line breaks of a comment', async () => {
+    const { container } = await openPanel([thread('c1', 'root', 'line one\nline two\n\nline four')]);
+    const el = body(container, 'c1');
+
+    // Each line break is a <br>, and the blank line keeps its own.
+    const flow = [...el.querySelectorAll('p')]
+      .flatMap((p) => [...p.childNodes])
+      .map((n) => (n.nodeName === 'BR' ? '<br>' : n.nodeName === '#text' ? n.textContent : ''))
+      .filter(Boolean);
+    expect(flow).toEqual(['line one', '<br>', 'line two', '<br>', '<br>', 'line four']);
+  });
+
+  it("shows a range comment's quote as it was quoted, not rendered", async () => {
+    const quoted = {
+      ...onRange('q', 1, false),
+      range: { start: 0, end: 12, quote: '**not bold**' },
+      highlight: { start: 0, end: 12, quote: '**not bold**' }
+    };
+    const { container } = await openPanel([quoted]);
+    const quote = container.querySelector('.thread__quote') as HTMLElement;
+
+    expect(quote.textContent?.trim()).toBe('**not bold**');
+    expect(quote.querySelector('.markdown-bold')).toBeNull();
+  });
+});

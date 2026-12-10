@@ -1,7 +1,8 @@
 <!--
   CommentThread - one comment with its replies in the Comments panel.
 
-  A range comment shows the text it quoted above it, struck through with "text changed"
+  A comment's text is markdown and is shown rendered, as a node's text is; an edit opens
+  the raw text. A range comment shows the text it quoted above it, struck through with "text changed"
   when that text is no longer in the node. Each comment and reply shows its author when
   one is recorded, and its time. Edit and delete show on hover or focus; a delete asks
   first, saying how many replies go with a comment. Replies are one level deep: only the
@@ -16,6 +17,7 @@
   import type { NodeEnvelope } from '$lib/types';
   import { commentsStore } from '$lib/stores/comments.svelte';
   import { Button } from '$lib/components/ui/button';
+  import ViewModeRenderer from '$lib/design/components/view-mode-renderer.svelte';
   import { createLogger } from '$lib/utils/logger';
   import { exactCommentTime, initialsOf, relativeCommentTime } from './comment-time';
 
@@ -143,7 +145,8 @@
           </svg>
         </button>
       </div>
-      <p class="comment__body">{item.content}</p>
+      <!-- The text is markdown, rendered as a node's text is (no raw HTML); an edit shows it raw. -->
+      <div class="comment__body"><ViewModeRenderer content={item.content} enableBlockElements /></div>
     {:else}
       <div class="comment__form">
         <textarea
