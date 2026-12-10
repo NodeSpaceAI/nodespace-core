@@ -1263,8 +1263,10 @@ pub fn skill_can_put_a_question(candidate: &SkillCandidate) -> bool {
 ///
 /// "New" must follow "a" or "an" and come right before "feature", "app" or
 /// "application": "the new feature" is one that exists, and changing it is
-/// an issue. A request that names a bug or a fix is not this shape, nor is a
-/// feature request or a feature flag, which are records.
+/// an issue. A request that names a bug, a fix or something broken, or that
+/// adds to something existing or already shipped ("add a new feature to the
+/// existing task list: sort by date"), is not this shape: that is one issue.
+/// Nor is a feature request or a feature flag, which are records.
 ///
 /// English only.
 pub fn is_new_work_shaped(text: &str) -> bool {
@@ -1273,10 +1275,12 @@ pub fn is_new_work_shaped(text: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    if words
-        .iter()
-        .any(|w| matches!(*w, "bug" | "bugs" | "fix" | "fixes" | "fixing"))
-    {
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "bug" | "bugs" | "fix" | "fixes" | "fixing" | "broken" | "existing" | "shipped"
+        )
+    }) {
         return false;
     }
     words.windows(3).enumerate().any(|(i, w)| {
@@ -3909,9 +3913,13 @@ mod tests {
             // A feature that exists.
             "rename the new feature's settings page",
             "add a sort by date option to the existing task list",
+            // A small addition to something that exists, said as "a new
+            // feature": one issue.
+            "add a new feature to the existing task list: sort by date",
             // A bug, even in new work.
             "fix the bug where the export drops the last row",
             "there is a bug in a new feature we shipped",
+            "the export is broken in a new feature we shipped",
             // Records whose names hold the words.
             "add a new feature request from Acme",
             "create a new feature flag for dark mode",
