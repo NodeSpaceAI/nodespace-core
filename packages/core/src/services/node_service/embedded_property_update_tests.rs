@@ -138,6 +138,18 @@ async fn batch_update_of_use_for_requeues_the_skill() {
 }
 
 #[tokio::test]
+async fn bulk_update_of_use_for_requeues_the_skill() {
+    let (svc, _tmp) = service().await;
+    let id = skill(&svc).await;
+
+    svc.bulk_update(vec![(id.clone(), use_for_patch())])
+        .await
+        .unwrap();
+
+    assert!(becomes_stale(&svc, &id).await);
+}
+
+#[tokio::test]
 async fn unchecked_update_of_use_for_requeues_the_skill() {
     let (svc, _tmp) = service().await;
     let id = skill(&svc).await;
@@ -223,21 +235,23 @@ async fn update_of_a_tool_description_requeues_the_tool() {
 async fn update_of_a_property_the_skill_does_not_embed_leaves_it_fresh() {
     let (svc, _tmp) = service().await;
     let id = skill(&svc).await;
-    let patch = || NodeUpdate::new().with_properties(json!({ "max_iterations": 7 }));
+    let patch = |n: u32| NodeUpdate::new().with_properties(json!({ "max_iterations": n }));
 
     let before = svc.get_node(&id).await.unwrap().unwrap();
-    svc.update_node(&id, before.version, patch()).await.unwrap();
+    svc.update_node(&id, before.version, patch(7))
+        .await
+        .unwrap();
     let after = svc.get_node(&id).await.unwrap().unwrap();
     assert_ne!(before.properties, after.properties, "the patch landed");
     assert!(!svc.update_changes_embedded_text(&before, &after).await);
 
-    svc.update_node_unchecked(&id, patch()).await.unwrap();
+    svc.update_node_unchecked(&id, patch(8)).await.unwrap();
     let inner = svc.clone();
     let target = id.clone();
     svc.with_transaction(move |tx| {
         Box::pin(async move {
             inner
-                .update_node_in_tx(tx, &target, patch())
+                .update_node_in_tx(tx, &target, patch(9))
                 .await
                 .map(|_| ())
         })

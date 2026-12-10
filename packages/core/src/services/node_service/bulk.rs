@@ -1179,7 +1179,7 @@ impl NodeService {
                 updated.lifecycle_status = status.clone();
             }
             #[cfg(feature = "nlp")]
-            if content_changed || crate::governance::participation_changed(existing, &updated) {
+            if self.update_changes_embedded_text(existing, &updated).await {
                 requeue_for_embedding.push(id.clone());
             }
             pending_events.push((id.clone(), updated, changed_properties));
