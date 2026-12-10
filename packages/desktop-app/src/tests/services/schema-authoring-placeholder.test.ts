@@ -161,7 +161,7 @@ describe('createInstancePlaceholder', () => {
     expect(createNodeSpy.mock.calls[0][0]).toEqual(
       expect.objectContaining({ nodeType: 'skill', compareSkills: true })
     );
-    await vi.waitFor(() => expect(skillComparisons.get(node.id)).toEqual(comparison));
+    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === node.id)?.comparison).toEqual(comparison));
   });
 
   it('creates the skill at the first character and saves the rest, one keystroke at a time', async () => {

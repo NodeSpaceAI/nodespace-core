@@ -69,12 +69,14 @@ describe('saving a skill asks for its closest skills', () => {
       store.updateNode('s1', { content }, viewerSource);
     }
     // Nothing is shown while the rename is still being typed.
-    expect(skillComparisons.get('s1')).toBeUndefined();
+    expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toBeUndefined();
 
     await vi.waitFor(() => expect(comparing).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(comparing).toHaveBeenCalledWith('s1', 1, { content: 'Exp' });
     expect(plain).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(skillComparisons.get('s1')).toEqual(comparison));
+    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
+    // The toast names the skill as the save wrote it.
+    expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.skillName).toBe('Exp');
   });
 
   it('does not ask when the node renamed is not a skill', async () => {
@@ -109,7 +111,7 @@ describe('saving a skill asks for its closest skills', () => {
 
     await vi.waitFor(() => expect(typed).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(typed).toHaveBeenCalledWith('s1', 1, { useFor: 'Fil' }, true);
-    await vi.waitFor(() => expect(skillComparisons.get('s1')).toEqual(comparison));
+    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
   });
 
   it('sends a change to the tools at once and does not ask', async () => {
@@ -129,7 +131,7 @@ describe('saving a skill asks for its closest skills', () => {
 
   it('keeps the list a later save without a comparison returns, until it is dismissed', async () => {
     store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
-    skillComparisons.record('s1', comparison);
+    skillComparisons.record('s1', 'Expense reports', comparison);
     vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(
       async (id, version, update) => ({
         node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
@@ -140,8 +142,8 @@ describe('saving a skill asks for its closest skills', () => {
     store.updateSkillNode('s1', { maxIterations: 3 }, viewerSource);
     await vi.waitFor(() => expect(store.getNode('s1')?.version).toBe(2));
 
-    expect(skillComparisons.get('s1')).toEqual(comparison);
+    expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison);
     skillComparisons.dismiss('s1');
-    expect(skillComparisons.get('s1')).toBeUndefined();
+    expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toBeUndefined();
   });
 });

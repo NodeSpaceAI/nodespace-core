@@ -66,15 +66,11 @@
 {/if}
 
 <style>
+  /* Placed by the app shell's toast stack. */
   .conflict-toast-container {
-    position: fixed;
-    bottom: 48px; /* above status bar */
-    right: 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    z-index: 900;
-    pointer-events: none;
   }
 
   .conflict-toast {

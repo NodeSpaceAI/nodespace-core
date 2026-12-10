@@ -902,7 +902,7 @@ const TYPED_UPDATERS: Record<
       payload as SkillNodeUpdate,
       changesSkillText(payload)
     );
-    skillComparisons.record(nodeId, saved.skillComparison);
+    skillComparisons.record(nodeId, saved.node.content, saved.skillComparison);
     return saved.node;
   },
   'database-settings': (nodeId, version, payload) =>
@@ -1775,7 +1775,7 @@ export class SharedNodeStore {
 
   /**
    * A generic update of a skill that asks for the skills closest to it, and
-   * holds what comes back for the skill's form. Returns the saved node.
+   * holds what comes back for the toast that lists them. Returns the saved node.
    */
   private async updateComparingSkills(
     nodeId: string,
@@ -1783,7 +1783,7 @@ export class SharedNodeStore {
     update: import('$lib/services/backend-adapter').UpdateNodeInput
   ): Promise<Node> {
     const saved = await backendAdapter.updateNodeComparingSkills(nodeId, version, update);
-    skillComparisons.record(nodeId, saved.skillComparison);
+    skillComparisons.record(nodeId, saved.node.content, saved.skillComparison);
     return saved.node;
   }
 
@@ -1800,7 +1800,7 @@ export class SharedNodeStore {
       ...this.withTypedFields(input),
       compareSkills: isA(input.nodeType, 'skill')
     });
-    skillComparisons.record(id, skillComparison);
+    skillComparisons.record(id, input.content, skillComparison);
     // A tree read in flight leaves the new node's edge as this create placed it.
     stampChange('edge', id);
     if (placement && structureTree) {

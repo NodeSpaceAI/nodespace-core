@@ -40,6 +40,7 @@
   import { startExtensions } from '$lib/plugins/extension-lifecycle';
   import ChromeSlotOutlet from '$lib/plugins/chrome-slot-outlet.svelte';
   import ConflictToast from '$lib/components/conflict-toast.svelte';
+  import SkillComparisonToast from '$lib/components/skill-comparison-toast.svelte';
   import NodeRefPreview from '$lib/components/references/node-ref-preview.svelte';
   import { nodeRefPreview } from '$lib/services/node-ref-preview.svelte';
   import UpdateBanner from '$lib/components/update-banner.svelte';
@@ -733,8 +734,12 @@
     <!-- Hover/focus preview card for node references (single shared instance) -->
     <NodeRefPreview />
 
-    <!-- Conflict resolution notifications -->
-    <ConflictToast />
+    <!-- Toasts, stacked at the bottom right above the status bar: the close
+         skills a skill's save returned, and conflict resolution notices. -->
+    <div class="toast-stack">
+      <SkillComparisonToast />
+      <ConflictToast />
+    </div>
 
     <!-- Non-blocking "a newer NodeSpace release is available" banner. -->
     <UpdateBanner />
@@ -749,6 +754,19 @@
 </ThemeProvider>
 
 <style>
+  /* Toasts sit above the status bar; only the toasts themselves take clicks. */
+  .toast-stack {
+    position: fixed;
+    bottom: 48px;
+    right: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    z-index: 900;
+    pointer-events: none;
+  }
+
   .daemon-error-banner {
     display: flex;
     align-items: center;
