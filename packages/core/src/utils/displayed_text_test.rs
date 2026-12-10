@@ -100,6 +100,15 @@ fn a_type_shows_the_text_its_view_shows() {
         displayed_text(Some(CoreNodeType::OrderedList), "1. a\n2. b\n10. c").as_deref(),
         Some("1. a\n2. b\n3. c")
     );
+    // A decimal at the start of a line's text is text, not the line's number
+    assert_eq!(
+        displayed_text(Some(CoreNodeType::OrderedList), "1. flour\n2. 3.5 cups").as_deref(),
+        Some("1. flour\n2. 3.5 cups")
+    );
+    assert_eq!(
+        displayed_text(Some(CoreNodeType::OrderedList), "3.5 cups").as_deref(),
+        Some("1. 3.5 cups")
+    );
     assert_eq!(
         displayed_text(Some(CoreNodeType::Issue), "Fix **it**").as_deref(),
         Some("Fix it")

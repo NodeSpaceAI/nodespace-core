@@ -139,4 +139,24 @@ describe('Ordered list hanging indent (Browser Mode)', () => {
     });
     expect(getComputedStyle(textarea).textIndent).toBe(shown);
   });
+
+  it('hangs the textarea at the stored marks and the view at the shown ones', async () => {
+    // Ten lines stored as "1." each: the view shows "10." on the last, the textarea
+    // shows "1." on every line, so the textarea hangs one digit less far in.
+    const host = await mountList(Array.from({ length: 10 }, () => `1. ${LONG}`).join('\n'));
+    const view = host.querySelector<HTMLElement>(`#view__${DEFAULT_PANE_ID}__${LIST}`)!;
+    const shown = parseFloat(getComputedStyle(view).textIndent);
+
+    focusManager.focusNode(LIST, DEFAULT_PANE_ID);
+    const textarea = await waitFor(() => {
+      const found = host.querySelector<HTMLTextAreaElement>(
+        `#textarea__${DEFAULT_PANE_ID}__${LIST}`
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const stored = parseFloat(getComputedStyle(textarea).textIndent);
+    expect(stored).toBeGreaterThan(0);
+    expect(stored).toBeLessThan(shown);
+  });
 });

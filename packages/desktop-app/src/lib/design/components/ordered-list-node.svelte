@@ -53,17 +53,18 @@
   // Display content: lines numbered by position
   let displayContent = $derived(orderedListDisplayLines(content));
 
-  // The widest number mark the list shows or holds, in digits: the hanging indent
-  // is that mark's width, measured by the ruler below in the content's own font.
-  // With tabular figures every digit has the same width, so a run of zeros of that
-  // length measures as wide as any number of it.
-  const markerDigits = $derived(
-    Math.max(
-      String(content.split('\n').length).length,
-      ...content.split('\n').map((line) => ORDERED_LIST_LINE_NUMBER.exec(line)?.[1].length ?? 1)
-    )
+  // The hanging indent is the width of the widest number mark, in digits, measured
+  // by the rulers below in the content's own font: the widest mark the view shows
+  // (the line count) for the view, and the widest mark stored for the textarea,
+  // which shows the stored marks. With tabular figures every digit has the same
+  // width, so a run of zeros of that length measures as wide as any number of it.
+  const lines = $derived(content.split('\n'));
+  const viewMarkDigits = $derived(String(lines.length).length);
+  const storedMarkDigits = $derived(
+    Math.max(...lines.map((line) => ORDERED_LIST_LINE_NUMBER.exec(line)?.[1].length ?? 1))
   );
-  let markerWidth = $state(0);
+  let viewMarkWidth = $state(0);
+  let storedMarkWidth = $state(0);
 
   /**
    * Handle content changes from BaseNode: each line keeps the number typed on it,
@@ -123,12 +124,16 @@
 <div
   class="ordered-list-node-wrapper"
   data-node-type="ordered-list"
-  style:--ordered-list-marker-width="{markerWidth}px"
+  style:--ordered-list-view-mark-width="{viewMarkWidth}px"
+  style:--ordered-list-stored-mark-width="{storedMarkWidth}px"
   onkeydown={handleKeyDown}
   role="presentation"
 >
-  <span class="ordered-list-marker-ruler" aria-hidden="true" bind:offsetWidth={markerWidth}
-    >{'0'.repeat(markerDigits)}.{' '}</span
+  <span class="ordered-list-mark-ruler" aria-hidden="true" bind:offsetWidth={viewMarkWidth}
+    >{'0'.repeat(viewMarkDigits)}.{' '}</span
+  >
+  <span class="ordered-list-mark-ruler" aria-hidden="true" bind:offsetWidth={storedMarkWidth}
+    >{'0'.repeat(storedMarkDigits)}.{' '}</span
   >
   <BaseNode
     {nodeId}
@@ -153,7 +158,7 @@
   }
 
   /* Measures the widest number mark ("10. ") in the content's font; never shown */
-  .ordered-list-marker-ruler {
+  .ordered-list-mark-ruler {
     position: absolute;
     visibility: hidden;
     pointer-events: none;
@@ -172,7 +177,11 @@
     position: relative;
     white-space: pre-wrap;
     font-variant-numeric: tabular-nums; /* Use monospaced numbers for consistent alignment */
-    text-indent: var(--ordered-list-marker-width) hanging each-line;
+    text-indent: var(--ordered-list-view-mark-width) hanging each-line;
+  }
+
+  .ordered-list-node-wrapper :global(textarea.node__content) {
+    text-indent: var(--ordered-list-stored-mark-width) hanging each-line;
   }
 
   /* An inline-block inside a line (a mention chip) sets its own text without the hang */

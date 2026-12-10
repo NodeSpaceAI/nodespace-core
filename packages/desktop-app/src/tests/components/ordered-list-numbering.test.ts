@@ -102,6 +102,14 @@ describe('ordered-list line helpers', () => {
     expect(numberOrderedListLines('2024 was a year')).toBe('1. 2024 was a year');
   });
 
+  it('reads a line starting with a decimal as text, not as its number', () => {
+    expect(numberOrderedListLines('1. flour\n3.5 cups milk')).toBe('1. flour\n2. 3.5 cups milk');
+    expect(numberOrderedListLines('1.5')).toBe('1. 1.5');
+    expect(orderedListDisplayLines('1. flour\n2. 3.5 cups milk')).toBe(
+      '1. flour\n2. 3.5 cups milk'
+    );
+  });
+
   it('orderedListDisplayLines numbers by position whatever is stored', () => {
     expect(orderedListDisplayLines('10. a\n3. b')).toBe('1. a\n2. b');
   });

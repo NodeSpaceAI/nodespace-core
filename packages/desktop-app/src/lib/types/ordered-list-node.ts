@@ -185,9 +185,10 @@ export const OrderedListNodeHelpers = {
 /**
  * The number and dot an ordered-list line starts with, as stored: `2. second`,
  * `10.tenth`. The app shows lines numbered by position, so this mark is replaced
- * on display whatever number it holds.
+ * on display whatever number it holds. A dot followed by a digit is a decimal in
+ * the line's text (`3.5 cups`), not a mark.
  */
-export const ORDERED_LIST_LINE_NUMBER = /^(\d+)\.\s?/;
+export const ORDERED_LIST_LINE_NUMBER = /^(\d+)\.(?!\d)\s?/;
 
 /**
  * A line left with a bare `1` after its dot was deleted (`1Item`, `1 Item`, `1`),

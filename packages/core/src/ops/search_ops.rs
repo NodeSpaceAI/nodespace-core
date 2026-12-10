@@ -210,12 +210,8 @@ fn build_markdown_recursive(
             }
             output.push('\n');
         }
-        // An ordered list stores each line with its number, so its content is
-        // already a markdown list.
-        Some(crate::models::CoreNodeType::OrderedList) => {
-            output.push_str(&node.content);
-            output.push_str("\n\n");
-        }
+        // Everything else, an ordered list included (it stores each line with its
+        // number, so its content is already a markdown list), is its content.
         _ => {
             output.push_str(&node.content);
             output.push_str("\n\n");
