@@ -54,14 +54,19 @@ export function parseContent(rawContent: string, markdown: boolean, blockElement
     return parseRawText(processedContent);
   }
 
-  // Pre-process blank lines before marked parsing
-  // marked.js with breaks:true converts all \n to <br>, losing \n\n detection
+  // A node's text (block elements off) keeps each blank line as an empty line, so its
+  // blank lines become placeholders before lexing. With block elements on, the text is
+  // lexed as written: blank lines separate blocks as markdown says, and the space token
+  // between two blocks keeps the blank line visible. A placeholder there would start
+  // the next line and hide its list marker.
   const BLANK_LINE_PLACEHOLDER = '\u200B___BLANK___\u200B';
 
-  processedContent = processedContent.replace(/\n\n+/g, (match) => {
-    const blankLineCount = match.length - 1;
-    return '\n' + BLANK_LINE_PLACEHOLDER.repeat(blankLineCount);
-  });
+  if (!blockElements) {
+    processedContent = processedContent.replace(/\n\n+/g, (match) => {
+      const blankLineCount = match.length - 1;
+      return '\n' + BLANK_LINE_PLACEHOLDER.repeat(blankLineCount);
+    });
+  }
 
   // Use marked.lexer to get tokens
   const tokens = marked.lexer(processedContent);
