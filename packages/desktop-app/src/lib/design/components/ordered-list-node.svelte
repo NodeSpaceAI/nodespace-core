@@ -6,8 +6,9 @@
     a line with no number gets the next one
   - Shows the lines numbered by position (1, 2, 3...) whatever numbers are stored
   - Multiline editing with Shift+Enter to add the next numbered line
-  - Shows each item as a row: the number in a column of its own, the text and its
-    wrapped lines beside it, never under the number
+  - Shows each item with its text and every wrapped line at one column after the
+    number, never under it (numberedLines in ViewModeRenderer); the editing textbox
+    shows the raw lines
   - Forwards all other events to BaseNode
 -->
 
@@ -138,7 +139,7 @@
     /* width: 100% handled by parent .node-content-wrapper flex child rule */
   }
 
-  /* The view sets each item as a row of its own (numberedLines in ViewModeRenderer) */
+  /* The view sets the numbers and the hang of wrapped lines (numberedLines in ViewModeRenderer) */
   .ordered-list-node-wrapper :global(.node__content) {
     display: block;
     position: relative;
