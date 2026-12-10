@@ -380,6 +380,28 @@ describe('CommentThread markdown', () => {
     });
   }
 
+  it('renders an ordered and a bullet list that each follow a blank line', async () => {
+    const text = 'Steps:\n\n1. Open the panel\n2. Read it\n\nNotes:\n\n- one `a.ts`\n- two';
+    const { container } = await openPanel([thread('c1', 'root', text)]);
+    const el = body(container, 'c1');
+
+    expect([...el.querySelectorAll('ol > li')].map((li) => li.textContent)).toEqual([
+      'Open the panel',
+      'Read it'
+    ]);
+    expect([...el.querySelectorAll('ul > li')].map((li) => li.textContent)).toEqual(['one a.ts', 'two']);
+    expect(el.querySelector('ul code.markdown-code-inline')?.textContent).toBe('a.ts');
+    expect([...el.querySelectorAll(':scope > p')].map((p) => p.textContent)).toEqual(['Steps:', 'Notes:']);
+  });
+
+  it('keeps a paragraph after a list and a blank line out of the list', async () => {
+    const { container } = await openPanel([thread('c1', 'root', '- a\n- b\n\nAfter the list.')]);
+    const el = body(container, 'c1');
+
+    expect([...el.querySelectorAll('ul > li')].map((li) => li.textContent)).toEqual(['a', 'b']);
+    expect(el.querySelector(':scope > p')?.textContent).toBe('After the list.');
+  });
+
   it('shows an HTML tag or a script in a comment as text and runs nothing', async () => {
     const text = '<b>bold?</b> <script>window.__commentRan = true</script><img src=x onerror="window.__commentRan = true">';
     const { container } = await openPanel([thread('c1', 'root', text)]);
@@ -408,16 +430,17 @@ describe('CommentThread markdown', () => {
     await waitFor(() => expect(mockEdit).toHaveBeenCalledWith('c1', `${raw}\n- two`, 3));
   });
 
-  it('keeps the line breaks of a comment', async () => {
+  it('keeps the line breaks of a comment, and a blank line as space between paragraphs', async () => {
     const { container } = await openPanel([thread('c1', 'root', 'line one\nline two\n\nline four')]);
     const el = body(container, 'c1');
 
-    // Each line break is a <br>, and the blank line keeps its own.
-    const flow = [...el.querySelectorAll('p')]
-      .flatMap((p) => [...p.childNodes])
-      .map((n) => (n.nodeName === 'BR' ? '<br>' : n.nodeName === '#text' ? n.textContent : ''))
-      .filter(Boolean);
-    expect(flow).toEqual(['line one', '<br>', 'line two', '<br>', '<br>', 'line four']);
+    // A line break is a <br> inside its paragraph; a blank line separates two
+    // paragraphs and is drawn as a <br> between them.
+    expect([...el.children].map((n) => n.nodeName)).toEqual(['P', 'BR', 'P']);
+    const shown = [...el.querySelectorAll('p')].map((p) =>
+      p.innerHTML.replace(/<!---->/g, '').replace(/ class="[^"]*"/g, '')
+    );
+    expect(shown).toEqual(['line one<br>line two', 'line four']);
   });
 
   it("shows a range comment's quote as it was quoted, not rendered", async () => {
