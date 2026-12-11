@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use nodespace_types::{IncompatibleDatabase, IncompatibleDatabaseKind};
+use nodespace_types::{IncompatibleDatabase, IncompatibleDatabaseKind, UPGRADE_FAILURE_SUFFIX};
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -322,9 +322,107 @@ async fn reset(app: &AppHandle) -> Result<ResetIncompatibleDatabaseResult> {
     })
 }
 
+/// Ask the daemon to try a database upgrade that did not finish again, and
+/// start it. The database is as it was before the upgrade, so it is kept where
+/// it is: only the runner's record of the failure, beside it, and the marker
+/// go, and the daemon runs the upgrade on its next open. Returns the daemon's
+/// status after starting, as `check_daemon_status` reports it.
+///
+/// Refuses when the recorded refusal is not a failed upgrade, or when the
+/// daemon is up or coming up.
+#[tauri::command]
+pub async fn retry_database_upgrade(app: AppHandle) -> Result<String, String> {
+    retry(&app).await.map_err(|e| format!("{e:#}"))
+}
+
+/// The database whose upgrade `record` reports as failed; an error when it
+/// reports no failed upgrade.
+fn retryable(record: &IncompatibleDatabase) -> Result<&Path> {
+    if record.kind != IncompatibleDatabaseKind::Schema || record.upgrade_failure.is_none() {
+        bail!(
+            "{} did not stop in an upgrade, so there is no upgrade to retry",
+            record.database_path
+        );
+    }
+    Ok(Path::new(&record.database_path))
+}
+
+/// Remove the runner's record of a failed upgrade beside `database`, which is
+/// the request to try it again.
+fn clear_upgrade_failure(database: &Path) -> Result<()> {
+    let record = sidecar(database, UPGRADE_FAILURE_SUFFIX);
+    match std::fs::remove_file(&record) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("could not remove {}", record.display())),
+    }
+}
+
+async fn retry(app: &AppHandle) -> Result<String> {
+    let marker = marker_path().context("cannot resolve the home directory")?;
+    let record = read_marker(&marker).context("there is no failed upgrade to retry")?;
+    let database = retryable(&record)?;
+
+    let socket_path = crate::services::grpc_client::resolve_socket_path();
+    if daemon_setup::check_daemon_socket(socket_path.as_path()).await != DaemonStatus::NotRunning {
+        bail!(
+            "the NodeSpace background service is running or starting; try again once it has \
+             stopped"
+        );
+    }
+
+    clear_upgrade_failure(database)?;
+    remove_marker(&marker)?;
+    tracing::info!(path = %record.database_path, "retrying the database upgrade");
+    Ok(daemon_setup::start_daemon_and_report(app).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a refusal that records a failed upgrade can be retried, and the
+    /// retry removes the failure record beside the database and nothing else.
+    #[test]
+    fn a_retry_clears_only_the_failure_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("default.sqlite");
+        write(&database, "db");
+        let failure_record = sidecar(&database, UPGRADE_FAILURE_SUFFIX);
+        write(&failure_record, "{}");
+        let mut record = IncompatibleDatabase {
+            kind: IncompatibleDatabaseKind::Schema,
+            database_path: database.display().to_string(),
+            detail: "an upgrade did not finish".to_string(),
+            detected_at: "2027-01-01T00:00:00Z".to_string(),
+            upgrade_failure: None,
+        };
+        assert!(
+            retryable(&record).is_err(),
+            "a schema refusal is no upgrade"
+        );
+
+        record.upgrade_failure = Some(nodespace_types::UpgradeFailure {
+            reason: nodespace_types::UpgradeFailureReason::StepFailed,
+            from_level: 2,
+            to_level: 3,
+            step: Some(3),
+            hash_before: None,
+            hash_target: "t".to_string(),
+            error: "e".to_string(),
+            backup_path: None,
+            interruptions: 0,
+            failed_at: "2027-01-01T00:00:00Z".to_string(),
+        });
+        let path = retryable(&record).unwrap();
+        clear_upgrade_failure(path).unwrap();
+        assert!(!failure_record.exists());
+        assert_eq!(std::fs::read_to_string(&database).unwrap(), "db");
+        clear_upgrade_failure(path).expect("an absent record is nothing to clear");
+
+        record.kind = IncompatibleDatabaseKind::Registry;
+        assert!(retryable(&record).is_err());
+    }
 
     #[test]
     fn an_unusable_registry_is_never_moved_aside() {
@@ -333,6 +431,7 @@ mod tests {
             database_path: "/h/.nodespace/databases.toml".to_string(),
             detail: "the file is empty".to_string(),
             detected_at: "2026-11-03T10:00:00Z".to_string(),
+            upgrade_failure: None,
         };
         assert!(ensure_resettable(&record).is_err());
         record.kind = IncompatibleDatabaseKind::Schema;

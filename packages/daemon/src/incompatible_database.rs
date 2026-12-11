@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use nodespace_core::db::schema::SchemaMismatch;
+use nodespace_core::db::shape_level::LevelRefusal;
 use nodespace_types::{IncompatibleDatabase, IncompatibleDatabaseKind};
 
 use crate::services::{DatabaseId, RegistryUnusable};
@@ -173,6 +174,7 @@ fn record_registry_refusal(marker: &Path, unusable: &RegistryUnusable) -> Result
             database_path: unusable.path.display().to_string(),
             detail: unusable.detail.clone(),
             detected_at: chrono::Utc::now().to_rfc3339(),
+            upgrade_failure: None,
         },
     )
 }
@@ -197,6 +199,10 @@ pub async fn record(marker: &Path, database_path: &Path, mismatch: &SchemaMismat
         database_path: database_path.display().to_string(),
         detail: mismatch.to_string(),
         detected_at: chrono::Utc::now().to_rfc3339(),
+        upgrade_failure: match &mismatch.level {
+            Some(LevelRefusal::UpgradeFailed(failure)) => Some(failure.clone()),
+            _ => None,
+        },
     };
     let marker = marker.to_path_buf();
     tokio::task::spawn_blocking(move || write_marker(&marker, &record))

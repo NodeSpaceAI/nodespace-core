@@ -321,7 +321,8 @@ describe('daemon-status service', () => {
       kind: 'schema',
       databasePath: '/x/nodespace.db',
       detail: 'relationship: missing reverse_relationship_type',
-      detectedAt: '2026-09-28T10:00:00Z'
+      detectedAt: '2026-09-28T10:00:00Z',
+      upgradeFailure: null
     };
     mockInvoke.mockResolvedValue(record);
     await expect(getIncompatibleDatabase()).resolves.toEqual(record);

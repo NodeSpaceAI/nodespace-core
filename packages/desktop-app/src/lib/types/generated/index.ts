@@ -127,5 +127,7 @@ export type { TypeCategory } from './type-category';
 export type { TypedCoreField } from './typed-core-field';
 export type { UpdateNodeParams } from './update-node-params';
 export type { UpdateSchemaParams } from './update-schema-params';
+export type { UpgradeFailure } from './upgrade-failure';
+export type { UpgradeFailureReason } from './upgrade-failure-reason';
 export { CORE_NODE_TYPES } from './core-node-types';
 export { TYPED_CORE_DEFAULTS, TYPED_CORE_FIELDS } from './typed-core-fields';

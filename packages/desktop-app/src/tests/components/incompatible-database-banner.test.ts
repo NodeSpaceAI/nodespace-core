@@ -27,7 +27,8 @@ const record = {
   kind: 'schema',
   databasePath: '/Users/u/.nodespace/database/nodespace.db',
   detail: 'relationship: missing reverse_relationship_type',
-  detectedAt: '2026-09-28T10:00:00Z'
+  detectedAt: '2026-09-28T10:00:00Z',
+  upgradeFailure: null
 };
 
 describe('IncompatibleDatabaseBanner', () => {
@@ -92,7 +93,8 @@ describe('IncompatibleDatabaseBanner', () => {
       kind: 'registry',
       databasePath: '/Users/u/.nodespace/databases.toml',
       detail: 'the file is empty',
-      detectedAt: '2026-11-03T10:00:00Z'
+      detectedAt: '2026-11-03T10:00:00Z',
+      upgradeFailure: null
     });
     retryDaemonStart.mockResolvedValue('healthy');
     render(IncompatibleDatabaseBanner);

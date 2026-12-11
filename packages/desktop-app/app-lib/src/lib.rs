@@ -932,6 +932,7 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             check_daemon_status,
             incompatible_database::get_incompatible_database,
             incompatible_database::reset_incompatible_database,
+            incompatible_database::retry_database_upgrade,
             coexistence::get_other_daemon,
             coexistence::retry_daemon_start,
             coexistence::foreign_machine_wide_registration,

@@ -42,6 +42,85 @@ pub struct IncompatibleDatabase {
     pub detail: String,
     /// When the daemon refused the database, RFC 3339.
     pub detected_at: String,
+    /// When the refusal is an upgrade that did not finish: why, and what the
+    /// person can copy to get help. The database is then as it was before the
+    /// upgrade, and a retry is the way forward, not moving it aside.
+    pub upgrade_failure: Option<UpgradeFailure>,
+}
+
+/// The file beside a database, after its path, where the upgrade runner
+/// records an upgrade that did not finish. Its content is an
+/// [`UpgradeFailure`]; removing it is the person's request to retry.
+pub const UPGRADE_FAILURE_SUFFIX: &str = ".upgrade-failure.json";
+
+/// Why an upgrade of a database did not finish, in plain words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum UpgradeFailureReason {
+    /// Too little disk space for the backup: no upgrade was started.
+    NotEnoughSpace,
+    /// The backup could not be made or verified: no upgrade was started.
+    BackupFailed,
+    /// An upgrade step failed: the backup was restored.
+    StepFailed,
+    /// The upgrade stopped before it finished, as when NodeSpace was quit or
+    /// the computer turned off: the backup was restored.
+    Interrupted,
+    /// The backup could not be put back: the database is not opened, and the
+    /// backup is kept where the record says.
+    RestoreFailed,
+}
+
+/// An upgrade of a database that did not finish. Holds levels, shape hashes,
+/// the step number and the error text, and no content of the database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradeFailure {
+    pub reason: UpgradeFailureReason,
+    /// The shape level the database was at.
+    pub from_level: u32,
+    /// The shape level the upgrade was taking it to.
+    pub to_level: u32,
+    /// The step that failed, for [`UpgradeFailureReason::StepFailed`].
+    pub step: Option<u32>,
+    /// The shape hash the database held before the upgrade.
+    pub hash_before: Option<String>,
+    /// The shape hash of the level the upgrade was taking it to.
+    pub hash_target: String,
+    /// What went wrong, as the runner reported it.
+    pub error: String,
+    /// The verified backup of the database from before the upgrade, when one
+    /// was made.
+    pub backup_path: Option<String>,
+    /// How many runs in a row were interrupted. The runner retries on its own
+    /// after the first, and not after the second.
+    pub interruptions: u32,
+    /// When the upgrade stopped, RFC 3339.
+    pub failed_at: String,
+}
+
+impl UpgradeFailure {
+    /// The report the person can copy to get help: levels, hashes, the step
+    /// number and the error text.
+    pub fn report(&self) -> String {
+        let mut lines = vec![
+            format!("NodeSpace database upgrade: {:?}", self.reason),
+            format!("levels: {} to {}", self.from_level, self.to_level),
+        ];
+        if let Some(step) = self.step {
+            lines.push(format!("step: {step}"));
+        }
+        if let Some(hash) = &self.hash_before {
+            lines.push(format!("shape before: {hash}"));
+        }
+        lines.push(format!("shape target: {}", self.hash_target));
+        lines.push(format!("interruptions: {}", self.interruptions));
+        lines.push(format!("at: {}", self.failed_at));
+        lines.push(format!("error: {}", self.error));
+        lines.join("\n")
+    }
 }
 
 #[cfg(test)]
@@ -55,6 +134,7 @@ mod tests {
             database_path: "/home/u/.nodespace/database/nodespace.db".to_string(),
             detail: "relationship: missing reverse_relationship_type".to_string(),
             detected_at: "2026-09-28T10:00:00Z".to_string(),
+            upgrade_failure: None,
         };
         let json = serde_json::to_value(&record).unwrap();
         assert_eq!(

@@ -218,6 +218,8 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         ContentRole,
         IncompatibleDatabase,
         IncompatibleDatabaseKind,
+        UpgradeFailure,
+        UpgradeFailureReason,
         // generated registries
         StructuralRules,
         CoreTypeEntry,
