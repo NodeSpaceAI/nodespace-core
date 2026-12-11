@@ -1289,8 +1289,9 @@ async fn written_comment(ns: &NodeService, id: &str, tool: &str) -> Result<Value
 }
 
 /// Every comment on a node, oldest first, each with who wrote it, the text it
-/// is on and its replies: what `get_node` with `comments` adds, as
-/// `nodespace node get --comments --json` gives it.
+/// is on and its replies: what `get_node` with `comments` adds, each comment
+/// in the shape `nodespace node get --comments --json` gives it. That read
+/// also takes the comments on the nodes under the node; this one does not.
 fn comment_threads_json(threads: &[nodespace_core::models::CommentThread]) -> Value {
     let with_author = |node: &nodespace_core::models::Node,
                        thread: &nodespace_core::models::CommentThread| {

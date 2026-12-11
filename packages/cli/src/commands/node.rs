@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use nodespace_daemon::nodespace::{
-    CreateNodeRequest, DeleteNodeRequest, GetChildrenRequest, GetCommentsRequest,
-    GetNodeContextRequest, GetNodeRequest, GetNodesBatchRequest, MoveNodeRequest,
+    CreateNodeRequest, DeleteNodeRequest, GetChildrenRequest, GetNodeContextRequest,
+    GetNodeRequest, GetNodesBatchRequest, GetRootCommentsRequest, MoveNodeRequest,
     NewNodeRelationship, NodeData, NodeSortOrder, QueryNodesSimpleRequest, ReorderNodeRequest,
     UpdateNodeRequest, UpdateNodesBatchRequest,
 };
@@ -60,10 +60,13 @@ pub struct GetArgs {
     pub id: String,
     #[command(flatten)]
     pub read: ReadArgs,
-    /// Also show every comment on the node, oldest first, each with its
-    /// author, its quote, whether its highlight is lost, and its replies.
-    /// Without it only the number of comments and replies is shown, and of
-    /// lost highlights when there are any.
+    /// Also show every comment on the node and on every node under it, such
+    /// as a checkbox's evidence, each with its author, its quote, whether its
+    /// highlight is lost and its replies: first those on the node, then
+    /// those on each node under it in outline order, each of these naming
+    /// the node it is on (in JSON, `node_id` on every comment). Without it
+    /// only the number of comments and replies on the node itself is shown,
+    /// and of lost highlights when there are any.
     #[arg(long, conflicts_with = "version_only")]
     pub comments: bool,
 }
@@ -630,6 +633,16 @@ pub async fn run(
 }
 
 async fn get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<()> {
+    // A version-only read is printed, never exported.
+    let export = (!args.read.version_only)
+        .then(|| args.read.export.clone())
+        .flatten();
+    emit(&render_get(client, args, json).await?, export.as_deref())
+}
+
+/// What `node get` prints: the node read, and with `--comments` the comments
+/// on it and on every node under it.
+pub async fn render_get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<String> {
     let format = ReadFormat::chosen(args.read.format, json)?;
     let id = args.id.clone();
     let response = client
@@ -657,11 +670,13 @@ async fn get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<()> {
         .into_inner();
 
     if args.read.version_only {
-        return emit(&output::render_node_read_version(&response, format)?, None);
+        return output::render_node_read_version(&response, format);
     }
-    // The id the read resolved, since the one given may be a prefix.
+    // Read from the id the read resolved, since the one given may be a
+    // prefix. The evidence for an acceptance item is a comment on its
+    // checkbox, two levels under an issue, so the whole subtree is read.
     let comments = if args.comments {
-        let node_id = response
+        let root_id = response
             .node
             .as_ref()
             .and_then(|node| node.node.as_ref())
@@ -669,19 +684,16 @@ async fn get(client: &mut NodeClient, args: GetArgs, json: bool) -> Result<()> {
             .context("daemon returned no node")?;
         Some(
             client
-                .get_comments(GetCommentsRequest { node_id })
+                .get_root_comments(GetRootCommentsRequest { root_id })
                 .await
-                .context("GetComments RPC failed")?
+                .context("GetRootComments RPC failed")?
                 .into_inner()
                 .comments,
         )
     } else {
         None
     };
-    emit(
-        &output::render_node_read(&response, comments.as_deref(), format)?,
-        args.read.export.as_deref(),
-    )
+    output::render_node_read(&response, comments.as_deref(), format)
 }
 
 /// Whether a failed context read is the node itself not existing, and not a
