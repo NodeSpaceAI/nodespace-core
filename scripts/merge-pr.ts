@@ -51,6 +51,7 @@ import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
 import { readyPullRequests, tasksWaitingOn, reportEjected, reportLanded, type TaskReport } from "./merge-task";
 import { type Outcome, recordLandedCommit } from "./record-landed-commit";
+import { BRANCH_PREFIX } from "./worktree";
 import {
   acquireGateLock,
   DISABLE_ENV_VAR,
@@ -146,18 +147,20 @@ export function parseArgs(argv: string[]): MergeArgs {
 
 /**
  * The cleanup after a PR lands. `bun run worktree` names a worktree after the
- * PR's remote branch, so the branch name is the name to remove.
+ * PR's remote branch; a branch pushed under its local `worktree-` name still
+ * names the worktree without that prefix, which is what `remove` takes.
  */
 export function mergedNextSteps(prBranch: string): string {
+  const name = prBranch.startsWith(BRANCH_PREFIX) ? prBranch.slice(BRANCH_PREFIX.length) : prBranch;
   return (
     "  Next: leave the worktree, then from the primary checkout run\n" +
-    `  \`bun run worktree remove ${prBranch}\`, then \`git pull origin main\`, then mark the task done in NodeSpace.\n`
+    `  \`bun run worktree remove ${name}\`, then \`git pull origin main\`, then mark the task done in NodeSpace.\n`
   );
 }
 
 /** Whether a local branch is the checkout of the PR's remote branch. */
 export function isPrBranch(localBranch: string, prBranch: string): boolean {
-  return localBranch === prBranch || localBranch === `worktree-${prBranch}`;
+  return localBranch === prBranch || localBranch === `${BRANCH_PREFIX}${prBranch}`;
 }
 
 interface PullRequest {

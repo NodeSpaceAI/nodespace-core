@@ -164,8 +164,15 @@ describe("mergedNextSteps", () => {
       steps.indexOf("mark the task done"),
     ];
     expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order[1]).toBeLessThan(order[0]);
     expect(order[0]).toBeLessThan(order[2]);
     expect(order[2]).toBeLessThan(order[3]);
+  });
+
+  test("names the worktree, not the branch, when the PR's remote branch carries the worktree prefix", () => {
+    const steps = mergedNextSteps("worktree-issue-12-fix");
+    expect(steps).toContain("bun run worktree remove issue-12-fix`");
+    expect(steps).not.toContain("worktree remove worktree-");
   });
 
   test("does not name ExitWorktree", () => {
