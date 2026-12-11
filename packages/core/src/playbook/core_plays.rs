@@ -32,8 +32,8 @@ pub const PARENT_TASK_COMPLETION_PLAY_ID: &str = "5dc9b580-8840-4d02-b89d-9aa16a
 pub const SPEC_APPROVAL_PLAY_ID: &str = "3d139d11-c3b7-42d5-b638-f2a2b41e1674";
 /// Node id of the task blockers Play.
 pub const TASK_BLOCKERS_PLAY_ID: &str = "d9ea23d8-9e20-4cfa-9abe-6c86f2164765";
-/// Node id of the task criteria Play.
-pub const TASK_CRITERIA_PLAY_ID: &str = "95796b4d-f078-44f8-807b-8a2e92167a2d";
+/// Node id of the issue criteria Play.
+pub const ISSUE_CRITERIA_PLAY_ID: &str = "95796b4d-f078-44f8-807b-8a2e92167a2d";
 /// Node id of the superseded lock Play.
 pub const SUPERSEDED_LOCK_PLAY_ID: &str = "54159daf-f37d-47f9-a337-bf644d1f0db2";
 
@@ -63,7 +63,7 @@ pub const CORE_PLAY_IDS: &[&str] = &[
     PARENT_TASK_COMPLETION_PLAY_ID,
     SPEC_APPROVAL_PLAY_ID,
     TASK_BLOCKERS_PLAY_ID,
-    TASK_CRITERIA_PLAY_ID,
+    ISSUE_CRITERIA_PLAY_ID,
     SUPERSEDED_LOCK_PLAY_ID,
     TASK_SPEC_PLAY_ID,
     ISSUE_FINDINGS_PLAY_ID,
@@ -132,14 +132,14 @@ const ROLL_UP_CONDITION: &str = "'task' in node.child_of.type_chain \
 /// grandparent, and it is bounded by the engine's chain-depth cap.
 ///
 /// The parent's own checklist is not part of the condition. The roll-up's
-/// write is held to the criteria rule ([`task_criteria_rules`]) like any
-/// other, so a parent with an unchecked item is left open by the rule that
-/// says why. Checking the last item afterwards is not a task status change
-/// and re-evaluates nothing: a checklist gates completion and never causes
-/// it, so that parent is finished by hand (ADR-079 §8). That includes an
-/// unchecked item under the parent's Acceptance Criteria heading, which the
-/// criteria rule reads; this rule's own condition reads sub-tasks only and
-/// needed no change.
+/// write is held to the criteria rule ([`issue_criteria_rules`]) like any
+/// other. That rule reads issues only, so a plain parent task completes with
+/// its sub-tasks whatever its own checkboxes say, while a parent that is an
+/// issue with an unchecked item, directly under it or under its Acceptance
+/// Criteria heading, is left open by the rule that says why. Checking the
+/// last item afterwards is not a task status change and re-evaluates
+/// nothing: a checklist gates an issue's completion and never causes it, so
+/// that issue is finished by hand (ADR-079 §8).
 pub fn parent_task_completion_rules() -> serde_json::Value {
     json!([{
         "name": "complete-parent-when-all-children-done",
@@ -206,7 +206,8 @@ fn parent_task_completion_play() -> NodeTemplate {
         PARENT_TASK_COMPLETION_PLAY_ID,
         "Complete a parent task when all its sub-tasks are done",
         "When every sub-task of a task is done or cancelled, mark the parent done. Checkboxes \
-         and notes under the parent are not sub-tasks. A parent whose own checklist has an \
+         and notes under the parent are not sub-tasks, and a plain parent task completes \
+         whatever its own checkboxes say. A parent that is an issue whose checklist has an \
          unchecked item is left open, and is finished by hand once the checklist is complete. \
          Reactive rules currently fire only for changes made on this device.",
         parent_task_completion_rules(),
@@ -657,47 +658,48 @@ pub fn task_blockers_rules() -> serde_json::Value {
     )])
 }
 
-/// Refuse to finish a task whose checklist is incomplete.
+/// Refuse to finish an issue whose checklist is incomplete.
 ///
-/// A task's acceptance criteria are its checkbox children (ADR-092 §2) and the
-/// checkboxes under its Acceptance Criteria heading ([`AC_HEADING`]). Two
-/// rules:
+/// An issue's acceptance criteria are its checkbox children (ADR-092 §2) and
+/// the checkboxes under its Acceptance Criteria heading ([`AC_HEADING`]). Both
+/// rules are registered against `issue`, so they also hold a type that extends
+/// it (ADR-078), and a plain task is never checked: a task is a to-do, and it
+/// can be marked done with a box unchecked or with no checklist. Two rules:
 ///
-/// - A task with an unchecked checkbox child cannot be done. This applies to
-///   every task: one that has a checklist finishes it before it closes.
-/// - An issue linked to a spec cannot be done with no checklist at all. A
-///   task or issue outside the model needs none.
-pub fn task_criteria_rules() -> serde_json::Value {
+/// - An issue with an unchecked criterion cannot be done.
+/// - An issue linked to a spec cannot be done with no criterion at all. An
+///   issue linked to no spec needs none.
+pub fn issue_criteria_rules() -> serde_json::Value {
     json!([
         reject_change(
             "reject-done-with-an-unchecked-criterion",
-            "Refuse to mark a task done while an item of its checklist is unchecked",
-            "task",
+            "Refuse to mark an issue done while an item of its checklist is unchecked",
+            "issue",
             "status",
             json!([
                 {
                     "expr": "node.status == 'done'",
-                    "description": "The task is being marked done",
+                    "description": "The issue is being marked done",
                 },
                 {
                     "expr": has_unchecked_criterion(),
-                    "description": "A checkbox directly under the task, or under its Acceptance Criteria heading, is not checked",
+                    "description": "A checkbox directly under the issue, or under its Acceptance Criteria heading, is not checked",
                 },
             ]),
             "Refuse the change and say the checklist must be completed first",
-            "This task cannot be marked done while its checklist has an unchecked item, directly \
-             under the task or under its `## Acceptance Criteria` heading. Check each item once \
+            "This issue cannot be marked done while its checklist has an unchecked item, directly \
+             under the issue or under its `## Acceptance Criteria` heading. Check each item once \
              it is met, or remove an item that no longer applies.",
         ),
         reject_change(
             "reject-done-without-criteria",
             "Refuse to mark an issue under a spec done when it has no checklist",
-            "task",
+            "issue",
             "status",
             json!([
                 {
                     "expr": "node.status == 'done'",
-                    "description": "The task is being marked done",
+                    "description": "The issue is being marked done",
                 },
                 {
                     "expr": HAS_SPEC,
@@ -705,13 +707,13 @@ pub fn task_criteria_rules() -> serde_json::Value {
                 },
                 {
                     "expr": has_no_criterion(),
-                    "description": "The task has no checkbox child and none under an Acceptance Criteria heading",
+                    "description": "The issue has no checkbox child and none under an Acceptance Criteria heading",
                 },
             ]),
-            "Refuse the change and say the task needs a checklist first",
+            "Refuse the change and say the issue needs a checklist first",
             "This issue is linked to a spec, so it cannot be marked done without \
              acceptance criteria. Add each criterion as a checkbox under an `## Acceptance \
-             Criteria` heading of the task (or directly under it) and check it once it is \
+             Criteria` heading of the issue (or directly under it) and check it once it is \
              met.",
         ),
     ])
@@ -730,7 +732,7 @@ pub(crate) const FINDINGS_HEADING: &str = concat!(
 // ([`FINDINGS_HEADING`]) whose text opens with `Finding (` after its `- [ ] `
 // or `- [x] ` marker (ADR-092 §8), so a checklist item that merely mentions a
 // finding is not one. A decision is one of the three tokens
-// `Decision: fix.`, `Decision: defer.` and `Decision: reject.`. The task
+// `Decision: fix.`, `Decision: defer.` and `Decision: reject.`. The issue
 // criteria rule does not read that heading, so the findings rule guards
 // `done` itself.
 
@@ -778,7 +780,7 @@ fn has_unchecked_finding() -> String {
 ///   "fix" is unchecked. The move to `changes_requested` is what carries open
 ///   fixes, so it is not refused.
 /// - **No unchecked finding is finished.** The move to `done` is refused
-///   while any finding is unchecked. The task criteria rule does not read
+///   while any finding is unchecked. The issue criteria rule does not read
 ///   the Review Findings heading, so this rule is what holds it.
 pub fn issue_findings_rules() -> serde_json::Value {
     json!([
@@ -938,14 +940,14 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
             task_blockers_rules(),
         ),
         seeded_play(
-            TASK_CRITERIA_PLAY_ID,
-            "Require a completed checklist before finishing a task",
-            "Rejects marking a task done while a checkbox directly under it, or under its \
-             Acceptance Criteria (or AC) heading, is unchecked, and rejects marking a task \
+            ISSUE_CRITERIA_PLAY_ID,
+            "Require a completed checklist before finishing an issue",
+            "Rejects marking an issue done while a checkbox directly under it, or under its \
+             Acceptance Criteria (or AC) heading, is unchecked, and rejects marking an issue \
              that is linked to a spec done when it has no checkbox in either place. \
-             A checkbox under any other heading is not counted. A task with no spec \
-             and no checklist is never checked.",
-            task_criteria_rules(),
+             A checkbox under any other heading is not counted. An issue with no spec and \
+             no checklist is never checked, and a plain task is never checked.",
+            issue_criteria_rules(),
         ),
         seeded_play(
             SUPERSEDED_LOCK_PLAY_ID,
@@ -1051,7 +1053,7 @@ mod tests {
             (issue_project_rules(), 1),
             (issue_pull_request_rules(), 1),
             (task_blockers_rules(), 1),
-            (task_criteria_rules(), 2),
+            (issue_criteria_rules(), 2),
             // Two fields and a status for a spec, and a
             // status for a decision.
             (superseded_lock_rules(), 4),

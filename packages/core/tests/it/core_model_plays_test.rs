@@ -13,8 +13,8 @@ use anyhow::Result;
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::{Node, NodeUpdate};
 use nodespace_core::playbook::core_plays::{
-    CORE_PLAY_IDS, SPEC_APPROVAL_PLAY_ID, SUPERSEDED_LOCK_PLAY_ID, TASK_BLOCKERS_PLAY_ID,
-    TASK_CRITERIA_PLAY_ID, TASK_SPEC_PLAY_ID,
+    CORE_PLAY_IDS, ISSUE_CRITERIA_PLAY_ID, SPEC_APPROVAL_PLAY_ID, SUPERSEDED_LOCK_PLAY_ID,
+    TASK_BLOCKERS_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::schema::handle_create_schema;
 use nodespace_core::services::{
@@ -32,8 +32,8 @@ use tokio::sync::watch;
 const SPEC_NEEDS_CRITERIA: &str = "cannot be approved until it has success criteria";
 const TASK_SPEC_NOT_APPROVED: &str = "none of its specs is approved";
 const TASK_IS_BLOCKED: &str = "blocked by a task that is not finished";
-const TASK_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
-const TASK_NEEDS_CRITERIA: &str = "cannot be marked done without acceptance criteria";
+const ISSUE_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
+const ISSUE_NEEDS_CRITERIA: &str = "cannot be marked done without acceptance criteria";
 const IS_LOCKED: &str = "is locked as the record of what was agreed";
 const ISSUE_NEEDS_PROJECT: &str = "not linked to a software project";
 const ISSUE_NEEDS_PULL_REQUEST: &str = "has no pull request recorded";
@@ -146,6 +146,11 @@ impl Harness {
     /// An open task as a user creates it: no spec, no checklist.
     pub(crate) async fn task(&self) -> Result<String> {
         self.create("task", json!({ "status": "open" })).await
+    }
+
+    /// An open issue with no spec, no project and no checklist.
+    pub(crate) async fn issue(&self) -> Result<String> {
+        self.create("issue", json!({ "status": "open" })).await
     }
 
     /// A child of `parent`, placed directly under it.
@@ -300,7 +305,7 @@ async fn the_model_plays_are_seeded_with_fixed_ids_and_enabled() -> Result<()> {
     for id in [
         SPEC_APPROVAL_PLAY_ID,
         TASK_BLOCKERS_PLAY_ID,
-        TASK_CRITERIA_PLAY_ID,
+        ISSUE_CRITERIA_PLAY_ID,
         SUPERSEDED_LOCK_PLAY_ID,
         TASK_SPEC_PLAY_ID,
     ] {
@@ -335,7 +340,7 @@ async fn a_users_edit_to_a_seeded_play_survives_a_restart() -> Result<()> {
         let service = Arc::new(NodeService::new(&mut store).await?);
         // Switch one rule off, and reword another's description.
         for (id, patch) in [
-            (TASK_CRITERIA_PLAY_ID, json!({ "enabled": false })),
+            (ISSUE_CRITERIA_PLAY_ID, json!({ "enabled": false })),
             (
                 TASK_BLOCKERS_PLAY_ID,
                 json!({ "description": "Our team's wording." }),
@@ -355,7 +360,7 @@ async fn a_users_edit_to_a_seeded_play_survives_a_restart() -> Result<()> {
     let mut store = Arc::new(SqliteStore::new(db_path).await?);
     let service = Arc::new(NodeService::new(&mut store).await?);
     let criteria = service
-        .get_node(TASK_CRITERIA_PLAY_ID)
+        .get_node(ISSUE_CRITERIA_PLAY_ID)
         .await?
         .expect("still there");
     assert_eq!(criteria.properties["play"]["enabled"], json!(false));
@@ -390,15 +395,15 @@ async fn a_users_edit_to_a_seeded_play_survives_a_restart() -> Result<()> {
 #[tokio::test]
 async fn a_play_switched_off_stops_rejecting() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.issue().await?;
     h.child(&task, "checkbox", "- [ ] Not met yet").await?;
     assert_rejected(
         h.set_status(&task, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
+        ISSUE_HAS_UNCHECKED_ITEM,
         "the rule is on",
     );
 
-    h.set(TASK_CRITERIA_PLAY_ID, json!({ "enabled": false }))
+    h.set(ISSUE_CRITERIA_PLAY_ID, json!({ "enabled": false }))
         .await?;
     eventually("the switched-off rule to stop rejecting", || async {
         h.set_status(&task, "done").await
@@ -507,46 +512,59 @@ async fn a_fully_traced_issue_moves_through_every_status() -> Result<()> {
     Ok(())
 }
 
-/// A type that extends `task` is held to the task rules, and the checklist
-/// rule reaches it. A subtype can fail by its status change never reaching
-/// the task-scoped rule.
+/// A type that extends `task` is held to the task rules. A subtype can fail
+/// by its status change never reaching the task-scoped rule. The checklist
+/// rule reads issues, so a task subtype is not held to it, while a type that
+/// extends `issue` is.
 #[tokio::test]
 async fn a_task_subtype_is_held_to_the_task_rules() -> Result<()> {
     let h = Harness::start().await?;
-    handle_create_schema(
-        &h.service,
-        json!({
-            "name": "Ticket",
-            "extends": "task",
-            "fields": [{ "name": "estimate", "type": "number" }]
-        }),
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("ticket schema: {e}"))?;
+    for (name, extends) in [("Ticket", "task"), ("Bug", "issue")] {
+        handle_create_schema(
+            &h.service,
+            json!({
+                "name": name,
+                "extends": extends,
+                "fields": [{ "name": "estimate", "type": "number" }]
+            }),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{name} schema: {e}"))?;
+    }
     // The engine learns of a new subtype from the schema's event: wait until
     // a ticket's status change is held to the task rules.
-    let probe = h.create("ticket", json!({ "status": "open" })).await?;
-    h.child(&probe, "checkbox", "- [ ] Not met yet").await?;
+    let blocker = h.task().await?;
+    let blocked = h.create("ticket", json!({ "status": "open" })).await?;
+    h.link(&blocker, "blocks", &blocked).await?;
     eventually("the engine to know the ticket subtype", || async {
-        let result = h.set_status(&probe, "done").await;
-        if rejected(&result, TASK_HAS_UNCHECKED_ITEM) {
+        let result = h.set_status(&blocked, "in_progress").await;
+        if rejected(&result, TASK_IS_BLOCKED) {
             return Ok(());
         }
         if result.is_ok() {
-            let _ = h.set_status(&probe, "open").await;
+            let _ = h.set_status(&blocked, "open").await;
         }
         Err(format!("{result:?}"))
     })
     .await;
 
-    let blocker = h.task().await?;
-    let blocked = h.create("ticket", json!({ "status": "open" })).await?;
-    h.link(&blocker, "blocks", &blocked).await?;
-    assert_rejected(
-        h.set_status(&blocked, "in_progress").await,
-        TASK_IS_BLOCKED,
-        "a blocked ticket",
-    );
+    let ticket = h.create("ticket", json!({ "status": "open" })).await?;
+    h.child(&ticket, "checkbox", "- [ ] Not met yet").await?;
+    h.set_status(&ticket, "done").await?;
+
+    let bug = h.create("bug", json!({ "status": "open" })).await?;
+    h.child(&bug, "checkbox", "- [ ] Not met yet").await?;
+    eventually("the engine to know the bug subtype", || async {
+        let result = h.set_status(&bug, "done").await;
+        if rejected(&result, ISSUE_HAS_UNCHECKED_ITEM) {
+            return Ok(());
+        }
+        if result.is_ok() {
+            let _ = h.set_status(&bug, "open").await;
+        }
+        Err(format!("{result:?}"))
+    })
+    .await;
     h.stop().await;
     Ok(())
 }
@@ -736,35 +754,56 @@ async fn the_spec_play_switched_off_or_emptied_stops_rejecting() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Task criteria
+// Issue criteria
 // ---------------------------------------------------------------------------
 
-/// A task is also an ordinary to-do: with no spec and no checklist
-/// it moves through every status, and none of the rules touches it. The same
-/// task with one unchecked checkbox child cannot move to `done`.
+/// A plain task is a to-do, and the criteria rule reads issues only: it moves
+/// through every status, and it can be marked done with an unchecked checkbox
+/// directly under it or under its Acceptance Criteria heading. A plain task
+/// cannot be linked to a spec at all
+/// (`a_plain_task_cannot_be_linked_to_a_spec_or_a_decision`), so the rule for
+/// an issue under a spec with no checklist never reaches one either.
 #[tokio::test]
-async fn a_plain_task_moves_freely_until_it_has_an_unchecked_item() -> Result<()> {
+async fn a_plain_task_is_done_whatever_its_checkboxes_say() -> Result<()> {
     let h = Harness::start().await?;
     let task = h.task().await?;
     for status in ["in_progress", "in_review", "done", "cancelled", "open"] {
         h.set_status(&task, status).await?;
     }
 
-    let item = h.child(&task, "checkbox", "- [ ] Buy milk").await?;
+    h.child(&task, "checkbox", "- [ ] Buy milk").await?;
+    h.set_status(&task, "done").await?;
+
+    let under_heading = h.task().await?;
+    let heading = h
+        .child(&under_heading, "header", "## Acceptance Criteria")
+        .await?;
+    h.child(&heading, "checkbox", "- [ ] Not met yet").await?;
+    h.set_status(&under_heading, "done").await?;
+    h.stop().await;
+    Ok(())
+}
+
+/// An issue with one unchecked checkbox child cannot move to `done`; the
+/// checklist guards finishing only, and checking the item lets it close.
+#[tokio::test]
+async fn an_issue_is_held_at_done_until_its_checklist_is_complete() -> Result<()> {
+    let h = Harness::start().await?;
+    let issue = h.issue().await?;
+    let item = h.child(&issue, "checkbox", "- [ ] It works").await?;
     assert_rejected(
-        h.set_status(&task, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
-        "a task with an unchecked item",
+        h.set_status(&issue, "done").await,
+        ISSUE_HAS_UNCHECKED_ITEM,
+        "an issue with an unchecked item",
     );
-    // The checklist guards finishing only.
-    for status in ["in_progress", "in_review", "cancelled", "open"] {
-        h.set_status(&task, status).await?;
+    for status in ["cancelled", "open"] {
+        h.set_status(&issue, status).await?;
     }
 
     // Checking the item is what lets it close: the rule reads the
     // checkbox's derived `checked`, which follows its content.
-    h.set_content(&item, "- [x] Buy milk").await?;
-    h.set_status(&task, "done").await?;
+    h.set_content(&item, "- [x] It works").await?;
+    h.set_status(&issue, "done").await?;
     h.stop().await;
     Ok(())
 }
@@ -775,20 +814,20 @@ async fn a_plain_task_moves_freely_until_it_has_an_unchecked_item() -> Result<()
 #[tokio::test]
 async fn only_direct_checkbox_children_are_criteria() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.issue().await?;
     let note = h.child(&task, "text", "- [ ] text, not a checkbox").await?;
     h.child(&note, "checkbox", "- [ ] nested one level down")
         .await?;
     h.set_status(&task, "done").await?;
 
     // Among several items, one unchecked is enough to hold the task.
-    let listed = h.task().await?;
+    let listed = h.issue().await?;
     h.child(&listed, "checkbox", "- [x] First").await?;
     h.child(&listed, "text", "A note between them").await?;
     h.child(&listed, "checkbox", "- [ ] Second").await?;
     assert_rejected(
         h.set_status(&listed, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
+        ISSUE_HAS_UNCHECKED_ITEM,
         "one unchecked item among several",
     );
     h.stop().await;
@@ -796,13 +835,13 @@ async fn only_direct_checkbox_children_are_criteria() -> Result<()> {
 }
 
 /// A criterion can sit under a heading of its own. An unchecked checkbox under
-/// `## Acceptance Criteria` holds the task open, and the refusal names the
+/// `## Acceptance Criteria` holds the issue open, and the refusal names the
 /// heading; checking it lets the task close.
 #[tokio::test]
-async fn an_unchecked_checkbox_under_an_acceptance_criteria_heading_holds_a_task_open() -> Result<()>
-{
+async fn an_unchecked_checkbox_under_an_acceptance_criteria_heading_holds_an_issue_open(
+) -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.issue().await?;
     let heading = h.child(&task, "header", "## Acceptance Criteria").await?;
     let item = h.child(&heading, "checkbox", "- [ ] It works").await?;
     assert_rejected(
@@ -812,7 +851,7 @@ async fn an_unchecked_checkbox_under_an_acceptance_criteria_heading_holds_a_task
     );
     assert_rejected(
         h.set_status(&task, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
+        ISSUE_HAS_UNCHECKED_ITEM,
         "an unchecked criterion under the heading",
     );
 
@@ -835,12 +874,12 @@ async fn the_acceptance_criteria_heading_matches_at_any_level_and_case() -> Resu
         "## ac",
         "## Ac ",
     ] {
-        let task = h.task().await?;
+        let task = h.issue().await?;
         let section = h.child(&task, "header", heading).await?;
         h.child(&section, "checkbox", "- [ ] Open").await?;
         assert_rejected(
             h.set_status(&task, "done").await,
-            TASK_HAS_UNCHECKED_ITEM,
+            ISSUE_HAS_UNCHECKED_ITEM,
             heading,
         );
     }
@@ -850,7 +889,7 @@ async fn the_acceptance_criteria_heading_matches_at_any_level_and_case() -> Resu
         "## Not AC",
         "## ACs",
     ] {
-        let task = h.task().await?;
+        let task = h.issue().await?;
         let section = h.child(&task, "header", heading).await?;
         h.child(&section, "checkbox", "- [ ] Open").await?;
         h.set_status(&task, "done").await?;
@@ -860,8 +899,8 @@ async fn the_acceptance_criteria_heading_matches_at_any_level_and_case() -> Resu
 }
 
 /// The `checklist` query condition reads the checklist the finishing rule
-/// reads: for each heading, a task whose only checkbox (unchecked) sits under
-/// it is listed by the condition exactly when the rule holds the task open,
+/// reads: for each heading, an issue whose only checkbox (unchecked) sits under
+/// it is listed by the condition exactly when the rule holds the issue open,
 /// and each case's expected answer is pinned so neither side can drift with
 /// the other. An archived checkbox or heading is no part of either. A task
 /// with a checkbox directly under it is listed too, and one with none is not.
@@ -888,7 +927,7 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
         ("## ACs", false),
         ("Acceptance Criteria", false),
     ] {
-        let task = h.task().await?;
+        let task = h.issue().await?;
         let section = h.child(&task, "header", heading).await?;
         h.child(&section, "checkbox", "- [ ] Open").await?;
         cases.push((format!("{heading:?}"), task, counts));
@@ -896,11 +935,11 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
 
     // Archived: a direct checkbox, a checkbox under the heading, and the
     // heading itself.
-    let archived_direct = h.task().await?;
+    let archived_direct = h.issue().await?;
     let item = h.child(&archived_direct, "checkbox", "- [ ] Open").await?;
     h.archive(&item).await?;
     cases.push(("an archived direct checkbox".into(), archived_direct, false));
-    let archived_item = h.task().await?;
+    let archived_item = h.issue().await?;
     let section = h
         .child(&archived_item, "header", "## Acceptance Criteria")
         .await?;
@@ -911,7 +950,7 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
         archived_item,
         false,
     ));
-    let archived_heading = h.task().await?;
+    let archived_heading = h.issue().await?;
     let section = h
         .child(&archived_heading, "header", "## Acceptance Criteria")
         .await?;
@@ -919,13 +958,13 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
     h.archive(&section).await?;
     cases.push(("an archived heading".into(), archived_heading, false));
 
-    let direct = h.task().await?;
+    let direct = h.issue().await?;
     h.child(&direct, "checkbox", "- [ ] Open").await?;
-    let none = h.task().await?;
+    let none = h.issue().await?;
     h.child(&none, "text", "Notes").await?;
 
     let input: ExecuteQueryInput = serde_json::from_value(json!({
-        "target_type": "task",
+        "target_type": "issue",
         "filters": [{ "type": "checklist", "operator": "exists" }],
         "limit": 100
     }))?;
@@ -941,7 +980,7 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
     for (case, task, counts) in cases {
         let held_open = match h.set_status(&task, "done").await {
             Ok(_) => false,
-            Err(e) if e.to_string().contains(TASK_HAS_UNCHECKED_ITEM) => true,
+            Err(e) if e.to_string().contains(ISSUE_HAS_UNCHECKED_ITEM) => true,
             Err(e) => panic!("{case}: refused for another reason: {e}"),
         };
         assert_eq!(held_open, counts, "{case}: the rule's answer");
@@ -952,12 +991,12 @@ async fn the_checklist_query_condition_reads_the_heading_the_rule_reads() -> Res
 }
 
 /// Both places count together: a met criterion under the heading does not
-/// excuse an open one directly under the task, nor the other way round, and a
+/// excuse an open one directly under the issue, nor the other way round, and a
 /// header that is not the Acceptance Criteria heading holds nothing open.
 #[tokio::test]
-async fn criteria_directly_under_a_task_and_under_the_heading_both_count() -> Result<()> {
+async fn criteria_directly_under_an_issue_and_under_the_heading_both_count() -> Result<()> {
     let h = Harness::start().await?;
-    let task = h.task().await?;
+    let task = h.issue().await?;
     let notes = h.child(&task, "header", "## Notes").await?;
     h.child(&notes, "checkbox", "- [ ] Not a criterion").await?;
     let heading = h.child(&task, "header", "## Acceptance Criteria").await?;
@@ -967,7 +1006,7 @@ async fn criteria_directly_under_a_task_and_under_the_heading_both_count() -> Re
     let direct = h.child(&task, "checkbox", "- [ ] Open, directly").await?;
     assert_rejected(
         h.set_status(&task, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
+        ISSUE_HAS_UNCHECKED_ITEM,
         "an open criterion directly under the task",
     );
     h.set_content(&direct, "- [x] Open, directly").await?;
@@ -989,7 +1028,7 @@ async fn a_checkbox_under_the_heading_satisfies_the_need_for_criteria() -> Resul
     h.child(&other, "checkbox", "- [x] Not a criterion").await?;
     assert_rejected(
         h.set_status(&l.task, "done").await,
-        TASK_NEEDS_CRITERIA,
+        ISSUE_NEEDS_CRITERIA,
         "an empty heading and a checkbox under another heading",
     );
     h.child(&empty, "checkbox", "- [x] It works").await?;
@@ -1035,14 +1074,14 @@ async fn an_issue_under_a_spec_needs_a_checklist_to_finish() -> Result<()> {
     h.set_status(&l.task, "in_progress").await?;
     assert_rejected(
         h.set_status(&l.task, "done").await,
-        TASK_NEEDS_CRITERIA,
+        ISSUE_NEEDS_CRITERIA,
         "an issue under a spec with no checklist",
     );
     // A note is not a criterion.
     h.child(&l.task, "text", "Looks fine to me").await?;
     assert_rejected(
         h.set_status(&l.task, "done").await,
-        TASK_NEEDS_CRITERIA,
+        ISSUE_NEEDS_CRITERIA,
         "an issue with a note and no checkbox",
     );
     h.child(&l.task, "checkbox", "- [x] It works").await?;
@@ -1466,11 +1505,6 @@ async fn a_decision_created_proposed_moves_on_through_the_status_rules() -> Resu
 // ---------------------------------------------------------------------------
 
 impl Harness {
-    /// An open issue.
-    async fn issue(&self) -> Result<String> {
-        self.create("issue", json!({ "status": "open" })).await
-    }
-
     /// A project of `node_type` (`software-project` or `project`) that
     /// `task` belongs to, through the project's `tasks` link.
     async fn project_of(&self, node_type: &str, task: &str) -> Result<String> {

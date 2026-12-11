@@ -3187,7 +3187,7 @@
       "tier": "system"
     },
     "5dc9b580-8840-4d02-b89d-9aa16ac552fd": {
-      "configVersion": "dd6f088d62ff8e273e6cc5c7c272f1659150213aa9d794767a40d2fae3b8d72a",
+      "configVersion": "05ca8e55c4dc3534082ffa57a75c31d1ee18c8a3efcf018b33f4ed640ad0a14b",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Complete a parent task when all its sub-tasks are done",
       "nodeType": "play",
@@ -3215,9 +3215,9 @@
       "tier": "system"
     },
     "95796b4d-f078-44f8-807b-8a2e92167a2d": {
-      "configVersion": "ec6869982c418ff0ee4d8420c8176ac23b182cdaa98c9a93726c2f04c6347921",
+      "configVersion": "6769e156a34dac31de10fadb904d2dfe6cc1be5aeefbc1c8b4785c33e332c0da",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "key": "Require a completed checklist before finishing a task",
+      "key": "Require a completed checklist before finishing an issue",
       "nodeType": "play",
       "tier": "system"
     },
