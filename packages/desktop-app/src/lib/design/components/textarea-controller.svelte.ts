@@ -484,6 +484,12 @@ export class TextareaController implements EditSurface {
 
     public destroy(): void {
       this.removeEventListeners();
+      // A textarea removed while it shows a session ends the session unless another
+      // textarea took it over in the same DOM update (that one has attached by the time
+      // this runs). WebKit fires no blur on removal, so the blur handler cannot do this.
+      globalThis.queueMicrotask(() => {
+        focusManager.closeFromSurface(this);
+      });
       delete (this.element as unknown as { _textareaController?: TextareaController })
         ._textareaController;
       if (this.measurementElement && this.measurementElement.parentNode) {
@@ -840,11 +846,10 @@ export class TextareaController implements EditSurface {
       }
 
       // Only the textarea attached to the session ends it. In Chromium a focused textarea
-      // blurs synchronously while its row is being removed (a re-render or a type
+      // also blurs synchronously while its row is being removed (a re-render or a type
       // conversion); when the row's next textarea mounts in that same DOM update, it
       // attaches to the session and this close does nothing. So the close waits until
-      // that update has finished: the session ends when the person left the textarea,
-      // or when it was removed and nothing took the session over.
+      // that update has finished. Removal itself is handled in destroy().
       globalThis.queueMicrotask(() => {
         focusManager.closeFromSurface(this);
       });
