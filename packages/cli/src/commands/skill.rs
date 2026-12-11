@@ -71,7 +71,7 @@ pub enum SkillAction {
     /// in human mode, a `"provenance": "graph-fetched"` envelope in `--json`
     /// mode), because it is read from the graph and anyone with write access
     /// can edit it.
-    List,
+    List(ListArgs),
     /// Find the skills that match what you are about to do, each with its
     /// instructions, the commands of the tools it names, and the schemas of
     /// the types it touches. Provenance-marked the same way as `list`. After
@@ -123,6 +123,20 @@ pub struct FindArgs {
     /// whatever is asked for.
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(i32).range(1..))]
     pub limit: i32,
+
+    /// The id of a node, such as a software project, to find skills within:
+    /// a skill replaced there is returned as the skill that replaces it.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ListArgs {
+    /// The id of a node, such as a software project, to list skills within:
+    /// a skill replaced there is left out, and the skill that replaces it
+    /// stays.
+    #[arg(long)]
+    pub scope: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -185,7 +199,7 @@ pub fn run(action: SkillAction) -> Result<()> {
         SkillAction::Install(args) => install(args),
         SkillAction::Uninstall(_args) => uninstall(),
         SkillAction::Status => status(),
-        SkillAction::List => {
+        SkillAction::List(_) => {
             unreachable!("SkillAction::List is dispatched by lib.rs::run via run_list, never here")
         }
         SkillAction::Find(_) => {
@@ -387,27 +401,29 @@ fn require_intent(intent: &str) -> Result<()> {
 /// boundary.
 pub async fn run_find(client: &mut NodeClient, args: FindArgs, json: bool) -> Result<()> {
     require_intent(&args.intent)?;
-    fetch_skills(client, args.intent, args.limit, json).await
+    fetch_skills(client, args.intent, args.limit, args.scope, json).await
 }
 
 /// `nodespace skill list` — every skill by name and what it is for, with the
 /// list's version. Served by the same RPC as `find`, with an empty query,
 /// which the daemon answers with the listing.
-pub async fn run_list(client: &mut NodeClient, json: bool) -> Result<()> {
+pub async fn run_list(client: &mut NodeClient, args: ListArgs, json: bool) -> Result<()> {
     // The limit is ignored for an empty query: the daemon answers it with the whole list.
-    fetch_skills(client, String::new(), 3, json).await
+    fetch_skills(client, String::new(), 3, args.scope, json).await
 }
 
 async fn fetch_skills(
     client: &mut NodeClient,
     query: String,
     limit: i32,
+    scope: Option<String>,
     json: bool,
 ) -> Result<()> {
     let response = client
         .get_skill_guidance(SkillGuidanceRequest {
             query: query.clone(),
             limit,
+            scope: scope.unwrap_or_default(),
         })
         .await
         .context(

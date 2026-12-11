@@ -11,7 +11,7 @@
 //! no such change ([`crate::shape_record::change_log::step_problems`]). A step
 //! at or below the floor is deleted in the release that raises it.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use futures::future::BoxFuture;
 
 use crate::shape_record::change_log::StepRef;
@@ -33,7 +33,78 @@ pub struct Step {
 
 /// The steps this build carries, by level. Empty while the floor is the
 /// build's own level.
-pub const STEPS: &[Step] = &[];
+pub const STEPS: &[Step] = &[Step {
+    level: 3,
+    entries: &["skill-replaces-within-scope"],
+    run: declare_skill_replacement,
+}];
+
+/// The relationships level 3 declares on the core `skill` schema. Opening a
+/// database creates only the core schemas it lacks and never rewrites the
+/// declarations of one it holds, so only this step gives an existing database
+/// the declarations a database created at level 3 is seeded with.
+const SKILL_REPLACEMENT_DECLARATIONS: [&str; 2] =
+    [crate::models::SKILL_REPLACES, crate::models::SKILL_SCOPE];
+
+/// Level 3: declare `replaces` and `scope` on the stored `skill` schema, as
+/// seeding declares them on a new database: one relationship row each, from
+/// the schema node, with the declaration as its properties. A declaration
+/// already there is left as it is. The schema node's version goes up when a
+/// declaration is added, as every write of a schema's declarations does.
+fn declare_skill_replacement(conn: &libsql::Connection) -> StepFuture<'_> {
+    Box::pin(async move {
+        let schema_id = crate::models::SKILL_NODE_TYPE;
+        let skill = crate::models::core_schemas::get_core_schemas()
+            .into_iter()
+            .find(|schema| schema.envelope.id == schema_id)
+            .context("this build declares no core skill schema")?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut added = 0;
+        for name in SKILL_REPLACEMENT_DECLARATIONS {
+            let declaration = skill
+                .relationships
+                .iter()
+                .find(|rel| rel.name == name)
+                .with_context(|| format!("the core skill schema declares no '{name}'"))?;
+            // A declaration with no target type, or one naming the schema
+            // meta-type, points back at its own schema; any other at its
+            // target type's schema node.
+            let out_node = match declaration.target_type.as_deref() {
+                Some(target) if !crate::models::CoreNodeType::Schema.is_exactly(target) => target,
+                _ => schema_id,
+            };
+            added += conn
+                .execute(
+                    "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+                     reverse_relationship_type, properties, version, created_at, modified_at) \
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7 \
+                     WHERE EXISTS (SELECT 1 FROM node WHERE id = ?2) \
+                     AND NOT EXISTS (SELECT 1 FROM relationship \
+                                     WHERE in_node = ?2 AND relationship_type = ?4)",
+                    libsql::params![
+                        uuid::Uuid::new_v4().to_string(),
+                        schema_id,
+                        out_node,
+                        declaration.name.clone(),
+                        declaration.reverse_name.clone(),
+                        serde_json::to_string(declaration)?,
+                        now.clone()
+                    ],
+                )
+                .await
+                .with_context(|| format!("Failed to declare '{name}' on the skill schema"))?;
+        }
+        if added > 0 {
+            conn.execute(
+                "UPDATE node SET version = version + 1, modified_at = ?2 WHERE id = ?1",
+                libsql::params![schema_id, now],
+            )
+            .await
+            .context("Failed to record the skill schema's new declarations")?;
+        }
+        Ok(added)
+    })
+}
 
 /// The steps as the shape-record gate checks them.
 pub fn step_refs(steps: &[Step]) -> Vec<StepRef> {

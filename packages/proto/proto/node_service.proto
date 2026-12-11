@@ -866,6 +866,10 @@ message SkillGuidanceRequest {
   string query = 1;
   // Maximum skills to return for a non-empty query; 0 takes the default.
   int32 limit = 2;
+  // A node, such as a software project, to read the skills within: a skill
+  // replaced there is left out of a list and swapped, in a search, for the
+  // skill that replaces it. Empty reads every skill as it is.
+  string scope = 3;
 }
 
 message SkillGuidanceEntry {

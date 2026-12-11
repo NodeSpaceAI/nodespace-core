@@ -251,6 +251,9 @@ describe('a session, whichever harness it runs in', () => {
     // Only a software project has a repository: a plain project is never matched.
     const query = w.calls.find(argv => argv[0] === 'nodespace' && argv.includes('query')) ?? [];
     expect(query[query.indexOf('--type') + 1]).toBe('software-project');
+    // The list is read within the project, so a skill the project replaces is left out.
+    const listed = w.calls.find(argv => argv.includes('skill') && argv.includes('list')) ?? [];
+    expect(listed.slice(listed.indexOf('--scope'))).toEqual(['--scope', 'p1']);
   });
 
   it('puts the orientation, the confirmation rules and the marked skill list in the section', async () => {

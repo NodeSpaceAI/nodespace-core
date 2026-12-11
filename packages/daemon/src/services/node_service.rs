@@ -1097,9 +1097,14 @@ impl GrpcNodeService for NodeServiceImpl {
         // An empty query lists what exists. It reads no embedding, so it
         // answers while the embedding model is still loading.
         if search_ops::normalize_enumerate_query(&req.query).is_none() {
-            let listing = skill_ops::list_skill_guidance(&this.node_service)
+            let mut listing = skill_ops::list_skill_guidance(&this.node_service)
                 .await
                 .map_err(ops_error_to_status)?;
+            if !req.scope.is_empty() {
+                listing = skill_ops::list_within_scope(&this.node_service, listing, &req.scope)
+                    .await
+                    .map_err(ops_error_to_status)?;
+            }
             return Ok(Response::new(SkillGuidanceResponse {
                 skills: listing
                     .skills
@@ -1120,7 +1125,7 @@ impl GrpcNodeService for NodeServiceImpl {
                 .ok_or_else(super::assembly::embedding_model_unavailable)?
         };
 
-        let guidance = skill_ops::find_skill_guidance(
+        let mut guidance = skill_ops::find_skill_guidance(
             &embedding_service,
             &this.node_service,
             FindSkillsInput {
@@ -1130,6 +1135,11 @@ impl GrpcNodeService for NodeServiceImpl {
         )
         .await
         .map_err(ops_error_to_status)?;
+        if !req.scope.is_empty() {
+            guidance = skill_ops::replace_within_scope(&this.node_service, guidance, &[req.scope])
+                .await
+                .map_err(ops_error_to_status)?;
+        }
 
         Ok(Response::new(skill_guidance_response(guidance)))
     }

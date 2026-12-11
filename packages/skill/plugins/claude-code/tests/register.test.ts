@@ -686,7 +686,8 @@ describe('the skill list on each prompt', () => {
 
     await $.prompt.submit(prompt('hello'))
 
-    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'skill', 'list']])
+    // Read within the checkout's project, so a skill the project replaces is left out.
+    expect(w.calls.slice(before)).toEqual([['nodespace', '--json', 'skill', 'list', '--scope', 'p1']])
     expect(seen.context).toEqual([undefined])
   })
 

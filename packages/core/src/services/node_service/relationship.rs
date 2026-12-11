@@ -1365,6 +1365,52 @@ impl NodeService {
 
     /// [`Self::write_relationship_in_tx`], where `comment_writer` marks the
     /// comment operations, the one writer of a `comment_on` edge.
+    /// Refuse a skill's `replaces` link that would make a chain: a skill that
+    /// replaces itself, one that replaces a skill which itself replaces
+    /// another, and one that is itself replaced. A reader swaps a replaced
+    /// skill for its replacement once, so a chain would hand over a skill
+    /// that is replaced in turn.
+    async fn refuse_replacement_chain_in_tx(
+        tx: &NodeServiceTx<'_>,
+        source_id: &str,
+        target_id: &str,
+    ) -> Result<(), NodeServiceError> {
+        let replaces = crate::models::SKILL_REPLACES;
+        if source_id == target_id {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Skill '{source_id}' cannot replace itself"
+            )));
+        }
+        let target_replaces = crate::db::SqliteStore::get_relationship_edges_from_source_in_tx(
+            tx.store_tx(),
+            target_id,
+            replaces,
+        )
+        .await
+        .map_err(NodeServiceError::from_store)?;
+        if let Some((_, replaced)) = target_replaces.first() {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Skill '{target_id}' replaces skill '{replaced}', so it cannot itself be \
+                 replaced: a replaced skill is never a replacement. Make '{source_id}' replace \
+                 '{replaced}' instead"
+            )));
+        }
+        let source_replaced_by = crate::db::SqliteStore::get_relationship_edges_into_target_in_tx(
+            tx.store_tx(),
+            source_id,
+            replaces,
+        )
+        .await
+        .map_err(NodeServiceError::from_store)?;
+        if let Some((_, replacing, _)) = source_replaced_by.first() {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Skill '{source_id}' is replaced by skill '{replacing}', so it cannot replace \
+                 another: a replaced skill is never a replacement"
+            )));
+        }
+        Ok(())
+    }
+
     async fn write_relationship_in_tx_as(
         &self,
         tx: &NodeServiceTx<'_>,
@@ -1638,6 +1684,18 @@ impl NodeService {
 
             if let Some(edge_fields) = relationship.edge_fields.as_deref() {
                 validate_edge_data_against_fields(&edge_data, edge_fields, relationship_name)?;
+            }
+
+            if relationship_name == crate::models::SKILL_REPLACES
+                && crate::db::SqliteStore::type_is_a_in_tx(
+                    tx.store_tx(),
+                    &source.node_type,
+                    crate::models::CoreNodeType::Skill,
+                )
+                .await
+                .map_err(NodeServiceError::from_store)?
+            {
+                Self::refuse_replacement_chain_in_tx(tx, source_id, target_id).await?;
             }
 
             // Replace semantics for cardinality 'one' — see the non-tx twin

@@ -11,6 +11,7 @@ use nodespace_core::db::schema::SchemaMismatch;
 use nodespace_core::db::shape_level::{
     build_hash, build_level, LastUpgrade, LevelRefusal, ShapeLevel,
 };
+use nodespace_core::db::upgrade::{upgrade_if_needed, UpgradeSettings};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::services::NodeService;
 use sha2::{Digest, Sha256};
@@ -110,35 +111,58 @@ async fn the_shape_level_reports_the_last_upgrade() -> Result<()> {
     Ok(())
 }
 
-/// A database an earlier build created stores no level. It opens, is placed at
-/// the level its shape hash matches, and is not given a stored level.
+/// A database an earlier build created stores no level, and holds the shape of
+/// the last release that recorded none: level 2, which has no `replaces` or
+/// `scope` declaration on the skill schema. It is placed at that level by its
+/// shape hash. An open outside the upgrade runner refuses it as needing an
+/// upgrade and writes no level into it; the runner upgrades it to this build's
+/// level and hash.
 #[tokio::test]
-async fn a_database_without_a_level_is_placed_by_its_hash_and_left_as_it_is() -> Result<()> {
-    let (_dir, path) = created_database().await?;
-    alter(&path, "DROP TABLE database_shape;").await?;
-    let store = SqliteStore::new(path.clone()).await?;
+async fn a_database_without_a_level_is_placed_by_its_hash_and_upgraded() -> Result<()> {
+    let (dir, path) = created_database().await?;
+    alter(
+        &path,
+        "DROP TABLE database_shape; \
+         DELETE FROM relationship WHERE in_node = 'skill' \
+         AND relationship_type IN ('replaces', 'scope');",
+    )
+    .await?;
+
+    let refusal = refused_for_level(&path).await?;
     assert_eq!(
-        store.shape_level().await?,
-        ShapeLevel {
-            level: build_level()?,
-            hash: build_hash()?,
-            stored: false,
-            last_upgrade: None,
+        refusal,
+        LevelRefusal::NeedsUpgrade {
+            level: 2,
+            build: build_level()?,
         }
     );
-    drop(store);
-    let db = libsql::Builder::new_local(&path).build().await?;
-    let mut rows = db
-        .connect()?
-        .query(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'database_shape'",
-            (),
-        )
-        .await?;
-    let count: i64 = rows.next().await?.expect("a count").get(0)?;
-    assert_eq!(
-        count, 0,
+    let has_level_table = || async {
+        let db = libsql::Builder::new_local(&path).build().await?;
+        let mut rows = db
+            .connect()?
+            .query(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'database_shape'",
+                (),
+            )
+            .await?;
+        let count: i64 = rows.next().await?.expect("a count").get(0)?;
+        anyhow::Ok(count > 0)
+    };
+    assert!(
+        !has_level_table().await?,
         "opening writes no level into an existing database"
+    );
+
+    let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+    let upgrade = upgrade_if_needed(&path, &settings)
+        .await?
+        .expect("the database is upgraded");
+    assert_eq!((upgrade.from, upgrade.to), (2, build_level()?));
+    let store = SqliteStore::new(path.clone()).await?;
+    let level = store.shape_level().await?;
+    assert_eq!(
+        (level.level, level.hash, level.stored),
+        (build_level()?, build_hash()?, true)
     );
     Ok(())
 }
@@ -170,11 +194,12 @@ async fn a_database_at_a_higher_level_is_refused_and_not_written_to() -> Result<
 /// release whose floor reaches its level, one that can upgrade it.
 #[tokio::test]
 async fn a_database_below_the_floor_is_refused_naming_a_release() -> Result<()> {
-    if build_level()? == 0 {
+    let floor = nodespace_core::shape_record::change_log::floor_of_level(build_level()?);
+    if floor == 0 {
         return Ok(());
     }
     let (_dir, path) = created_database().await?;
-    let lower = build_level()? - 1;
+    let lower = floor - 1;
     alter(
         &path,
         &format!("UPDATE database_shape SET level = {lower};"),

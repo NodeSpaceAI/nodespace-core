@@ -1028,10 +1028,10 @@ async fn dispatch(cli: Cli) -> Result<()> {
         // `NodeService.ResetSeedNode` -- each needs a routed `NodeClient`
         // here.
         Command::Skill { action } => match action {
-            commands::skill::SkillAction::List => {
+            commands::skill::SkillAction::List(args) => {
                 let (interceptor, _) = resolve_routing(&sock, selection).await?;
                 let mut client = connect(&sock, interceptor).await?;
-                commands::skill::run_list(&mut client, json).await
+                commands::skill::run_list(&mut client, args, json).await
             }
             commands::skill::SkillAction::Find(args) => {
                 let (interceptor, _) = resolve_routing(&sock, selection).await?;

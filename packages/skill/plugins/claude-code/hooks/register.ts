@@ -496,7 +496,7 @@ async function load(
   // removed (`undefined` removes it). The project is named in the section below.
   $.ui.status(undefined)
 
-  const listed = listOf(await nodespace($, database, ['skill', 'list'], LIST_TIMEOUT_MS))
+  const listed = listOf(await nodespace($, database, ['skill', 'list', '--scope', project.id], LIST_TIMEOUT_MS))
 
   return {
     ...reached,
@@ -1310,7 +1310,7 @@ async function listChange($: Engine): Promise<string | null> {
     return null
   }
 
-  const listing = await nodespace($, held.database, ['skill', 'list'])
+  const listing = await nodespace($, held.database, ['skill', 'list', '--scope', held.project.id])
   const listed = listing.ok ? parse(listing.stdout) : undefined
   const version = isRecord(listed) ? text(listed.version) : ''
 

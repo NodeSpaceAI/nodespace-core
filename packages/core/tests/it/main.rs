@@ -83,6 +83,7 @@ mod shape_record_test;
 mod sibling_order_rebalance_test;
 mod skill_applies_to_test;
 mod skill_attached_to_test;
+mod skill_replaces_test;
 mod store_concurrency_test;
 mod structural_rules_test;
 mod system_field_writes_test;

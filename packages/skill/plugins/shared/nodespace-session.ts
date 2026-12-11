@@ -899,9 +899,12 @@ export function createSession(
     return { id: text(node.id), title: text(node.title) || text(node.content) || text(node.id) }
   }
 
-  /** Reads the skill list, waiting `timeoutMs` for it. */
-  async function readList(timeoutMs = CLI_TIMEOUT_MS): Promise<ListRead> {
-    return listOf(await nodespace(['skill', 'list'], true, timeoutMs))
+  /**
+   * Reads the skill list within the checkout's project, waiting `timeoutMs`
+   * for it: a shipped skill the project's own skill replaces is left out.
+   */
+  async function readList(within: string, timeoutMs = CLI_TIMEOUT_MS): Promise<ListRead> {
+    return listOf(await nodespace(['skill', 'list', '--scope', within], true, timeoutMs))
   }
 
   /** One context read as the watch keeps it; `null` when it cannot be read. */
@@ -1250,7 +1253,7 @@ export function createSession(
           }
         }
 
-        const listed = await readList(LIST_TIMEOUT_MS)
+        const listed = await readList(found.id, LIST_TIMEOUT_MS)
 
         project = found
         skills = 'cause' in listed ? [] : listed.skills
@@ -1293,7 +1296,7 @@ export function createSession(
           return joined(null)
         }
 
-        const listed = await readList()
+        const listed = await readList(project.id)
 
         if ('cause' in listed) {
           return joined(null)

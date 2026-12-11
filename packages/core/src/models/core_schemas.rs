@@ -2460,6 +2460,42 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                             .to_string(),
                     ),
                 },
+                // A project's own skill takes the place of the shipped one it
+                // was written to supersede, within its `scope`. One at most,
+                // and never a chain: the write path refuses a replaced skill
+                // that replaces another, and a replacement of a replacement.
+                SchemaRelationship {
+                    name: crate::models::SKILL_REPLACES.to_string(),
+                    target_type: Some(crate::models::SKILL_NODE_TYPE.to_string()),
+                    direction: RelationshipDirection::Out,
+                    cardinality: RelationshipCardinality::One,
+                    required: None,
+                    reverse_name: crate::models::SKILL_REPLACED_BY.to_string(),
+                    reverse_cardinality: RelationshipCardinality::Many,
+                    edge_fields: None,
+                    description: Some(
+                        "The skill this one takes the place of, for reads within its scope"
+                            .to_string(),
+                    ),
+                },
+                // Where `replaces` takes effect: a read whose context reaches
+                // one of these nodes, or a list or search given one. No
+                // target type, so a project of any type can be a scope.
+                SchemaRelationship {
+                    name: crate::models::SKILL_SCOPE.to_string(),
+                    target_type: None,
+                    direction: RelationshipDirection::Out,
+                    cardinality: RelationshipCardinality::Many,
+                    required: None,
+                    reverse_name: crate::models::SKILL_SCOPED_SKILLS.to_string(),
+                    reverse_cardinality: RelationshipCardinality::Many,
+                    edge_fields: None,
+                    description: Some(
+                        "Nodes, such as a project, within which this skill replaces the one it \
+                         names"
+                            .to_string(),
+                    ),
+                },
             ],
             title_template: None,
             properties_header_summary_template: None,
@@ -4170,7 +4206,22 @@ mod tests {
             attached_to.reverse_cardinality,
             RelationshipCardinality::Many
         );
-        assert_eq!(skill.relationships.len(), 2);
+        // A skill replaces one skill at most, and one skill may be replaced
+        // in several scopes.
+        let replaces = &skill.relationships[2];
+        assert_eq!(replaces.name, "replaces");
+        assert_eq!(replaces.target_type.as_deref(), Some("skill"));
+        assert_eq!(replaces.reverse_name, "replaced_by");
+        assert_eq!(replaces.cardinality, RelationshipCardinality::One);
+        assert_eq!(replaces.reverse_cardinality, RelationshipCardinality::Many);
+        // A scope is a node of any type.
+        let scope = &skill.relationships[3];
+        assert_eq!(scope.name, "scope");
+        assert_eq!(scope.target_type, None);
+        assert_eq!(scope.reverse_name, "scoped_skills");
+        assert_eq!(scope.cardinality, RelationshipCardinality::Many);
+        assert_eq!(scope.reverse_cardinality, RelationshipCardinality::Many);
+        assert_eq!(skill.relationships.len(), 4);
         // The labels the app shows for the two retrieval fields; "NOT" is
         // capitalised on purpose.
         let label = |name: &str| {
