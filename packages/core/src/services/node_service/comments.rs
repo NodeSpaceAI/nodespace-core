@@ -189,8 +189,9 @@ impl NodeService {
     /// declare, and wherever a create of the comment's type is refused. Refused
     /// too, as [`NodeServiceError::NodeNotFound`], when an author is not on
     /// this copy yet, and as an invalid update when an author is not a
-    /// person. The caller writes with `WriteContext::skip_author_links`, so
-    /// the receiving user is not recorded over the authors given.
+    /// person. It writes as [`Self::replicating`] does, so the receiving
+    /// user is not recorded over the authors given, whatever the caller's
+    /// write context.
     pub async fn create_replicated_comment(
         &self,
         comment: Node,
@@ -218,9 +219,10 @@ impl NodeService {
             }
         }
         let content = comment.content.clone();
-        let service = self.clone();
+        let service = self.replicating();
         let target_id = target_id.to_string();
-        let comment_id = self
+        let comment_id = service
+            .clone()
             .with_transaction(move |tx| {
                 Box::pin(async move {
                     if crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &comment.id)
@@ -281,11 +283,13 @@ impl NodeService {
     /// Create a reply made on another copy of this database under its
     /// comment `comment_id`, last among the replies there, as
     /// [`Self::create_replicated_comment`] creates a comment: `reply` keeps
-    /// its id, content, properties, `created_at` and `modified_at`, and is
-    /// linked to `authors`, in one transaction. Refused wherever a reply
-    /// would be (a parent that is not a comment, say), when a node with its
-    /// id exists, and as [`NodeServiceError::NodeNotFound`] when the comment
-    /// or an author is not on this copy yet.
+    /// its id, content, properties, version, `created_at` and `modified_at`,
+    /// and is linked to `authors`, in one transaction. Its place among the
+    /// replies is the end; a writer that knows the other copy's order moves
+    /// it there afterwards. Refused wherever a reply would be (a parent that
+    /// is not a comment, say), when a node with its id exists, and as
+    /// [`NodeServiceError::NodeNotFound`] when the comment or an author is
+    /// not on this copy yet. Writes as [`Self::replicating`] does.
     pub async fn create_replicated_reply(
         &self,
         reply: Node,
@@ -301,15 +305,15 @@ impl NodeService {
                 reply.id, reply.node_type
             )));
         }
-        if self.get_node(&reply.id).await?.is_some() {
-            return Err(NodeServiceError::invalid_update(format!(
-                "Node '{}' exists already: a replicated reply is created once",
-                reply.id
-            )));
+        // A reply that arrives before its comment waits for it: the comment
+        // not being here is a missing node, not a refused parent.
+        if self.get_node(comment_id).await?.is_none() {
+            return Err(NodeServiceError::node_not_found(comment_id));
         }
-        let (created_at, modified_at) = (reply.created_at, reply.modified_at);
+        let (created_at, modified_at, version) =
+            (reply.created_at, reply.modified_at, reply.version);
         let content = reply.content.clone();
-        let (node, parent, _) = self
+        let (mut node, parent, _) = self
             .prepare_create_node_with_parent(CreateNodeParams {
                 id: Some(reply.id),
                 node_type: reply.node_type,
@@ -320,12 +324,24 @@ impl NodeService {
                 lifecycle_status: Some(reply.lifecycle_status),
             })
             .await?;
+        node.version = version;
         let (parent_id, position) =
             parent.ok_or_else(|| NodeServiceError::node_not_found(comment_id))?;
-        let service = self.clone();
-        let reply_id = self
+        let service = self.replicating();
+        let reply_id = service
+            .clone()
             .with_transaction(move |tx| {
                 Box::pin(async move {
+                    if crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &node.id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .is_some()
+                    {
+                        return Err(NodeServiceError::invalid_update(format!(
+                            "Node '{}' exists already: a replicated reply is created once",
+                            node.id
+                        )));
+                    }
                     let created = service
                         .insert_node_in_tx(tx, node, false, CreateAs::Ordinary)
                         .await?;
@@ -358,9 +374,11 @@ impl NodeService {
     /// its `created_by` and `modified_by` links point at `authors`,
     /// replacing any other. For any node a writer replicates. Like every
     /// author link it changes no version and emits no event, so no Play
-    /// reacts. Refused as [`NodeServiceError::NodeNotFound`] when the node or
+    /// reacts, and a reader that already holds the node (an open editor)
+    /// keeps showing the time and author it read until it reads the node
+    /// again. Refused as [`NodeServiceError::NodeNotFound`] when the node or
     /// an author is not on this copy, and as an invalid update when an
-    /// author is not a person.
+    /// author is not a person. Writes as [`Self::replicating`] does.
     pub async fn record_replicated_origin(
         &self,
         id: &str,
@@ -368,20 +386,33 @@ impl NodeService {
         created_at: chrono::DateTime<chrono::Utc>,
         modified_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), NodeServiceError> {
-        let service = self.clone();
+        let service = self.replicating();
         let id = id.to_string();
-        self.with_transaction(move |tx| {
-            Box::pin(async move {
-                crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &id)
-                    .await
-                    .map_err(NodeServiceError::from_store)?
-                    .ok_or_else(|| NodeServiceError::node_not_found(&id))?;
-                service
-                    .record_replicated_origin_in_tx(tx, &id, &authors, created_at, modified_at)
-                    .await
+        service
+            .clone()
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .ok_or_else(|| NodeServiceError::node_not_found(&id))?;
+                    service
+                        .record_replicated_origin_in_tx(tx, &id, &authors, created_at, modified_at)
+                        .await
+                })
             })
+            .await
+    }
+
+    /// This service writing as a replicated create or edit must: core records
+    /// no author of its own for the write (`WriteContext::skip_author_links`),
+    /// whatever author the database's hook names, so the authors given are
+    /// the ones kept. The caller's other rules are kept.
+    fn replicating(&self) -> Self {
+        self.with_write_context(crate::db::events::WriteContext {
+            skip_author_links: true,
+            ..self.write_context
         })
-        .await
     }
 
     /// [`Self::record_replicated_origin`] inside `tx`, on a node that exists.
@@ -2712,6 +2743,7 @@ mod tests {
         );
         reply.created_at = written(3);
         reply.modified_at = written(4);
+        reply.version = 5;
         let by = ReplicatedAuthors {
             created_by: ada.clone(),
             modified_by: ada.clone(),
@@ -2723,8 +2755,9 @@ mod tests {
         assert_eq!(id, reply.id);
         let stored = svc.get_node(&id).await.unwrap().unwrap();
         assert_eq!(
-            (stored.created_at, stored.modified_at),
-            (written(3), written(4))
+            (stored.created_at, stored.modified_at, stored.version),
+            (written(3), written(4), 5),
+            "it keeps the times and the version it was sent with"
         );
         assert_eq!(related(&svc, &id, "created_by").await, vec![ada.clone()]);
         assert_eq!(related(&svc, &id, "modified_by").await, vec![ada]);
@@ -2742,11 +2775,16 @@ mod tests {
             matches!(&again, NodeServiceError::InvalidUpdate(m) if m.contains("exists already")),
             "{again:?}"
         );
+        // A reply that arrives before its comment waits for it.
         let orphan = Node::new("comment-reply".to_string(), "x".to_string(), json!({}));
-        assert!(svc
+        let early = svc
             .create_replicated_reply(orphan.clone(), "no-such-comment", by.clone())
             .await
-            .is_err());
+            .unwrap_err();
+        assert!(
+            matches!(early, NodeServiceError::NodeNotFound { .. }),
+            "{early:?}"
+        );
         let unknown = svc
             .create_replicated_reply(
                 orphan.clone(),
@@ -2844,5 +2882,69 @@ mod tests {
             matches!(missing, NodeServiceError::NodeNotFound { .. }),
             "{missing:?}"
         );
+    }
+
+    /// Where the database names a signed-in author for every write, a
+    /// replicated comment, reply and edit still keep the authors they were
+    /// sent with, whatever write context the caller uses.
+    #[tokio::test]
+    async fn a_replicated_write_keeps_its_authors_where_the_database_names_a_signed_in_author() {
+        let tmp = TempDir::new().unwrap();
+        let mut store = Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+        let plain = NodeService::new(&mut store).await.unwrap();
+        let me = plain.get_local_person().await.unwrap().unwrap().id;
+        let (ada, grace) = (person(&plain).await, person(&plain).await);
+        let target = text(&plain, "commented on", None).await;
+        drop(plain);
+        let svc = NodeService::new_with_extensions(
+            &mut store,
+            &crate::extensions::DataExtensions::none().write_author(Arc::new(Always(me.clone()))),
+        )
+        .await
+        .unwrap();
+        let by = |created_by: &str, modified_by: &str| ReplicatedAuthors {
+            created_by: created_by.to_string(),
+            modified_by: modified_by.to_string(),
+        };
+
+        let comment = svc
+            .create_replicated_comment(replicated("c"), &target, json!({}), by(&ada, &ada))
+            .await
+            .unwrap();
+        assert_eq!(
+            related(&svc, &comment, "created_by").await,
+            vec![ada.clone()]
+        );
+        assert_eq!(
+            related(&svc, &comment, "modified_by").await,
+            vec![ada.clone()]
+        );
+
+        let reply = Node::new("comment-reply".to_string(), "r".to_string(), json!({}));
+        let reply = svc
+            .create_replicated_reply(reply, &comment, by(&grace, &ada))
+            .await
+            .unwrap();
+        assert_eq!(
+            related(&svc, &reply, "created_by").await,
+            vec![grace.clone()]
+        );
+        assert_eq!(
+            related(&svc, &reply, "modified_by").await,
+            vec![ada.clone()]
+        );
+
+        svc.record_replicated_origin(&comment, by(&ada, &grace), written(1), written(6))
+            .await
+            .unwrap();
+        assert_eq!(related(&svc, &comment, "created_by").await, vec![ada]);
+        assert_eq!(related(&svc, &comment, "modified_by").await, vec![grace]);
+
+        // The service keeps its own write context for ordinary writes.
+        let mine = svc
+            .create_comment(&target, "made here", None)
+            .await
+            .unwrap();
+        assert_eq!(related(&svc, &mine, "created_by").await, vec![me]);
     }
 }
