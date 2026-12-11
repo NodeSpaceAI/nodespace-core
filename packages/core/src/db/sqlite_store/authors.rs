@@ -174,6 +174,56 @@ impl SqliteStore {
         .await
     }
 
+    /// Records who made `node_id` and when, as the copy of the database it
+    /// was replicated from recorded it: its `created_at` and `modified_at`
+    /// become the ones given, and its `created_by` and `modified_by` links
+    /// point at `created_by` and `modified_by`, replacing any other. Like
+    /// every author link this changes no version and emits no event. The
+    /// caller checks that both authors are person nodes; a link to an id that
+    /// is not one is not written.
+    pub(crate) async fn record_replicated_origin_in_tx(
+        tx: &Tx<'_>,
+        node_id: &str,
+        created_by: &str,
+        modified_by: &str,
+        created_at: &str,
+        modified_at: &str,
+    ) -> Result<()> {
+        tx.conn()
+            .execute(
+                "UPDATE node SET created_at = ?1, modified_at = ?2 WHERE id = ?3",
+                libsql::params![
+                    created_at.to_string(),
+                    modified_at.to_string(),
+                    node_id.to_string()
+                ],
+            )
+            .await
+            .context("Failed to keep the replicated times")?;
+        tx.conn()
+            .execute(
+                "DELETE FROM relationship WHERE in_node = ?1 AND relationship_type = ?2 AND out_node <> ?3",
+                libsql::params![
+                    node_id.to_string(),
+                    CREATED_BY_RELATIONSHIP,
+                    created_by.to_string()
+                ],
+            )
+            .await
+            .context("Failed to replace created_by")?;
+        let now = Utc::now().to_rfc3339();
+        Self::link_author(
+            tx.conn(),
+            &INSERT_CREATED_BY,
+            CREATED_BY_RELATIONSHIP,
+            node_id,
+            created_by,
+            &now,
+        )
+        .await?;
+        Self::move_modified_by(tx.conn(), node_id, modified_by, &now).await
+    }
+
     async fn link_author(
         conn: &libsql::Connection,
         sql: &str,

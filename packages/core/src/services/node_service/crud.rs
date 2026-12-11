@@ -1133,7 +1133,7 @@ impl NodeService {
     /// constructed `Node` plus, when a parent was requested, its resolved
     /// `(parent_id, position)` — everything the caller needs to perform
     /// steps 6+7 either standalone or composed into an outer transaction.
-    async fn prepare_create_node_with_parent(
+    pub(crate) async fn prepare_create_node_with_parent(
         &self,
         params: CreateNodeParams,
     ) -> Result<
