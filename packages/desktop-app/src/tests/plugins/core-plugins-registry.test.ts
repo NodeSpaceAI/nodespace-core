@@ -31,9 +31,7 @@ const CORE_TYPES_WITHOUT_PLUGIN: Record<string, string> = {
   'ai-chat-message':
     'a message of a native chat, rendered only by the chat viewer through ChatMessage; never an outline row or a slash command',
   comment:
-    'a comment on a node, seen only through the node it is on and written by the comment operations; never an outline row or a slash command',
-  'comment-reply':
-    'a reply to a comment, seen only under its comment; never an outline row or a slash command'
+    'a comment on a node or a reply to one, seen only through the node it is on and written by the comment operations; never an outline row or a slash command'
 };
 
 /**

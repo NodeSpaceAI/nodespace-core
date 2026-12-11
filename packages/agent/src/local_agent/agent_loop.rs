@@ -284,7 +284,6 @@ const fn stage1_core_type_words(
         | T::AiChatAcp
         | T::AiChatMessage
         | T::Comment
-        | T::CommentReply
         | T::Tool
         | T::ToolNative
         | T::ToolMcp

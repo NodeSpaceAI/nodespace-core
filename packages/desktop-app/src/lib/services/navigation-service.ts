@@ -355,7 +355,7 @@ export class NavigationService {
     // A comment is never a page of its own: open the node it is on, with the
     // Comments panel open at it and the comment marked.
     let comment: { commentId: string; targetId: string } | null = null;
-    if (isA(target.nodeType, 'comment') || isA(target.nodeType, 'comment-reply')) {
+    if (isA(target.nodeType, 'comment')) {
       const { backendAdapter } = await import('./backend-adapter');
       let link: { commentId: string; targetId: string };
       try {

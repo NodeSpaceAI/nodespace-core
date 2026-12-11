@@ -27,6 +27,28 @@ async fn created_database() -> Result<(TempDir, PathBuf)> {
     Ok((dir, path))
 }
 
+/// The database the newest earlier release made, copied into a new folder:
+/// the newest fixture in `shape-record/fixtures/` (`bun run upgrade:fixtures`).
+fn newest_fixture() -> Result<(TempDir, PathBuf)> {
+    use std::io::Read;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("shape-record/fixtures");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixtures.join("manifest.json"))?)?;
+    let file = manifest["fixtures"]
+        .as_array()
+        .and_then(|f| f.last())
+        .and_then(|f| f["file"].as_str())
+        .expect("a fixture")
+        .to_string();
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(fixtures.join(file))?)
+        .read_to_end(&mut bytes)?;
+    let dir = TempDir::new()?;
+    let path = dir.path().join("test.db");
+    std::fs::write(&path, bytes)?;
+    Ok((dir, path))
+}
+
 /// Run `sql` on the database at `path` outside the store, as another build or
 /// a damaged file would leave it.
 async fn alter(path: &Path, sql: &str) -> Result<()> {
@@ -112,21 +134,13 @@ async fn the_shape_level_reports_the_last_upgrade() -> Result<()> {
 }
 
 /// A database an earlier build created stores no level, and holds the shape of
-/// the last release that recorded none: level 2, which has no `replaces` or
-/// `scope` declaration on the skill schema. It is placed at that level by its
-/// shape hash. An open outside the upgrade runner refuses it as needing an
+/// the last release that recorded none: level 2, here the database the newest
+/// level 2 release made. It is placed at that level by its shape hash. An open outside the upgrade runner refuses it as needing an
 /// upgrade and writes no level into it; the runner upgrades it to this build's
 /// level and hash.
 #[tokio::test]
 async fn a_database_without_a_level_is_placed_by_its_hash_and_upgraded() -> Result<()> {
-    let (dir, path) = created_database().await?;
-    alter(
-        &path,
-        "DROP TABLE database_shape; \
-         DELETE FROM relationship WHERE in_node = 'skill' \
-         AND relationship_type IN ('replaces', 'scope');",
-    )
-    .await?;
+    let (dir, path) = newest_fixture()?;
 
     let refusal = refused_for_level(&path).await?;
     assert_eq!(

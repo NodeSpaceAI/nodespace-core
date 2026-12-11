@@ -64,7 +64,7 @@ pub use ai_chat::{
 pub use collection::{CollectionNode, CollectionNodeUpdate};
 pub use comment::{
     CommentRange, CommentTarget, CommentThread, DeletedComment, NodeHighlights, RangeHighlight,
-    COMMENT_ON,
+    COMMENT_ON, REPLY_TO,
 };
 pub use convert::{
     core_promoted_fields, flat_properties_view, flatten_namespaced_properties,

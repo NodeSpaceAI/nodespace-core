@@ -7,24 +7,24 @@
       "file": "0.3.16.sqlite.gz",
       "nodes": [
         {
-          "id": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d",
+          "id": "b907c1f4-c7f7-46be-ba17-9f5fecf4d4e7",
           "nodeType": "text",
           "content": "Upgrade fixture page"
         },
         {
-          "id": "3f0d77fd-33be-4ad5-bfb6-a7f33fe41988",
+          "id": "1743dfb8-d51a-4a43-8b64-fd0fa81cbeec",
           "nodeType": "text",
           "content": "A first child of the page",
-          "parent": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d"
+          "parent": "b907c1f4-c7f7-46be-ba17-9f5fecf4d4e7"
         },
         {
-          "id": "2b211ca2-3806-44f2-997e-92e1f984e52e",
+          "id": "7e9dcee1-d7b5-486b-9212-3c19a45110ad",
           "nodeType": "text",
           "content": "A second child, with a [link](https://example.com)",
-          "parent": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d"
+          "parent": "b907c1f4-c7f7-46be-ba17-9f5fecf4d4e7"
         },
         {
-          "id": "617e5b04-da3c-4efb-a04d-91f2a687ae65",
+          "id": "cfab2ca1-c363-4b28-89ce-8c232d10c9b9",
           "nodeType": "task",
           "content": "An upgrade fixture task",
           "status": "in_progress"
@@ -37,8 +37,19 @@
       },
       "comments": [
         {
-          "on": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d",
-          "content": "A comment on the page"
+          "id": "eec26315-c377-44e8-81ba-b6261e776da1",
+          "on": "b907c1f4-c7f7-46be-ba17-9f5fecf4d4e7",
+          "content": "A comment on the page",
+          "replies": [
+            {
+              "id": "0fe72c13-3bd0-4061-9419-8fa33a53aef4",
+              "content": "A first reply"
+            },
+            {
+              "id": "489eb690-af44-42b5-8a01-bd64e4da30ce",
+              "content": "A second reply"
+            }
+          ]
         }
       ]
     },
@@ -49,24 +60,24 @@
       "file": "0.3.17.sqlite.gz",
       "nodes": [
         {
-          "id": "7f3244dc-76c1-462b-90da-45fe481d07b5",
+          "id": "b375a691-0250-4faa-8593-0d4631d39912",
           "nodeType": "text",
           "content": "Upgrade fixture page"
         },
         {
-          "id": "8cd070bc-2b41-41ac-9b51-af06a6d88ca0",
+          "id": "434d22d7-7740-4904-aab2-da16772397a0",
           "nodeType": "text",
           "content": "A first child of the page",
-          "parent": "7f3244dc-76c1-462b-90da-45fe481d07b5"
+          "parent": "b375a691-0250-4faa-8593-0d4631d39912"
         },
         {
-          "id": "09468990-4de3-42fd-84bf-f4e87f711537",
+          "id": "51f4d642-7848-4bf2-a1c9-71836b938792",
           "nodeType": "text",
           "content": "A second child, with a [link](https://example.com)",
-          "parent": "7f3244dc-76c1-462b-90da-45fe481d07b5"
+          "parent": "b375a691-0250-4faa-8593-0d4631d39912"
         },
         {
-          "id": "f3ea55b5-e0ec-4123-8f29-9c70f93e1a5e",
+          "id": "258235f6-b7c2-4644-8da2-83571cc4b572",
           "nodeType": "task",
           "content": "An upgrade fixture task",
           "status": "in_progress"
@@ -79,8 +90,19 @@
       },
       "comments": [
         {
-          "on": "7f3244dc-76c1-462b-90da-45fe481d07b5",
-          "content": "A comment on the page"
+          "id": "e0c38d66-7699-4094-a1e1-cdf7d99ea59f",
+          "on": "b375a691-0250-4faa-8593-0d4631d39912",
+          "content": "A comment on the page",
+          "replies": [
+            {
+              "id": "bdca4392-e50f-40a4-a9bf-f5b96fcc06b8",
+              "content": "A first reply"
+            },
+            {
+              "id": "13b99995-bb8c-4a0a-8fce-536892035f44",
+              "content": "A second reply"
+            }
+          ]
         }
       ]
     }

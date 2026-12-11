@@ -147,26 +147,18 @@ describe('structural rules', () => {
   ];
   // Only ever a leaf under a native chat; covered by the chat message tests below.
   const MESSAGES = ['ai-chat-message'];
-  // A comment and its replies; covered by the comment test below.
-  const COMMENTS = ['comment', 'comment-reply'];
+  // A comment, a reply or not; covered by the comment test below.
+  const COMMENTS = ['comment'];
 
-  it('keeps a comment at the root and its replies flat under it', () => {
+  it('keeps a comment, a reply or not, at the root with no children', () => {
     expect(structuralRules('comment')).toEqual({
-      children: { rule: 'any_except', types: ['comment'] },
+      children: { rule: 'none' },
       parent: { rule: 'must_be_root' }
     });
     expect(canBeRoot('comment')).toBe(true);
     expect(canHaveChild('text', 'comment')).toBe(false);
     expect(canHaveChild('comment', 'comment')).toBe(false);
-    expect(canHaveChild('comment', 'comment-reply')).toBe(true);
-    expect(structuralRules('comment-reply')).toEqual({
-      children: { rule: 'none' },
-      parent: { rule: 'must_have_parent_of', types: ['comment'] }
-    });
-    expect(canBeRoot('comment-reply')).toBe(false);
-    expect(canHaveChild('text', 'comment-reply')).toBe(false);
-    expect(canHaveChild('comment-reply', 'text')).toBe(false);
-    expect(canHaveChild('comment-reply', 'comment-reply')).toBe(false);
+    expect(canHaveChild('comment', 'text')).toBe(false);
   });
 
   it('keeps collection, schema and date at the root', () => {

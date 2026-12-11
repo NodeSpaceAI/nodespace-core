@@ -44,7 +44,7 @@ describe('following a link to a comment', () => {
     structureTree.addInMemoryRelationship(ROOT_ID, CHILD_ID, 1);
     const comments: Record<string, Node> = {
       [COMMENT_ID]: node(COMMENT_ID, 'comment', 'Which week?'),
-      [REPLY_ID]: node(REPLY_ID, 'comment-reply', 'The second')
+      [REPLY_ID]: node(REPLY_ID, 'comment', 'The second')
     };
     vi.spyOn(backendAdapter, 'getNode').mockImplementation(async (id) => comments[id] ?? null);
     vi.spyOn(backendAdapter, 'getCommentTarget').mockResolvedValue({

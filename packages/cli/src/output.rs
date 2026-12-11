@@ -2146,7 +2146,7 @@ mod tests {
                 highlight_lost: false,
                 replies: vec![comment_node(
                     "r1",
-                    "comment-reply",
+                    "comment",
                     "Agreed",
                     "2026-12-06T10:05:00Z",
                 )],

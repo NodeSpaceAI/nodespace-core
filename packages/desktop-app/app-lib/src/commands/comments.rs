@@ -296,8 +296,8 @@ mod tests {
             highlight: None,
             highlight_lost: true,
             replies: vec![
-                node_data("r1", "comment-reply", "first"),
-                node_data("r2", "comment-reply", "second"),
+                node_data("r1", "comment", "first"),
+                node_data("r2", "comment", "second"),
             ],
             authors: [(
                 "c1".to_string(),

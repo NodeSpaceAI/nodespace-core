@@ -1,12 +1,14 @@
 //! Comments on a node and their replies.
 //!
-//! A comment is a root node of type `comment` with one `comment_on` edge to
-//! the node it is on; its replies are its `comment-reply` children. These
-//! operations are the only writers of a comment and of its edge, so a
-//! comment is always on exactly one node, and none of them changes the node
-//! commented on. A comment is read only through its node
-//! ([`NodeService::get_comments`]): comments and replies take part in no
-//! default query, count, search or picker.
+//! A comment is a root node of type `comment` with no children and exactly
+//! one of two edges: a `comment_on` edge to the node it is on, or, for a
+//! reply, a `reply_to` edge to the comment on a node it replies to. A reply
+//! is never replied to, so a thread is one comment and a flat list of
+//! replies. These operations are the only writers of a comment and of either
+//! edge, so a comment is always on exactly one node or replies to exactly one
+//! comment, and none of them changes the node commented on. A comment is
+//! read only through its node ([`NodeService::get_comments`]): comments take
+//! part in no default query, count, search or picker.
 
 use super::crud::CreateAs;
 use super::*;
@@ -280,16 +282,17 @@ impl NodeService {
         Ok(comment_id)
     }
 
-    /// Create a reply made on another copy of this database under its
-    /// comment `comment_id`, last among the replies there, as
-    /// [`Self::create_replicated_comment`] creates a comment: `reply` keeps
-    /// its id, content, properties, version, `created_at` and `modified_at`,
-    /// and is linked to `authors`, in one transaction. Its place among the
-    /// replies is the end; a writer that knows the other copy's order moves
-    /// it there afterwards. Refused wherever a reply would be (a parent that
-    /// is not a comment, say), when a node with its id exists, and as
-    /// [`NodeServiceError::NodeNotFound`] when the comment or an author is
-    /// not on this copy yet. Writes as [`Self::replicating`] does.
+    /// Create a reply made on another copy of this database to its comment
+    /// `comment_id`, as [`Self::create_replicated_comment`] creates a
+    /// comment: `reply`, a comment, keeps its id, content, properties,
+    /// version, `created_at` and `modified_at`, is linked to `authors`, and
+    /// gets its `reply_to` edge to `comment_id`, in one transaction. Replies
+    /// order by when they were written, so it needs no place among them.
+    /// Refused wherever a reply would be (a `comment_id` that is a reply, or
+    /// not a comment), when `reply` is not a comment, when a node with its id
+    /// exists, and as [`NodeServiceError::NodeNotFound`] when the comment or
+    /// an author is not on this copy yet. Writes as [`Self::replicating`]
+    /// does.
     pub async fn create_replicated_reply(
         &self,
         reply: Node,
@@ -297,56 +300,40 @@ impl NodeService {
         authors: ReplicatedAuthors,
     ) -> Result<String, NodeServiceError> {
         if !self
-            .type_is_a(&reply.node_type, CoreNodeType::CommentReply)
+            .type_is_a(&reply.node_type, CoreNodeType::Comment)
             .await?
         {
             return Err(NodeServiceError::invalid_update(format!(
-                "Node '{}' is a '{}' node, not a reply",
+                "Node '{}' is a '{}' node, not a comment, so it cannot be a reply",
                 reply.id, reply.node_type
             )));
         }
-        // A reply that arrives before its comment waits for it: the comment
-        // not being here is a missing node, not a refused parent.
-        if self.get_node(comment_id).await?.is_none() {
-            return Err(NodeServiceError::node_not_found(comment_id));
-        }
-        let (created_at, modified_at, version) =
-            (reply.created_at, reply.modified_at, reply.version);
         let content = reply.content.clone();
-        let (mut node, parent, _) = self
-            .prepare_create_node_with_parent(CreateNodeParams {
-                id: Some(reply.id),
-                node_type: reply.node_type,
-                content: reply.content,
-                parent_id: Some(comment_id.to_string()),
-                position: crate::services::InsertPositionOwned::End,
-                properties: reply.properties,
-                lifecycle_status: Some(reply.lifecycle_status),
-            })
-            .await?;
-        node.version = version;
-        let (parent_id, position) =
-            parent.ok_or_else(|| NodeServiceError::node_not_found(comment_id))?;
         let service = self.replicating();
+        let comment_id = comment_id.to_string();
         let reply_id = service
             .clone()
             .with_transaction(move |tx| {
                 Box::pin(async move {
-                    if crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &node.id)
+                    if crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &reply.id)
                         .await
                         .map_err(NodeServiceError::from_store)?
                         .is_some()
                     {
                         return Err(NodeServiceError::invalid_update(format!(
                             "Node '{}' exists already: a replicated reply is created once",
-                            node.id
+                            reply.id
                         )));
                     }
+                    // A reply that arrives before its comment waits for it:
+                    // the comment not being here is a missing node.
+                    ensure_comment_on_a_node_in_tx(&service, tx, &comment_id).await?;
+                    let (created_at, modified_at) = (reply.created_at, reply.modified_at);
                     let created = service
-                        .insert_node_in_tx(tx, node, false, CreateAs::Ordinary)
+                        .insert_node_in_tx(tx, reply, true, CreateAs::Comment)
                         .await?;
                     service
-                        .create_parent_edge_in_tx(tx, &created.id, &parent_id, position.as_ref())
+                        .create_reply_to_in_tx(tx, &created.id, &comment_id)
                         .await?;
                     service
                         .record_replicated_origin_in_tx(
@@ -451,35 +438,54 @@ impl NodeService {
         .map_err(NodeServiceError::from_store)
     }
 
-    /// Add a reply with `content` to the comment `comment_id`, after its
-    /// other replies. Returns the reply's id. Refused when `comment_id` is
-    /// not a comment.
+    /// Add a reply with `content` to the comment `comment_id`: a comment
+    /// with a `reply_to` edge to it, written with the edge in one
+    /// transaction, after its other replies. Returns the reply's id. Refused
+    /// when `comment_id` does not exist, is not a comment, or is itself a
+    /// reply.
     pub async fn reply_to_comment(
         &self,
         comment_id: &str,
         content: &str,
     ) -> Result<String, NodeServiceError> {
-        self.create_node_with_parent(CreateNodeParams {
-            id: None,
-            node_type: CoreNodeType::CommentReply.as_str().to_string(),
-            content: content.to_string(),
-            parent_id: Some(comment_id.to_string()),
-            position: crate::services::InsertPositionOwned::End,
-            properties: serde_json::json!({}),
-            lifecycle_status: None,
-        })
-        .await
+        let reply = Node::new(
+            CoreNodeType::Comment.as_str().to_string(),
+            content.to_string(),
+            serde_json::json!({}),
+        );
+        let service = self.clone();
+        let comment_id = comment_id.to_string();
+        let reply_id = self
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    ensure_comment_on_a_node_in_tx(&service, tx, &comment_id).await?;
+                    let created = service
+                        .insert_node_in_tx(tx, reply, true, CreateAs::Comment)
+                        .await?;
+                    service
+                        .create_reply_to_in_tx(tx, &created.id, &comment_id)
+                        .await?;
+                    service
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                        .await?;
+                    Ok(created.id)
+                })
+            })
+            .await?;
+        self.sync_created_mentions(&reply_id, content).await;
+        Ok(reply_id)
     }
 
-    /// Replace the text of the comment or reply `id`, at `expected_version`
-    /// as any node edit is. Refused when `id` is neither.
+    /// Replace the text of the comment `id`, a reply or not, at
+    /// `expected_version` as any node edit is. Refused when `id` is not a
+    /// comment.
     pub async fn edit_comment(
         &self,
         id: &str,
         expected_version: i64,
         content: &str,
     ) -> Result<Node, NodeServiceError> {
-        self.ensure_comment_or_reply(id).await?;
+        self.ensure_comment(id).await?;
         self.update_node(
             id,
             expected_version,
@@ -491,14 +497,15 @@ impl NodeService {
         .await
     }
 
-    /// Delete the comment or reply `id` at `expected_version`. A comment goes
-    /// with its replies; a reply goes alone. Refused when `id` is neither.
+    /// Delete the comment `id` at `expected_version`. A comment on a node
+    /// goes with its replies; a reply goes alone. Refused when `id` is not a
+    /// comment.
     pub async fn delete_comment(
         &self,
         id: &str,
         expected_version: i64,
     ) -> Result<crate::models::DeleteResult, NodeServiceError> {
-        self.ensure_comment_or_reply(id).await?;
+        self.ensure_comment(id).await?;
         self.delete_node(id, expected_version).await
     }
 
@@ -552,7 +559,7 @@ impl NodeService {
         let comment_ids: Vec<String> = comments.iter().map(|(c, _, _)| c.id.clone()).collect();
         let mut replies = self
             .store
-            .get_children_of(&comment_ids)
+            .get_replies_to(&comment_ids)
             .await
             .map_err(NodeServiceError::from_store)?;
         let mut threads = Vec::with_capacity(comments.len());
@@ -763,54 +770,39 @@ impl NodeService {
         }
     }
 
-    /// Refuse `id` unless it is a comment or a reply: what a comment edit or
-    /// delete checks first, and what a caller that holds a delete for
-    /// confirmation checks before holding it.
-    pub async fn ensure_comment_or_reply(&self, id: &str) -> Result<(), NodeServiceError> {
+    /// Refuse `id` unless it is a comment, a reply or not: what a comment
+    /// edit or delete checks first, and what a caller that holds a delete
+    /// for confirmation checks before holding it.
+    pub async fn ensure_comment(&self, id: &str) -> Result<(), NodeServiceError> {
         let node = self
             .get_node(id)
             .await?
             .ok_or_else(|| NodeServiceError::node_not_found(id))?;
-        for thread_type in [CoreNodeType::Comment, CoreNodeType::CommentReply] {
-            if self.type_is_a(&node.node_type, thread_type).await? {
-                return Ok(());
-            }
+        if self
+            .type_is_a(&node.node_type, CoreNodeType::Comment)
+            .await?
+        {
+            return Ok(());
         }
         Err(NodeServiceError::invalid_update(format!(
-            "Node '{id}' is a '{}' node, not a comment or a reply",
+            "Node '{id}' is a '{}' node, not a comment",
             node.node_type
         )))
     }
 
-    /// The comment `id` is, or the comment `id` replies to, with the node
-    /// that comment is on: where a link to a comment or a reply leads.
-    /// Refused when `id` does not exist or is neither.
+    /// The comment on a node `id` is, or for a reply the comment it replies
+    /// to, with the node that comment is on: where a link to a comment
+    /// leads. Refused when `id` does not exist or is not a comment.
     pub async fn get_comment_target(&self, id: &str) -> Result<CommentTarget, NodeServiceError> {
-        let node = self
-            .get_node(id)
-            .await?
-            .ok_or_else(|| NodeServiceError::node_not_found(id))?;
-        let comment_id = if self
-            .type_is_a(&node.node_type, CoreNodeType::Comment)
-            .await?
-        {
-            node.id
-        } else if self
-            .type_is_a(&node.node_type, CoreNodeType::CommentReply)
-            .await?
-        {
-            self.get_parent(id)
-                .await?
-                .ok_or_else(|| {
-                    NodeServiceError::query_failed(format!("Reply '{id}' is under no comment"))
-                })?
-                .id
-        } else {
-            return Err(NodeServiceError::invalid_update(format!(
-                "Node '{id}' is a '{}' node, not a comment or a reply",
-                node.node_type
-            )));
-        };
+        self.ensure_comment(id).await?;
+        let comment_id = self
+            .store
+            .get_edge_targets_by_source(&[id.to_string()], crate::models::REPLY_TO)
+            .await
+            .map_err(NodeServiceError::from_store)?
+            .remove(id)
+            .and_then(|targets| targets.into_iter().next())
+            .unwrap_or_else(|| id.to_string());
         let target_id = self
             .store
             .get_edge_targets_by_source(
@@ -829,6 +821,44 @@ impl NodeService {
             target_id,
         })
     }
+}
+
+/// Refuse a reply to `comment_id` inside `tx` unless it is a comment on a
+/// node: a missing comment is [`NodeServiceError::NodeNotFound`], and a node
+/// that is not a comment, or a comment that is itself a reply, is refused.
+async fn ensure_comment_on_a_node_in_tx(
+    service: &NodeService,
+    tx: &NodeServiceTx<'_>,
+    comment_id: &str,
+) -> Result<(), NodeServiceError> {
+    let comment = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), comment_id)
+        .await
+        .map_err(NodeServiceError::from_store)?
+        .ok_or_else(|| NodeServiceError::node_not_found(comment_id))?;
+    if !service
+        .type_is_a(&comment.node_type, CoreNodeType::Comment)
+        .await?
+    {
+        return Err(NodeServiceError::invalid_update(format!(
+            "Node '{comment_id}' is a '{}' node, not a comment: only a comment on a node is \
+             replied to",
+            comment.node_type
+        )));
+    }
+    let on = crate::db::SqliteStore::get_relationship_edges_from_source_in_tx(
+        tx.store_tx(),
+        comment_id,
+        crate::models::COMMENT_ON,
+    )
+    .await
+    .map_err(NodeServiceError::from_store)?;
+    if on.is_empty() {
+        return Err(NodeServiceError::invalid_update(format!(
+            "Comment '{comment_id}' is a reply: reply to the comment it replies to, as replies \
+             are one flat list"
+        )));
+    }
+    Ok(())
 }
 
 /// A node's displayed text, read at most once for all its comments.
@@ -947,11 +977,10 @@ pub(crate) async fn refuse_comment_merge_in_tx(
         let core = crate::db::SqliteStore::core_type_of_in_tx(tx, &node.node_type)
             .await
             .map_err(NodeServiceError::from_store)?;
-        if core.is_some_and(|c| c.is_a(CoreNodeType::Comment) || c.is_a(CoreNodeType::CommentReply))
-        {
+        if core.is_some_and(|c| c.is_a(CoreNodeType::Comment)) {
             return Err(NodeServiceError::invalid_update(format!(
-                "Node '{id}' is a '{}' node: a comment or a reply is never merged, because the \
-                 merge would move what belongs to it onto another node",
+                "Node '{id}' is a '{}' node: a comment is never merged, because the merge would \
+                 move what belongs to it onto another node",
                 node.node_type
             )));
         }
@@ -1172,17 +1201,24 @@ mod tests {
         for thread in &threads {
             let replies: Vec<String> = thread.replies.iter().map(|r| r.id.clone()).collect();
             assert_eq!(replies, expected[&thread.comment.id]);
-            let one_by_one: Vec<String> = svc
+            // A reply is a comment, a root linked to its comment, never a
+            // child of it.
+            assert!(svc
                 .get_children(&thread.comment.id)
                 .await
                 .unwrap()
-                .into_iter()
-                .map(|r| r.id)
-                .collect();
-            assert_eq!(
-                replies, one_by_one,
-                "the order a node's children are read in"
-            );
+                .is_empty());
+            for reply in &thread.replies {
+                assert_eq!(reply.node_type, "comment");
+                assert!(svc.get_parent(&reply.id).await.unwrap().is_none());
+                assert_eq!(
+                    related(&svc, &reply.id, crate::models::REPLY_TO).await,
+                    vec![thread.comment.id.clone()]
+                );
+                assert!(related(&svc, &reply.id, crate::models::COMMENT_ON)
+                    .await
+                    .is_empty());
+            }
         }
     }
 
@@ -1447,7 +1483,7 @@ mod tests {
         let comment = svc.create_comment(&target, "comment", None).await.unwrap();
         let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
 
-        // A comment without comment_on: created alone, at the root or under a
+        // A comment with neither edge: created alone, at the root or under a
         // node, through the single and the batch create.
         for parent in [None, Some(other.clone())] {
             let alone = svc
@@ -1472,68 +1508,101 @@ mod tests {
             .await;
         assert!(batch.is_err(), "a comment created in a batch was accepted");
 
-        // A comment under another node.
-        let moved = svc
-            .move_node(
-                &comment,
-                version(&svc, &comment).await,
-                Some(&other),
-                InsertPosition::End,
-            )
-            .await;
-        assert!(moved.is_err(), "a comment moved under a node was accepted");
+        // A comment, a reply or not, under another node.
+        for id in [&comment, &reply] {
+            let moved = svc
+                .move_node(
+                    id,
+                    version(&svc, id).await,
+                    Some(&other),
+                    InsertPosition::End,
+                )
+                .await;
+            assert!(
+                moved.is_err(),
+                "comment {id} moved under a node was accepted"
+            );
+        }
 
-        // A reply with comment_on.
+        // Both edges on one comment: a reply given comment_on, a comment
+        // given reply_to, through the generic path and the one writer.
         let linked = svc
             .create_relationship(&reply, crate::models::COMMENT_ON, &target, json!({}))
             .await;
         assert!(linked.is_err(), "a reply's comment_on was accepted");
+        let second = svc.create_comment(&other, "second", None).await.unwrap();
+        let replying = svc
+            .create_relationship(&second, crate::models::REPLY_TO, &comment, json!({}))
+            .await;
+        assert!(replying.is_err(), "a comment's reply_to was accepted");
+        for (source, name, to) in [
+            (&reply, crate::models::COMMENT_ON, &target),
+            (&second, crate::models::REPLY_TO, &comment),
+            (&comment, crate::models::COMMENT_ON, &other),
+            (&reply, crate::models::REPLY_TO, &second),
+        ] {
+            let svc2 = svc.clone();
+            let (source, name, to) = (source.clone(), name.to_string(), to.clone());
+            let written = svc
+                .with_transaction(move |tx| {
+                    Box::pin(async move {
+                        svc2.create_comment_edge_in_tx(tx, &source, &name, &to, json!({}))
+                            .await
+                            .map(|_| ())
+                    })
+                })
+                .await;
+            let message = written
+                .expect_err("a second comment edge was accepted")
+                .to_string();
+            assert!(message.contains("never both"), "{message}");
+        }
 
-        // A reply not under a comment: at the root, or under another node.
-        for parent in [None, Some(other.clone())] {
-            let stray = svc
+        // A reply to something that is not a comment on a node.
+        assert!(svc.reply_to_comment(&other, "stray").await.is_err());
+        let nested = svc.reply_to_comment(&reply, "nested").await;
+        let message = nested
+            .expect_err("a reply to a reply was accepted")
+            .to_string();
+        assert!(message.contains("is a reply"), "{message}");
+        assert!(matches!(
+            svc.reply_to_comment("00000000-0000-0000-0000-000000000000", "x")
+                .await,
+            Err(NodeServiceError::NodeNotFound { .. })
+        ));
+
+        // A child of a comment or of a reply, created or moved there.
+        for parent in [&comment, &reply] {
+            let child = svc
                 .create_node_with_parent(CreateNodeParams {
                     id: None,
-                    node_type: "comment-reply".to_string(),
-                    content: "stray".to_string(),
-                    parent_id: parent,
+                    node_type: "text".to_string(),
+                    content: "nested".to_string(),
+                    parent_id: Some(parent.clone()),
                     position: crate::services::InsertPositionOwned::End,
                     properties: json!({}),
                     lifecycle_status: None,
                 })
                 .await;
-            assert!(stray.is_err(), "a reply outside a comment was accepted");
+            let message = child
+                .expect_err("a child of a comment was accepted")
+                .to_string();
+            assert!(message.contains("comment"), "{message}");
+            let moved = svc
+                .move_node(
+                    &other,
+                    version(&svc, &other).await,
+                    Some(parent),
+                    InsertPosition::End,
+                )
+                .await;
+            assert!(
+                moved.is_err(),
+                "a node moved under comment {parent} was accepted"
+            );
         }
-        assert!(svc.reply_to_comment(&other, "stray").await.is_err());
-        let moved_reply = svc
-            .move_node(
-                &reply,
-                version(&svc, &reply).await,
-                Some(&other),
-                InsertPosition::End,
-            )
-            .await;
-        assert!(
-            moved_reply.is_err(),
-            "a reply moved off its comment was accepted"
-        );
 
-        // A child of a reply.
-        assert!(svc
-            .create_node_with_parent(CreateNodeParams {
-                id: None,
-                node_type: "text".to_string(),
-                content: "nested".to_string(),
-                parent_id: Some(reply.clone()),
-                position: crate::services::InsertPositionOwned::End,
-                properties: json!({}),
-                lifecycle_status: None,
-            })
-            .await
-            .is_err());
-        assert!(svc.reply_to_comment(&reply, "nested").await.is_err());
-
-        // Neither is made from another node or turned into one.
+        // None is made from another node or turned into one.
         for (id, into) in [(&other, "comment"), (&comment, "text"), (&reply, "text")] {
             let retyped = svc
                 .update_node(
@@ -1548,11 +1617,13 @@ mod tests {
             assert!(retyped.is_err(), "{id} retyped to {into} was accepted");
         }
 
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment]);
+        assert_eq!(threads[0].replies.len(), 1);
         assert_eq!(
-            comment_ids(&svc.get_comments(&target).await.unwrap()),
-            vec![comment]
+            comment_ids(&svc.get_comments(&other).await.unwrap()),
+            vec![second]
         );
-        assert!(svc.get_comments(&other).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1604,7 +1675,9 @@ mod tests {
             comment_on.cardinality,
             crate::models::schema::RelationshipCardinality::One
         );
-        assert_eq!(comment_on.required, Some(true));
+        // Neither edge is required alone: a comment holds exactly one of
+        // the two, which only the comment operations write.
+        assert_eq!(comment_on.required, Some(false));
         let fields: Vec<(&str, Option<bool>)> = comment_on
             .edge_fields
             .as_deref()
@@ -1620,8 +1693,23 @@ mod tests {
                 ("quote", Some(false))
             ]
         );
-        let reply = svc.get_schema_node("comment-reply").await.unwrap().unwrap();
-        assert!(reply.relationships.is_empty());
+        let reply_to = schema
+            .relationships
+            .iter()
+            .find(|r| r.name == crate::models::REPLY_TO)
+            .expect("comment declares reply_to");
+        assert_eq!(reply_to.target_type.as_deref(), Some("comment"));
+        assert_eq!(
+            reply_to.cardinality,
+            crate::models::schema::RelationshipCardinality::One
+        );
+        assert_eq!(reply_to.required, Some(false));
+        assert_eq!(reply_to.edge_fields, None);
+        assert!(svc
+            .get_schema_node("comment-reply")
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -2727,7 +2815,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_replicated_reply_lands_under_its_comment_with_its_authors_and_times() {
+    async fn a_replicated_reply_is_a_comment_replying_to_its_comment_with_its_authors_and_times() {
         let (svc, _tmp) = service().await;
         let target = text(&svc, "commented on", None).await;
         let comment = svc
@@ -2737,7 +2825,7 @@ mod tests {
         let earlier = svc.reply_to_comment(&comment, "made here").await.unwrap();
         let ada = person(&svc).await;
         let mut reply = Node::new(
-            "comment-reply".to_string(),
+            "comment".to_string(),
             "from elsewhere".to_string(),
             json!({}),
         );
@@ -2761,12 +2849,22 @@ mod tests {
         );
         assert_eq!(related(&svc, &id, "created_by").await, vec![ada.clone()]);
         assert_eq!(related(&svc, &id, "modified_by").await, vec![ada]);
+        assert_eq!(
+            related(&svc, &id, crate::models::REPLY_TO).await,
+            vec![comment.clone()]
+        );
+        assert!(svc.get_parent(&id).await.unwrap().is_none());
         let threads = svc.get_comments(&target).await.unwrap();
         let replies: Vec<_> = threads[0].replies.iter().map(|r| r.id.clone()).collect();
-        assert_eq!(replies, vec![earlier, id.clone()], "last among the replies");
+        assert_eq!(
+            replies,
+            vec![id.clone(), earlier.clone()],
+            "replies order by when they were written, so one written on another copy in \
+             January comes before one made here today"
+        );
 
         // Created once; a missing comment or author is reported as missing;
-        // a node that is not a reply is refused.
+        // a node that is not a comment, or a reply to a reply, is refused.
         let again = svc
             .create_replicated_reply(reply, &comment, by.clone())
             .await
@@ -2776,7 +2874,7 @@ mod tests {
             "{again:?}"
         );
         // A reply that arrives before its comment waits for it.
-        let orphan = Node::new("comment-reply".to_string(), "x".to_string(), json!({}));
+        let orphan = Node::new("comment".to_string(), "x".to_string(), json!({}));
         let early = svc
             .create_replicated_reply(orphan.clone(), "no-such-comment", by.clone())
             .await
@@ -2804,15 +2902,24 @@ mod tests {
             svc.get_node(&orphan.id).await.unwrap().is_none(),
             "nothing was left behind"
         );
-        let not_a_reply = Node::new("text".to_string(), "x".to_string(), json!({}));
+        let not_a_comment = Node::new("text".to_string(), "x".to_string(), json!({}));
         let refused = svc
-            .create_replicated_reply(not_a_reply, &comment, by)
+            .create_replicated_reply(not_a_comment, &comment, by.clone())
             .await
             .unwrap_err();
         assert!(
-            matches!(&refused, NodeServiceError::InvalidUpdate(m) if m.contains("not a reply")),
+            matches!(&refused, NodeServiceError::InvalidUpdate(m) if m.contains("not a comment")),
             "{refused:?}"
         );
+        let nested = svc
+            .create_replicated_reply(orphan.clone(), &earlier, by)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&nested, NodeServiceError::InvalidUpdate(m) if m.contains("is a reply")),
+            "{nested:?}"
+        );
+        assert!(svc.get_node(&orphan.id).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -2920,7 +3027,7 @@ mod tests {
             vec![ada.clone()]
         );
 
-        let reply = Node::new("comment-reply".to_string(), "r".to_string(), json!({}));
+        let reply = Node::new("comment".to_string(), "r".to_string(), json!({}));
         let reply = svc
             .create_replicated_reply(reply, &comment, by(&grace, &ada))
             .await

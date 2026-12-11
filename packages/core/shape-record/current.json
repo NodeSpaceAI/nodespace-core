@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "eefd5a192b7f919e9619f88f53784748cc8fc382897f9aa086b1547966573288",
+  "hash": "7ca1b1ca9ed61a99a57da27baca417a9989a70d2f348b522c5d4dee7f7a0b4ff",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -252,38 +252,8 @@
         "mentionable": false
       },
       "structure": {
-        "children": {
-          "anyExcept": [
-            "comment"
-          ]
-        },
-        "parent": "must_be_root"
-      },
-      "titleTemplate": null,
-      "wire": "envelope"
-    },
-    "comment-reply": {
-      "abstract": false,
-      "alwaysTitled": false,
-      "ancestry": [
-        "comment-reply"
-      ],
-      "category": "primitive",
-      "contentRole": "body",
-      "derived": [],
-      "parent": null,
-      "participation": {
-        "embedded": false,
-        "excludedFromDefaultQueries": true,
-        "mentionable": false
-      },
-      "structure": {
         "children": "none",
-        "parent": {
-          "mustHaveParentOf": [
-            "comment"
-          ]
-        }
+        "parent": "must_be_root"
       },
       "titleTemplate": null,
       "wire": "envelope"
@@ -1524,10 +1494,7 @@
     "comment": {
       "abstract": false,
       "children": {
-        "rule": "any_except",
-        "types": [
-          "comment"
-        ]
+        "rule": "none"
       },
       "contextPaths": [],
       "customFields": {},
@@ -1563,30 +1530,21 @@
             }
           ],
           "name": "comment_on",
-          "required": true,
+          "required": false,
           "reverseCardinality": "many",
           "reverseName": "commented_by"
+        },
+        "reply_to->comment/out": {
+          "cardinality": "one",
+          "description": "The comment on a node this comment replies to",
+          "direction": "out",
+          "name": "reply_to",
+          "required": false,
+          "reverseCardinality": "many",
+          "reverseName": "replied_by",
+          "targetType": "comment"
         }
       },
-      "schemaVersion": 1
-    },
-    "comment-reply": {
-      "abstract": false,
-      "children": {
-        "rule": "none"
-      },
-      "contextPaths": [],
-      "customFields": {},
-      "fields": {},
-      "isCore": true,
-      "name": "Comment Reply",
-      "parent": {
-        "rule": "must_have_parent_of",
-        "types": [
-          "comment"
-        ]
-      },
-      "relationships": {},
       "schemaVersion": 1
     },
     "database-settings": {

@@ -84,13 +84,13 @@ describe("readCommentNodes", () => {
           properties: {},
           author: null,
           range: null,
-          replies: [{ id: "r1", node_type: "comment-reply", content: "Staging.", properties: {} }],
+          replies: [{ id: "r1", node_type: "comment", content: "Staging.", properties: {} }],
         },
       ],
     };
     expect(readCommentNodes("n1", payload)).toEqual([
       { id: "c1", node_type: "comment", content: "Staging or production?", properties: { comment_on: "n1" } },
-      { id: "r1", node_type: "comment-reply", content: "Staging.", properties: { reply_to: "c1" } },
+      { id: "r1", node_type: "comment", content: "Staging.", properties: { reply_to: "c1" } },
     ]);
   });
 

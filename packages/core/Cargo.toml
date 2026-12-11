@@ -104,6 +104,8 @@ http-body-util = "0.1"
 criterion = { workspace = true }
 tempfile = "3.0"
 proptest = { workspace = true }
+# Reading the gzipped fixture databases of earlier releases.
+flate2 = "1"
 
 [[bench]]
 name = "performance"

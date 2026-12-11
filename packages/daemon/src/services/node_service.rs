@@ -6575,7 +6575,7 @@ mod tests {
             .into_inner()
             .node
             .unwrap();
-        assert_eq!(reply.node_type, "comment-reply");
+        assert_eq!(reply.node_type, "comment");
 
         // A reply cannot be replied to; the refusal says so.
         let refused = svc
@@ -6585,9 +6585,10 @@ mod tests {
             }))
             .await
             .unwrap_err();
-        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        // Refused by the comment operations, as a comment on a comment is.
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
         assert!(
-            refused.message().contains("comment"),
+            refused.message().contains("is a reply"),
             "the refusal names the rule: {}",
             refused.message()
         );
