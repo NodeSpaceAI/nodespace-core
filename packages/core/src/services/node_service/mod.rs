@@ -11578,6 +11578,7 @@ mod tests {
         skip_playbook_triggers: true,
         skip_invariant_rules: true,
         skip_author_links: false,
+        skip_date_stamps: false,
     };
 
     /// `with_write_context` and `with_client` each set one thing and keep the
