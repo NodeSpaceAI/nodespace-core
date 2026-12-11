@@ -182,7 +182,13 @@ fn failed(db_path: &Path, failure: UpgradeFailure) -> anyhow::Error {
         outcome = "failed",
         "the database upgrade did not finish"
     );
-    let written = serde_json::to_string_pretty(&failure)
+    record_failure(db_path, &failure);
+    refused(LevelRefusal::UpgradeFailed(failure))
+}
+
+/// Write `failure` beside the database, whole.
+fn record_failure(db_path: &Path, failure: &UpgradeFailure) {
+    let written = serde_json::to_string_pretty(failure)
         .map_err(anyhow::Error::from)
         .and_then(|text| write_whole(&failure_path(db_path), &text));
     if let Err(e) = written {
@@ -191,7 +197,6 @@ fn failed(db_path: &Path, failure: UpgradeFailure) -> anyhow::Error {
             "could not record the failed upgrade"
         );
     }
-    refused(LevelRefusal::UpgradeFailed(failure))
 }
 
 /// A refusal, as the error an open returns, so that a daemon records it like
@@ -276,32 +281,59 @@ pub(crate) async fn upgrade_with(
                 + 1,
         };
         let backup = found.backup_verified.then(|| found.backup_path.clone());
+        // What the database waits on once it is restored, decided and recorded
+        // before it is touched, so a kill during the restore keeps it. A
+        // failure recorded earlier stays that failure: one whose restore
+        // failed goes back to the step that failed, or the interruption.
+        let (resolved, retry) = match previous {
+            Some(f) if f.reason != UpgradeFailureReason::Interrupted => {
+                let reason = match f.reason {
+                    UpgradeFailureReason::RestoreFailed if f.step.is_some() => {
+                        UpgradeFailureReason::StepFailed
+                    }
+                    UpgradeFailureReason::RestoreFailed => UpgradeFailureReason::Interrupted,
+                    other => other,
+                };
+                let carried = UpgradeFailure {
+                    reason,
+                    backup_path: backup.clone().or(f.backup_path.clone()),
+                    ..f
+                };
+                (carried, false)
+            }
+            _ => (
+                attempt.failure(
+                    UpgradeFailureReason::Interrupted,
+                    None,
+                    "the upgrade stopped before it finished".to_string(),
+                    backup,
+                ),
+                attempt.interruptions == 1,
+            ),
+        };
+        record_failure(db_path, &resolved);
         if let Err(e) = recover(db_path, &found).await {
             // The marker stays: the database is not to be opened until the
             // backup is back.
             return Err(failed(
                 db_path,
-                attempt.failure(
-                    UpgradeFailureReason::RestoreFailed,
-                    None,
-                    format!("{e:#}"),
-                    Some(found.backup_path),
-                ),
+                UpgradeFailure {
+                    reason: UpgradeFailureReason::RestoreFailed,
+                    error: format!(
+                        "{}; then the backup could not be put back: {e:#}",
+                        resolved.error
+                    ),
+                    backup_path: Some(found.backup_path),
+                    failed_at: Utc::now().to_rfc3339(),
+                    ..resolved
+                },
             ));
         }
-        let interrupted = attempt.failure(
-            UpgradeFailureReason::Interrupted,
-            None,
-            "the upgrade stopped before it finished".to_string(),
-            backup,
-        );
-        if attempt.interruptions > 1 {
-            return Err(failed(db_path, interrupted));
+        if !retry {
+            return Err(failed(db_path, resolved));
         }
-        // Recorded before the retry, so a second interruption is counted.
-        let _ = failed(db_path, interrupted);
         tracing::info!("retrying the interrupted upgrade once");
-        attempt.interruptions
+        resolved.interruptions
     } else {
         match &previous {
             // A retry after one interruption is still the runner's own.
@@ -408,13 +440,17 @@ pub(crate) async fn upgrade_with(
             // are undone by putting the backup back.
             drop(conn);
             drop(database);
+            let step_failed = attempt.failure(
+                UpgradeFailureReason::StepFailed,
+                Some(level),
+                format!("{e:#}"),
+                Some(backup_display.clone()),
+            );
+            // Recorded before the restore removes the marker, so a kill in
+            // between leaves the record and the step is not run again.
+            record_failure(db_path, &step_failed);
             let failure = match recover(db_path, &marker_content).await {
-                Ok(()) => attempt.failure(
-                    UpgradeFailureReason::StepFailed,
-                    Some(level),
-                    format!("{e:#}"),
-                    Some(backup_display),
-                ),
+                Ok(()) => step_failed,
                 Err(restore) => attempt.failure(
                     UpgradeFailureReason::RestoreFailed,
                     Some(level),
@@ -1087,6 +1123,56 @@ mod tests {
             .await
             .unwrap()
             .is_some());
+    }
+
+    /// After a restore that failed, the next open puts the backup back and
+    /// stops there: the failure that led to the restore still waits for the
+    /// person, as a failed step, and is not retried on its own.
+    #[tokio::test]
+    async fn a_failure_whose_restore_failed_is_not_retried_once_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let titles = query_titles(&db).await;
+        let settings = settings(&dir);
+        run_killed(&db, &settings, &hash).await;
+        write_whole(
+            &failure_path(&db),
+            &serde_json::to_string(&UpgradeFailure {
+                reason: UpgradeFailureReason::RestoreFailed,
+                from_level: 2,
+                to_level: 4,
+                step: Some(4),
+                hash_before: Some(hash.clone()),
+                hash_target: hash.clone(),
+                error: "step 4 failed; then the backup could not be put back".to_string(),
+                backup_path: None,
+                interruptions: 0,
+                failed_at: Utc::now().to_rfc3339(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let ladder = ladder_to_four(&hash, &releases, STEPS_TO_FOUR);
+        let e = upgrade_with(&db, &settings, &ladder).await.unwrap_err();
+
+        let failure = failure_of(&e);
+        assert_eq!(failure.reason, UpgradeFailureReason::StepFailed);
+        assert_eq!(failure.step, Some(4));
+        assert!(
+            failure.backup_path.is_some(),
+            "the backup it was restored from"
+        );
+        assert!(!upgrade_in_progress(&db));
+        assert_eq!(stored(&connect(&db).await).await.unwrap(), Some((2, hash)));
+        assert_eq!(
+            query_titles(&db).await,
+            titles,
+            "restored, and not upgraded"
+        );
+        assert_eq!(read_failure(&db).unwrap(), Some(failure));
     }
 
     /// The failure report holds the levels, the hashes, the step and the
