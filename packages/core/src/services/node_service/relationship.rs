@@ -1318,7 +1318,7 @@ impl NodeService {
 
     /// Write a comment's `comment_on` edge on the caller's transaction, with
     /// every check a declared relationship gets. The one writer of the edge:
-    /// every other path refuses it ([`refuse_comment_on`]).
+    /// every other path refuses it ([`refuse_comment_edge`]).
     pub(crate) async fn create_comment_on_in_tx(
         &self,
         tx: &NodeServiceTx<'_>,
@@ -1326,11 +1326,68 @@ impl NodeService {
         target_id: &str,
         edge_data: serde_json::Value,
     ) -> Result<CreatedRelationship, NodeServiceError> {
+        self.create_comment_edge_in_tx(
+            tx,
+            comment_id,
+            crate::models::COMMENT_ON,
+            target_id,
+            edge_data,
+        )
+        .await
+    }
+
+    /// Write a reply's `reply_to` edge to `comment_id` on the caller's
+    /// transaction, with every check a declared relationship gets. The one
+    /// writer of the edge: every other path refuses it
+    /// ([`refuse_comment_edge`]). The caller has checked that `comment_id`
+    /// is a comment on a node.
+    pub(crate) async fn create_reply_to_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        reply_id: &str,
+        comment_id: &str,
+    ) -> Result<CreatedRelationship, NodeServiceError> {
+        self.create_comment_edge_in_tx(
+            tx,
+            reply_id,
+            crate::models::REPLY_TO,
+            comment_id,
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// The one writer of a `comment_on` or `reply_to` edge. A comment holds
+    /// exactly one of the two, so the edge is refused when `source_id` holds
+    /// either already.
+    pub(crate) async fn create_comment_edge_in_tx(
+        &self,
+        tx: &NodeServiceTx<'_>,
+        source_id: &str,
+        relationship_name: &str,
+        target_id: &str,
+        edge_data: serde_json::Value,
+    ) -> Result<CreatedRelationship, NodeServiceError> {
+        for held in [crate::models::COMMENT_ON, crate::models::REPLY_TO] {
+            let edges = crate::db::SqliteStore::get_relationship_edges_from_source_in_tx(
+                tx.store_tx(),
+                source_id,
+                held,
+            )
+            .await
+            .map_err(NodeServiceError::from_store)?;
+            if let Some((_, existing)) = edges.first() {
+                return Err(NodeServiceError::invalid_update(format!(
+                    "Comment '{source_id}' already has a '{held}' edge to '{existing}': a comment \
+                     is on one node or replies to one comment, never both and never twice"
+                )));
+            }
+        }
         let (created, pending) = self
             .write_relationship_in_tx_as(
                 tx,
-                comment_id,
-                crate::models::COMMENT_ON,
+                source_id,
+                relationship_name,
                 target_id,
                 edge_data,
                 true,
@@ -1444,7 +1501,7 @@ impl NodeService {
             target_id,
         );
         if !comment_writer {
-            refuse_comment_on(relationship_name)?;
+            refuse_comment_edge(relationship_name)?;
         }
 
         // Another build's fields on the stored relationship (ADR-082 §2.2).
@@ -2216,7 +2273,7 @@ impl NodeService {
             relationship_name,
             target_id,
         );
-        refuse_comment_on(relationship_name)?;
+        refuse_comment_edge(relationship_name)?;
 
         // The forward source, for the invariant dispatch this removal is
         // owed — see the same variable in `write_relationship_in_tx`.
@@ -2636,7 +2693,7 @@ impl NodeService {
             relationship_name,
             target_id,
         );
-        refuse_comment_on(relationship_name)?;
+        refuse_comment_edge(relationship_name)?;
 
         // Another build's fields on the stored relationship (ADR-082 §2.2).
         // Only a built-in relationship can have them; for any other this
@@ -3017,15 +3074,17 @@ impl NodeService {
     }
 }
 
-/// Refuse a `comment_on` edge on a generic relationship path: only the comment
-/// operations write it, the deletes of a comment or its node remove it, and a
-/// merge moves it, so a comment is always on exactly one node.
-fn refuse_comment_on(relationship_name: &str) -> Result<(), NodeServiceError> {
-    if relationship_name == crate::models::COMMENT_ON {
+/// Refuse a `comment_on` or `reply_to` edge on a generic relationship path:
+/// only the comment operations write them, the deletes of a comment or its
+/// node remove them, and a merge moves a `comment_on` edge, so a comment is
+/// always on exactly one node or replies to exactly one comment.
+fn refuse_comment_edge(relationship_name: &str) -> Result<(), NodeServiceError> {
+    if relationship_name == crate::models::COMMENT_ON
+        || relationship_name == crate::models::REPLY_TO
+    {
         return Err(NodeServiceError::invalid_update(format!(
-            "'{}' is written only by the comment operations: add, move or remove a comment \
-             through them, not as a relationship",
-            crate::models::COMMENT_ON
+            "'{relationship_name}' is written only by the comment operations: add, reply to, \
+             move or remove a comment through them, not as a relationship"
         )));
     }
     Ok(())

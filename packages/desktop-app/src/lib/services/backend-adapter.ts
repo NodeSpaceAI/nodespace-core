@@ -818,7 +818,7 @@ class MockAdapter implements BackendAdapter {
     return { displayedText: null, highlights: [] };
   }
   async replyToComment(commentId: string, content: string): Promise<Node> {
-    return mockCommentNode('comment-reply', content, commentId);
+    return mockCommentNode('comment', content, `reply-${commentId}`);
   }
   async editComment(id: string, content: string, version: number): Promise<Node> {
     return { ...mockCommentNode('comment', content, id), id, version: version + 1 };

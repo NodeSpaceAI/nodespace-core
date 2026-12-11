@@ -89,7 +89,6 @@ pub fn node_to_typed_value(node: Node) -> Result<serde_json::Value, String> {
             | CoreNodeType::Date
             | CoreNodeType::AgentGuidance
             | CoreNodeType::Comment
-            | CoreNodeType::CommentReply
             // A `SchemaNode` is filled by the store, from the schema's row
             // and its declaration edges, and read through the schema reads.
             // A schema node read as a plain node keeps the generic shape.
@@ -458,7 +457,6 @@ pub fn core_promoted_fields(core: CoreNodeType) -> &'static [PromotedField] {
         | CoreNodeType::Date
         | CoreNodeType::AgentGuidance
         | CoreNodeType::Comment
-        | CoreNodeType::CommentReply
         | CoreNodeType::Schema
         | CoreNodeType::Tool
         | CoreNodeType::ToolNative

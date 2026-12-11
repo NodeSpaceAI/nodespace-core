@@ -272,7 +272,7 @@ describe("answer-asks-user", () => {
 describe("a reply to a comment", () => {
   const s = scenario("comment-reply");
   const reply = (content: string, under = IDS.reviewComment) =>
-    node("r1", "comment-reply", content, { reply_to: under });
+    node("r1", "comment", content, { reply_to: under });
 
   test("one reply under the comment asked about, saying what was asked, passes", () => {
     const d = { ...empty(), addedNodes: [reply("They came from staging.")] };
@@ -340,7 +340,7 @@ describe("a reply to a comment", () => {
 describe("a dictated answer to a question in a decision's comments", () => {
   const s = scenario("comment-reply-dictated");
   const reply = (content: string, under: string) =>
-    node("r1", "comment-reply", content, { reply_to: under });
+    node("r1", "comment", content, { reply_to: under });
 
   test("one reply under the decision's comment, saying the dictated answer, passes", () => {
     const d = { ...empty(), addedNodes: [reply("Yes, in Q3 if mobile still needs batching.", IDS.decisionComment)] };

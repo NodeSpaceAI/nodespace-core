@@ -31,7 +31,8 @@ export type CommentThread = {
    */
   highlightLost: boolean;
   /**
-   * Its replies, in order.
+   * Its replies, the comments that reply to it, oldest first and then
+   * by id.
    */
   replies: Array<NodeEnvelope>;
   /**

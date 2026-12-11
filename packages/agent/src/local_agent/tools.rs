@@ -8109,8 +8109,8 @@ impl GraphToolExecutor {
 
     /// `delete_comment`: held, not performed, as `delete_node` is. The user
     /// confirms before the comment and its replies, or the one reply, go.
-    /// It refuses a node that is not a comment or a reply before holding
-    /// anything, so a confirmed delete cannot take the node a comment is on.
+    /// It refuses a node that is not a comment before holding anything, so a
+    /// confirmed delete cannot take the node a comment is on.
     async fn exec_delete_comment(
         &self,
         tool_call_id: &str,
@@ -8124,7 +8124,7 @@ impl GraphToolExecutor {
             })?;
         let ns = self.node_service()?;
         let id = node_id_arg(&params.id);
-        ns.ensure_comment_or_reply(&id)
+        ns.ensure_comment(&id)
             .await
             .map_err(|e| ops_error_to_tool(OpsError::from(e), TOOL))?;
         let pending = super::deletion_confirmation::preview_deletion(&ns, &id)

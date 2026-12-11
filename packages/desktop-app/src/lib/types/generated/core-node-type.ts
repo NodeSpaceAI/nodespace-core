@@ -33,7 +33,6 @@ export type CoreNodeType =
   | 'ai-chat-acp'
   | 'ai-chat-message'
   | 'comment'
-  | 'comment-reply'
   | 'tool'
   | 'tool-native'
   | 'tool-mcp'

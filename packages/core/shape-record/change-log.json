@@ -703,6 +703,27 @@
         "affectedData": "The stored relationship declarations of the core `skill` schema node: no row is changed or removed, and no skill, link or other node is touched.",
         "transformation": "Upgrade step 3 inserts the `replaces` and `scope` declaration rows on the `skill` schema node, as seeding writes them on a new database, where each is missing, and raises the schema node's version when it adds one."
       }
+    },
+    {
+      "id": "replies-are-comments",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "registry.comment-reply",
+        "registry.comment.structure",
+        "schemas.comment-reply",
+        "schemas.comment.children",
+        "schemas.comment.relationships.comment_on->/out",
+        "schemas.comment.relationships.reply_to->comment/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "A reply is a comment with a `reply_to` link to the comment on a node it replies to, and the `comment-reply` type is gone. A comment is a root with no children and holds exactly one of `comment_on` and `reply_to`; a reply is never replied to, so a thread is one comment and a flat list of replies, oldest first. Only the comment operations write either link. A database made before this change holds its replies as `comment-reply` children of their comment, and the `comment-reply` schema, which no code of this build reads.",
+      "userProducible": true,
+      "migrate": {
+        "affectedData": "Every `comment-reply` node and its `has_child` edge from its comment; the `has_child` edge of any other child of a comment, which 0.3.17 allowed; the `comment-reply` schema node and its type's rows in the type-ancestry and structural-rule tables; the `comment` schema's structure, declaration rows and structural-rule rows. The `title` of each node the step makes a root, where it has none. No reply's id, content, properties, version, times or author links change, a comment's other child keeps its content and its subtree, and no other node is touched.",
+        "transformation": "Upgrade step 3 takes each reply out from under its comment, links it `reply_to` that comment, dated when the reply was written, and makes it a `comment`; it fails, leaving the database as it was, when a reply is under no comment. Any other child of a comment is moved to the root with its subtree, since a comment now takes no children. Each node it makes a root that has no title is titled by its text without markdown, as any write that makes a node a root titles it. The step then deletes the `comment-reply` schema and its type's rows, rewrites the `comment` schema's structure and declarations to this build's (its `comment_on` no longer required alone, its new `reply_to`), raising the schema's version, and records the `comment` type as a root with no children."
+      }
     }
   ]
 }

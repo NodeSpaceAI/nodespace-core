@@ -63,10 +63,18 @@ export interface FixtureNode {
   status?: string;
 }
 
+export interface FixtureReply {
+  id: string;
+  content: string;
+}
+
 export interface FixtureComment {
+  id: string;
   /** The node the comment is on. */
   on: string;
   content: string;
+  /** The replies to it, in the order they were written. */
+  replies: FixtureReply[];
 }
 
 export interface Fixture {
@@ -105,6 +113,15 @@ export function idFrom(output: string): string {
   const line = output.split('\n').find((l) => /^id:\s/.test(l));
   if (!line) throw new Error(`no id in:\n${output}`);
   return line.replace(/^id:\s+/, '').trim();
+}
+
+/** The id a comment write prints for the comment or reply it made: the
+ * first id in `Added comment <id> on node <id>` or `Added reply <id> to
+ * comment <id>`. */
+export function writtenIdFrom(output: string): string {
+  const id = output.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+  if (!id) throw new Error(`no id in:\n${output}`);
+  return id[0];
 }
 
 /** The version a command line prints for a node: its `version:` line. */
@@ -208,8 +225,20 @@ async function writeContent(
   const task = await create('task', 'An upgrade fixture task');
   await run(['node', 'set-status', task, 'in_progress', '--version', '1']);
   nodes[nodes.length - 1].status = 'in_progress';
-  const comment = { on: page, content: 'A comment on the page' };
-  await run(['comment', 'add', comment.on, '--content', comment.content]);
+  const comment: FixtureComment = {
+    id: '',
+    on: page,
+    content: 'A comment on the page',
+    replies: []
+  };
+  comment.id = writtenIdFrom(
+    await run(['comment', 'add', comment.on, '--content', comment.content])
+  );
+  // Replies, which this build keeps as comments that reply to the comment.
+  for (const content of ['A first reply', 'A second reply']) {
+    const id = writtenIdFrom(await run(['comment', 'reply', comment.id, '--content', content]));
+    comment.replies.push({ id, content });
+  }
 
   // A built-in skill the person edited: its content is theirs from here on.
   const skill = idFrom(await run(['query', '--type', 'skill', '--limit', '1']));

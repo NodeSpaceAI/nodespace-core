@@ -24,8 +24,8 @@
 //! - **ai-chat-pty** - An external coding agent in a terminal
 //! - **ai-chat-acp** - An external agent driven over the Agent Client Protocol
 //! - **ai-chat-message** - One message of a native or ACP chat, a child of its chat
-//! - **comment** - A comment on a node, tied to it by its one `comment_on` edge
-//! - **comment-reply** - A reply to a comment, a child of it
+//! - **comment** - A comment on a node, tied to it by its one `comment_on`
+//!   edge, or a reply to such a comment, tied to it by its one `reply_to` edge
 //! - **collection** - Collection containers
 //! - **horizontal-line** - Horizontal rule / thematic break
 //! - **table** - GFM markdown table
@@ -1895,10 +1895,11 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             properties_header_summary_template: None,
             context_paths: Vec::new(),
         },
-        // Comment: a comment on a node, seen only through that node. Its
-        // text is its content and its replies are its `comment-reply`
-        // children. Its one `comment_on` edge is written only by the comment
-        // operations, and moved only by a merge.
+        // Comment: a comment on a node, through its one `comment_on` edge, or
+        // a reply to a comment on a node, through its one `reply_to` edge,
+        // never both; seen only through the node. Its text is its content.
+        // Both edges are written only by the comment operations, and a
+        // `comment_on` edge is moved only by a merge.
         SchemaNode {
             envelope: envelope("comment", "Comment"),
             extends: None,
@@ -1909,12 +1910,13 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
             schema_version: 1,
             custom_fields: Vec::new(),
             fields: vec![],
-            relationships: vec![SchemaRelationship {
+            relationships: vec![
+            SchemaRelationship {
                 name: nodespace_types::COMMENT_ON.to_string(),
                 target_type: None,
                 direction: RelationshipDirection::Out,
                 cardinality: RelationshipCardinality::One,
-                required: Some(true),
+                required: Some(false),
                 reverse_name: "commented_by".to_string(),
                 reverse_cardinality: RelationshipCardinality::Many,
                 edge_fields: Some(vec![
@@ -1950,24 +1952,19 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                         },
                 ]),
                 description: Some("The node the comment is on".to_string()),
-            }],
-            title_template: None,
-            properties_header_summary_template: None,
-            context_paths: Vec::new(),
-        },
-        // Comment reply: a reply to a comment, a child of it. Its text is its
-        // content.
-        SchemaNode {
-            envelope: envelope("comment-reply", "Comment Reply"),
-            extends: None,
-            is_core: true,
-            is_abstract: false,
-            children: Default::default(),
-            parent: Default::default(),
-            schema_version: 1,
-            custom_fields: Vec::new(),
-            fields: vec![],
-            relationships: vec![],
+            },
+            SchemaRelationship {
+                name: nodespace_types::REPLY_TO.to_string(),
+                target_type: Some("comment".to_string()),
+                direction: RelationshipDirection::Out,
+                cardinality: RelationshipCardinality::One,
+                required: Some(false),
+                reverse_name: "replied_by".to_string(),
+                reverse_cardinality: RelationshipCardinality::Many,
+                edge_fields: None,
+                description: Some("The comment on a node this comment replies to".to_string()),
+            },
+            ],
             title_template: None,
             properties_header_summary_template: None,
             context_paths: Vec::new(),
@@ -3041,7 +3038,6 @@ mod tests {
                 "code-block",
                 "collection",
                 "comment",
-                "comment-reply",
                 "database-settings",
                 "date",
                 "decision",

@@ -1658,36 +1658,44 @@ mod tests {
         assert!(Path::new(&upgrade.backup_path).exists());
     }
 
-    /// This build's step to level 3 on a database as level 2 left it: the
-    /// skill schema without its `replaces` and `scope` declarations. The
-    /// runner backs it up and brings it to the shape a database this build
+    /// The newest fixture database, made by the newest earlier release
+    /// (`bun run upgrade:fixtures`), copied to `dir`, with the manifest
+    /// entry that describes it.
+    fn newest_fixture(dir: &tempfile::TempDir) -> (PathBuf, serde_json::Value) {
+        use std::io::Read;
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("shape-record/fixtures");
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fixtures.join("manifest.json")).expect("the fixture manifest"),
+        )
+        .unwrap();
+        let fixture = manifest["fixtures"]
+            .as_array()
+            .and_then(|f| f.last())
+            .expect("a fixture")
+            .clone();
+        let gz = std::fs::File::open(fixtures.join(fixture["file"].as_str().unwrap())).unwrap();
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(gz)
+            .read_to_end(&mut bytes)
+            .expect("a gzipped fixture");
+        let path = dir.path().join("default.sqlite");
+        std::fs::write(&path, bytes).unwrap();
+        (path, fixture)
+    }
+
+    /// This build's step to level 3 on the database the newest level 2
+    /// release made: the skill schema gains its `replaces` and `scope`
+    /// declarations, and each reply becomes a comment replying to its
+    /// comment. The runner brings it to the shape a database this build
     /// creates holds, and the step run again changes nothing.
     #[tokio::test]
-    async fn step_three_declares_skill_replacement_on_a_level_two_database() {
+    async fn step_three_upgrades_the_database_a_level_two_release_made() {
         let dir = tempfile::tempdir().unwrap();
-        let path = seeded_database(&dir).await;
-        let build_hash = hash_of(&path).await;
-        let level_two = crate::shape_record::embedded_releases()
-            .iter()
-            .rfind(|release| release.level == 2)
-            .unwrap()
-            .hash
-            .clone();
-        {
-            let conn = connect(&path).await;
-            conn.execute(
-                "DELETE FROM relationship WHERE in_node = 'skill' \
-                 AND relationship_type IN ('replaces', 'scope')",
-                (),
-            )
-            .await
-            .unwrap();
-            crate::db::shape_level::record_level(&conn, 2, &level_two)
-                .await
-                .unwrap();
-        }
-        assert_eq!(hash_of(&path).await, level_two);
-        let version_before = schema_version(&path).await;
+        let (path, fixture) = newest_fixture(&dir);
+        assert_eq!(fixture["level"], 2);
+        assert_eq!(hash_of(&path).await, fixture["hash"].as_str().unwrap());
+        let skill_before = schema_version(&path, "skill").await;
+        let comment_before = schema_version(&path, "comment").await;
 
         let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
         let upgrade = upgrade_if_needed(&path, &settings)
@@ -1695,18 +1703,160 @@ mod tests {
             .unwrap()
             .expect("the database is upgraded");
         assert_eq!((upgrade.from, upgrade.to), (2, 3));
-        assert_eq!(hash_of(&path).await, build_hash);
-        assert_eq!(schema_version(&path).await, version_before + 1);
+        assert_eq!(
+            hash_of(&path).await,
+            crate::db::shape_level::build_hash().unwrap()
+        );
+        assert_eq!(schema_version(&path, "skill").await, skill_before + 1);
+        assert_eq!(schema_version(&path, "comment").await, comment_before + 1);
 
         let conn = connect(&path).await;
+        let reply_type: i64 = conn
+            .query(
+                "SELECT COUNT(*) FROM node WHERE node_type = 'comment-reply' OR id = 'comment-reply'",
+                (),
+            )
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get(0)
+            .unwrap();
+        assert_eq!(reply_type, 0, "no reply and no reply schema is left");
+        for comment in fixture["comments"].as_array().unwrap() {
+            for reply in comment["replies"].as_array().unwrap() {
+                let mut rows = conn
+                    .query(
+                        "SELECT n.node_type, \
+                         (SELECT out_node FROM relationship WHERE in_node = n.id \
+                            AND relationship_type = 'reply_to'), \
+                         (SELECT COUNT(*) FROM relationship WHERE out_node = n.id \
+                            AND relationship_type = 'has_child') \
+                         FROM node n WHERE n.id = ?1",
+                        libsql::params![reply["id"].as_str().unwrap()],
+                    )
+                    .await
+                    .unwrap();
+                let row = rows.next().await.unwrap().expect("the reply");
+                assert_eq!(row.get::<String>(0).unwrap(), "comment");
+                assert_eq!(
+                    title_of(&conn, reply["id"].as_str().unwrap()).await,
+                    Some(reply["content"].as_str().unwrap().to_string()),
+                    "a root is titled by its text, as a reply this build writes is"
+                );
+                assert_eq!(
+                    row.get::<String>(1).unwrap(),
+                    comment["id"].as_str().unwrap()
+                );
+                assert_eq!(row.get::<i64>(2).unwrap(), 0, "no parent");
+            }
+        }
+
         let tx = conn.transaction().await.unwrap();
         assert_eq!((STEPS[0].run)(&tx).await.unwrap(), 0);
     }
 
-    async fn schema_version(path: &Path) -> i64 {
+    /// Release 0.3.17 let a comment hold any child but another comment. A
+    /// node under a comment that is not a reply, with what is under it, is
+    /// moved to the root by step 3, since a comment now takes no children:
+    /// it keeps its subtree, and the step goes on.
+    #[tokio::test]
+    async fn step_three_moves_a_comments_other_children_to_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, fixture) = newest_fixture(&dir);
+        let comment = fixture["comments"][0]["id"].as_str().unwrap().to_string();
+        let nodes = fixture["nodes"].as_array().unwrap();
+        let (first, second) = (
+            nodes[1]["id"].as_str().unwrap().to_string(),
+            nodes[2]["id"].as_str().unwrap().to_string(),
+        );
+        {
+            // The second child goes under the comment, and the first under
+            // it, as 0.3.17's `node move` would leave them.
+            let conn = connect(&path).await;
+            for (child, parent) in [(&second, &comment), (&first, &second)] {
+                let moved = conn
+                    .execute(
+                        "UPDATE relationship SET in_node = ?2 \
+                         WHERE out_node = ?1 AND relationship_type = 'has_child'",
+                        libsql::params![child.clone(), parent.clone()],
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(moved, 1);
+            }
+        }
+
+        let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+        let upgrade = upgrade_if_needed(&path, &settings)
+            .await
+            .unwrap()
+            .expect("the database is upgraded");
+        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+
+        let conn = connect(&path).await;
+        let parent_of = |id: String| {
+            let conn = conn.clone();
+            async move {
+                conn.query(
+                    "SELECT in_node FROM relationship \
+                     WHERE out_node = ?1 AND relationship_type = 'has_child'",
+                    libsql::params![id],
+                )
+                .await
+                .unwrap()
+                .next()
+                .await
+                .unwrap()
+                .map(|row| row.get::<String>(0).unwrap())
+            }
+        };
+        assert_eq!(parent_of(second.clone()).await, None, "at the root");
+        assert_eq!(
+            title_of(&conn, &second).await.as_deref(),
+            Some("A second child, with a link"),
+            "a root is titled by its text, without markdown"
+        );
+        assert_eq!(title_of(&conn, &first).await, None, "still a child");
+        assert_eq!(parent_of(first).await, Some(second), "its subtree kept");
+        let under_comment: i64 = conn
+            .query(
+                "SELECT COUNT(*) FROM relationship WHERE in_node = ?1 \
+                 AND relationship_type = 'has_child'",
+                libsql::params![comment],
+            )
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get(0)
+            .unwrap();
+        assert_eq!(under_comment, 0);
+    }
+
+    async fn title_of(conn: &libsql::Connection, id: &str) -> Option<String> {
+        conn.query("SELECT title FROM node WHERE id = ?1", libsql::params![id])
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .expect("the node")
+            .get::<Option<String>>(0)
+            .unwrap()
+    }
+
+    async fn schema_version(path: &Path, schema_id: &str) -> i64 {
         connect(path)
             .await
-            .query("SELECT version FROM node WHERE id = 'skill'", ())
+            .query(
+                "SELECT version FROM node WHERE id = ?1",
+                libsql::params![schema_id],
+            )
             .await
             .unwrap()
             .next()

@@ -41,9 +41,19 @@ pub struct Step {
 /// build's own level.
 pub const STEPS: &[Step] = &[Step {
     level: 3,
-    entries: &["skill-replaces-within-scope"],
-    run: declare_skill_replacement,
+    entries: &["skill-replaces-within-scope", "replies-are-comments"],
+    run: level_three,
 }];
+
+/// Level 3: the two `migrate` changes the release after 0.3.17 ships, one
+/// after the other in the step's transaction.
+fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
+    Box::pin(async move {
+        let declared = declare_skill_replacement(conn).await?;
+        let replies = replies_become_comments(conn).await?;
+        Ok(declared + replies)
+    })
+}
 
 /// The relationships level 3 declares on the core `skill` schema. Opening a
 /// database creates only the core schemas it lacks and never rewrites the
@@ -104,6 +114,300 @@ fn declare_skill_replacement(conn: &libsql::Connection) -> StepFuture<'_> {
         }
         Ok(added)
     })
+}
+
+/// The type a reply had before level 3, which this build no longer has.
+const RETIRED_REPLY_TYPE: &str = "comment-reply";
+
+/// Level 3: a reply is a comment with a `reply_to` edge to the comment it
+/// replies to, and there is no reply type ("A comment is one type with
+/// comment_on or reply_to").
+///
+/// Each `comment-reply` node under a comment loses its `has_child` edge,
+/// gains a `reply_to` edge to that comment, dated when the reply was written,
+/// and becomes a `comment`, in that order, so the structural rules a comment
+/// declares (a root with no children) hold at the retype. Its id, content,
+/// properties, version, times and author links are kept, so it is the same
+/// reply, read through its comment as before. A reply under no comment cannot
+/// be either and fails the step, which leaves the database as it was. Any
+/// other child of a comment, which 0.3.17 allowed, is moved to the root with
+/// its subtree, since a comment now takes no children. Each node the step
+/// makes a root and that has no title is titled by its text without markdown,
+/// as a write that makes a node a root titles it; its embedding is left to
+/// the sweep that queues every root with none.
+///
+/// The stored schemas then become what seeding writes on a new database: the
+/// `comment-reply` schema node and the registry rows of its type go, the
+/// `comment` schema's declarations are rewritten from this build's (its
+/// `comment_on` no longer required alone, its new `reply_to`), raising its
+/// version when one changes, and the `comment` type's structural rule rows
+/// become a root with no children.
+fn replies_become_comments(conn: &libsql::Connection) -> StepFuture<'_> {
+    Box::pin(async move {
+        let mut changed = 0;
+        let is_comment =
+            crate::db::schema::is_a_sql("c.node_type", &[crate::models::CoreNodeType::Comment]);
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT r.id, c.id, r.created_at FROM node r \
+                     JOIN relationship e ON e.out_node = r.id AND e.relationship_type = 'has_child' \
+                     JOIN node c ON c.id = e.in_node \
+                     WHERE r.node_type = ?1 AND {is_comment} ORDER BY r.id"
+                ),
+                libsql::params![RETIRED_REPLY_TYPE],
+            )
+            .await
+            .context("Failed to read each reply and its comment")?;
+        let mut replies: Vec<(String, String, String)> = Vec::new();
+        while let Some(row) = rows.next().await? {
+            replies.push((row.get(0)?, row.get(1)?, row.get(2)?));
+        }
+        drop(rows);
+        for (reply, comment, written) in &replies {
+            conn.execute(
+                "DELETE FROM relationship WHERE out_node = ?1 AND relationship_type = 'has_child'",
+                libsql::params![reply.clone()],
+            )
+            .await
+            .context("Failed to take a reply out from under its comment")?;
+            conn.execute(
+                "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+                 reverse_relationship_type, properties, version, created_at, modified_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, '{}', 1, ?6, ?6)",
+                libsql::params![
+                    uuid::Uuid::new_v4().to_string(),
+                    reply.clone(),
+                    comment.clone(),
+                    crate::models::REPLY_TO,
+                    REPLY_TO_REVERSE,
+                    written.clone()
+                ],
+            )
+            .await
+            .context("Failed to link a reply to its comment")?;
+            changed += conn
+                .execute(
+                    "UPDATE node SET node_type = ?2 WHERE id = ?1",
+                    libsql::params![reply.clone(), crate::models::CoreNodeType::Comment.as_str()],
+                )
+                .await
+                .context("Failed to make a reply a comment")?;
+        }
+        let mut stranded = conn
+            .query(
+                "SELECT id FROM node WHERE node_type = ?1 ORDER BY id",
+                libsql::params![RETIRED_REPLY_TYPE],
+            )
+            .await
+            .context("Failed to read the replies left")?;
+        let mut left = Vec::new();
+        while let Some(row) = stranded.next().await? {
+            left.push(row.get::<String>(0)?);
+        }
+        if !left.is_empty() {
+            anyhow::bail!(
+                "{} repl{} under no comment, so {} cannot become a comment replying to one: {}",
+                left.len(),
+                if left.len() == 1 { "y is" } else { "ies are" },
+                if left.len() == 1 { "it" } else { "they" },
+                left.join(", ")
+            );
+        }
+        drop(stranded);
+
+        // Any other child of a comment, which 0.3.17 allowed, goes to the
+        // root with what is under it: a comment takes no children now.
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT e.out_node FROM relationship e JOIN node c ON c.id = e.in_node \
+                     WHERE e.relationship_type = 'has_child' AND {is_comment}"
+                ),
+                (),
+            )
+            .await
+            .context("Failed to read a comment's other children")?;
+        let mut rooted: Vec<String> = replies.iter().map(|(reply, _, _)| reply.clone()).collect();
+        while let Some(row) = rows.next().await? {
+            rooted.push(row.get(0)?);
+        }
+        drop(rows);
+        changed += conn
+            .execute(
+                &format!(
+                    "DELETE FROM relationship WHERE relationship_type = 'has_child' \
+                     AND in_node IN (SELECT c.id FROM node c WHERE {is_comment})"
+                ),
+                (),
+            )
+            .await
+            .context("Failed to move a comment's other children to the root")?;
+        // A root is titled by its text, as every write that makes a node a
+        // root titles it; a type titled some other way already has one.
+        for id in &rooted {
+            let mut rows = conn
+                .query(
+                    "SELECT content FROM node WHERE id = ?1 AND title IS NULL",
+                    libsql::params![id.clone()],
+                )
+                .await
+                .context("Failed to read a new root's text")?;
+            let Some(row) = rows.next().await? else {
+                continue;
+            };
+            let title = crate::utils::strip_markdown(&row.get::<String>(0)?);
+            drop(rows);
+            conn.execute(
+                "UPDATE node SET title = ?2 WHERE id = ?1",
+                libsql::params![id.clone(), title],
+            )
+            .await
+            .context("Failed to title a new root")?;
+        }
+
+        changed += conn
+            .execute(
+                &format!(
+                    "DELETE FROM node WHERE id = ?1 AND {}",
+                    crate::db::schema::is_exactly_sql(
+                        "node_type",
+                        crate::models::CoreNodeType::Schema
+                    )
+                ),
+                libsql::params![RETIRED_REPLY_TYPE],
+            )
+            .await
+            .context("Failed to delete the reply schema")?;
+        for table in [
+            crate::db::schema::TYPE_ANCESTRY_TABLE,
+            crate::db::schema::STRUCTURAL_RULE_TABLE,
+        ] {
+            let other = if table == crate::db::schema::TYPE_ANCESTRY_TABLE {
+                "ancestor"
+            } else {
+                "target"
+            };
+            conn.execute(
+                &format!("DELETE FROM {table} WHERE node_type = ?1 OR {other} = ?1"),
+                libsql::params![RETIRED_REPLY_TYPE],
+            )
+            .await
+            .with_context(|| format!("Failed to delete the reply type's rows from {table}"))?;
+        }
+        let comment = crate::models::CoreNodeType::Comment.as_str();
+        conn.execute(
+            &format!(
+                "DELETE FROM {} WHERE node_type = ?1",
+                crate::db::schema::STRUCTURAL_RULE_TABLE
+            ),
+            libsql::params![comment],
+        )
+        .await
+        .context("Failed to clear the comment type's structural rules")?;
+        conn.execute(
+            &format!(
+                "INSERT INTO {} (node_type, rule, target) VALUES (?1, ?2, ''), (?1, ?3, '')",
+                crate::db::schema::STRUCTURAL_RULE_TABLE
+            ),
+            libsql::params![
+                comment,
+                crate::db::schema::structural_rule::CHILDREN_NONE,
+                crate::db::schema::structural_rule::MUST_BE_ROOT
+            ],
+        )
+        .await
+        .context("Failed to record the comment type's structural rules")?;
+
+        changed += redeclare_core_schema(conn, comment).await?;
+        Ok(changed)
+    })
+}
+
+/// The reverse name of a `reply_to` edge, as the core `comment` schema
+/// declares it.
+const REPLY_TO_REVERSE: &str = "replied_by";
+
+/// Rewrite the stored structure and declarations of the core schema
+/// `schema_id` to this build's, as seeding writes them on a new database: its
+/// `children` and `parent` rules are set to the build's, each declaration row
+/// that differs is set to the build's and each missing one is inserted. The
+/// schema node's version goes up when one changes. Returns the rows changed.
+async fn redeclare_core_schema(conn: &libsql::Connection, schema_id: &str) -> Result<u64> {
+    let schema = crate::models::core_schemas::get_core_schemas()
+        .into_iter()
+        .find(|schema| schema.envelope.id == schema_id)
+        .with_context(|| format!("this build declares no core '{schema_id}' schema"))?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut changed = conn
+        .execute(
+            "UPDATE node SET properties = json_set(properties, '$.children', json(?2), \
+                                                   '$.parent', json(?3)) \
+             WHERE id = ?1 AND (json_extract(properties, '$.children') IS NOT json(?2) \
+                                OR json_extract(properties, '$.parent') IS NOT json(?3))",
+            libsql::params![
+                schema_id,
+                serde_json::to_string(&schema.children)?,
+                serde_json::to_string(&schema.parent)?
+            ],
+        )
+        .await
+        .with_context(|| format!("Failed to set the structure of the '{schema_id}' schema"))?;
+    for declaration in &schema.relationships {
+        let out_node = crate::db::sqlite_store::declaration_out_node(schema_id, declaration);
+        let properties = serde_json::to_string(declaration)?;
+        changed += conn
+            .execute(
+                "UPDATE relationship SET properties = ?3, out_node = ?4, \
+                 reverse_relationship_type = ?5, modified_at = ?6, version = version + 1 \
+                 WHERE in_node = ?1 AND relationship_type = ?2 \
+                 AND (properties IS NOT ?3 OR out_node IS NOT ?4 \
+                      OR reverse_relationship_type IS NOT ?5)",
+                libsql::params![
+                    schema_id,
+                    declaration.name.clone(),
+                    properties.clone(),
+                    out_node,
+                    declaration.reverse_name.clone(),
+                    now.clone()
+                ],
+            )
+            .await
+            .with_context(|| {
+                format!("Failed to rewrite '{}' on '{schema_id}'", declaration.name)
+            })?;
+        changed += conn
+            .execute(
+                "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+                 reverse_relationship_type, properties, version, created_at, modified_at) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7 \
+                 WHERE EXISTS (SELECT 1 FROM node WHERE id = ?2) \
+                 AND NOT EXISTS (SELECT 1 FROM relationship \
+                                 WHERE in_node = ?2 AND relationship_type = ?4)",
+                libsql::params![
+                    uuid::Uuid::new_v4().to_string(),
+                    schema_id,
+                    out_node,
+                    declaration.name.clone(),
+                    declaration.reverse_name.clone(),
+                    properties,
+                    now.clone()
+                ],
+            )
+            .await
+            .with_context(|| {
+                format!("Failed to declare '{}' on '{schema_id}'", declaration.name)
+            })?;
+    }
+    if changed > 0 {
+        conn.execute(
+            "UPDATE node SET version = version + 1, modified_at = ?2 WHERE id = ?1",
+            libsql::params![schema_id, now],
+        )
+        .await
+        .with_context(|| format!("Failed to record the '{schema_id}' schema's declarations"))?;
+    }
+    Ok(changed)
 }
 
 /// The steps as the shape-record gate checks them.

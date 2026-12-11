@@ -1,9 +1,10 @@
 //! Comments on a node.
 //!
-//! A comment is a root node of type `comment` tied to the node it is on by
-//! one [`COMMENT_ON`] edge; its replies are `comment-reply` children. Only
-//! the comment operations write that edge, so a comment never loses its
-//! node and a node never gains a comment through the generic relationship
+//! A comment is a root node of type `comment` with no children and exactly
+//! one of two edges: a [`COMMENT_ON`] edge to the node it is on, or a
+//! [`REPLY_TO`] edge to the comment on a node it replies to. Only the comment
+//! operations write either edge, so a comment never loses its node or its
+//! comment, and a node never gains a comment through the generic relationship
 //! path.
 
 use std::collections::HashMap;
@@ -14,6 +15,10 @@ use crate::{Node, NodeReference};
 
 /// The relationship from a comment to the node it is on.
 pub const COMMENT_ON: &str = "comment_on";
+
+/// The relationship from a reply, a comment, to the comment on a node it
+/// replies to.
+pub const REPLY_TO: &str = "reply_to";
 
 /// The part of a node's text a range comment covers, as its `comment_on`
 /// edge stores it. A comment without one is on the whole node.
@@ -50,7 +55,8 @@ pub struct CommentThread {
     /// A range comment whose quote can no longer be found in the node: shown
     /// among the whole-node comments with its quote.
     pub highlight_lost: bool,
-    /// Its replies, in order.
+    /// Its replies, the comments that reply to it, oldest first and then
+    /// by id.
     pub replies: Vec<Node>,
     /// Who wrote the comment and each reply, keyed by the comment's or the
     /// reply's id. One with no recorded author is absent.
@@ -83,7 +89,7 @@ pub struct RangeHighlight {
     pub highlight: Option<CommentRange>,
 }
 
-/// Where a link to a comment or a reply leads: the comment it is, or the
+/// Where a link to a comment leads: the comment it is, or for a reply the
 /// comment it replies to, and the node that comment is on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -93,8 +99,8 @@ pub struct CommentTarget {
     pub target_id: String,
 }
 
-/// What deleting a comment or a reply removed: the comment with its
-/// replies, or the one reply.
+/// What deleting a comment removed: a comment on a node with its replies,
+/// or the one reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

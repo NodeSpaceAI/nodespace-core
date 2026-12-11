@@ -5,6 +5,7 @@ import {
   supportedReleases,
   versionFrom,
   withFixture,
+  writtenIdFrom,
   type Fixture
 } from './upgrade-fixtures';
 
@@ -47,6 +48,14 @@ describe('reading the command line output', () => {
 
   it('fails on output with no id', () => {
     expect(() => idFrom('nothing here')).toThrow('no id');
+  });
+
+  it('reads the id a comment write made, not the node it is on', () => {
+    const made = '0f4b3f94-1a2b-4c3d-8e4f-5a6b7c8d9e0f';
+    const on = '9e0f5a6b-7c8d-4e4f-8c3d-1a2b0f4b3f94';
+    expect(writtenIdFrom(`Added comment ${made} on node ${on} (version 1)\n`)).toBe(made);
+    expect(writtenIdFrom(`Added reply ${made} to comment ${on}\n`)).toBe(made);
+    expect(() => writtenIdFrom('nothing here')).toThrow('no id');
   });
 });
 

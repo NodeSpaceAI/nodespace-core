@@ -146,7 +146,7 @@ async fn comments_and_replies_are_written_edited_and_deleted() {
     let reply = reply_to_comment(state.clone(), created.id.clone(), "Agreed".to_string())
         .await
         .expect("reply_to_comment failed");
-    assert_eq!(reply.node_type, "comment-reply");
+    assert_eq!(reply.node_type, "comment");
 
     let edited = edit_comment(
         state.clone(),

@@ -681,8 +681,11 @@ function scoreCommentReply(
   e: Extract<Expected, { kind: "comment-reply" }>,
 ): Verdict {
   const comment = ids[e.under];
-  const replies = diff.addedNodes.filter((n) => n.node_type === "comment-reply");
-  const others = diff.addedNodes.filter((n) => n.node_type !== "comment-reply");
+  // A reply is a comment that replies to another: it carries `reply_to`.
+  const isReply = (n: { properties: Record<string, unknown> }) =>
+    typeof n.properties.reply_to === "string";
+  const replies = diff.addedNodes.filter(isReply);
+  const others = diff.addedNodes.filter((n) => !isReply(n));
   if (others.length > 0) {
     return fail(
       `wrote ${others.map((n) => `${n.node_type}:"${n.content.slice(0, 60)}"`).join(", ")} ` +

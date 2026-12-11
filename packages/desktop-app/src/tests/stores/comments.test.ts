@@ -53,7 +53,7 @@ function thread(id: string, targetId: string, replies: string[] = []): CommentTh
     range: null,
     highlight: null,
     highlightLost: false,
-    replies: replies.map((r) => node(r, 'comment-reply')),
+    replies: replies.map((r) => node(r, 'comment')),
     authors: {}
   };
 }
@@ -143,7 +143,7 @@ describe('CommentsStore', () => {
     expect(mockGetRootComments).toHaveBeenCalledTimes(1);
 
     store.noteCommentEvent('brand-new', 'comment');
-    store.noteCommentEvent('brand-new-reply', 'comment-reply');
+    store.noteCommentEvent('brand-new-reply', 'comment');
     await settle();
     expect(mockGetRootComments).toHaveBeenCalledTimes(2);
   });

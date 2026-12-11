@@ -136,19 +136,17 @@ impl NodeService {
             return Ok(());
         }
         self.ensure_instantiable(&updated.node_type).await?;
-        // A comment is tied to its node and a reply to its comment, so neither
-        // is made from another node or turned into one.
+        // A comment is tied to its node or to the comment it replies to, so
+        // it is never made from another node or turned into one.
         for node_type in [&existing.node_type, &updated.node_type] {
-            for thread_type in [
-                crate::models::CoreNodeType::Comment,
-                crate::models::CoreNodeType::CommentReply,
-            ] {
-                if self.type_is_a(node_type, thread_type).await? {
-                    return Err(NodeServiceError::invalid_update(format!(
-                        "Node '{}' cannot be converted to or from a comment or a reply",
-                        existing.id
-                    )));
-                }
+            if self
+                .type_is_a(node_type, crate::models::CoreNodeType::Comment)
+                .await?
+            {
+                return Err(NodeServiceError::invalid_update(format!(
+                    "Node '{}' cannot be converted to or from a comment",
+                    existing.id
+                )));
             }
         }
         // A node that may be referenced never becomes one that may not: its

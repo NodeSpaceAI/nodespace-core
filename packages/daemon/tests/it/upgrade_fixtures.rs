@@ -49,10 +49,20 @@ struct FixtureNode {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct FixtureReply {
+    id: String,
+    content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FixtureComment {
+    id: String,
     /// The node the comment is on.
     on: String,
     content: String,
+    /// The replies to it, in the order they were written.
+    replies: Vec<FixtureReply>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -296,12 +306,29 @@ impl Home {
         }
         for comment in &fixture.comments {
             let comments = self.node(&comment.on)["comments"].clone();
-            assert!(
-                comments
-                    .as_array()
-                    .is_some_and(|c| c.iter().any(|c| c["content"] == comment.content)),
-                "{release}: {comment:?} survived: {comments}"
-            );
+            let thread = comments
+                .as_array()
+                .and_then(|c| c.iter().find(|c| c["id"] == comment.id))
+                .unwrap_or_else(|| panic!("{release}: {comment:?} survived: {comments}"));
+            assert_eq!(thread["content"], comment.content, "{release}");
+            // Each reply is read under its comment, in the order written.
+            let replies: Vec<(String, String)> = thread["replies"]
+                .as_array()
+                .expect("the replies")
+                .iter()
+                .map(|r| {
+                    (
+                        r["id"].as_str().unwrap().to_string(),
+                        r["content"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            let written: Vec<(String, String)> = comment
+                .replies
+                .iter()
+                .map(|r| (r.id.clone(), r.content.clone()))
+                .collect();
+            assert_eq!(replies, written, "{release}: the replies under {comment:?}");
         }
         assert_eq!(
             self.node(&fixture.edited_seed.id)["node"]["content"],
@@ -416,6 +443,133 @@ async fn state_of(db: &Path) -> State {
         stored,
         hash,
         nodes,
+    }
+}
+
+/// A reply as stored: its type, content, times, version, author links, the
+/// comment it replies to and the node it is under.
+#[derive(Debug, PartialEq)]
+struct StoredReply {
+    node_type: String,
+    content: String,
+    created_at: String,
+    modified_at: String,
+    version: i64,
+    created_by: Option<String>,
+    modified_by: Option<String>,
+    reply_to: Option<String>,
+    parent: Option<String>,
+}
+
+async fn stored_reply(db: &Path, id: &str) -> StoredReply {
+    let database = libsql::Builder::new_local(db).build().await.unwrap();
+    let conn = database.connect().unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT n.node_type, n.content, n.created_at, n.modified_at, n.version, \
+                    (SELECT out_node FROM relationship WHERE in_node = n.id \
+                       AND relationship_type = 'created_by'), \
+                    (SELECT out_node FROM relationship WHERE in_node = n.id \
+                       AND relationship_type = 'modified_by'), \
+                    (SELECT out_node FROM relationship WHERE in_node = n.id \
+                       AND relationship_type = 'reply_to'), \
+                    (SELECT in_node FROM relationship WHERE out_node = n.id \
+                       AND relationship_type = 'has_child') \
+             FROM node n WHERE n.id = ?1",
+            libsql::params![id],
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().expect("the reply");
+    StoredReply {
+        node_type: row.get(0).unwrap(),
+        content: row.get(1).unwrap(),
+        created_at: row.get(2).unwrap(),
+        modified_at: row.get(3).unwrap(),
+        version: row.get(4).unwrap(),
+        created_by: row.get(5).unwrap(),
+        modified_by: row.get(6).unwrap(),
+        reply_to: row.get(7).unwrap(),
+        parent: row.get(8).unwrap(),
+    }
+}
+
+/// Link each of `replies` `created_by` and `modified_by` the database's one
+/// person, as a build that records authors would have.
+async fn author_replies(db: &Path, replies: &[(&FixtureComment, &FixtureReply)]) {
+    let database = libsql::Builder::new_local(db).build().await.unwrap();
+    let conn = database.connect().unwrap();
+    for (_, reply) in replies {
+        for (name, reverse) in [("created_by", "created"), ("modified_by", "modified")] {
+            let added = conn
+                .execute(
+                    "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+                     reverse_relationship_type, properties, version, created_at, modified_at) \
+                     SELECT ?1, ?2, p.id, ?3, ?4, '{}', 1, n.created_at, n.created_at \
+                     FROM node p, node n WHERE p.node_type = 'person' AND n.id = ?2",
+                    libsql::params![
+                        uuid::Uuid::new_v4().to_string(),
+                        reply.id.clone(),
+                        name,
+                        reverse
+                    ],
+                )
+                .await
+                .unwrap();
+            assert_eq!(added, 1, "the fixture holds one person");
+        }
+    }
+}
+
+/// Each reply its release wrote as a `comment-reply` child of its comment is,
+/// after the upgrade, a comment with a `reply_to` link to that comment and no
+/// parent, keeping its content, times, version and authors.
+#[tokio::test]
+async fn each_reply_becomes_a_comment_replying_to_its_comment() {
+    for fixture in fixtures() {
+        let release = &fixture.release;
+        let home = Home::with(&fixture);
+        let replies: Vec<(&FixtureComment, &FixtureReply)> = fixture
+            .comments
+            .iter()
+            .flat_map(|c| c.replies.iter().map(move |r| (c, r)))
+            .collect();
+        assert!(!replies.is_empty(), "{release}: the fixture holds replies");
+        // The releases that made the fixtures write no author links; a
+        // database whose replies have them keeps them.
+        author_replies(&home.db(), &replies).await;
+        let mut before = Vec::new();
+        for (comment, reply) in &replies {
+            let made = stored_reply(&home.db(), &reply.id).await;
+            assert_eq!(made.node_type, "comment-reply", "{release}");
+            assert_eq!(
+                made.parent.as_deref(),
+                Some(comment.id.as_str()),
+                "{release}"
+            );
+            assert!(made.created_by.is_some(), "{release}: {made:?}");
+            assert_eq!(made.created_by, made.modified_by, "{release}");
+            before.push(made);
+        }
+
+        home.serve(None).stop();
+
+        for ((comment, reply), made) in replies.iter().zip(before) {
+            let after = stored_reply(&home.db(), &reply.id).await;
+            assert_eq!(
+                after,
+                StoredReply {
+                    node_type: "comment".to_string(),
+                    reply_to: Some(comment.id.clone()),
+                    parent: None,
+                    ..made
+                },
+                "{release}: {reply:?}"
+            );
+        }
+        let daemon = home.serve(None);
+        home.assert_survived(&fixture, |node| node.content.clone());
+        daemon.stop();
     }
 }
 

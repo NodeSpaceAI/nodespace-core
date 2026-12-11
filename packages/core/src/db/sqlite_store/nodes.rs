@@ -396,38 +396,35 @@ pub(super) const MEMBER_OF_CYCLE_SQL: &str = r#"WITH RECURSIVE descendants(node_
 )
 SELECT node_id FROM descendants WHERE node_id = ?2 LIMIT 1"#;
 
-/// The comments on any node of the JSON id array `?1`, with every node under
-/// those comments (their replies), leaving out the ids of `?1` themselves.
+/// The comments on any node of the JSON id array `?1` and the replies to
+/// those comments, with the replies to any comment of `?1`, leaving out the
+/// ids of `?1` themselves.
 ///
 /// A delete removes these with the nodes they hang off, so a comment never
-/// outlives the node it is on. `in_thread` marks a row reached through a
-/// comment: only such a row's children are walked, so a delete of a single
-/// node takes its comments but never its own children. `UNION` walks each
-/// row once, so the walk ends even over a `has_child` cycle. The walk keeps
-/// each row's own lookup on the edge indexes: `CROSS JOIN` puts the walked
-/// row outside, so the relationship row is found by its node and type.
+/// outlives the node it is on, and a reply never outlives its comment. A
+/// comment has no children, so a delete of a single node takes its comments
+/// and their replies but never its own children. `UNION` walks each row
+/// once. The walk keeps each row's own lookup on the edge indexes: `CROSS
+/// JOIN` puts the walked row outside, so the relationship row is found by its
+/// node and type.
 ///
-/// Only a source that is a comment is taken: the walk deletes everything
-/// under what it reaches, so an edge named `comment_on` from any other node
-/// never pulls that node, or its subtree, into a delete.
+/// Only a source that is a comment is taken, so an edge named `comment_on` or
+/// `reply_to` from any other node never pulls that node into a delete.
 fn comment_threads_sql() -> String {
     format!(
-        r#"WITH RECURSIVE doomed(node_id, in_thread) AS (
-    SELECT value, 0 FROM json_each(?1)
+        r#"WITH RECURSIVE doomed(node_id) AS (
+    SELECT value FROM json_each(?1)
     UNION
-    SELECT r.in_node, 1 FROM doomed d CROSS JOIN relationship r
-        ON r.out_node = d.node_id AND r.relationship_type = '{comment_on}'
+    SELECT r.in_node FROM doomed d CROSS JOIN relationship r
+        ON r.out_node = d.node_id AND r.relationship_type IN ('{comment_on}', '{reply_to}')
         JOIN node c ON c.id = r.in_node
         WHERE {is_comment}
-    UNION
-    SELECT r.out_node, 1 FROM doomed d CROSS JOIN relationship r
-        ON r.in_node = d.node_id AND r.relationship_type = 'has_child'
-        WHERE d.in_thread = 1
 )
 SELECT DISTINCT node_id FROM doomed
-WHERE in_thread = 1 AND node_id NOT IN (SELECT value FROM json_each(?1))
+WHERE node_id NOT IN (SELECT value FROM json_each(?1))
 ORDER BY node_id"#,
         comment_on = crate::models::COMMENT_ON,
+        reply_to = crate::models::REPLY_TO,
         is_comment =
             crate::db::schema::is_a_sql("c.node_type", &[crate::models::CoreNodeType::Comment]),
     )
@@ -445,9 +442,9 @@ ORDER BY node_id"#,
 /// on the path is not walked again, so the walk ends even over a
 /// `has_child` cycle.
 ///
-/// The walk takes no path through a comment: a comment is a root, so no
-/// `has_child` edge leads to it and its replies are never reached as part
-/// of the subtree. `CROSS JOIN` keeps the walked row outside, so each step
+/// The walk takes no path through a comment: a comment is a root with no
+/// children, so no `has_child` edge leads to or from it, and its replies,
+/// linked to it by `reply_to`, are never reached as part of the subtree. `CROSS JOIN` keeps the walked row outside, so each step
 /// finds a node's children through an index led by `in_node` and the
 /// comments on a node through `idx_rel_out`, never by scanning every edge of
 /// a type.
@@ -475,16 +472,22 @@ WHERE {is_comment}"#,
     )
 }
 
-/// The `has_child` children of each id in the JSON array `?1`, each row the
-/// child's node columns followed by its parent's id, in sibling order as
-/// `get_children` sorts it. `CROSS JOIN` keeps the id list outside, so each
-/// parent's children are found through an index led by `in_node`, never by
-/// scanning every `has_child` edge.
-const CHILDREN_OF_SQL: &str = "SELECT n.*, r.in_node AS child_parent_id \
-     FROM json_each(?1) p CROSS JOIN relationship r \
-         ON r.in_node = p.value AND r.relationship_type = 'has_child' \
-     JOIN node n ON n.id = r.out_node \
-     ORDER BY json_extract(r.properties, '$.order') ASC";
+/// The replies to each comment id in the JSON array `?1`, through `reply_to`
+/// edges named by `?2`, each row the reply's node columns followed by the id
+/// of the comment it replies to, oldest first and then by id. `CROSS JOIN`
+/// keeps the id list outside, so each comment's replies are found through
+/// `idx_rel_out`, never by scanning every edge of a type.
+fn replies_to_sql() -> String {
+    format!(
+        "SELECT n.*, r.out_node AS replied_comment_id \
+         FROM json_each(?1) c CROSS JOIN relationship r \
+             ON r.out_node = c.value AND r.relationship_type = ?2 \
+         JOIN node n ON n.id = r.in_node \
+         WHERE {} \
+         ORDER BY n.created_at, n.id",
+        crate::db::schema::is_a_sql("n.node_type", &[crate::models::CoreNodeType::Comment])
+    )
+}
 
 /// One step of a node's outline path: the sibling order its `has_child`
 /// edge stores, absent when it stores none, and the node's id.
@@ -551,8 +554,8 @@ pub(crate) async fn comment_move_refusal(
     )))
 }
 
-/// Every comment on a node of `ids`, and every node under those comments,
-/// that is not in `ids`. See [`comment_threads_sql`].
+/// Every comment on a node of `ids` and every reply to those comments or to
+/// a comment of `ids`, that is not in `ids`. See [`comment_threads_sql`].
 pub(crate) async fn comment_threads_of(
     conn: &libsql::Connection,
     ids: &[String],
@@ -2109,14 +2112,18 @@ impl SqliteStore {
                      ) \
                      SELECT (SELECT COUNT(*) FROM comments), \
                             (SELECT COUNT(*) FROM relationship c \
-                             WHERE c.relationship_type = 'has_child' \
-                               AND c.in_node IN (SELECT id FROM comments))",
+                             WHERE c.relationship_type = ?3 \
+                               AND c.out_node IN (SELECT id FROM comments))",
                     crate::db::schema::is_a_sql(
                         "n.node_type",
                         &[crate::models::CoreNodeType::Comment]
                     )
                 ),
-                libsql::params![node_id.to_string(), crate::models::COMMENT_ON],
+                libsql::params![
+                    node_id.to_string(),
+                    crate::models::COMMENT_ON,
+                    crate::models::REPLY_TO
+                ],
             )
             .await
             .context("Failed to count the comments on a node")?;
@@ -3364,32 +3371,35 @@ impl SqliteStore {
         Ok(nodes)
     }
 
-    /// The children of each of `parent_ids`, keyed by parent, each list in
-    /// the order [`Self::get_children`] gives it, read in one query. A parent
-    /// with no children has no entry.
-    pub async fn get_children_of(
+    /// The replies to each of `comment_ids`, keyed by the comment, each list
+    /// oldest first and then by id, read in one query. A comment with no
+    /// replies has no entry.
+    pub async fn get_replies_to(
         &self,
-        parent_ids: &[String],
+        comment_ids: &[String],
     ) -> Result<HashMap<String, Vec<Node>>> {
-        let mut children: HashMap<String, Vec<Node>> = HashMap::new();
-        if parent_ids.is_empty() {
-            return Ok(children);
+        let mut replies: HashMap<String, Vec<Node>> = HashMap::new();
+        if comment_ids.is_empty() {
+            return Ok(replies);
         }
-        let ids_json = serde_json::to_string(parent_ids).context("Failed to encode ids")?;
+        let ids_json = serde_json::to_string(comment_ids).context("Failed to encode ids")?;
         let mut rows = self
             .read()
             .await?
-            .query(CHILDREN_OF_SQL, libsql::params![ids_json])
+            .query(
+                &replies_to_sql(),
+                libsql::params![ids_json, crate::models::REPLY_TO],
+            )
             .await
-            .context("Failed to get the children of several nodes")?;
+            .context("Failed to get the replies to several comments")?;
         while let Some(row) = rows.next().await? {
             let node = Self::row_to_node(&row)?;
-            let parent_id: String = row
+            let comment_id: String = row
                 .get(row.column_count() - 1)
-                .context("Failed to read a child's parent")?;
-            children.entry(parent_id).or_default().push(node);
+                .context("Failed to read the comment a reply is to")?;
+            replies.entry(comment_id).or_default().push(node);
         }
-        Ok(children)
+        Ok(replies)
     }
 
     pub async fn get_roots(
@@ -5629,18 +5639,18 @@ mod comment_thread_plan_tests {
     }
 
     /// A page's replies are read for all its comments at once, so each
-    /// comment's replies must be found through an index led by `in_node`,
-    /// never by scanning every `has_child` edge.
+    /// comment's replies must be found through `idx_rel_out`, never by
+    /// scanning every `reply_to` edge.
     #[tokio::test]
-    async fn the_children_of_several_nodes_do_not_scan_idx_rel_type() -> Result<()> {
+    async fn the_replies_to_several_comments_do_not_scan_idx_rel_type() -> Result<()> {
         let temp_dir = TempDir::new()?;
         let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
         let mut rows = store
             .read()
             .await?
             .query(
-                &format!("EXPLAIN QUERY PLAN {CHILDREN_OF_SQL}"),
-                libsql::params!["[\"x\",\"y\"]".to_string()],
+                &format!("EXPLAIN QUERY PLAN {}", replies_to_sql()),
+                libsql::params!["[\"x\",\"y\"]".to_string(), crate::models::REPLY_TO],
             )
             .await
             .context("Failed to run EXPLAIN QUERY PLAN")?;
@@ -5651,12 +5661,12 @@ mod comment_thread_plan_tests {
             detail.push(' ');
         }
         assert!(
-            detail.contains("(in_node=?"),
-            "each parent's children must be found by in_node; plan was: {detail}"
+            detail.contains("idx_rel_out"),
+            "each comment's replies must be found through idx_rel_out; plan was: {detail}"
         );
         assert!(
             !detail.contains("idx_rel_type"),
-            "the children read must not scan idx_rel_type; plan was: {detail}"
+            "the replies read must not scan idx_rel_type; plan was: {detail}"
         );
         Ok(())
     }

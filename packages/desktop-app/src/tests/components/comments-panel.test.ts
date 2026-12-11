@@ -108,7 +108,7 @@ describe('CommentsPanel', () => {
 
   it('groups threads by the node they are on, in the order given, with the total', async () => {
     const { container, getByText } = await openPanel([
-      thread('c1', 'root', 'On the root', [node('r1', 'comment-reply', 'Agreed')]),
+      thread('c1', 'root', 'On the root', [node('r1', 'comment', 'Agreed')]),
       thread('c2', 'child', 'On the child')
     ]);
 
@@ -236,8 +236,8 @@ describe('CommentsPanel', () => {
   it('asks before deleting, says how many replies go, and deletes at the shown version', async () => {
     const { container, getByText, getByRole } = await openPanel([
       thread('c1', 'root', 'Parent', [
-        node('r1', 'comment-reply', 'One'),
-        node('r2', 'comment-reply', 'Two')
+        node('r1', 'comment', 'One'),
+        node('r2', 'comment', 'Two')
       ])
     ]);
     mockDelete.mockResolvedValue({ id: 'c1', deletedCount: 3 });
@@ -295,10 +295,10 @@ describe('CommentsPanel', () => {
 
   it('offers one Reply per thread, and none on a reply', async () => {
     const { getAllByRole, getByLabelText, getByRole } = await openPanel([
-      thread('c1', 'root', 'Parent', [node('r1', 'comment-reply', 'One')])
+      thread('c1', 'root', 'Parent', [node('r1', 'comment', 'One')])
     ]);
     expect(getAllByRole('button', { name: 'Reply' })).toHaveLength(1);
-    mockReply.mockResolvedValue(node('r2', 'comment-reply', 'Two'));
+    mockReply.mockResolvedValue(node('r2', 'comment', 'Two'));
 
     await fireEvent.click(getByRole('button', { name: 'Reply' }));
     await fireEvent.input(getByLabelText('Reply'), { target: { value: 'Two' } });
@@ -373,7 +373,7 @@ describe('CommentThread markdown', () => {
 
     it(`renders ${what} in a reply`, async () => {
       const { container } = await openPanel([
-        thread('c1', 'root', 'Parent', [node('r1', 'comment-reply', text)])
+        thread('c1', 'root', 'Parent', [node('r1', 'comment', text)])
       ]);
       check(body(container, 'r1'));
       expect(body(container, 'r1').textContent).not.toContain(text);

@@ -200,7 +200,7 @@ export class CommentsStore {
       for (const root of knownRoots) this.scheduleRefresh(root);
       return;
     }
-    if (isA(nodeType, 'comment') || isA(nodeType, 'comment-reply')) this.refreshAll();
+    if (isA(nodeType, 'comment')) this.refreshAll();
   }
 
   /**
