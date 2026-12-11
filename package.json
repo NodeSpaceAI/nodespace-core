@@ -93,6 +93,7 @@
     "homebrew:formula-drift-check": "bun run scripts/update-homebrew-formula.ts drift-check",
     "install-script:drift-check": "bun run scripts/publish-install-script.ts drift-check",
     "merge": "bun run scripts/merge-pr.ts",
+    "worktree": "bun run scripts/worktree.ts",
     "prepare": "husky && bun run scripts/setup-rust-tooling.ts",
     "audit": "bun scripts/audit-npm.ts"
   },

@@ -150,6 +150,9 @@ packages/agent/tests/stage1-compound-intent-latest.txt
 .cargo/config.toml
 .cargo/rustc-wrapper
 
+# Issue worktrees and the merge gate's checkout, made by `bun run worktree` and scripts/merge-pr.ts
+.worktrees/
+
 # The declarations Claude Code lays beside a plugin it loads from a folder
 packages/skill/plugins/*/.claude-plugin/types/
 packages/skill/plugins/*/tsconfig.json

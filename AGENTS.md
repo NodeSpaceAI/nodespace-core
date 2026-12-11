@@ -4,7 +4,7 @@ This guide holds what an agent needs to start and the rules the NodeSpace standa
 
 ## Mandatory Startup Sequence
 
-**Before any task, read the skill "Working an Issue in nodespace-core" and follow it step by step**, including its sequence for resuming from a WIP handoff commit. The team's work is tracked in NodeSpace, not in GitHub issues ("NodeSpace engineering standards").
+**Before any task, read the skill "Working an Issue in nodespace-core" and follow it step by step**, including its sequence for resuming from a WIP handoff commit. Every agent, in any harness, creates its issue worktree with `bun run worktree <name>`, which makes `.worktrees/<name>` on branch `worktree-<name>`, installs it and prints its path, and removes it after the merge with `bun run worktree remove <name>`. The team's work is tracked in NodeSpace, not in GitHub issues ("NodeSpace engineering standards").
 
 ## CRITICAL: Existing Data Is Kept - No Migration or Compatibility Code
 

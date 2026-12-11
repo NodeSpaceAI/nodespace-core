@@ -13,7 +13,7 @@
 // A round:
 //
 // - Stacks every queued PR, in queue order, onto current main in one
-//   persistent gate checkout (`.claude/worktrees/_gate`), whose target/ stays
+//   persistent gate checkout (`.worktrees/_gate`), whose target/ stays
 //   warm so a round recompiles only what changed since the last. A PR that
 //   conflicts with main or with a PR ahead of it is ejected, with a PR
 //   comment, and the stack carries on without it.
@@ -108,7 +108,7 @@ const WAITER_CHECKOUT_WAIT_MS = 5 * 1000;
 const EJECT_TAIL_LINES = 40;
 
 /** The persistent gate checkout, relative to the main repository root. */
-export const GATE_CHECKOUT = join(".claude", "worktrees", "_gate");
+export const GATE_CHECKOUT = join(".worktrees", "_gate");
 
 /** git options that disable repo hooks; see `git()` for why the gate needs them. */
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
@@ -758,7 +758,7 @@ async function main(): Promise<void> {
 
   // Unpushed work in the caller's checkout is not what gets tested. Say so
   // rather than let a green gate imply it covered local commits.
-  // EnterWorktree names the local branch `worktree-<name>` for remote <name>.
+  // `bun run worktree` (worktree.ts) names the local branch `worktree-<name>` for remote <name>.
   const localBranch = await git(here, "rev-parse", "--abbrev-ref", "HEAD");
   const pushedHead = await remoteHead(here, info.headRefName);
   if (pushedHead === null) fail(`${info.headRefName} was not found on origin.`);
