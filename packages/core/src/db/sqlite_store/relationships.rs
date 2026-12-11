@@ -146,7 +146,7 @@ fn builtin_exclusion_sql(column: &str) -> String {
 /// by the type registry, not by a schema node of their own. The declared
 /// target still travels in the edge's properties, which is where a
 /// declaration is read back from.
-fn declaration_out_node<'a>(schema_id: &'a str, rel: &'a SchemaRelationship) -> &'a str {
+pub(crate) fn declaration_out_node<'a>(schema_id: &'a str, rel: &'a SchemaRelationship) -> &'a str {
     match rel.target_type.as_deref() {
         Some(target) if !crate::models::CoreNodeType::Schema.is_exactly(target) => target,
         _ => schema_id,

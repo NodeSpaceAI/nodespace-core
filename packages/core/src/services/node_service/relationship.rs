@@ -1363,8 +1363,6 @@ impl NodeService {
         .await
     }
 
-    /// [`Self::write_relationship_in_tx`], where `comment_writer` marks the
-    /// comment operations, the one writer of a `comment_on` edge.
     /// Refuse a skill's `replaces` link that would make a chain: a skill that
     /// replaces itself, one that replaces a skill which itself replaces
     /// another, and one that is itself replaced. A reader swaps a replaced
@@ -1411,6 +1409,8 @@ impl NodeService {
         Ok(())
     }
 
+    /// [`Self::write_relationship_in_tx`], where `comment_writer` marks the
+    /// comment operations, the one writer of a `comment_on` edge.
     async fn write_relationship_in_tx_as(
         &self,
         tx: &NodeServiceTx<'_>,

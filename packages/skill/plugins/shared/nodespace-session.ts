@@ -324,9 +324,11 @@ function skillsOf(listing: unknown): Skill[] {
 }
 
 /**
- * How a queue is run for this checkout's project alone. A queue names no
- * project, so without the filter the next item may be another project's. The
- * id stands outside the marker, so one that is not an id's shape is left out.
+ * How a queue is run, and a skill searched for, for this checkout's project
+ * alone. A queue names no project, so without the filter the next item may be
+ * another project's; a search without the scope returns the shipped skill the
+ * project's own replaces. The id stands outside the marker, so one that is
+ * not an id's shape is left out.
  */
 function projectFilter(id: string): string[] {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
@@ -337,6 +339,7 @@ function projectFilter(id: string): string[] {
 
   return [
     `A queue holds every project's work. Take this project's only: add \`--filters '${filters}'\` to each \`nodespace query run\`.`,
+    `A skill the project has its own version of is replaced by it: add \`--scope ${id}\` to each \`nodespace skill find\`, so a search returns the project's skill and not the one it replaces.`,
     '',
   ]
 }

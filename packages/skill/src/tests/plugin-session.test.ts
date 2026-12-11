@@ -276,6 +276,9 @@ describe('a session, whichever harness it runs in', () => {
       `add \`--filters '[{"type":"relationship","operator":"equals","path":["project"],"node_id":"p1"}]'\` to each \`nodespace query run\``
     );
     expect(marked).not.toContain('--filters');
+    // A skill search within the project returns the project's own skill in
+    // place of the shipped one it replaces.
+    expect(section).toContain('add `--scope p1` to each `nodespace skill find`');
   });
 
   // Each cause gives its own line, so a session that lost its list says why.
@@ -341,6 +344,7 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(section).toContain('Project for this checkout: Widgets');
     expect(section).not.toContain('--filters');
+    expect(section).not.toContain('--scope');
     expect(section).not.toContain('rm -rf');
   });
 

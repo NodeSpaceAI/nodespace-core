@@ -66,13 +66,7 @@ fn declare_skill_replacement(conn: &libsql::Connection) -> StepFuture<'_> {
                 .iter()
                 .find(|rel| rel.name == name)
                 .with_context(|| format!("the core skill schema declares no '{name}'"))?;
-            // A declaration with no target type, or one naming the schema
-            // meta-type, points back at its own schema; any other at its
-            // target type's schema node.
-            let out_node = match declaration.target_type.as_deref() {
-                Some(target) if !crate::models::CoreNodeType::Schema.is_exactly(target) => target,
-                _ => schema_id,
-            };
+            let out_node = crate::db::sqlite_store::declaration_out_node(schema_id, declaration);
             added += conn
                 .execute(
                     "INSERT INTO relationship (id, in_node, out_node, relationship_type, \

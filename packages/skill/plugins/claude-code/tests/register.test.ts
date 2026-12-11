@@ -364,6 +364,9 @@ describe('session start', () => {
     expect(section?.text).toContain(
       `add \`--filters '[{"type":"relationship","operator":"equals","path":["project"],"node_id":"p1"}]'\` to each \`nodespace query run\``,
     )
+    // A skill search within the project returns the project's own skill in
+    // place of the shipped one it replaces.
+    expect(section?.text).toContain('add `--scope p1` to each `nodespace skill find`')
   })
 
   test('an id that is not an id is not written into the filter', async ($, on) => {
@@ -375,6 +378,7 @@ describe('session start', () => {
 
     expect(section).toContain('Project for this checkout: Widgets')
     expect(section).not.toContain('--filters')
+    expect(section).not.toContain('--scope')
     expect(section).not.toContain('rm -rf')
   })
 
