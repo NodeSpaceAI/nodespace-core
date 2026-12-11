@@ -1,7 +1,8 @@
 /**
- * The textarea that shows an edit session, in real Chromium: a textarea removed while
- * focused blurs synchronously there, still connected, and that blur must not end the
- * session the row's next textarea takes over. Leaving the textarea does end it.
+ * The textarea that shows an edit session, in a real browser (Chromium and WebKit). In
+ * Chromium a textarea removed while focused blurs synchronously, still connected; WebKit
+ * fires no blur. Either way, removal must not end the session the row's next textarea
+ * takes over, and must end it when none does. Leaving the textarea ends it too.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { TextareaController } from '$lib/design/components/textarea-controller';

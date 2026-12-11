@@ -13,8 +13,9 @@
  * session applies it once, when it mounts or, for a textarea already mounted, when the
  * request is made, and turns it into the session's selection. A textarea that mounts
  * later for the same session (a remount when the row's component changes) restores that
- * selection. Only the surface attached to the session can close it on blur, so the blur
- * a textarea fires while it is being removed does not end the session it handed over.
+ * selection. Only the surface attached to the session can close it: when the person
+ * leaves the textarea, or when the textarea is removed and no other textarea took the
+ * session over in the same DOM update.
  *
  * Components derive their editing state from `editingNodeId` and `editingPaneId`.
  */
@@ -220,7 +221,7 @@ export const focusManager = {
     session.selection = selection;
   },
 
-  /** Close the session when its attached textarea loses focus. */
+  /** Close the session if `surface` is still the textarea attached to it. */
   closeFromSurface(surface: EditSurface): void {
     if (_session && _session.surface === surface) {
       _session = null;
