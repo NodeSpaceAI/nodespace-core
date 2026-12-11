@@ -12,6 +12,24 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
 
+# The tests that load the real embedding model run one at a time. Each test is
+# its own process, and on the CPU (`NODESPACE_FORCE_CPU=1`, or a machine with
+# no GPU) llama.cpp gives every process one worker thread per core, which
+# spin-wait at a barrier after each step of the model. Several such processes
+# at once leave the workers waiting on threads the scheduler has parked, and
+# the run slows by two orders of magnitude: a test that passes alone in 2s
+# reached the 5-minute limit when its module ran in parallel. One at a time,
+# these tests take about 25s together on the CPU.
+[test-groups]
+embedding-model = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = """
+package(nodespace-core) & binary(it)
+& (test(/^type_offered_skills_test::/) | test(/^find_skills_schema_metadata_test::/))
+"""
+test-group = "embedding-model"
+
 # `cargo run`s the SKILL.md generator, which waits on the cargo build lock while
 # other crates compile: up to 213s seen in a loaded gate.
 [[profile.default.overrides]]

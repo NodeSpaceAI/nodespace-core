@@ -4,7 +4,8 @@
 //!
 //! End to end through `find_skills` and `find_skill_guidance`, with the real
 //! embedding model and every core schema embedded, so a type is brought into
-//! play the way a real request brings it. The offered skills here are named
+//! play the way a real request brings it. Reading a node searches nothing, so
+//! that test loads no model. The offered skills here are named
 //! and described so that their own text does not match the requests: each
 //! can reach a result only through its type.
 
@@ -31,11 +32,23 @@ const UNRELATED_REQUEST: &str = "what is on my calendar this afternoon";
 
 struct Env {
     nodes: Arc<NodeService>,
-    embeddings: Arc<NodeEmbeddingService>,
+    /// `None` for a test that searches nothing: it loads no model.
+    embeddings: Option<Arc<NodeEmbeddingService>>,
     _dir: TempDir,
 }
 
 impl Env {
+    async fn without_model() -> Result<Self> {
+        let dir = TempDir::new()?;
+        let mut store = Arc::new(SqliteStore::new(dir.path().join("test.db")).await?);
+        let nodes = NodeService::new(&mut store).await?;
+        Ok(Self {
+            nodes: Arc::new(nodes),
+            embeddings: None,
+            _dir: dir,
+        })
+    }
+
     async fn new() -> Result<Self> {
         let dir = TempDir::new()?;
         let mut store = Arc::new(SqliteStore::new(dir.path().join("test.db")).await?);
@@ -52,7 +65,7 @@ impl Env {
         }
         let env = Self {
             nodes: Arc::new(nodes),
-            embeddings: Arc::new(embeddings),
+            embeddings: Some(Arc::new(embeddings)),
             _dir: dir,
         };
         // Skills whose own text matches the requests, so each request has
@@ -79,7 +92,9 @@ impl Env {
         let mut node = SkillFields::new(use_for, &["create_node"], 2).into_node(name);
         node.title = Some(name.to_string());
         self.nodes.create_node(node.clone()).await?;
-        self.embeddings.embed_root_node(&node.id).await?;
+        if let Some(embeddings) = &self.embeddings {
+            embeddings.embed_root_node(&node.id).await?;
+        }
         Ok(self.nodes.get_node(&node.id).await?.expect("skill exists"))
     }
 
@@ -95,9 +110,15 @@ impl Env {
         Ok(())
     }
 
+    fn embeddings(&self) -> &Arc<NodeEmbeddingService> {
+        self.embeddings
+            .as_ref()
+            .expect("a search needs the environment with the model")
+    }
+
     async fn find(&self, query: &str, limit: usize) -> FindSkillsOutput {
         find_skills(
-            &self.embeddings,
+            self.embeddings(),
             &self.nodes,
             FindSkillsInput {
                 query: query.to_string(),
@@ -254,7 +275,7 @@ async fn an_external_agent_receives_the_offered_skill_with_its_search_result() -
     env.link(&archive, "decision", true).await?;
 
     let guidance = find_skill_guidance(
-        &env.embeddings,
+        env.embeddings(),
         &env.nodes,
         FindSkillsInput {
             query: DECISION_REQUEST.to_string(),
@@ -280,7 +301,7 @@ async fn an_external_agent_receives_the_offered_skill_with_its_search_result() -
 
 #[tokio::test]
 async fn reading_a_type_or_a_record_adds_no_skill_through_the_type() -> Result<()> {
-    let env = Env::new().await?;
+    let env = Env::without_model().await?;
     let archive = env
         .skill(
             "Quarterly Archive Procedure",
