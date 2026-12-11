@@ -22,8 +22,19 @@
 //!
 //! No upgrade starts without twice the database's size free on the disk of
 //! the backups folder, or without a verified backup; the database is then left
-//! as it was and the refusal says why. A process that finds the marker beside a
-//! database does not open it. The daemon log records levels, step numbers,
+//! as it was. A step that fails is rolled back, and the backup is put back over
+//! the database, so the steps before it are undone too. When the runner finds
+//! the marker, because the process was killed or the disk filled, it puts the
+//! verified backup back, checks the shape hash from before, and removes the
+//! marker; with no verified backup the database was never changed. A process
+//! other than the runner that finds the marker does not open the database.
+//!
+//! Each failure is recorded beside the database ([`failure_path`], an
+//! `UpgradeFailure` with the reason, levels, hashes, step and error, and no
+//! content) and returned as a refusal, which a daemon records for the app and
+//! stops on cleanly. The runner tries again on its own once, after the first
+//! interrupted run only; any other failure waits until the person asks for a
+//! retry ([`request_retry`]), which removes the record. The daemon log records levels, step numbers,
 //! durations, row counts, the backup path, the outcome and the error text, and
 //! no content, titles or identifiers.
 //!
@@ -43,6 +54,7 @@ use crate::db::shape_level::{
     place_with, record_level, record_upgrade, Ladder, LastUpgrade, LevelRefusal, Placement,
 };
 use crate::shape_record::identify::measure;
+use nodespace_types::{UpgradeFailure, UpgradeFailureReason, UPGRADE_FAILURE_SUFFIX};
 
 pub use backup::free_space;
 pub use steps::{Step, StepFuture, STEPS};
@@ -95,6 +107,12 @@ struct Marker {
     to: u32,
     started_at: String,
     backup_path: String,
+    /// The shape hash the database held before the upgrade, which a restored
+    /// database must hold again.
+    hash_before: String,
+    /// Whether the backup was made and verified. Until it is, the database
+    /// has not been changed, so there is nothing to restore.
+    backup_verified: bool,
 }
 
 /// The upgrade notice beside the database at `db_path`, if one was written.
@@ -109,6 +127,71 @@ pub fn read_notice(db_path: &Path) -> Result<Option<LastUpgrade>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("Failed to read {}", path.display())),
     }
+}
+
+/// The record beside a database of an upgrade that did not finish.
+pub fn failure_path(db_path: &Path) -> PathBuf {
+    backup::with_suffix(db_path, UPGRADE_FAILURE_SUFFIX)
+}
+
+/// The record of an upgrade of the database at `db_path` that did not finish,
+/// if there is one.
+pub fn read_failure(db_path: &Path) -> Result<Option<UpgradeFailure>> {
+    let path = failure_path(db_path);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            Ok(Some(serde_json::from_str(&text).with_context(|| {
+                format!("Failed to read {}", path.display())
+            })?))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("Failed to read {}", path.display())),
+    }
+}
+
+/// The person's request to try an upgrade that did not finish again: removes
+/// its record, so the next open runs the upgrade.
+pub fn request_retry(db_path: &Path) -> Result<()> {
+    let path = failure_path(db_path);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("Failed to remove {}", path.display())),
+    }
+}
+
+/// Write `content` to `path` whole or not at all: to a file beside it, then
+/// renamed into place.
+fn write_whole(path: &Path, content: &str) -> Result<()> {
+    let partial = backup::with_suffix(path, ".partial");
+    std::fs::write(&partial, content)
+        .with_context(|| format!("Failed to write {}", partial.display()))?;
+    std::fs::rename(&partial, path).with_context(|| format!("Failed to write {}", path.display()))
+}
+
+/// Record `failure` beside the database, log it and return it as a refusal.
+fn failed(db_path: &Path, failure: UpgradeFailure) -> anyhow::Error {
+    tracing::error!(
+        from = failure.from_level,
+        to = failure.to_level,
+        step = failure.step,
+        reason = ?failure.reason,
+        error = %failure.error,
+        backup = failure.backup_path.as_deref().unwrap_or(""),
+        interruptions = failure.interruptions,
+        outcome = "failed",
+        "the database upgrade did not finish"
+    );
+    let written = serde_json::to_string_pretty(&failure)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| write_whole(&failure_path(db_path), &text));
+    if let Err(e) = written {
+        tracing::error!(
+            error = format!("{e:#}"),
+            "could not record the failed upgrade"
+        );
+    }
+    refused(LevelRefusal::UpgradeFailed(failure))
 }
 
 /// A refusal, as the error an open returns, so that a daemon records it like
@@ -128,6 +211,39 @@ pub async fn upgrade_if_needed(
     upgrade_with(db_path, settings, &Ladder::of_this_build()?).await
 }
 
+/// What a failure starts from: the levels, the hash before and the run's
+/// interruptions so far.
+struct Attempt<'a> {
+    from: u32,
+    to: u32,
+    hash_before: Option<String>,
+    hash_target: &'a str,
+    interruptions: u32,
+}
+
+impl Attempt<'_> {
+    fn failure(
+        &self,
+        reason: UpgradeFailureReason,
+        step: Option<u32>,
+        error: String,
+        backup_path: Option<String>,
+    ) -> UpgradeFailure {
+        UpgradeFailure {
+            reason,
+            from_level: self.from,
+            to_level: self.to,
+            step,
+            hash_before: self.hash_before.clone(),
+            hash_target: self.hash_target.to_string(),
+            error,
+            backup_path,
+            interruptions: self.interruptions,
+            failed_at: Utc::now().to_rfc3339(),
+        }
+    }
+}
+
 /// [`upgrade_if_needed`] against `ladder`.
 pub(crate) async fn upgrade_with(
     db_path: &Path,
@@ -137,24 +253,64 @@ pub(crate) async fn upgrade_with(
     if !db_path.exists() {
         return Ok(None);
     }
+    let previous = read_failure(db_path)?;
     let marker = marker_path(db_path);
-    if marker.exists() {
-        let found: Option<Marker> = std::fs::read_to_string(&marker)
+    let interruptions = if marker.exists() {
+        // The run that wrote the marker did not finish: put the database back
+        // as it was before it, then decide whether to try once more.
+        let Some(found) = std::fs::read_to_string(&marker)
             .ok()
-            .and_then(|t| serde_json::from_str(&t).ok());
-        tracing::error!(
-            marker = %marker.display(),
-            "an upgrade of this database did not finish; it is not opened"
+            .and_then(|t| serde_json::from_str::<Marker>(&t).ok())
+        else {
+            return Err(refused(LevelRefusal::UpgradeRunning));
+        };
+        let attempt = Attempt {
+            from: found.from,
+            to: found.to,
+            hash_before: Some(found.hash_before.clone()),
+            hash_target: &ladder.build_hash,
+            interruptions: previous
+                .as_ref()
+                .filter(|f| f.reason == UpgradeFailureReason::Interrupted)
+                .map_or(0, |f| f.interruptions)
+                + 1,
+        };
+        let backup = found.backup_verified.then(|| found.backup_path.clone());
+        if let Err(e) = recover(db_path, &found).await {
+            // The marker stays: the database is not to be opened until the
+            // backup is back.
+            return Err(failed(
+                db_path,
+                attempt.failure(
+                    UpgradeFailureReason::RestoreFailed,
+                    None,
+                    format!("{e:#}"),
+                    Some(found.backup_path),
+                ),
+            ));
+        }
+        let interrupted = attempt.failure(
+            UpgradeFailureReason::Interrupted,
+            None,
+            "the upgrade stopped before it finished".to_string(),
+            backup,
         );
-        return Err(refused(match found {
-            Some(m) => LevelRefusal::UpgradeInterrupted {
-                from: m.from,
-                to: m.to,
-                backup: m.backup_path,
-            },
-            None => LevelRefusal::UpgradeRunning,
-        }));
-    }
+        if attempt.interruptions > 1 {
+            return Err(failed(db_path, interrupted));
+        }
+        // Recorded before the retry, so a second interruption is counted.
+        let _ = failed(db_path, interrupted);
+        tracing::info!("retrying the interrupted upgrade once");
+        attempt.interruptions
+    } else {
+        match &previous {
+            // A retry after one interruption is still the runner's own.
+            Some(f) if f.reason == UpgradeFailureReason::Interrupted && f.interruptions == 1 => 1,
+            // Any other failure waits for the person to ask for a retry.
+            Some(f) => return Err(refused(LevelRefusal::UpgradeFailed(f.clone()))),
+            None => 0,
+        }
+    };
 
     crate::db::ensure_sqlite_vec_registered().await;
     let database = libsql::Builder::new_local(db_path)
@@ -169,9 +325,25 @@ pub(crate) async fn upgrade_with(
     }
     let from = match place_with(&conn, ladder).await? {
         Placement::Upgradable { from } => from,
-        _ => return Ok(None),
+        _ => {
+            // Nothing to upgrade: a record of an earlier attempt no longer
+            // applies.
+            request_retry(db_path)?;
+            return Ok(None);
+        }
     };
     let to = ladder.build;
+    let hash_before = measure(&conn)
+        .await
+        .context("Failed to read the database's shape")?
+        .hash;
+    let attempt = Attempt {
+        from,
+        to,
+        hash_before: Some(hash_before.clone()),
+        hash_target: &ladder.build_hash,
+        interruptions,
+    };
     let started = Instant::now();
     tracing::info!(from, to, "upgrading the database");
 
@@ -181,15 +353,15 @@ pub(crate) async fn upgrade_with(
     let needed = backup::database_size(db_path).saturating_mul(2);
     if let Some(available) = (settings.free_space)(&folder) {
         if available < needed {
-            tracing::error!(
-                from,
-                to,
-                needed,
-                available,
-                outcome = "not_started",
-                "not enough disk space to back the database up; no upgrade was started"
-            );
-            return Err(refused(LevelRefusal::NotEnoughSpace { needed, available }));
+            return Err(failed(
+                db_path,
+                attempt.failure(
+                    UpgradeFailureReason::NotEnoughSpace,
+                    None,
+                    format!("{needed} bytes needed, {available} available"),
+                    None,
+                ),
+            ));
         }
     }
 
@@ -199,15 +371,15 @@ pub(crate) async fn upgrade_with(
         &backup::name_of(started_at, from, &settings.release),
     );
     let backup_display = backup_dir.display().to_string();
-    write_marker(
-        &marker,
-        &Marker {
-            from,
-            to,
-            started_at: started_at.to_rfc3339(),
-            backup_path: backup_display.clone(),
-        },
-    )?;
+    let mut marker_content = Marker {
+        from,
+        to,
+        started_at: started_at.to_rfc3339(),
+        backup_path: backup_display.clone(),
+        hash_before,
+        backup_verified: false,
+    };
+    write_marker(&marker, &marker_content)?;
 
     if let Err(e) = take_backup(&conn, db_path, &backup_dir, from, ladder).await {
         // Nothing was changed: the backup this run made is incomplete, so it
@@ -216,33 +388,41 @@ pub(crate) async fn upgrade_with(
         let _ = std::fs::remove_dir_all(&backup_dir);
         std::fs::remove_file(&marker)
             .with_context(|| format!("Failed to remove {}", marker.display()))?;
-        tracing::error!(
-            from,
-            to,
-            error = format!("{e:#}"),
-            outcome = "not_started",
-            "the database could not be backed up; no upgrade was started"
-        );
-        return Err(refused(LevelRefusal::BackupFailed {
-            detail: format!("{e:#}"),
-        }));
+        return Err(failed(
+            db_path,
+            attempt.failure(
+                UpgradeFailureReason::BackupFailed,
+                None,
+                format!("{e:#}"),
+                None,
+            ),
+        ));
     }
+    marker_content.backup_verified = true;
+    write_marker(&marker, &marker_content)?;
     tracing::info!(backup = %backup_display, "backed the database up");
 
     for level in from + 1..=to {
         if let Err(e) = run_step(&conn, level, ladder).await {
-            tracing::error!(
-                step = level,
-                error = format!("{e:#}"),
-                backup = %backup_display,
-                outcome = "failed",
-                "an upgrade step failed and was rolled back"
-            );
-            return Err(refused(LevelRefusal::StepFailed {
-                level,
-                detail: format!("{e:#}"),
-                backup: backup_display,
-            }));
+            // The step's own transaction is rolled back; the steps before it
+            // are undone by putting the backup back.
+            drop(conn);
+            drop(database);
+            let failure = match recover(db_path, &marker_content).await {
+                Ok(()) => attempt.failure(
+                    UpgradeFailureReason::StepFailed,
+                    Some(level),
+                    format!("{e:#}"),
+                    Some(backup_display),
+                ),
+                Err(restore) => attempt.failure(
+                    UpgradeFailureReason::RestoreFailed,
+                    Some(level),
+                    format!("{e:#}; then the backup could not be put back: {restore:#}"),
+                    Some(backup_display),
+                ),
+            };
+            return Err(failed(db_path, failure));
         }
     }
 
@@ -267,6 +447,7 @@ pub(crate) async fn upgrade_with(
             "could not delete backups past keeping"
         ),
     }
+    request_retry(db_path)?;
     std::fs::remove_file(&marker)
         .with_context(|| format!("Failed to remove {}", marker.display()))?;
     tracing::info!(
@@ -280,13 +461,34 @@ pub(crate) async fn upgrade_with(
     Ok(Some(upgrade))
 }
 
+/// Put the database at `db_path` back as it was before the run `marker`
+/// describes, then remove the marker. When the backup was verified, the
+/// database is replaced by it and must hold the hash from before; when it was
+/// not, the database was never changed, and only the incomplete backup goes.
+async fn recover(db_path: &Path, marker: &Marker) -> Result<()> {
+    let backup_dir = Path::new(&marker.backup_path);
+    if marker.backup_verified {
+        backup::restore(backup_dir, db_path)?;
+        let restored = backup::measure_file(db_path).await?;
+        if restored.hash != marker.hash_before {
+            anyhow::bail!(
+                "the restored database holds shape {}, not {} as before the upgrade",
+                restored.hash,
+                marker.hash_before
+            );
+        }
+        tracing::info!(backup = %marker.backup_path, "restored the database from its backup");
+    } else {
+        let _ = std::fs::remove_dir_all(backup_dir);
+    }
+    let path = marker_path(db_path);
+    std::fs::remove_file(&path).with_context(|| format!("Failed to remove {}", path.display()))
+}
+
 /// Write the marker whole or not at all: to a file beside it, then renamed
 /// into place, so a crash mid-write never leaves a marker that cannot be read.
 fn write_marker(path: &Path, marker: &Marker) -> Result<()> {
-    let partial = backup::with_suffix(path, ".partial");
-    std::fs::write(&partial, serde_json::to_string_pretty(marker)?)
-        .with_context(|| format!("Failed to write {}", partial.display()))?;
-    std::fs::rename(&partial, path).with_context(|| format!("Failed to write {}", path.display()))
+    write_whole(path, &serde_json::to_string_pretty(marker)?)
 }
 
 /// Checkpoint the write-ahead log of the database on `conn`, copy it into
@@ -674,94 +876,273 @@ mod tests {
         );
     }
 
+    fn failure_of(e: &anyhow::Error) -> UpgradeFailure {
+        match refusal_of(e) {
+            LevelRefusal::UpgradeFailed(failure) => failure,
+            other => panic!("not an upgrade failure: {other:?}"),
+        }
+    }
+
     /// Too little disk space for the backup starts no upgrade: the database
-    /// is unchanged, there is no marker and no backup, and the refusal says
-    /// how much space is needed.
+    /// is unchanged, there is no marker and no backup, and the failure is
+    /// recorded. The next open does not try again on its own; once the person
+    /// asks for a retry, it does.
     #[tokio::test]
-    async fn too_little_disk_space_starts_no_upgrade() {
+    async fn too_little_disk_space_starts_no_upgrade_until_a_retry() {
         let dir = tempfile::tempdir().unwrap();
         let db = seeded_database(&dir).await;
         let hash = hash_of(&db).await;
         let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let ladder = ladder_to_four(&hash, &releases, STEPS_TO_FOUR);
         let before = digest(&db);
-        let settings = UpgradeSettings {
+        let cramped = UpgradeSettings {
             free_space: |_| Some(1024),
             ..settings(&dir)
         };
 
-        let e = upgrade_with(
-            &db,
-            &settings,
-            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
-        )
-        .await
-        .unwrap_err();
+        let e = upgrade_with(&db, &cramped, &ladder).await.unwrap_err();
 
-        let refusal = refusal_of(&e);
+        let failure = failure_of(&e);
+        assert_eq!(failure.reason, UpgradeFailureReason::NotEnoughSpace);
         assert!(
-            matches!(refusal, LevelRefusal::NotEnoughSpace { available: 1024, needed } if needed > 1024),
-            "{refusal:?}"
+            failure.error.ends_with("1024 available"),
+            "{}",
+            failure.error
         );
-        assert!(refusal.to_string().contains("free some space"), "{refusal}");
+        assert_eq!((failure.from_level, failure.to_level), (2, 4));
+        assert!(refusal_of(&e).to_string().contains("free some space"));
+        assert_eq!(read_failure(&db).unwrap(), Some(failure.clone()));
         assert_eq!(digest(&db), before);
         assert!(!upgrade_in_progress(&db));
-        assert!(backups_in(&settings, &db).is_empty());
+        assert!(backups_in(&cramped, &db).is_empty());
         assert_eq!(read_notice(&db).unwrap(), None);
+
+        let roomy = settings(&dir);
+        let e = upgrade_with(&db, &roomy, &ladder).await.unwrap_err();
+        assert_eq!(failure_of(&e), failure, "not retried on its own");
+        assert_eq!(digest(&db), before);
+
+        request_retry(&db).unwrap();
+        assert!(upgrade_with(&db, &roomy, &ladder).await.unwrap().is_some());
+        assert_eq!(read_failure(&db).unwrap(), None);
     }
 
-    /// A step that fails, or leaves a shape no release made at its level, is
-    /// rolled back: the database stays at the level before it, and the marker
-    /// stays for the restore.
+    /// A step that fails, or leaves a shape no release made at its level,
+    /// puts the database back as it was before the upgrade: the steps before
+    /// it are undone too. The failure names the step and the backup, the
+    /// marker is gone, and the next open does not run the step again.
     #[tokio::test]
-    async fn a_failed_step_is_rolled_back() {
+    async fn a_failed_step_restores_the_backup_and_is_not_retried() {
         for (run, expected) in [
             (
                 failing_step as for<'c> fn(&'c libsql::Connection) -> StepFuture<'c>,
                 "fails on purpose",
             ),
-            (shape_breaking_step, "which is not a shape of level 3"),
+            (shape_breaking_step, "which is not a shape of level 4"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let db = seeded_database(&dir).await;
             let hash = hash_of(&db).await;
-            let releases = [release("0.3.17", 2, &hash)];
-            let steps = [Step {
-                level: 3,
-                entries: &["test-three"],
-                run,
-            }];
-            let ladder = Ladder {
-                build: 3,
-                floor: 2,
-                build_hash: hash.clone(),
-                releases: &releases,
-                steps: &steps,
-            };
+            let titles = query_titles(&db).await;
+            let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+            let steps = [
+                STEPS_TO_FOUR[0],
+                Step {
+                    level: 4,
+                    entries: &["test-four"],
+                    run,
+                },
+            ];
+            let ladder = ladder_to_four(&hash, &releases, &steps);
 
             let e = upgrade_with(&db, &settings(&dir), &ladder)
                 .await
                 .unwrap_err();
 
-            let refusal = refusal_of(&e);
-            assert!(
-                matches!(&refusal, LevelRefusal::StepFailed { level: 3, detail, .. } if detail.contains(expected)),
-                "{refusal:?}"
-            );
+            let failure = failure_of(&e);
+            assert_eq!(failure.reason, UpgradeFailureReason::StepFailed);
+            assert_eq!(failure.step, Some(4));
+            assert!(failure.error.contains(expected), "{}", failure.error);
+            assert_eq!(failure.hash_before.as_deref(), Some(hash.as_str()));
+            let backup = failure.backup_path.clone().expect("the backup");
+            assert!(refusal_of(&e).to_string().contains(&backup));
+            assert_eq!(read_failure(&db).unwrap(), Some(failure.clone()));
+            assert!(!upgrade_in_progress(&db));
             let conn = connect(&db).await;
             assert_eq!(stored(&conn).await.unwrap(), Some((2, hash.clone())));
             assert_eq!(measure(&conn).await.unwrap().hash, hash);
-            assert!(upgrade_in_progress(&db));
+            drop(conn);
+            assert_eq!(query_titles(&db).await, titles, "step 3 is undone");
+
+            let e = upgrade_with(&db, &settings(&dir), &ladder)
+                .await
+                .unwrap_err();
+            assert_eq!(failure_of(&e), failure, "not retried on its own");
+            assert_eq!(query_titles(&db).await, titles);
         }
     }
 
-    /// While the marker is beside a database, the runner refuses it as an
-    /// upgrade that did not finish, naming the backup, and any other open
-    /// refuses it as being upgraded; neither writes to it.
+    /// A step that stops the run as a killed daemon would: after step 3 has
+    /// committed and before step 4 finishes.
+    fn killed_step(_conn: &libsql::Connection) -> StepFuture<'_> {
+        Box::pin(async move { panic!("the daemon was killed") })
+    }
+
+    /// Run the upgrade to level 4 in a task whose step 4 is killed, as a
+    /// daemon killed mid-upgrade would leave it.
+    async fn run_killed(db: &Path, settings: &UpgradeSettings, hash: &str) {
+        let (db, settings, hash) = (db.to_path_buf(), settings.clone(), hash.to_string());
+        let result = tokio::spawn(async move {
+            let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+            let steps = [
+                STEPS_TO_FOUR[0],
+                Step {
+                    level: 4,
+                    entries: &["test-four"],
+                    run: killed_step,
+                },
+            ];
+            let _ = upgrade_with(&db, &settings, &ladder_to_four(&hash, &releases, &steps)).await;
+        })
+        .await;
+        assert!(result.is_err(), "the run was killed");
+    }
+
+    /// A daemon killed mid-upgrade leaves the marker; the next open puts the
+    /// backup back, with the shape from before, and tries once more.
+    #[tokio::test]
+    async fn an_interrupted_upgrade_is_restored_and_retried_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let settings = settings(&dir);
+        run_killed(&db, &settings, &hash).await;
+        assert!(upgrade_in_progress(&db));
+        assert!(query_titles(&db)
+            .await
+            .iter()
+            .all(|(content, _)| content == "step three"));
+
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let upgrade = upgrade_with(
+            &db,
+            &settings,
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap()
+        .expect("the retry upgrades it");
+
+        assert_eq!(
+            (upgrade.from, upgrade.to),
+            (2, 4),
+            "from the restored level"
+        );
+        assert!(!upgrade_in_progress(&db));
+        assert_eq!(read_failure(&db).unwrap(), None);
+        assert_eq!(stored(&connect(&db).await).await.unwrap(), Some((4, hash)));
+        for (_, title) in query_titles(&db).await {
+            assert_eq!(title, "step three then four");
+        }
+    }
+
+    /// A second interruption in a row is not retried: the database is put
+    /// back as it was, the failure is recorded, and every open refuses it
+    /// until the person asks for a retry.
+    #[tokio::test]
+    async fn a_second_interruption_waits_for_the_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let titles = query_titles(&db).await;
+        let settings = settings(&dir);
+        run_killed(&db, &settings, &hash).await;
+        // The automatic retry is killed too.
+        run_killed(&db, &settings, &hash).await;
+        assert!(upgrade_in_progress(&db));
+
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let ladder = ladder_to_four(&hash, &releases, STEPS_TO_FOUR);
+        let e = upgrade_with(&db, &settings, &ladder).await.unwrap_err();
+
+        let failure = failure_of(&e);
+        assert_eq!(failure.reason, UpgradeFailureReason::Interrupted);
+        assert_eq!(failure.interruptions, 2);
+        assert_eq!(failure.hash_before.as_deref(), Some(hash.as_str()));
+        assert!(failure.backup_path.is_some());
+        assert!(!upgrade_in_progress(&db));
+        let conn = connect(&db).await;
+        assert_eq!(stored(&conn).await.unwrap(), Some((2, hash.clone())));
+        assert_eq!(measure(&conn).await.unwrap().hash, hash);
+        drop(conn);
+        assert_eq!(query_titles(&db).await, titles);
+        let before = digest(&db);
+
+        let e = upgrade_with(&db, &settings, &ladder).await.unwrap_err();
+        assert_eq!(failure_of(&e), failure);
+        assert_eq!(digest(&db), before);
+
+        request_retry(&db).unwrap();
+        assert!(upgrade_with(&db, &settings, &ladder)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    /// The failure report holds the levels, the hashes, the step and the
+    /// error, and nothing the database holds.
+    #[tokio::test]
+    async fn the_failure_report_holds_no_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let titles = query_titles(&db).await;
+        let releases = [release("0.3.17", 2, &hash)];
+        let steps = [Step {
+            level: 3,
+            entries: &["test-three"],
+            run: failing_step,
+        }];
+        let ladder = Ladder {
+            build: 3,
+            floor: 2,
+            build_hash: "the-target".to_string(),
+            releases: &releases,
+            steps: &steps,
+        };
+        let failure = failure_of(
+            &upgrade_with(&db, &settings(&dir), &ladder)
+                .await
+                .unwrap_err(),
+        );
+
+        let report = failure.report();
+        for expected in [
+            "StepFailed",
+            "levels: 2 to 3",
+            "step: 3",
+            hash.as_str(),
+            "the-target",
+            "fails on purpose",
+        ] {
+            assert!(report.contains(expected), "{expected} in {report}");
+        }
+        for (content, title) in titles {
+            for text in [content, title] {
+                assert!(
+                    text.is_empty() || !report.contains(&text),
+                    "{text} in {report}"
+                );
+            }
+        }
+    }
+
+    /// While the marker is beside a database, any open but the runner's
+    /// refuses it as being upgraded, and does not write to it.
     #[tokio::test]
     async fn a_database_with_the_marker_beside_it_is_not_opened() {
         let dir = tempfile::tempdir().unwrap();
         let db = seeded_database(&dir).await;
-        let hash = hash_of(&db).await;
         write_marker(
             &marker_path(&db),
             &Marker {
@@ -769,23 +1150,12 @@ mod tests {
                 to: 3,
                 started_at: Utc::now().to_rfc3339(),
                 backup_path: "/backups/x".to_string(),
+                hash_before: "h".to_string(),
+                backup_verified: false,
             },
         )
         .unwrap();
         let before = digest(&db);
-
-        let releases = [release("0.3.17", 2, &hash)];
-        let e = upgrade_with(&db, &settings(&dir), &ladder_to_four(&hash, &releases, &[]))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            refusal_of(&e),
-            LevelRefusal::UpgradeInterrupted {
-                from: 2,
-                to: 3,
-                backup: "/backups/x".to_string()
-            }
-        );
 
         let e = SqliteStore::new(db.clone()).await.err().expect("refused");
         let refusal = refusal_of(&e);

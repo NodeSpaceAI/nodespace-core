@@ -43,6 +43,8 @@
 
 use std::fmt;
 
+use nodespace_types::{UpgradeFailure, UpgradeFailureReason};
+
 use anyhow::{Context, Result};
 
 use crate::db::upgrade::Step;
@@ -134,19 +136,9 @@ pub enum LevelRefusal {
     /// The upgrade-in-progress marker is beside it: another process is
     /// upgrading it.
     UpgradeRunning,
-    /// An upgrade of it started and did not finish: the marker the runner
-    /// writes first is still beside it.
-    UpgradeInterrupted { from: u32, to: u32, backup: String },
-    /// Too little disk space for a backup and an upgrade: none was started.
-    NotEnoughSpace { needed: u64, available: u64 },
-    /// The backup could not be made or verified: no upgrade was started.
-    BackupFailed { detail: String },
-    /// An upgrade step failed; its transaction was rolled back.
-    StepFailed {
-        level: u32,
-        detail: String,
-        backup: String,
-    },
+    /// An upgrade of it did not finish, and the runner does not retry it on
+    /// its own: the record says why, and the database is as it was before.
+    UpgradeFailed(UpgradeFailure),
 }
 
 impl fmt::Display for LevelRefusal {
@@ -212,31 +204,49 @@ impl fmt::Display for LevelRefusal {
                 "this database is being upgraded by NodeSpace. It has not been changed: open \
                  it again once the upgrade is done"
             ),
-            LevelRefusal::UpgradeInterrupted { from, to, backup } => write!(
-                f,
-                "an upgrade of this database from shape level {from} to {to} did not finish. \
-                 A copy of it from before the upgrade is kept at {backup}"
-            ),
-            LevelRefusal::NotEnoughSpace { needed, available } => write!(
-                f,
-                "this database needs an upgrade, and there is not enough disk space to back \
-                 it up first ({needed} bytes needed, {available} available). It has not been \
-                 changed: free some space and open it again"
-            ),
-            LevelRefusal::BackupFailed { detail } => write!(
-                f,
-                "this database needs an upgrade, and its backup could not be made ({detail}). \
-                 It has not been changed and no upgrade was started"
-            ),
-            LevelRefusal::StepFailed {
-                level,
-                detail,
-                backup,
-            } => write!(
-                f,
-                "the upgrade of this database to shape level {level} failed ({detail}). A copy \
-                 of it from before the upgrade is kept at {backup}"
-            ),
+            LevelRefusal::UpgradeFailed(failure) => {
+                let (from, to) = (failure.from_level, failure.to_level);
+                match failure.reason {
+                    UpgradeFailureReason::NotEnoughSpace => write!(
+                        f,
+                        "this database needs an upgrade from shape level {from} to {to}, and \
+                         there is not enough disk space to back it up first. It has not been \
+                         changed: free some space, then retry"
+                    )?,
+                    UpgradeFailureReason::BackupFailed => write!(
+                        f,
+                        "this database needs an upgrade from shape level {from} to {to}, and \
+                         its backup could not be made. It has not been changed: retry, or copy \
+                         the report to get help"
+                    )?,
+                    UpgradeFailureReason::StepFailed => write!(
+                        f,
+                        "the upgrade of this database from shape level {from} to {to} did not \
+                         finish: a step failed. Your data is as it was before the upgrade: \
+                         retry, or copy the report to get help"
+                    )?,
+                    UpgradeFailureReason::Interrupted => write!(
+                        f,
+                        "the upgrade of this database from shape level {from} to {to} was \
+                         interrupted twice. Your data is as it was before the upgrade: retry, or \
+                         copy the report to get help"
+                    )?,
+                    UpgradeFailureReason::RestoreFailed => write!(
+                        f,
+                        "the upgrade of this database from shape level {from} to {to} did not \
+                         finish, and its backup could not be put back. It is not opened: copy \
+                         the report to get help"
+                    )?,
+                }
+                match &failure.backup_path {
+                    Some(backup) => write!(
+                        f,
+                        ". A copy of it from before the upgrade is kept at {backup} ({})",
+                        failure.error
+                    ),
+                    None => write!(f, " ({})", failure.error),
+                }
+            }
         }
     }
 }

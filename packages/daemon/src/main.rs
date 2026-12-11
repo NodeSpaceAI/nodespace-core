@@ -1685,21 +1685,34 @@ mod open_default_database_tests {
         assert!(!marker.exists());
     }
 
-    /// A default whose upgrade did not finish is not opened at startup: the
-    /// runner refuses it before anything is written, the refusal is recorded
-    /// for the app like any incompatible database, and the daemon stops with
-    /// exit status 0 rather than restarting into it.
+    /// A default whose upgrade did not finish, and waits for the person to
+    /// retry it, is not opened at startup: the refusal is recorded for the app
+    /// with the failure, so it can offer the retry and the report, and the
+    /// daemon stops with exit status 0 rather than restarting into it.
     #[tokio::test]
-    async fn a_default_left_mid_upgrade_is_refused_and_left_unchanged() {
+    async fn a_default_whose_upgrade_failed_is_refused_and_left_unchanged() {
         use nodespace_core::db::schema::SchemaMismatch;
         use nodespace_core::db::shape_level::LevelRefusal;
+        use nodespace_types::{UpgradeFailure, UpgradeFailureReason};
 
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("default.sqlite");
         database_changed_by_hand(&db_path, &[]).await;
+        let failure = UpgradeFailure {
+            reason: UpgradeFailureReason::StepFailed,
+            from_level: 2,
+            to_level: 3,
+            step: Some(3),
+            hash_before: Some("before".to_string()),
+            hash_target: "target".to_string(),
+            error: "a step failed".to_string(),
+            backup_path: Some("/backups/b".to_string()),
+            interruptions: 0,
+            failed_at: "2027-01-01T00:00:00Z".to_string(),
+        };
         std::fs::write(
-            nodespace_core::db::upgrade::marker_path(&db_path),
-            r#"{"from":2,"to":3,"startedAt":"2027-01-01T00:00:00Z","backupPath":"/backups/b"}"#,
+            nodespace_core::db::upgrade::failure_path(&db_path),
+            serde_json::to_string(&failure).unwrap(),
         )
         .unwrap();
         let before = sha256(&db_path);
@@ -1713,7 +1726,7 @@ mod open_default_database_tests {
         )
         .await
         {
-            Ok(_) => panic!("a default left mid-upgrade must stop startup"),
+            Ok(_) => panic!("a default whose upgrade failed must stop startup"),
             Err(e) => e,
         };
 
@@ -1721,15 +1734,12 @@ mod open_default_database_tests {
             .unwrap_or_else(|| panic!("expected a SchemaMismatch, got: {err:#}"));
         assert_eq!(
             mismatch.level,
-            Some(LevelRefusal::UpgradeInterrupted {
-                from: 2,
-                to: 3,
-                backup: "/backups/b".to_string()
-            })
+            Some(LevelRefusal::UpgradeFailed(failure.clone()))
         );
         let recorded: nodespace_types::IncompatibleDatabase =
             serde_json::from_slice(&std::fs::read(&marker).expect("the marker is written"))
                 .unwrap();
+        assert_eq!(recorded.upgrade_failure, Some(failure));
         assert!(
             recorded.detail.contains("/backups/b"),
             "{}",

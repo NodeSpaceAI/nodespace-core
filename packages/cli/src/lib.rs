@@ -1277,6 +1277,7 @@ mod connect_failure_tests {
             database_path: "/h/.nodespace/database/nodespace.db".into(),
             detail: "relationship: missing column".into(),
             detected_at: "2026-10-19T10:00:00Z".into(),
+            upgrade_failure: None,
         }
     }
 
@@ -1432,6 +1433,7 @@ mod connect_failure_tests {
             database_path: "/h/.nodespace/databases.toml".into(),
             detail: "the file is empty".into(),
             detected_at: "2026-11-03T10:00:00Z".into(),
+            upgrade_failure: None,
         };
         let msg = not_running_message(std::path::Path::new("/s.sock"), Some(&m), None);
         assert!(msg.contains("/h/.nodespace/databases.toml"), "{msg}");

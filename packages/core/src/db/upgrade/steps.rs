@@ -21,6 +21,7 @@ use crate::shape_record::change_log::StepRef;
 pub type StepFuture<'c> = BoxFuture<'c, Result<u64>>;
 
 /// One upgrade step.
+#[derive(Clone, Copy)]
 pub struct Step {
     /// The level the step takes a database to, from the level below it.
     pub level: u32,

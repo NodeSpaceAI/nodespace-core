@@ -13,7 +13,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sha2::{Digest, Sha256};
 
 use crate::db::shape_level::Ladder;
-use crate::shape_record::identify::measure;
+use crate::shape_record::identify::{measure, MeasuredShape};
 
 /// The format of the time a backup folder's name starts with, in UTC.
 const TIME_FORMAT: &str = "%Y%m%dT%H%M%SZ";
@@ -120,12 +120,11 @@ pub(crate) fn copy(db_path: &Path, backup_dir: &Path) -> Result<PathBuf> {
     Ok(copy)
 }
 
-/// Check that the copy at `copy` opens read-only and holds a shape `ladder`
-/// knows at `level`.
-pub(crate) async fn verify(copy: &Path, level: u32, ladder: &Ladder<'_>) -> Result<()> {
-    let has_wal = with_suffix(copy, "-wal").exists();
+/// The shape of the database file at `path`, read through a read-only open.
+pub(crate) async fn measure_file(path: &Path) -> Result<MeasuredShape> {
+    let has_wal = with_suffix(path, "-wal").exists();
     let uri = crate::db::required_extensions::read_only_uri(
-        copy,
+        path,
         if has_wal { "mode=ro" } else { "immutable=1" },
     )?;
     let flags = libsql::OpenFlags::from_bits_retain(
@@ -135,18 +134,60 @@ pub(crate) async fn verify(copy: &Path, level: u32, ladder: &Ladder<'_>) -> Resu
         .flags(flags)
         .build()
         .await
-        .with_context(|| format!("Failed to open the backup {} read-only", copy.display()))?;
+        .with_context(|| format!("Failed to open {} read-only", path.display()))?;
     let conn = database
         .connect()
-        .with_context(|| format!("Failed to open the backup {} read-only", copy.display()))?;
-    let measured = measure(&conn)
+        .with_context(|| format!("Failed to open {} read-only", path.display()))?;
+    measure(&conn)
         .await
-        .with_context(|| format!("Failed to read the shape of the backup {}", copy.display()))?;
+        .with_context(|| format!("Failed to read the shape of {}", path.display()))
+}
+
+/// Check that the copy at `copy` opens read-only and holds a shape `ladder`
+/// knows at `level`.
+pub(crate) async fn verify(copy: &Path, level: u32, ladder: &Ladder<'_>) -> Result<()> {
+    let measured = measure_file(copy).await?;
     if !ladder.knows_measured(level, &measured) {
         bail!(
             "the backup holds shape {}, which is not a shape of level {level}",
             measured.hash
         );
+    }
+    Ok(())
+}
+
+/// Put the backup in `backup_dir` back over the database at `db_path`, which
+/// no connection holds open. The database's own sidecar files go first, since
+/// they belong to the file being replaced; the backup's copy is then renamed
+/// into place, so the database file is always one or the other whole, and
+/// the backup's sidecar files follow it. The backup is left as it was.
+pub(crate) fn restore(backup_dir: &Path, db_path: &Path) -> Result<()> {
+    let name = db_path
+        .file_name()
+        .with_context(|| format!("{} names no file", db_path.display()))?;
+    let copy = backup_dir.join(name);
+    if !copy.exists() {
+        bail!("the backup {} is missing", copy.display());
+    }
+    let incoming = with_suffix(db_path, ".restoring");
+    std::fs::copy(&copy, &incoming)
+        .with_context(|| format!("Failed to copy {}", copy.display()))?;
+    for sidecar in SIDECARS {
+        let own = with_suffix(db_path, sidecar);
+        match std::fs::remove_file(&own) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("Failed to remove {}", own.display())),
+        }
+    }
+    std::fs::rename(&incoming, db_path)
+        .with_context(|| format!("Failed to put the backup back at {}", db_path.display()))?;
+    for sidecar in SIDECARS {
+        let from = with_suffix(&copy, sidecar);
+        if from.exists() {
+            std::fs::copy(&from, with_suffix(db_path, sidecar))
+                .with_context(|| format!("Failed to copy {}", from.display()))?;
+        }
     }
     Ok(())
 }

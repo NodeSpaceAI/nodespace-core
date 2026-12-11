@@ -1,5 +1,6 @@
 // Generated from `packages/nodespace-types` by `bun run gen:types`. Do not edit.
 import type { IncompatibleDatabaseKind } from './incompatible-database-kind';
+import type { UpgradeFailure } from './upgrade-failure';
 
 /**
  * The daemon's default database could not be opened by this version of
@@ -28,4 +29,10 @@ export type IncompatibleDatabase = {
    * When the daemon refused the database, RFC 3339.
    */
   detectedAt: string;
+  /**
+   * When the refusal is an upgrade that did not finish: why, and what the
+   * person can copy to get help. The database is then as it was before the
+   * upgrade, and a retry is the way forward, not moving it aside.
+   */
+  upgradeFailure: UpgradeFailure | null;
 };
