@@ -917,14 +917,7 @@ impl SqliteStore {
         let mut rows = tx
             .conn()
             .query(
-                r#"WITH RECURSIVE up(node_id) AS (
-                    SELECT ?2
-                    UNION
-                    SELECT r.in_node FROM relationship r
-                    JOIN up u ON r.out_node = u.node_id
-                    WHERE r.relationship_type = 'has_child'
-                )
-                SELECT 1 FROM up WHERE node_id = ?1 LIMIT 1"#,
+                IS_ANCESTOR_SQL,
                 libsql::params![ancestor_id.to_string(), node_id.to_string()],
             )
             .await
@@ -932,6 +925,18 @@ impl SqliteStore {
         Ok(rows.next().await?.is_some())
     }
 }
+
+/// Walks `has_child` edges upward from `?2` to check whether `?1` is an
+/// ancestor. `CROSS JOIN` keeps the frontier outside so each step probes
+/// `idx_rel_out` instead of scanning `idx_rel_type`.
+const IS_ANCESTOR_SQL: &str = r#"WITH RECURSIVE up(node_id) AS (
+    SELECT ?2
+    UNION
+    SELECT r.in_node FROM up u
+    CROSS JOIN relationship r
+      ON r.out_node = u.node_id AND r.relationship_type = 'has_child'
+)
+SELECT 1 FROM up WHERE node_id = ?1 LIMIT 1"#;
 
 fn row_to_conflict_record(row: &libsql::Row) -> Result<ConflictRecord> {
     let id: String = row.get(0)?;
@@ -1098,5 +1103,34 @@ mod tests {
                 "no conflict_participant rows may survive a rolled-back record_conflict, but found some for '{node_id}'"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn is_ancestor_walk_does_not_scan_idx_rel_type() {
+        let (store, _tmp, _db_path) = test_store().await;
+        let mut rows = store
+            .read()
+            .await
+            .unwrap()
+            .query(
+                &format!("EXPLAIN QUERY PLAN {IS_ANCESTOR_SQL}"),
+                libsql::params!["a".to_string(), "b".to_string()],
+            )
+            .await
+            .unwrap();
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            let d: String = row.get(3).unwrap();
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("idx_rel_out"),
+            "IS_ANCESTOR_SQL must probe idx_rel_out; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "IS_ANCESTOR_SQL must not scan idx_rel_type; plan was: {detail}"
+        );
     }
 }

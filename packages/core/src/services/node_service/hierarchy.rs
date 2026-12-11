@@ -170,6 +170,30 @@ impl NodeService {
             .0)
     }
 
+    /// Fetch all data needed to traverse several subtrees in one batched pass:
+    /// a `node_id → Node` map and a `parent_id → sorted child_ids` adjacency list
+    /// covering every root in `root_ids` and all of their descendants.
+    pub async fn get_subtrees_data(
+        &self,
+        root_ids: &[String],
+    ) -> Result<
+        (
+            std::collections::HashMap<String, Node>,
+            std::collections::HashMap<String, Vec<String>>,
+        ),
+        NodeServiceError,
+    > {
+        let (all_nodes, relationships) = self
+            .store
+            .get_subtrees_with_relationships(root_ids)
+            .await
+            .map_err(|e| {
+                NodeServiceError::query_failed(format!("Failed to fetch subtrees: {}", e))
+            })?;
+        let maps = build_subtree_maps(all_nodes, relationships);
+        Ok((maps.nodes, maps.children))
+    }
+
     /// [`Self::get_subtree_data`] plus each child's stored sibling order key,
     /// by child id (a node has one parent, so one key).
     async fn get_subtree_data_with_orders(
@@ -177,8 +201,6 @@ impl NodeService {
         root_id: &str,
         max_depth: usize,
     ) -> Result<(SubtreeData, std::collections::HashMap<String, f64>), NodeServiceError> {
-        use std::collections::HashMap;
-
         // Single consolidated query fetches root + all descendants + all relationships
         let (all_nodes, relationships) = self
             .store
@@ -188,35 +210,10 @@ impl NodeService {
                 NodeServiceError::query_failed(format!("Failed to fetch subtree: {}", e))
             })?;
 
-        // Find root node from the results
-        let root_node = all_nodes.iter().find(|n| n.id == root_id).cloned();
+        let maps = build_subtree_maps(all_nodes, relationships);
+        let root_node = maps.nodes.get(root_id).cloned();
 
-        // Create a map of node_id → Node for O(1) lookup
-        let mut node_map: HashMap<String, Node> = HashMap::new();
-        for node in all_nodes {
-            node_map.insert(node.id.clone(), node);
-        }
-
-        // Create adjacency list: parent_id → Vec of child_ids (sorted by order)
-        // RelationshipRecord now stores order in properties, accessed via order() method
-        let mut adjacency_with_order: HashMap<String, Vec<(String, f64)>> = HashMap::new();
-        let mut sibling_orders: HashMap<String, f64> = HashMap::new();
-        for rel in relationships {
-            sibling_orders.insert(rel.out_node.clone(), rel.order());
-            adjacency_with_order
-                .entry(rel.in_node.clone())
-                .or_default()
-                .push((rel.out_node.clone(), rel.order()));
-        }
-
-        // Sort children by order for each parent, then extract just the IDs
-        let mut adjacency_list: HashMap<String, Vec<String>> = HashMap::new();
-        for (parent_id, mut children) in adjacency_with_order {
-            children.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            adjacency_list.insert(parent_id, children.into_iter().map(|(id, _)| id).collect());
-        }
-
-        Ok(((root_node, node_map, adjacency_list), sibling_orders))
+        Ok(((root_node, maps.nodes, maps.children), maps.sibling_orders))
     }
 
     /// Check if a node is a root node (has no parent)
@@ -1294,6 +1291,51 @@ impl NodeService {
         }
 
         Ok(false)
+    }
+}
+
+struct SubtreeMaps {
+    nodes: std::collections::HashMap<String, Node>,
+    children: std::collections::HashMap<String, Vec<String>>,
+    sibling_orders: std::collections::HashMap<String, f64>,
+}
+
+/// Index a fetched set of subtree nodes and `has_child` edges into an O(1)
+/// `node_id → Node` map, an order-sorted `parent_id → child_ids` adjacency
+/// list, and a `child_id → order` map.
+fn build_subtree_maps(
+    all_nodes: Vec<Node>,
+    relationships: Vec<crate::db::RelationshipRecord>,
+) -> SubtreeMaps {
+    use std::collections::HashMap;
+
+    let mut nodes: HashMap<String, Node> = HashMap::with_capacity(all_nodes.len());
+    for node in all_nodes {
+        nodes.insert(node.id.clone(), node);
+    }
+
+    let mut adjacency_with_order: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+    let mut sibling_orders: HashMap<String, f64> = HashMap::with_capacity(relationships.len());
+    for rel in relationships {
+        let order = rel.order();
+        sibling_orders.insert(rel.out_node.clone(), order);
+        adjacency_with_order
+            .entry(rel.in_node)
+            .or_default()
+            .push((rel.out_node, order));
+    }
+
+    let mut children: HashMap<String, Vec<String>> =
+        HashMap::with_capacity(adjacency_with_order.len());
+    for (parent_id, mut kids) in adjacency_with_order {
+        kids.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        children.insert(parent_id, kids.into_iter().map(|(id, _)| id).collect());
+    }
+
+    SubtreeMaps {
+        nodes,
+        children,
+        sibling_orders,
     }
 }
 

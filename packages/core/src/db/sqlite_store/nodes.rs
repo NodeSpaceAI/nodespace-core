@@ -332,13 +332,15 @@ pub(crate) struct NodeMove {
 /// Finds `?2` among the `has_child` descendants of `?1`. Shared by
 /// `validate_no_cycle` and its `_in_tx` twin. Uncapped and cycle-safe:
 /// `UNION` over node ids walks each node once, so the search reaches any
-/// depth and ends even over an existing loop.
+/// depth and ends even over an existing loop. `CROSS JOIN` keeps the walked
+/// frontier outside so each step probes an index led by `in_node` instead of
+/// scanning `idx_rel_type`.
 const HAS_CHILD_CYCLE_SQL: &str = r#"WITH RECURSIVE desc(node_id) AS (
     SELECT out_node FROM relationship WHERE in_node = ?1 AND relationship_type = 'has_child'
     UNION
-    SELECT r.out_node FROM relationship r
-    JOIN desc d ON r.in_node = d.node_id
-    WHERE r.relationship_type = 'has_child'
+    SELECT r.out_node FROM desc d
+    CROSS JOIN relationship r
+      ON r.in_node = d.node_id AND r.relationship_type = 'has_child'
 )
 SELECT node_id FROM desc WHERE node_id = ?2 LIMIT 1"#;
 
@@ -347,15 +349,52 @@ SELECT node_id FROM desc WHERE node_id = ?2 LIMIT 1"#;
 /// its transaction, so the two compare the same set. `UNION`, not
 /// `UNION ALL`: a node already reached is not walked again, so the walk ends
 /// even on a `has_child` cycle, which matters most where it runs under the
-/// write guard.
+/// write guard. `CROSS JOIN` keeps the frontier outside so each step probes
+/// an index led by `in_node` instead of scanning `idx_rel_type`.
 const SUBTREE_DESCENDANTS_SQL: &str = r#"WITH RECURSIVE subtree(node_id) AS (
     SELECT out_node FROM relationship WHERE in_node = ?1 AND relationship_type = 'has_child'
     UNION
-    SELECT r.out_node FROM relationship r
-    JOIN subtree s ON r.in_node = s.node_id
-    WHERE r.relationship_type = 'has_child'
+    SELECT r.out_node FROM subtree s
+    CROSS JOIN relationship r
+      ON r.in_node = s.node_id AND r.relationship_type = 'has_child'
 )
 SELECT node_id FROM subtree WHERE node_id != ?1"#;
+
+/// Every `has_child` descendant of each root id in the JSON array `?1`, up to
+/// `?2` levels below its root (a root's children are level 1). `CROSS JOIN`
+/// keeps the seed and recursive frontier outside so every step probes
+/// `idx_rel_unique` / `idx_rel_in` by `in_node` instead of letting SQLite
+/// drive off `idx_rel_type` and scan every `has_child` edge in the database
+/// per depth level.
+const SUBTREE_DESCENDANTS_TO_DEPTH_SQL: &str = r#"WITH RECURSIVE subtree(node_id, depth) AS (
+    SELECT r.out_node, 1
+    FROM json_each(?1) roots
+    CROSS JOIN relationship r
+      ON r.in_node = roots.value AND r.relationship_type = 'has_child'
+    WHERE ?2 > 0
+    UNION ALL
+    SELECT r.out_node, s.depth + 1
+    FROM subtree s
+    CROSS JOIN relationship r
+      ON r.in_node = s.node_id AND r.relationship_type = 'has_child'
+    WHERE s.depth < ?2
+)
+SELECT DISTINCT node_id FROM subtree"#;
+
+/// Finds `?2` among the `member_of` descendants of `?1` (up to depth 100).
+/// Shared by `validate_no_member_of_cycle`, its `_in_tx` twin, and
+/// `bulk_edge_would_cycle`. `CROSS JOIN` keeps the frontier outside so each
+/// step probes `idx_rel_out` instead of scanning `idx_rel_type`.
+pub(super) const MEMBER_OF_CYCLE_SQL: &str = r#"WITH RECURSIVE descendants(node_id, depth) AS (
+    SELECT in_node, 1 FROM relationship
+      WHERE out_node = ?1 AND relationship_type = 'member_of'
+    UNION ALL
+    SELECT r.in_node, d.depth + 1 FROM descendants d
+    CROSS JOIN relationship r
+      ON r.out_node = d.node_id AND r.relationship_type = 'member_of'
+    WHERE d.depth < 100
+)
+SELECT node_id FROM descendants WHERE node_id = ?2 LIMIT 1"#;
 
 /// The comments on any node of the JSON id array `?1`, with every node under
 /// those comments (their replies), leaving out the ids of `?1` themselves.
@@ -3487,33 +3526,71 @@ impl SqliteStore {
         root_id: &str,
         max_depth: usize,
     ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
+        self.get_subtrees_with_relationships_to_depth(&[root_id.to_string()], max_depth)
+            .await
+    }
+
+    /// Fetch the subtrees (roots, all descendants up to depth 100, and all
+    /// `has_child` edges within them) for several roots in one batched pass.
+    pub async fn get_subtrees_with_relationships(
+        &self,
+        root_ids: &[String],
+    ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
+        self.get_subtrees_with_relationships_to_depth(root_ids, 100)
+            .await
+    }
+
+    /// Batched [`Self::get_subtree_with_relationships_to_depth`] across
+    /// `root_ids`. Runs one recursive CTE, one chunked node fetch, and (when
+    /// any root has descendants) one chunked relationship fetch, regardless
+    /// of how many roots are requested.
+    pub async fn get_subtrees_with_relationships_to_depth(
+        &self,
+        root_ids: &[String],
+        max_depth: usize,
+    ) -> Result<(Vec<Node>, Vec<RelationshipRecord>)> {
+        if root_ids.is_empty() {
+            return Ok((vec![], vec![]));
+        }
+
         let start = std::time::Instant::now();
+        let roots_json =
+            serde_json::to_string(root_ids).context("Failed to encode subtree root ids")?;
 
         // WITH RECURSIVE to collect all descendants. Scoped so the cursor drops
-        // before the `get_node` below checks out a second reader connection —
+        // before subsequent queries check out another reader connection —
         // see `ReadRows` in `connections.rs`.
-        let mut descendant_ids = vec![root_id.to_string()];
+        let mut seen: HashSet<String> = HashSet::with_capacity(root_ids.len());
+        let mut all_ids: Vec<String> = Vec::with_capacity(root_ids.len());
+        for root_id in root_ids {
+            if seen.insert(root_id.clone()) {
+                all_ids.push(root_id.clone());
+            }
+        }
+        let mut has_descendants = false;
         {
-            let mut id_rows = self.read().await?.query(
-                r#"WITH RECURSIVE subtree(node_id, depth) AS (
-                SELECT out_node, 1 FROM relationship WHERE in_node = ?1 AND relationship_type = 'has_child'
-                UNION ALL
-                SELECT r.out_node, s.depth + 1 FROM relationship r
-                JOIN subtree s ON r.in_node = s.node_id
-                WHERE r.relationship_type = 'has_child' AND s.depth < ?2
-            )
-            SELECT DISTINCT node_id FROM subtree"#,
-                libsql::params![root_id.to_string(), max_depth as i64],
-            ).await.context("Failed to query descendants")?;
+            let mut id_rows = self
+                .read()
+                .await?
+                .query(
+                    SUBTREE_DESCENDANTS_TO_DEPTH_SQL,
+                    libsql::params![roots_json, max_depth as i64],
+                )
+                .await
+                .context("Failed to query descendants")?;
 
             while let Some(row) = id_rows.next().await? {
-                descendant_ids.push(row.get(0)?);
+                let id: String = row.get(0)?;
+                has_descendants = true;
+                if seen.insert(id.clone()) {
+                    all_ids.push(id);
+                }
             }
         }
 
-        if descendant_ids.len() == 1 {
-            // Just the root — verify it exists
-            let root = match self.get_node(root_id).await? {
+        if !has_descendants && all_ids.len() == 1 {
+            // Single childless root — verify it exists.
+            let root = match self.get_node(&all_ids[0]).await? {
                 Some(n) => n,
                 None => return Ok((vec![], vec![])),
             };
@@ -3524,8 +3601,8 @@ impl SqliteStore {
         // (32766) — a subtree with more descendants than that would otherwise fail
         // to prepare, making a subtree too large to delete also too large to open.
         const ID_CHUNK: usize = 900;
-        let mut all_nodes = Vec::new();
-        for chunk in descendant_ids.chunks(ID_CHUNK) {
+        let mut all_nodes = Vec::with_capacity(all_ids.len());
+        for chunk in all_ids.chunks(ID_CHUNK) {
             let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{}", i)).collect();
             let sql = format!(
                 "SELECT * FROM node WHERE id IN ({})",
@@ -3546,13 +3623,13 @@ impl SqliteStore {
             }
         }
 
-        if all_nodes.is_empty() {
-            return Ok((vec![], vec![]));
+        if all_nodes.is_empty() || !has_descendants {
+            return Ok((all_nodes, vec![]));
         }
 
         // Fetch relationships within subtree, same chunking.
         let mut relationships = Vec::new();
-        for chunk in descendant_ids.chunks(ID_CHUNK) {
+        for chunk in all_ids.chunks(ID_CHUNK) {
             let rel_placeholders: Vec<String> =
                 (1..=chunk.len()).map(|i| format!("?{}", i)).collect();
             let rel_sql = format!(
@@ -3575,9 +3652,9 @@ impl SqliteStore {
         }
 
         tracing::debug!(
-            "get_subtree_with_relationships: {:?} for root_id={} ({} nodes)",
+            "get_subtrees_with_relationships: {:?} for {} root(s) ({} nodes)",
             start.elapsed(),
-            root_id,
+            root_ids.len(),
             all_nodes.len()
         );
 
@@ -3668,15 +3745,7 @@ impl SqliteStore {
             .read()
             .await?
             .query(
-                r#"WITH RECURSIVE descendants(node_id, depth) AS (
-                SELECT in_node, 1 FROM relationship
-                  WHERE out_node = ?1 AND relationship_type = 'member_of'
-                UNION ALL
-                SELECT r.in_node, d.depth + 1 FROM relationship r
-                JOIN descendants d ON r.out_node = d.node_id
-                WHERE r.relationship_type = 'member_of' AND d.depth < 100
-            )
-            SELECT node_id FROM descendants WHERE node_id = ?2 LIMIT 1"#,
+                MEMBER_OF_CYCLE_SQL,
                 libsql::params![source_id.to_string(), target_id.to_string()],
             )
             .await
@@ -3712,15 +3781,7 @@ impl SqliteStore {
         let mut rows = tx
             .conn()
             .query(
-                r#"WITH RECURSIVE descendants(node_id, depth) AS (
-                SELECT in_node, 1 FROM relationship
-                  WHERE out_node = ?1 AND relationship_type = 'member_of'
-                UNION ALL
-                SELECT r.in_node, d.depth + 1 FROM relationship r
-                JOIN descendants d ON r.out_node = d.node_id
-                WHERE r.relationship_type = 'member_of' AND d.depth < 100
-            )
-            SELECT node_id FROM descendants WHERE node_id = ?2 LIMIT 1"#,
+                MEMBER_OF_CYCLE_SQL,
                 libsql::params![source_id.to_string(), target_id.to_string()],
             )
             .await
@@ -5591,6 +5652,163 @@ mod comment_thread_plan_tests {
             !detail.contains("idx_rel_type"),
             "the children read must not scan idx_rel_type; plan was: {detail}"
         );
+        Ok(())
+    }
+
+    /// Subtree reads run on every `skill list` and every document open, so both
+    /// the seed and the recursive step must probe an index led by `in_node`,
+    /// never scan every `has_child` edge via `idx_rel_type`.
+    #[tokio::test]
+    async fn subtree_and_cycle_walks_do_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+
+        let cases: &[(&str, &str, Vec<libsql::Value>, &str)] = &[
+            (
+                "SUBTREE_DESCENDANTS_TO_DEPTH_SQL",
+                SUBTREE_DESCENDANTS_TO_DEPTH_SQL,
+                vec![
+                    libsql::Value::Text("[\"x\",\"y\"]".to_string()),
+                    libsql::Value::Integer(100),
+                ],
+                "(in_node=?",
+            ),
+            (
+                "HAS_CHILD_CYCLE_SQL",
+                HAS_CHILD_CYCLE_SQL,
+                vec![
+                    libsql::Value::Text("x".to_string()),
+                    libsql::Value::Text("y".to_string()),
+                ],
+                "(in_node=?",
+            ),
+            (
+                "SUBTREE_DESCENDANTS_SQL",
+                SUBTREE_DESCENDANTS_SQL,
+                vec![libsql::Value::Text("x".to_string())],
+                "(in_node=?",
+            ),
+            (
+                "MEMBER_OF_CYCLE_SQL",
+                MEMBER_OF_CYCLE_SQL,
+                vec![
+                    libsql::Value::Text("x".to_string()),
+                    libsql::Value::Text("y".to_string()),
+                ],
+                "idx_rel_out",
+            ),
+        ];
+
+        for (name, sql, params, expected_index) in cases {
+            let mut rows = store
+                .read()
+                .await?
+                .query(&format!("EXPLAIN QUERY PLAN {sql}"), params.clone())
+                .await
+                .with_context(|| format!("Failed to run EXPLAIN QUERY PLAN for {name}"))?;
+            let mut detail = String::new();
+            while let Some(row) = rows.next().await? {
+                let d: String = row.get(3)?;
+                detail.push_str(&d);
+                detail.push(' ');
+            }
+            assert!(
+                detail.contains(expected_index),
+                "{name} must probe {expected_index}; plan was: {detail}"
+            );
+            assert!(
+                !detail.contains("idx_rel_type"),
+                "{name} must not scan idx_rel_type; plan was: {detail}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn get_subtrees_with_relationships_batches_multiple_roots_and_respects_depth(
+    ) -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+
+        let empty = store.get_subtrees_with_relationships(&[]).await?;
+        assert!(empty.0.is_empty() && empty.1.is_empty());
+
+        let r1 = Node::new_with_id(
+            "r1".into(),
+            "text".into(),
+            "root 1".into(),
+            serde_json::json!({}),
+        );
+        let c1 = Node::new_with_id(
+            "c1".into(),
+            "text".into(),
+            "child 1".into(),
+            serde_json::json!({}),
+        );
+        let g1 = Node::new_with_id(
+            "g1".into(),
+            "text".into(),
+            "grandchild 1".into(),
+            serde_json::json!({}),
+        );
+        let r2 = Node::new_with_id(
+            "r2".into(),
+            "text".into(),
+            "root 2".into(),
+            serde_json::json!({}),
+        );
+        let r3 = Node::new_with_id(
+            "r3".into(),
+            "text".into(),
+            "root 3".into(),
+            serde_json::json!({}),
+        );
+        let c3 = Node::new_with_id(
+            "c3".into(),
+            "text".into(),
+            "child 3".into(),
+            serde_json::json!({}),
+        );
+        for n in [r1, c1, g1, r2, r3, c3] {
+            store.create_node(n, None, None).await?;
+        }
+        let order = serde_json::json!({ "order": 1.0 });
+        store
+            .create_generic_relationship("r1", "c1", "has_child", Some("child_of"), &order)
+            .await?;
+        store
+            .create_generic_relationship("c1", "g1", "has_child", Some("child_of"), &order)
+            .await?;
+        store
+            .create_generic_relationship("r3", "c3", "has_child", Some("child_of"), &order)
+            .await?;
+
+        // Full depth across multiple roots (including childless r2 and duplicate r1).
+        let (nodes, rels) = store
+            .get_subtrees_with_relationships(&["r1".into(), "r2".into(), "r3".into(), "r1".into()])
+            .await?;
+        let mut node_ids: Vec<String> = nodes.into_iter().map(|n| n.id).collect();
+        node_ids.sort();
+        assert_eq!(node_ids, vec!["c1", "c3", "g1", "r1", "r2", "r3"]);
+        assert_eq!(rels.len(), 3);
+
+        // Depth 1 excludes g1.
+        let (shallow_nodes, _) = store
+            .get_subtrees_with_relationships_to_depth(&["r1".into(), "r3".into()], 1)
+            .await?;
+        let mut shallow_ids: Vec<String> = shallow_nodes.into_iter().map(|n| n.id).collect();
+        shallow_ids.sort();
+        assert_eq!(shallow_ids, vec!["c1", "c3", "r1", "r3"]);
+
+        // Depth 0 returns only the roots and no relationships.
+        let (zero_nodes, zero_rels) = store
+            .get_subtrees_with_relationships_to_depth(&["r1".into(), "r2".into()], 0)
+            .await?;
+        let mut zero_ids: Vec<String> = zero_nodes.into_iter().map(|n| n.id).collect();
+        zero_ids.sort();
+        assert_eq!(zero_ids, vec!["r1", "r2"]);
+        assert!(zero_rels.is_empty());
+
         Ok(())
     }
 }

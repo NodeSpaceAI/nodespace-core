@@ -165,27 +165,6 @@ async fn render_skill_instructions(node_service: &NodeService, skill_id: &str) -
     render_node_subtree(node_service, skill_id).await
 }
 
-/// A skill's procedure for the list's version, where a failed read is an
-/// error: an empty body in its place would give a version that says the
-/// skill changed.
-///
-/// One query per skill, for every skill, each time the list is read. Skill
-/// libraries are tens of nodes; a batch read is the fix if they grow.
-async fn read_skill_instructions(
-    node_service: &NodeService,
-    skill_id: &str,
-) -> Result<String, OpsError> {
-    let (_, node_map, adjacency_list) = node_service
-        .get_subtree_data(skill_id)
-        .await
-        .map_err(|e| OpsError::Internal(format!("Failed to read the skill {skill_id}: {e}")))?;
-    Ok(render_subtree_markdown(
-        skill_id,
-        &node_map,
-        &adjacency_list,
-    ))
-}
-
 /// Render a schema node's own description subtree as markdown.
 ///
 /// A schema's description is authored as markdown and stored as a child
@@ -1363,17 +1342,29 @@ fn skill_list_version(skills: &[(&Node, SkillFields, String)]) -> String {
 /// and what a client compares to learn whether that list changed.
 ///
 /// Reads no embedding, so it answers while the embedding model is loading.
+/// Reads every skill's procedure subtree in one batched store pass rather than
+/// one query per skill, so a failed subtree read fails the listing (an empty
+/// body in its place would yield a version that claims the skill changed).
 pub async fn list_skill_guidance(node_service: &NodeService) -> Result<SkillListing, OpsError> {
     let nodes = participating_skills(node_service).await?;
 
-    let mut read: Vec<(&Node, SkillFields, String)> = Vec::with_capacity(nodes.len());
-    for node in &nodes {
-        let Some(fields) = skill_fields(node) else {
-            continue;
-        };
-        let body = read_skill_instructions(node_service, &node.id).await?;
-        read.push((node, fields, body));
-    }
+    let decoded: Vec<(&Node, SkillFields)> = nodes
+        .iter()
+        .filter_map(|node| skill_fields(node).map(|fields| (node, fields)))
+        .collect();
+    let skill_ids: Vec<String> = decoded.iter().map(|(node, _)| node.id.clone()).collect();
+    let (node_map, adjacency_list) = node_service
+        .get_subtrees_data(&skill_ids)
+        .await
+        .map_err(|e| OpsError::Internal(format!("Failed to read skill procedures: {e}")))?;
+
+    let read: Vec<(&Node, SkillFields, String)> = decoded
+        .into_iter()
+        .map(|(node, fields)| {
+            let body = render_subtree_markdown(&node.id, &node_map, &adjacency_list);
+            (node, fields, body)
+        })
+        .collect();
 
     let version = skill_list_version(&read);
 
@@ -2960,5 +2951,196 @@ mod tests {
         );
         let ids: Vec<&str> = hits.iter().map(|(s, _)| s.envelope.id.as_str()).collect();
         assert_eq!(ids, vec!["invoice", "venue"]);
+    }
+
+    async fn seed_skill_graph(
+        skill_count: usize,
+        unrelated_edges: usize,
+    ) -> (Arc<NodeService>, tempfile::TempDir) {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let mut store = Arc::new(
+            crate::db::SqliteStore::new(dir.path().join("skills.db"))
+                .await
+                .expect("sqlite store"),
+        );
+        let service = Arc::new(NodeService::new(&mut store).await.expect("node service"));
+
+        // Populate 56 skills (each with a two-level procedure subtree) and any
+        // requested unrelated `has_child` edges in one transaction so setup is
+        // fast while producing the real on-disk table shape.
+        let now = chrono::Utc::now().to_rfc3339();
+        service
+            .store()
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    let conn = tx.conn();
+                    for s in 0..skill_count {
+                        let skill_id = format!("skill-{s:03}");
+                        let props = json!({
+                            "skill": {
+                                "use_for": format!("Use skill {s} for scenario {s}"),
+                                "role": "tool",
+                                "tool_whitelist": ["get_node"],
+                            }
+                        })
+                        .to_string();
+                        conn.execute(
+                            "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
+                             VALUES (?1, 'skill', ?2, ?3, 'active', 1, ?4, ?4)",
+                            libsql::params![skill_id.clone(), format!("Skill {s:03}"), props, now.clone()],
+                        )
+                        .await?;
+                        for p in 0..5 {
+                            let child_id = format!("skill-{s:03}-p-{p}");
+                            conn.execute(
+                                "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
+                                 VALUES (?1, 'text', ?2, '{}', 'active', 1, ?3, ?3)",
+                                libsql::params![child_id.clone(), format!("Step {p} for skill {s}"), now.clone()],
+                            )
+                            .await?;
+                            conn.execute(
+                                "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+                                 VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",
+                                libsql::params![
+                                    skill_id.clone(),
+                                    child_id.clone(),
+                                    json!({ "order": (p + 1) as f64 }).to_string(),
+                                    now.clone()
+                                ],
+                            )
+                            .await?;
+                            if p == 0 {
+                                for b in 0..3 {
+                                    let bullet_id = format!("skill-{s:03}-b-{b}");
+                                    conn.execute(
+                                        "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
+                                         VALUES (?1, 'text', ?2, '{}', 'active', 1, ?3, ?3)",
+                                        libsql::params![bullet_id.clone(), format!("Detail {b}"), now.clone()],
+                                    )
+                                    .await?;
+                                    conn.execute(
+                                        "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+                                         VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",
+                                        libsql::params![
+                                            child_id.clone(),
+                                            bullet_id,
+                                            json!({ "order": (b + 1) as f64 }).to_string(),
+                                            now.clone()
+                                        ],
+                                    )
+                                    .await?;
+                                }
+                            }
+                        }
+                    }
+
+                    if unrelated_edges > 0 {
+                        let parent_id = "noise-root".to_string();
+                        conn.execute(
+                            "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
+                             VALUES (?1, 'text', 'Noise root', '{}', 'active', 1, ?2, ?2)",
+                            libsql::params![parent_id.clone(), now.clone()],
+                        )
+                        .await?;
+                        for i in 0..unrelated_edges {
+                            let child_id = format!("noise-{i}");
+                            conn.execute(
+                                "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
+                                 VALUES (?1, 'text', 'Noise', '{}', 'active', 1, ?2, ?2)",
+                                libsql::params![child_id.clone(), now.clone()],
+                            )
+                            .await?;
+                            conn.execute(
+                                "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+                                 VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",
+                                libsql::params![
+                                    parent_id.clone(),
+                                    child_id,
+                                    json!({ "order": (i + 1) as f64 }).to_string(),
+                                    now.clone()
+                                ],
+                            )
+                            .await?;
+                        }
+                    }
+
+                    Ok(())
+                })
+            })
+            .await
+            .expect("seed skill graph");
+
+        (service, dir)
+    }
+
+    /// Pins the batching fix: listing 56 skills must execute O(1) store read
+    /// queries (not one subtree read per skill) and produce the exact same
+    /// list version as per-skill subtree rendering.
+    #[tokio::test]
+    async fn list_skill_guidance_reads_56_skills_in_constant_queries_and_matches_per_skill_version()
+    {
+        let (service, _dir) = seed_skill_graph(56, 0).await;
+
+        let gauge = service.store().readers_in_flight();
+        gauge.reset_peak();
+        gauge.reset_total();
+
+        let listing = list_skill_guidance(&service).await.expect("list skills");
+        let total_reads = gauge.total();
+        let peak_reads = gauge.peak();
+
+        assert_eq!(listing.skills.len(), 56);
+        assert!(
+            listing.skills.iter().all(|s| s.instructions.is_empty()),
+            "a skill listing carries no procedure bodies"
+        );
+        // participating_skills (up to 3 reads: extends check, subtype closure,
+        // skill rows) + batched subtrees (1 CTE + 1 node fetch + 1 edge fetch).
+        // Per-skill subtree reads would exceed 160 checkouts for 56 skills.
+        assert!(
+            total_reads <= 6,
+            "list_skill_guidance must batch subtree reads into O(1) queries, not per skill; ran {total_reads}"
+        );
+        assert!(
+            peak_reads <= 1,
+            "list_skill_guidance must not pin multiple reader connections at once; peak was {peak_reads}"
+        );
+
+        // Verify the batched version digest matches per-skill subtree rendering
+        // byte-for-byte.
+        let nodes = participating_skills(&service).await.unwrap();
+        let mut per_skill = Vec::with_capacity(nodes.len());
+        for node in &nodes {
+            let fields = skill_fields(node).unwrap();
+            let (_, node_map, adjacency_list) = service.get_subtree_data(&node.id).await.unwrap();
+            let body = render_subtree_markdown(&node.id, &node_map, &adjacency_list);
+            per_skill.push((node, fields, body));
+        }
+        assert_eq!(listing.version, skill_list_version(&per_skill));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn list_skill_guidance_handles_eight_concurrent_reads_on_56_skill_graph() {
+        let (service, _dir) = seed_skill_graph(56, 4_000).await;
+
+        let mut handles = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let svc = Arc::clone(&service);
+            handles.push(tokio::spawn(async move { list_skill_guidance(&svc).await }));
+        }
+
+        let mut versions = Vec::with_capacity(8);
+        for handle in handles {
+            let listing = handle
+                .await
+                .expect("task must not panic")
+                .expect("concurrent list_skill_guidance must succeed");
+            assert_eq!(listing.skills.len(), 56);
+            versions.push(listing.version);
+        }
+        assert!(
+            versions.windows(2).all(|w| w[0] == w[1]),
+            "all concurrent reads must compute the same list version: {versions:?}"
+        );
     }
 }
