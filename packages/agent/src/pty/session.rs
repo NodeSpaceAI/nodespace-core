@@ -77,24 +77,40 @@ const READER_DRAIN_BOUND: Duration = Duration::from_secs(2);
 const DEFAULT_PTY_ROWS: u16 = 24;
 const DEFAULT_PTY_COLS: u16 = 80;
 
-/// Environment variables every PTY child gets regardless of which agent is
-/// spawned — the minimum a POSIX CLI needs to resolve binaries, find the
-/// user's home, and render correctly in a terminal. Everything else is
-/// dropped via `env_clear()`; an agent's own variables are layered in via
+/// Environment variables every PTY child gets from the daemon's environment
+/// regardless of which agent is spawned — the minimum a POSIX CLI needs to
+/// resolve binaries and find the user's home. Everything else is dropped via
+/// `env_clear()`; an agent's own variables are layered in via
 /// [`crate::agent_catalog::registry::AgentDefinition::env_vars`].
-const BASE_ENV_ALLOWLIST: &[&str] = &["HOME", "PATH", "TERM", "SHELL", "LANG", "USER", "TMPDIR"];
+const BASE_ENV_ALLOWLIST: &[&str] = &["HOME", "PATH", "SHELL", "LANG", "USER", "TMPDIR"];
 
-/// Clear the command's inherited environment and repopulate it from
-/// `std::env::var` using `BASE_ENV_ALLOWLIST` plus `extra_vars` (typically an
-/// agent's `env_vars`). Only variables actually present in the daemon's
-/// environment are forwarded — a missing var is silently skipped rather than
-/// passed through empty.
+/// Terminal capability variables always set on the PTY child to match what
+/// xterm.js renders, regardless of the daemon's own environment (a daemon
+/// started by launchd has neither `TERM` nor `COLORTERM`).
+const PTY_TERMINAL_ENV: &[(&str, &str)] = &[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+
+/// Clear the command's inherited environment, repopulate it from
+/// `std::env::var_os` using `BASE_ENV_ALLOWLIST` plus `extra_vars` (typically
+/// an agent's `env_vars`), and set [`PTY_TERMINAL_ENV`]. Only allowlisted vars
+/// present in the daemon's environment are forwarded; `TERM` and `COLORTERM`
+/// are always set to the fixed xterm.js capabilities.
 fn apply_env_allowlist(cmd: &mut CommandBuilder, extra_vars: &[&str]) {
+    apply_env_allowlist_with(cmd, extra_vars, |key| std::env::var_os(key));
+}
+
+fn apply_env_allowlist_with(
+    cmd: &mut CommandBuilder,
+    extra_vars: &[&str],
+    lookup: impl Fn(&str) -> Option<OsString>,
+) {
     cmd.env_clear();
     for key in BASE_ENV_ALLOWLIST.iter().chain(extra_vars) {
-        if let Ok(value) = std::env::var(key) {
+        if let Some(value) = lookup(key) {
             cmd.env(key, value);
         }
+    }
+    for (key, value) in PTY_TERMINAL_ENV {
+        cmd.env(key, value);
     }
 }
 
@@ -1082,6 +1098,89 @@ mod tests {
         assert!(
             unset_var.is_none(),
             "extra var absent from process env should not appear"
+        );
+    }
+
+    /// The PTY child always gets `TERM=xterm-256color` and
+    /// `COLORTERM=truecolor` even when the daemon's own environment has
+    /// neither (as under launchd) or carries a weaker value.
+    #[test]
+    fn apply_env_allowlist_always_sets_term_and_colorterm() {
+        let mut empty_daemon = CommandBuilder::new("sh");
+        apply_env_allowlist_with(&mut empty_daemon, &[], |_| None);
+        assert_eq!(
+            empty_daemon.get_env("TERM"),
+            Some(std::ffi::OsStr::new("xterm-256color"))
+        );
+        assert_eq!(
+            empty_daemon.get_env("COLORTERM"),
+            Some(std::ffi::OsStr::new("truecolor"))
+        );
+
+        let mut dumb_daemon = CommandBuilder::new("sh");
+        apply_env_allowlist_with(&mut dumb_daemon, &[], |key| match key {
+            "TERM" => Some(OsString::from("dumb")),
+            "COLORTERM" => Some(OsString::from("8bit")),
+            _ => None,
+        });
+        assert_eq!(
+            dumb_daemon.get_env("TERM"),
+            Some(std::ffi::OsStr::new("xterm-256color"))
+        );
+        assert_eq!(
+            dumb_daemon.get_env("COLORTERM"),
+            Some(std::ffi::OsStr::new("truecolor"))
+        );
+    }
+
+    /// A real spawned PTY child sees `TERM=xterm-256color` and
+    /// `COLORTERM=truecolor` even when the parent process has neither set.
+    #[tokio::test]
+    async fn pty_child_gets_term_and_colorterm_when_daemon_env_has_neither() {
+        struct SavedEnv {
+            key: &'static str,
+            prev: Option<OsString>,
+        }
+        impl SavedEnv {
+            fn remove(key: &'static str) -> Self {
+                let prev = std::env::var_os(key);
+                // SAFETY: test-only; nextest isolates each test in its own
+                // process, and no other test in this module reads TERM or
+                // COLORTERM.
+                unsafe {
+                    std::env::remove_var(key);
+                }
+                Self { key, prev }
+            }
+        }
+        impl Drop for SavedEnv {
+            fn drop(&mut self) {
+                // SAFETY: restores the prior value on drop.
+                unsafe {
+                    match &self.prev {
+                        Some(val) => std::env::set_var(self.key, val),
+                        None => std::env::remove_var(self.key),
+                    }
+                }
+            }
+        }
+
+        let _term = SavedEnv::remove("TERM");
+        let _colorterm = SavedEnv::remove("COLORTERM");
+
+        let (_, text) = run_as_launched(
+            SessionLaunch::new(AgentType::ClaudeCode),
+            r#"printf "TERM=%s\nCOLORTERM=%s\n" "$TERM" "$COLORTERM""#,
+        )
+        .await;
+
+        assert!(
+            text.contains("TERM=xterm-256color"),
+            "expected TERM=xterm-256color in child env, got: {text:?}"
+        );
+        assert!(
+            text.contains("COLORTERM=truecolor"),
+            "expected COLORTERM=truecolor in child env, got: {text:?}"
         );
     }
 

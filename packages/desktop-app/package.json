@@ -41,6 +41,7 @@
     "@tauri-apps/plugin-opener": "^2.5.0",
     "@thisux/sveltednd": "^0.0.20",
     "@xterm/addon-fit": "^0.10",
+    "@xterm/addon-webgl": "^0.18.0",
     "@xterm/xterm": "^5.5",
     "baseline-browser-mapping": "^2.9.18",
     "clsx": "^2.1.1",

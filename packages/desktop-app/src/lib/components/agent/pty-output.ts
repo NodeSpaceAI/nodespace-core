@@ -1,4 +1,11 @@
 /**
+ * Delay before applying a resize burst to xterm and sending `resize_terminal`
+ * to the daemon, so dragging a window or pane ends in one resize after the
+ * size settles.
+ */
+export const RESIZE_DEBOUNCE_MS = 100;
+
+/**
  * Terminal text written in place of PTY output the daemon dropped because the
  * stream fell behind a burst. Starts on a fresh line so it does not splice
  * into a partially rendered line, and is coloured like the session-closed

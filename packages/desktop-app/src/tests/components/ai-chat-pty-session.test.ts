@@ -19,15 +19,11 @@ vi.mock('$lib/utils/logger', () => ({
 }));
 
 const mockInvoke = vi.fn();
-import { mockTauriCore } from '../helpers/mock-tauri-core';
+import { mockTauriCore, type MockChannel } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () =>
   mockTauriCore({ invoke: (...args: unknown[]) => mockInvoke(...args) })
 );
-
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn().mockResolvedValue(() => {})
-}));
 
 // The projects the launch form offers come through the backend adapter.
 const mockQueryNodes = vi.fn();
@@ -40,9 +36,9 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: (...args: unknown[]) => mockOpenDialog(...args)
 }));
 
-import { listen } from '@tauri-apps/api/event';
 import AiChatPtySession from '$lib/components/viewers/ai-chat-pty-session.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import type { PtyOutputMessage } from '$lib/services/tauri-commands';
 import type { Node } from '$lib/types/node';
 
 function seedPtyChat(id: string, fields: Record<string, unknown>): void {
@@ -144,7 +140,6 @@ describe('AiChatPtySession', () => {
 
     async function renderWith(projects: unknown[]) {
       mockQueryNodes.mockResolvedValue(projects);
-      vi.mocked(listen).mockResolvedValue(() => {});
       mockDaemon({
         launch_session: () =>
           Promise.resolve({ sessionId: 's1', createdAt: 1, workingDir: '/work/widgets' })
@@ -255,7 +250,7 @@ describe('AiChatPtySession', () => {
       expect(mockInvoke).not.toHaveBeenCalledWith('list_sessions');
     });
 
-    it('re-attaches to the session the daemon is running for the node', async () => {
+    it('re-attaches to the session the daemon is running for the node and flips to ended when the channel closes', async () => {
       seedPtyChat('open-chat', { sessionStatus: 'active' });
       mockDaemon({
         list_sessions: () =>
@@ -269,24 +264,36 @@ describe('AiChatPtySession', () => {
               { sessionId: 'earliest', agentType: 'claude-code', startedAt: 1, nodeId: 'open-chat' }
             ],
             count: 5
-          })
+          }),
+        stream_output: () => Promise.resolve('stream-running')
       });
-      vi.mocked(listen).mockResolvedValue(() => {});
 
-      const { container, queryByText } = render(AiChatPtySession, {
+      const { container, queryByText, findByText } = render(AiChatPtySession, {
         props: { nodeId: 'open-chat' }
       });
 
       await vi.waitFor(() =>
-        expect(vi.mocked(listen).mock.calls.map(([event]) => event)).toContain(
-          'pty-closed-running'
-        )
+        expect(
+          mockInvoke.mock.calls.some(
+            ([cmd, args]) =>
+              cmd === 'stream_output' &&
+              (args as { sessionId?: string })?.sessionId === 'running'
+          )
+        ).toBe(true)
       );
       expect(container.querySelector('.pty-terminal-host')).not.toBeNull();
       expect(queryByText('Launch agent session')).toBeNull();
-      const listened = vi.mocked(listen).mock.calls.map(([event]) => event);
-      expect(listened).not.toContain('pty-closed-earlier');
-      expect(listened).not.toContain('pty-closed-earliest');
+      const streamedIds = mockInvoke.mock.calls
+        .filter(([cmd]) => cmd === 'stream_output')
+        .map(([, args]) => (args as { sessionId?: string })?.sessionId);
+      expect(streamedIds).not.toContain('earlier');
+      expect(streamedIds).not.toContain('earliest');
+
+      // Delivering the closed sentinel on the same channel flips the viewer to ended.
+      const streamCall = mockInvoke.mock.calls.find(([cmd]) => cmd === 'stream_output');
+      const channel = (streamCall?.[1] as { onOutput: MockChannel<PtyOutputMessage> }).onOutput;
+      channel.onmessage({ kind: 'closed' });
+      expect(await findByText('Session ended')).toBeTruthy();
     });
 
     it('offers a launch when the node reads active but no session is running for it', async () => {
@@ -341,8 +348,6 @@ describe('AiChatPtySession', () => {
       mockDaemon({
         launch_session: () => Promise.resolve({ sessionId: 'new-session', createdAt: 1 })
       });
-      // restoreAllMocks in afterEach drops the factory's resolved value.
-      vi.mocked(listen).mockResolvedValue(() => {});
       const updateNode = vi.spyOn(sharedNodeStore, 'updateNode');
 
       const { findByText } = render(AiChatPtySession, { props: { nodeId: 'launch-chat' } });

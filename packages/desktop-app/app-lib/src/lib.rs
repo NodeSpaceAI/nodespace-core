@@ -1055,6 +1055,8 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             commands::chat_models::get_system_ram_gb,
             // PTY agent session commands
             commands::agent_session::launch_session,
+            commands::agent_session::stream_output,
+            commands::agent_session::stop_stream_output,
             commands::agent_session::write_input,
             commands::agent_session::resize_terminal,
             commands::agent_session::terminate_session,

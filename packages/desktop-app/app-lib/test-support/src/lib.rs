@@ -99,6 +99,20 @@ impl SpawnedDaemon {
     /// loading any model. Does NOT wait for the socket.
     #[cfg(unix)]
     pub fn spawn_in_homes(account_home: &Path, redirect: Option<&Path>) -> Self {
+        Self::spawn_in_homes_with_env(account_home, redirect, &[], &[])
+    }
+
+    /// Like [`Self::spawn_in_homes`], with extra env overrides (`set_env`) and
+    /// removals (`remove_env`) applied to the spawned `nodespaced` child (e.g.
+    /// isolating `PATH` and clearing `TERM`/`COLORTERM` to match a launchd
+    /// daemon).
+    #[cfg(unix)]
+    pub fn spawn_in_homes_with_env(
+        account_home: &Path,
+        redirect: Option<&Path>,
+        set_env: &[(&str, &str)],
+        remove_env: &[&str],
+    ) -> Self {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
 
@@ -133,6 +147,12 @@ impl SpawnedDaemon {
             .stderr(Stdio::piped());
         if let Some(redirect) = redirect {
             command.env("NODESPACE_HOME", redirect);
+        }
+        for key in remove_env {
+            command.env_remove(key);
+        }
+        for (key, value) in set_env {
+            command.env(key, value);
         }
         let mut child = command
             .spawn()

@@ -164,14 +164,6 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
     file: `${L}components/viewers/ai-chat-native-node-viewer.svelte`,
     effects: [{ drives: "DOM: scrolls the message list to the bottom" }],
   },
-  {
-    file: `${L}components/viewers/ai-chat-pty-session.svelte`,
-    effects: [
-      {
-        drives: "Tauri event listener for pty-closed-<session>, unlistened on cleanup; its callback sets sessionEnded",
-      },
-    ],
-  },
   { file: `${L}components/viewers/query-node-viewer.svelte`, effects: [{ drives: PIN }] },
   {
     file: `${L}design/components/base-node.svelte`,

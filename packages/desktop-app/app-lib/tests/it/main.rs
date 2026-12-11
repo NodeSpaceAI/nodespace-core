@@ -27,6 +27,8 @@ mod node_crud_tauri_seam_test;
 mod open_page_hierarchy_events_test;
 mod optimistic_echo_race_test;
 mod out_of_band_write_echo_test;
+#[cfg(unix)]
+mod pty_output_channel_seam_test;
 mod schema_read_tauri_seam_test;
 mod shipped_path_seam_test;
 mod sidecar_staging_sync_test;

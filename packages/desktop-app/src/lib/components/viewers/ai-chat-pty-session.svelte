@@ -17,7 +17,6 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { open as openDialog } from '@tauri-apps/plugin-dialog';
   import PtyTerminal from '$lib/components/agent/pty-terminal.svelte';
   import { backendAdapter } from '$lib/services/backend-adapter';
@@ -95,30 +94,6 @@
   const agentType = $derived(node?.agent || null);
   const summary = $derived(node?.summary ?? null);
   const transcript = $derived(node?.transcript ?? null);
-
-  // Listen for the live session's exit so the view flips to the ended state
-  // immediately (a re-attached dead session would otherwise render a blank
-  // terminal). The $effect cleanup runs on both activeSessionId change and
-  // component unmount, so the listener never leaks.
-  $effect(() => {
-    const id = activeSessionId;
-    if (!id) return;
-    let cancelled = false;
-    let unlisten: UnlistenFn | null = null;
-    listen(`pty-closed-${id}`, () => {
-      sessionEnded = true;
-    })
-      .then((fn) => {
-        // If cleanup already ran before the listener registered, unlisten now.
-        if (cancelled) fn();
-        else unlisten = fn;
-      })
-      .catch((e) => log.warn('Failed to register pty-closed listener', e));
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  });
 
   /** Return to the config step to launch a fresh session on this node. */
   function startNewSession(): void {
@@ -359,7 +334,12 @@
   <!-- Active session: the embedded terminal IS the node's viewer. -->
   <div class="pty-terminal-host">
     {#key activeSessionId}
-      <PtyTerminal sessionId={activeSessionId} />
+      <PtyTerminal
+        sessionId={activeSessionId}
+        onClosed={() => {
+          sessionEnded = true;
+        }}
+      />
     {/key}
   </div>
 {:else if findingSession}
