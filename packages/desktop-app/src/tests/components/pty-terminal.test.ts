@@ -298,4 +298,62 @@ describe('PtyTerminal', () => {
     expect(terminalWrite).toHaveBeenCalledTimes(1);
     expect(terminalWrite.mock.calls[0][0]).toEqual(new Uint8Array([69]));
   });
+
+  it('subscribes to stream_output before sending the initial resize_terminal', async () => {
+    let resolveStream!: (id: string) => void;
+    mockPtyStreamOutput.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveStream = resolve;
+        })
+    );
+
+    render(PtyTerminal, { props: { sessionId: 's-order' } });
+
+    await vi.waitFor(() => expect(mockPtyStreamOutput).toHaveBeenCalledTimes(1));
+    expect(mockPtyResizeTerminal).not.toHaveBeenCalled();
+
+    resolveStream('stream-s-order');
+    await vi.waitFor(() => expect(mockPtyResizeTerminal).toHaveBeenCalledTimes(1));
+    expect(mockPtyResizeTerminal).toHaveBeenCalledWith('s-order', 80, 24);
+  });
+
+  it('skips resize_terminal and invokes onClosed when stream_output rejects with SESSION_NOT_FOUND', async () => {
+    const onClosed = vi.fn();
+    mockPtyStreamOutput.mockRejectedValue({
+      code: 'SESSION_NOT_FOUND',
+      message: 'session not found'
+    });
+
+    render(PtyTerminal, { props: { sessionId: 's-dead', onClosed } });
+
+    await vi.waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
+    expect(terminalWriteln).toHaveBeenCalledTimes(1);
+    expect(terminalWriteln.mock.calls[0][0]).toContain('[Session closed]');
+    expect(mockPtyResizeTerminal).not.toHaveBeenCalled();
+  });
+
+  it('clears a pending debounced resize timer on unmount', async () => {
+    vi.useFakeTimers();
+    await mountAndGetChannel('s-unmount-timer');
+    await vi.waitFor(() => expect(mockPtyResizeTerminal).toHaveBeenCalledTimes(1));
+    mockPtyResizeTerminal.mockClear();
+
+    nextCols = 140;
+    nextRows = 45;
+    resizeCallback?.();
+    cleanup();
+
+    vi.advanceTimersByTime(RESIZE_DEBOUNCE_MS * 2);
+    expect(mockPtyResizeTerminal).not.toHaveBeenCalled();
+  });
+
+  it('skips stop_stream_output on unmount after the channel already closed', async () => {
+    const channel = await mountAndGetChannel('s-closed-unmount');
+
+    channel.onmessage({ kind: 'closed' });
+    cleanup();
+
+    expect(mockPtyStopStreamOutput).not.toHaveBeenCalled();
+  });
 });

@@ -68,6 +68,8 @@
       webglAddon = null;
     }
 
+    fitAddon.fit();
+
     let lastCols: number | null = null;
     let lastRows: number | null = null;
 
@@ -83,8 +85,6 @@
       );
     }
 
-    syncSize();
-
     // Forward keystrokes to the PTY
     terminal.onData(async (data) => {
       try {
@@ -93,6 +93,51 @@
         log.warn('write_input failed', e);
       }
     });
+
+    // Stream raw PTY bytes, dropped-chunk markers, and the closed sentinel
+    // over a single ordered Tauri IPC channel. Subscribe before triggering the
+    // initial resize so any SIGWINCH redraw is captured and a dead session
+    // never receives a spurious resize_terminal call.
+    let streamClosed = false;
+    const channel = new Channel<PtyOutputMessage>((message) => {
+      if (destroyed) return;
+      if (message instanceof ArrayBuffer) {
+        terminal.write(new Uint8Array(message));
+      } else if (message.kind === 'dropped') {
+        // The daemon discarded output because this stream fell behind a
+        // burst; mark the gap so the user knows the rendering is incomplete.
+        log.warn('PTY output dropped', { sessionId, droppedChunks: message.droppedChunks });
+        terminal.write(formatDroppedNotice(message.droppedChunks));
+      } else if (message.kind === 'closed') {
+        streamClosed = true;
+        streamId = null;
+        terminal.writeln('\r\n\x1b[33m[Session closed]\x1b[0m');
+        onClosed?.();
+      }
+    });
+
+    try {
+      const id = await ptyStreamOutput(sessionId, channel);
+      if (destroyed) {
+        ptyStopStreamOutput(id).catch((e) => log.warn('stop_stream_output failed', e));
+        return;
+      }
+      if (streamClosed) {
+        return;
+      }
+      streamId = id;
+    } catch (e) {
+      if (!destroyed) {
+        log.warn('stream_output failed', e);
+        if (isCommandError(e) && e.code === 'SESSION_NOT_FOUND') {
+          terminal.writeln('\r\n\x1b[33m[Session closed]\x1b[0m');
+          onClosed?.();
+        }
+      }
+      return;
+    }
+
+    syncSize();
 
     // Coalesce resize bursts so dragging a pane or window sends one resize
     // after the size settles, and skip calls when cols and rows did not change.
@@ -108,40 +153,6 @@
       }, RESIZE_DEBOUNCE_MS);
     });
     resizeObserver.observe(terminalEl);
-
-    // Stream raw PTY bytes, dropped-chunk markers, and the closed sentinel
-    // over a single ordered Tauri IPC channel.
-    const channel = new Channel<PtyOutputMessage>((message) => {
-      if (destroyed) return;
-      if (message instanceof ArrayBuffer) {
-        terminal.write(new Uint8Array(message));
-      } else if (message.kind === 'dropped') {
-        // The daemon discarded output because this stream fell behind a
-        // burst; mark the gap so the user knows the rendering is incomplete.
-        log.warn('PTY output dropped', { sessionId, droppedChunks: message.droppedChunks });
-        terminal.write(formatDroppedNotice(message.droppedChunks));
-      } else if (message.kind === 'closed') {
-        terminal.writeln('\r\n\x1b[33m[Session closed]\x1b[0m');
-        onClosed?.();
-      }
-    });
-
-    try {
-      const id = await ptyStreamOutput(sessionId, channel);
-      if (destroyed) {
-        ptyStopStreamOutput(id).catch((e) => log.warn('stop_stream_output failed', e));
-        return;
-      }
-      streamId = id;
-    } catch (e) {
-      if (!destroyed) {
-        log.warn('stream_output failed', e);
-        if (isCommandError(e) && e.code === 'SESSION_NOT_FOUND') {
-          terminal.writeln('\r\n\x1b[33m[Session closed]\x1b[0m');
-          onClosed?.();
-        }
-      }
-    }
   });
 
   onDestroy(() => {

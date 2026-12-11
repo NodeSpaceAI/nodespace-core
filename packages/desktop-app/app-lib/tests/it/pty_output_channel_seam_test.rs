@@ -93,7 +93,7 @@ async fn pty_output_streams_as_raw_bytes_over_channel_with_no_pty_output_events(
                     serde_json::from_str(&json).expect("valid JSON control frame");
                 if value.get("kind").and_then(|v| v.as_str()) == Some("closed") {
                     *closed_flag.lock().unwrap() = true;
-                    notify_sink.notify_waiters();
+                    notify_sink.notify_one();
                 }
             }
         }
@@ -119,10 +119,11 @@ async fn pty_output_streams_as_raw_bytes_over_channel_with_no_pty_output_events(
 
     if tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            let notified = closed_notify.notified();
             if *saw_closed.lock().unwrap() {
                 break;
             }
-            closed_notify.notified().await;
+            notified.await;
         }
     })
     .await
