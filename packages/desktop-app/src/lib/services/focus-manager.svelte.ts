@@ -67,7 +67,12 @@ export class EditSession {
     return this.nodeId === nodeId && this.paneId === paneId;
   }
 
-  /** Whether the draft holds text the store's base does not. */
+  /**
+   * Whether the session has been edited since its base was taken. The base is the
+   * content the session opened with, advanced only when a remote change is accepted,
+   * so a draft that has been saved still counts: a remote change to a node edited in
+   * this session is held as a conflict until the session closes.
+   */
   get hasUnsavedDraft(): boolean {
     return this.draft !== null && this.draft !== this.base;
   }

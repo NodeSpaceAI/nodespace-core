@@ -839,15 +839,14 @@ export class TextareaController implements EditSurface {
         this.slashCommandSession = null;
       }
 
-      // Only the textarea attached to the session ends it, and only by leaving it: in
-      // Chromium a focused textarea blurs synchronously while its row is being removed
-      // (a re-render or a type conversion), still connected at that moment. A removed
-      // textarea does not end the session; the row's next textarea attaches to it. Which
-      // case this is is known once the DOM update that caused the blur has finished.
+      // Only the textarea attached to the session ends it. In Chromium a focused textarea
+      // blurs synchronously while its row is being removed (a re-render or a type
+      // conversion); when the row's next textarea mounts in that same DOM update, it
+      // attaches to the session and this close does nothing. So the close waits until
+      // that update has finished: the session ends when the person left the textarea,
+      // or when it was removed and nothing took the session over.
       globalThis.queueMicrotask(() => {
-        if (this.element.isConnected) {
-          focusManager.closeFromSurface(this);
-        }
+        focusManager.closeFromSurface(this);
       });
       this.events.blur();
     }

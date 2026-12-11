@@ -68,6 +68,22 @@ describe('the textarea of an edit session (Browser Mode)', () => {
     expect(document.activeElement).toBe(second.textarea);
   });
 
+  it('a textarea removed while focused with no textarea taking over ends the session', async () => {
+    focusManager.focusNode('node', 'pane');
+    const { textarea, controller } = mount('hello');
+    textarea.value = 'hello typed';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.activeElement).toBe(textarea);
+
+    // The node is deleted or its pane closes: the row goes and nothing replaces it.
+    textarea.remove();
+    controller.destroy();
+    await settle();
+
+    expect(focusManager.session).toBeNull();
+    expect(focusManager.hasUnsavedDraft('node')).toBe(false);
+  });
+
   it('leaving the textarea ends the session', async () => {
     focusManager.focusNode('node', 'pane');
     const { textarea } = mount('hello');

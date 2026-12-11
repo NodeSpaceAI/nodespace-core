@@ -4945,9 +4945,6 @@ export class SharedNodeStore {
   }
 
   /**
-   * Notify subscribers of a node change
-   */
-  /**
    * A database change applied to the store reaches the node's edit session, which takes
    * it only while its draft equals its base (focusManager.acceptRemoteContent).
    */
@@ -4957,6 +4954,9 @@ export class SharedNodeStore {
     }
   }
 
+  /**
+   * Notify subscribers of a node change
+   */
   private notifySubscribers(nodeId: string, node: Node, source: UpdateSource): void {
     // Notify node-specific subscribers
     const subs = this.subscriptions.get(nodeId);
