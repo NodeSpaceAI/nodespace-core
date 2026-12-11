@@ -824,10 +824,10 @@ pub fn issue_findings_rules() -> serde_json::Value {
                     "description": "A finding decided fix is still unchecked",
                 },
             ]),
-            "Refuse the change and say the finding must be fixed and checked first",
+            "Refuse the change and say the finding must be fixed and checked first, with what shows it fixed in a comment on it",
             "This issue has a finding decided fix that is not checked, so it cannot go back to \
-             review or on to merge. Fix it, check it with what shows it fixed written under \
-             it, then move the issue again. Follow the Addressing Review Findings skill.",
+             review or on to merge. Fix it, check it with what shows it fixed posted as a \
+             comment on it, then move the issue again. Follow the Addressing Review Findings skill.",
         ),
         reject_change(
             "reject-finishing-an-issue-with-an-unchecked-finding",
@@ -844,10 +844,10 @@ pub fn issue_findings_rules() -> serde_json::Value {
                     "description": "A finding under the Review Findings heading is unchecked",
                 },
             ]),
-            "Refuse the change and say every finding must be settled first",
+            "Refuse the change and say every finding must be settled first, a fix shown in a comment on it",
             "This issue has an unchecked finding under its `## Review Findings` heading, so it \
              cannot be marked done. Fix a finding decided fix and check it with what shows it \
-             fixed written under it; a finding decided defer or reject is checked when it is \
+             fixed posted as a comment on it; a finding decided defer or reject is checked when it is \
              decided. Follow the Addressing Review Findings skill.",
         ),
     ])
@@ -1064,6 +1064,32 @@ mod tests {
             let props = json!({ "play": { "rules": rules } });
             let rules = parse_rules_from_properties(&props).expect("shipped rules must parse");
             assert_eq!(rules.len(), count);
+        }
+    }
+
+    /// The evidence that a finding is fixed is a comment on its checkbox, as
+    /// the shipped Addressing Review Findings skill posts it: a refusal that
+    /// tells the agent how to check a finding says so, and never sends it to
+    /// write the evidence under the finding.
+    #[test]
+    fn the_findings_refusals_put_the_evidence_in_a_comment() {
+        let rules = issue_findings_rules();
+        for name in [
+            "reject-resubmitting-an-issue-with-an-open-fix",
+            "reject-finishing-an-issue-with-an-unchecked-finding",
+        ] {
+            let rule = rules
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|rule| rule["name"] == name)
+                .unwrap_or_else(|| panic!("no rule {name}"));
+            let message = rule["actions"][0]["params"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("posted as a comment on it"),
+                "{name}: {message}"
+            );
+            assert!(!message.contains("written under it"), "{name}: {message}");
         }
     }
 

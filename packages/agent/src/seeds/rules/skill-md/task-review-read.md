@@ -1,1 +1,1 @@
-Run `nodespace node get <issue-id> --comments`: it prints the issue with its body, the checklist with its evidence, and every comment on the issue and beneath it (earlier review notes, re-review notes and suggestions).
+Run `nodespace node get <issue-id> --comments`: it prints the issue with its body and its checklist, and every comment on the issue and beneath it, each comment on a node under the issue naming that node. Each item's evidence is a comment on its checkbox; the comments on the issue itself are the earlier review notes, re-review notes and suggestions.

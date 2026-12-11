@@ -1,1 +1,1 @@
-To tick an item, run `nodespace node edit <checkbox-id> --replace '- [ ] ' --with '- [x] ' --version <n>`, where `<n>` is the item's `version` as you read it. Then run `nodespace node create --type text --parent <checkbox-id> --content "<evidence>"`.
+To tick an item, run `nodespace node edit <checkbox-id> --replace '- [ ] ' --with '- [x] ' --version <n>`, where `<n>` is the item's `version` as you read it. Then run `nodespace comment add <checkbox-id> --content "<evidence>"`: the evidence is a comment on the checkbox, never a node created under it.

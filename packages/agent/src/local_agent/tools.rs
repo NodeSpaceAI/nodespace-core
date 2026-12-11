@@ -166,7 +166,8 @@ struct AgentGetNodeParams {
     pub id: String,
     #[serde(default)]
     pub format: Option<String>,
-    /// Add the node's comments, each with its replies, to the read.
+    /// Add the comments on the node and on every node under it, each with
+    /// its replies, to the read.
     #[serde(default)]
     pub comments: bool,
 }
@@ -1288,10 +1289,9 @@ async fn written_comment(ns: &NodeService, id: &str, tool: &str) -> Result<Value
     Ok(comment_summary(&node))
 }
 
-/// Every comment on a node, oldest first, each with who wrote it, the text it
-/// is on and its replies: what `get_node` with `comments` adds, each comment
-/// in the shape `nodespace node get --comments --json` gives it. That read
-/// also takes the comments on the nodes under the node; this one does not.
+/// Each comment thread with the node it is on, who wrote it, the text it is on
+/// and its replies, in the order given: what `get_node` with `comments` adds,
+/// each comment in the shape `nodespace node get --comments --json` gives it.
 fn comment_threads_json(threads: &[nodespace_core::models::CommentThread]) -> Value {
     let with_author = |node: &nodespace_core::models::Node,
                        thread: &nodespace_core::models::CommentThread| {
@@ -1306,6 +1306,7 @@ fn comment_threads_json(threads: &[nodespace_core::models::CommentThread]) -> Va
         .iter()
         .map(|thread| {
             let mut value = with_author(&thread.comment, thread);
+            value["node_id"] = json!(node_uri(&thread.target_id));
             value["quote"] = json!(thread.range.as_ref().map(|range| &range.quote));
             value["highlight_lost"] = json!(thread.highlight_lost);
             value["replies"] = thread
@@ -1877,7 +1878,7 @@ fn def_get_node() -> ToolDefinition {
                 },
                 "comments": {
                     "type": "boolean",
-                    "description": "Set true to add 'comments': every comment on the node, oldest first, each with its id, content, version, author (null when none is recorded), 'quote' (the text it is on, null for the whole node), 'highlight_lost' and its 'replies' in order. Read them only when comment_count is above zero."
+                    "description": "Set true to add 'comments': every comment on the node and on every node under it, such as the evidence on an issue's checkboxes, in outline order (the node's own first, then each node under it depth first; on one node, those on part of its text first, then oldest first), each with its id, 'node_id' (the node it is on), content, version, author (null when none is recorded), 'quote' (the text it is on, null for the whole node), 'highlight_lost' and its 'replies' in order. comment_count covers the node alone, so a node with none of its own may still have comments under it."
                 }
             },
             "required": ["id"]
@@ -5944,14 +5945,16 @@ impl GraphToolExecutor {
 
         // Every read says how many comments are on the node; their text
         // comes only when asked for, as `nodespace node get` and
-        // `node get --comments` do.
+        // `node get --comments` do. The comments read are those on the node
+        // and on every node under it, because the evidence for an acceptance
+        // item is a comment on its checkbox, two levels under an issue.
         let comment_count = ns
             .count_comments(&id)
             .await
             .map_err(|e| ops_error_to_tool(OpsError::from(e), "get_node"))?;
         let comments = if params.comments {
             let threads = ns
-                .get_comments(&id)
+                .get_root_comments(&id)
                 .await
                 .map_err(|e| ops_error_to_tool(OpsError::from(e), "get_node"))?;
             Some(comment_threads_json(&threads))
@@ -13877,15 +13880,20 @@ mod tests {
             read.result["comment_count"],
             json!({ "comments": 2, "replies": 1, "lost_highlights": 0 })
         );
+        // On one node, the comment on part of its text comes first, as
+        // `nodespace node get --comments` lists them; each names the node.
         let comments = read.result["comments"].as_array().unwrap();
         assert_eq!(comments.len(), 2);
-        assert_eq!(comments[0]["id"], json!(comment_id));
-        assert_eq!(comments[0]["content"], "Who signs off on it?");
-        assert_eq!(comments[0]["quote"], Value::Null);
-        assert_eq!(comments[0]["author"], Value::Null);
-        assert_eq!(comments[0]["replies"][0]["content"], "The release lead.");
-        assert_eq!(comments[1]["quote"], "rollout");
-        assert_eq!(comments[1]["highlight_lost"], false);
+        assert_eq!(comments[0]["quote"], "rollout");
+        assert_eq!(comments[0]["highlight_lost"], false);
+        assert_eq!(comments[1]["id"], json!(comment_id));
+        assert_eq!(comments[1]["content"], "Who signs off on it?");
+        assert_eq!(comments[1]["quote"], Value::Null);
+        assert_eq!(comments[1]["author"], Value::Null);
+        assert_eq!(comments[1]["replies"][0]["content"], "The release lead.");
+        for comment in comments {
+            assert_eq!(comment["node_id"], json!(node_uri(&node)), "{comment}");
+        }
 
         let markdown = executor
             .execute("get_node", json!({ "id": node, "format": "markdown" }))

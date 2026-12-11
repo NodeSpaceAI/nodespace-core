@@ -39,7 +39,7 @@ An issue is finished when its change has landed and its checklist is complete: e
 
 READ THE ISSUE FIRST: <!-- include: task-complete-read -->
 
-EVERY ITEM IS CHECKED BEFORE IT IS DONE: an issue with an unchecked item cannot be marked done. Do not tick an item to get past this. An item is ticked when it is met, with the evidence the gates below describe written beneath it. An item that is not met is work still to do, and an item that no longer applies is the user's to remove, not yours.
+EVERY ITEM IS CHECKED BEFORE IT IS DONE: an issue with an unchecked item cannot be marked done. Do not tick an item to get past this. An item is ticked when it is met, with the evidence the gates below describe posted as a comment on its checkbox. An item that is not met is work still to do, and an item that no longer applies is the user's to remove, not yours.
 
 AN ISSUE UNDER A SPEC NEEDS A CHECKLIST: such an issue with no checkbox at all cannot be marked done. Its checklist is written from the spec's criteria when the spec is split into issues, and met afterwards, never the reverse. The spec's own criteria are not ticked: the spec is delivered when its issues are done, and the issue that carries an end-to-end check of the whole is where a criterion several issues meet together is shown to hold.
 

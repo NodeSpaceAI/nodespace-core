@@ -669,6 +669,23 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "findings-evidence-in-a-comment",
+      "after": "0.3.17",
+      "level": 2,
+      "covers": [
+        "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The Play \"Require every finding to be decided and fixed before an issue moves on\" says, in the refusals of its rules for an open fix and an unchecked finding and in their action descriptions, that what shows a finding fixed is posted as a comment on it, instead of written under it, as the shipped skills now post an item's evidence. Its conditions are unchanged: it refuses exactly what it refused. A Play nobody edited is replaced on open; a user who edited it keeps the edit and the shipped change is recorded for them to decide on. Nothing is rewritten: evidence already written under a finding stays there. Older builds: an older build reopening a database replaces an unedited Play back to its own config, whose refusals say to write the evidence under the finding.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

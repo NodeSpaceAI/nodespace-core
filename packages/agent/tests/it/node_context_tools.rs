@@ -743,8 +743,8 @@ fn both_tools_are_registered_seeded_and_offered() {
 }
 
 /// A task written as an issue is: a Behaviour section with its text, and an
-/// Acceptance Criteria heading with two criteria under it, the second with
-/// evidence under it. Returns the task and the two criteria.
+/// Acceptance Criteria heading with two criteria under it, the second with a
+/// sub-point under it. Returns the task and the two criteria.
 async fn seed_sectioned_task(ns: &Arc<NodeService>) -> (String, [String; 2]) {
     let create = |node_type: &str, content: &str| {
         let node = Node::new(node_type.to_string(), content.to_string(), json!({}));
@@ -766,8 +766,8 @@ async fn seed_sectioned_task(ns: &Arc<NodeService>) -> (String, [String; 2]) {
     under(criteria.clone(), first.clone()).await;
     let second = create("checkbox", "- [ ] An empty sheet is skipped").await;
     under(criteria, second.clone()).await;
-    let evidence = create("text", "Not yet tested.").await;
-    under(second.clone(), evidence).await;
+    let point = create("text", "A sheet with only a header row is empty.").await;
+    under(second.clone(), point).await;
     (task, [first, second])
 }
 
@@ -788,7 +788,7 @@ async fn get_node_context_returns_the_body_with_every_section_and_criterion() {
         "## Acceptance Criteria",
         "- [ ] Each sheet is a CSV",
         "- [ ] An empty sheet is skipped",
-        "Not yet tested.",
+        "A sheet with only a header row is empty.",
     ] {
         assert!(
             markdown.contains(expected),
@@ -819,7 +819,10 @@ async fn get_node_context_returns_the_body_with_every_section_and_criterion() {
     let items = sections[1]["children"].as_array().expect("criteria");
     assert_eq!(items[0]["id"], format!("nodespace://{first}"));
     assert_eq!(items[1]["node_version"], second_version);
-    assert_eq!(items[1]["children"][0]["content"], "Not yet tested.");
+    assert_eq!(
+        items[1]["children"][0]["content"],
+        "A sheet with only a header row is empty."
+    );
     // The form changes nothing that was read.
     assert_eq!(json_read.result["version"], read.result["version"]);
 }
@@ -891,12 +894,12 @@ async fn get_node_context_version_moves_with_a_change_anywhere_in_the_body() {
     let whole = version(json!({ "id": task })).await;
     let bare = version(json!({ "id": task, "no_children": true })).await;
 
-    // The evidence under a criterion, three levels below the task.
-    let evidence = ns.get_children(&second).await.unwrap().remove(0);
+    // The sub-point under a criterion, three levels below the task.
+    let point = ns.get_children(&second).await.unwrap().remove(0);
     ns.update_node(
-        &evidence.id,
-        evidence.version,
-        NodeUpdate::new().with_content("Tested: 3 passed".to_string()),
+        &point.id,
+        point.version,
+        NodeUpdate::new().with_content("A sheet of blank rows is empty.".to_string()),
     )
     .await
     .unwrap();
@@ -906,6 +909,72 @@ async fn get_node_context_version_moves_with_a_change_anywhere_in_the_body() {
     assert_eq!(
         version(json!({ "id": task, "no_children": true })).await,
         bare
+    );
+}
+
+/// An item's evidence is a comment on its checkbox, two levels under the
+/// issue: `get_node` with `comments=true` on the issue returns it beside the
+/// issue's own comments, each naming the node it is on, as
+/// `nodespace node get --comments` does. `comment_count` covers the node
+/// alone.
+#[tokio::test]
+async fn get_node_comments_reads_the_evidence_on_each_checkbox_under_the_node() {
+    let (executor, ns, _tmp) = make_executor().await;
+    let (task, [first, second]) = seed_sectioned_task(&ns).await;
+    for (node, content) in [
+        (&task, "Review note (abc1234 Export): both items hold."),
+        (&second, "cargo test empty_sheet printed 1 passed"),
+        (&first, "cargo test one_csv_per_sheet printed 2 passed"),
+    ] {
+        let added = call(
+            &executor,
+            "add_comment",
+            json!({ "node_id": node, "content": content }),
+        )
+        .await;
+        assert!(!added.is_error, "{}", added.result);
+    }
+
+    let read = call(
+        &executor,
+        "get_node",
+        json!({ "id": task, "comments": true }),
+    )
+    .await;
+    assert!(!read.is_error, "{}", read.result);
+    assert_eq!(
+        read.result["comment_count"]["comments"], 1,
+        "{}",
+        read.result
+    );
+    let comments: Vec<(&str, &str)> = read.result["comments"]
+        .as_array()
+        .expect("comments")
+        .iter()
+        .map(|c| {
+            (
+                c["node_id"].as_str().unwrap(),
+                c["content"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // In outline order: the issue's own, then each checkbox's in body order.
+    assert_eq!(
+        comments,
+        [
+            (
+                format!("nodespace://{task}").as_str(),
+                "Review note (abc1234 Export): both items hold."
+            ),
+            (
+                format!("nodespace://{first}").as_str(),
+                "cargo test one_csv_per_sheet printed 2 passed"
+            ),
+            (
+                format!("nodespace://{second}").as_str(),
+                "cargo test empty_sheet printed 1 passed"
+            ),
+        ]
     );
 }
 
