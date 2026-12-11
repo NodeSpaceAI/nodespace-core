@@ -4,6 +4,33 @@ use crate::models::schema::{
     SchemaRelationship, BUILTIN_RELATIONSHIPS, BUILTIN_RELATIONSHIP_NAMES, EXTENDS_RELATIONSHIP,
 };
 
+/// Recursive collection-member query: walks `member_of` edges downward from
+/// `?1` across sub-collections and returns every distinct member id.
+/// `CROSS JOIN` keeps `coll_subtree` outside in both the recursive step and
+/// the outer member lookup so each step probes `idx_rel_out` instead of
+/// scanning `idx_rel_type`.
+fn collection_members_recursive_sql(include_archived: bool) -> String {
+    let governed_sub = SqliteStore::and_default_query_conditions("n", include_archived);
+    let governed_member = SqliteStore::and_default_query_conditions("m", include_archived);
+    format!(
+        r#"WITH RECURSIVE coll_subtree(node_id, depth) AS (
+    SELECT ?1, 0
+    UNION ALL
+    SELECT r.in_node, cs.depth + 1 FROM coll_subtree cs
+    CROSS JOIN relationship r
+      ON r.out_node = cs.node_id AND r.relationship_type = 'member_of'
+    CROSS JOIN node n ON n.id = r.in_node AND {}{governed_sub}
+    WHERE cs.depth < 100
+)
+SELECT DISTINCT r.in_node FROM coll_subtree cs
+CROSS JOIN relationship r
+  ON r.out_node = cs.node_id AND r.relationship_type = 'member_of'
+CROSS JOIN node m ON m.id = r.in_node
+WHERE 1=1{governed_member}"#,
+        crate::db::schema::is_a_sql("n.node_type", &[crate::models::CoreNodeType::Collection])
+    )
+}
+
 /// The recursive `extends` closure query, for a given endpoint direction.
 ///
 /// **`INDEXED BY` is load-bearing, not decoration.** This is the same hazard
@@ -1236,30 +1263,11 @@ impl SqliteStore {
         // An archived node participates in no list (ADR-087 §2): an archived
         // member is left out, and an archived sub-collection is not descended
         // into, unless the caller opted in.
-        let governed_sub = Self::and_default_query_conditions("n", include_archived);
-        let governed_member = Self::and_default_query_conditions("m", include_archived);
         let mut rows = self
             .read()
             .await?
             .query(
-                &format!(
-                    r#"WITH RECURSIVE coll_subtree(node_id, depth) AS (
-                SELECT ?1, 0
-                UNION ALL
-                SELECT r.in_node, cs.depth + 1 FROM relationship r
-                JOIN coll_subtree cs ON r.out_node = cs.node_id
-                JOIN node n ON n.id = r.in_node AND {}{governed_sub}
-                WHERE r.relationship_type = 'member_of' AND cs.depth < 100
-            )
-            SELECT DISTINCT r.in_node FROM relationship r
-            JOIN coll_subtree cs ON r.out_node = cs.node_id
-            JOIN node m ON m.id = r.in_node
-            WHERE r.relationship_type = 'member_of'{governed_member}"#,
-                    crate::db::schema::is_a_sql(
-                        "n.node_type",
-                        &[crate::models::CoreNodeType::Collection]
-                    )
-                ),
+                &collection_members_recursive_sql(include_archived),
                 libsql::params![collection_id.to_string()],
             )
             .await
@@ -1575,15 +1583,7 @@ impl SqliteStore {
         }
         let mut rows = tx
             .query(
-                r#"WITH RECURSIVE descendants(node_id, depth) AS (
-                SELECT in_node, 1 FROM relationship
-                  WHERE out_node = ?1 AND relationship_type = 'member_of'
-                UNION ALL
-                SELECT r.in_node, d.depth + 1 FROM relationship r
-                JOIN descendants d ON r.out_node = d.node_id
-                WHERE r.relationship_type = 'member_of' AND d.depth < 100
-            )
-            SELECT node_id FROM descendants WHERE node_id = ?2 LIMIT 1"#,
+                nodes::MEMBER_OF_CYCLE_SQL,
                 libsql::params![member.to_string(), collection.to_string()],
             )
             .await
@@ -3265,6 +3265,40 @@ mod tests {
             );
         }
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn collection_members_recursive_query_drives_off_idx_rel_out() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+
+        for include_archived in [false, true] {
+            let sql = collection_members_recursive_sql(include_archived);
+            let mut rows = store
+                .read()
+                .await?
+                .query(
+                    &format!("EXPLAIN QUERY PLAN {sql}"),
+                    libsql::params!["col-1".to_string()],
+                )
+                .await
+                .context("Failed to run EXPLAIN QUERY PLAN")?;
+            let mut detail = String::new();
+            while let Some(row) = rows.next().await? {
+                let d: String = row.get(3)?;
+                detail.push_str(&d);
+                detail.push(' ');
+            }
+            assert!(
+                detail.contains("idx_rel_out"),
+                "collection_members_recursive_sql(include_archived={include_archived}) must probe idx_rel_out; plan was: {detail}"
+            );
+            assert!(
+                !detail.contains("idx_rel_type") && !detail.contains("idx_node_lifecycle"),
+                "collection_members_recursive_sql(include_archived={include_archived}) must not scan idx_rel_type or idx_node_lifecycle; plan was: {detail}"
+            );
+        }
         Ok(())
     }
 }

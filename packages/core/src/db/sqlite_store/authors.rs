@@ -271,8 +271,9 @@ pub struct FilledAuthors {
 const FILL_BLANK_AUTHOR: &str = "WITH RECURSIVE seeded(id) AS ( \
              SELECT id FROM node WHERE json_type(properties, '$._seed') IS NOT NULL \
              UNION \
-             SELECT r.out_node FROM relationship r JOIN seeded s ON r.in_node = s.id \
-              WHERE r.relationship_type = 'has_child' \
+             SELECT r.out_node FROM seeded s \
+             CROSS JOIN relationship r \
+               ON r.in_node = s.id AND r.relationship_type = 'has_child' \
          ) \
          INSERT OR IGNORE INTO relationship \
          (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
@@ -342,5 +343,47 @@ impl SqliteStore {
             })
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn fill_blank_author_seeded_walk_does_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {FILL_BLANK_AUTHOR}"),
+                libsql::params![
+                    "person-1".to_string(),
+                    "created_by".to_string(),
+                    "created".to_string(),
+                    "2026-01-01T00:00:00Z".to_string(),
+                    "settings".to_string(),
+                ],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN for FILL_BLANK_AUTHOR")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?;
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            detail.contains("(in_node=?"),
+            "FILL_BLANK_AUTHOR seeded walk must probe an index led by in_node; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "FILL_BLANK_AUTHOR must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
     }
 }

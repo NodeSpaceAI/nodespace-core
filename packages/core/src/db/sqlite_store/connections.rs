@@ -111,12 +111,13 @@ pub(crate) struct Connections {
     readers_in_flight: Arc<ReaderGauge>,
 }
 
-/// Counts live reader checkouts and remembers their high-water mark.
+/// Counts live reader checkouts and remembers their high-water mark and total.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct ReaderGauge {
     live: AtomicUsize,
     peak: AtomicUsize,
+    total: AtomicUsize,
 }
 
 #[cfg(test)]
@@ -124,6 +125,7 @@ impl ReaderGauge {
     fn checkout(&self) {
         let live = self.live.fetch_add(1, Ordering::Relaxed) + 1;
         self.peak.fetch_max(live, Ordering::Relaxed);
+        self.total.fetch_add(1, Ordering::Relaxed);
     }
 
     fn release(&self) {
@@ -141,6 +143,17 @@ impl ReaderGauge {
     pub(crate) fn reset_peak(&self) {
         self.peak
             .store(self.live.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    /// Total reader checkouts since the last [`ReaderGauge::reset_total`].
+    pub(crate) fn total(&self) -> usize {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// Reset the cumulative checkout counter to zero, so a test can assert
+    /// how many read queries one operation issues.
+    pub(crate) fn reset_total(&self) {
+        self.total.store(0, Ordering::Relaxed);
     }
 }
 
