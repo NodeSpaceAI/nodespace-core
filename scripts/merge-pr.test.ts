@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { buildStack, isPrBranch, parseArgs, replayCommits } from "./merge-pr";
+import { buildStack, isPrBranch, mergedNextSteps, parseArgs, replayCommits } from "./merge-pr";
 
 // The per-test timeout of the tests that build real repositories, sized as a
 // hang detector, not a speed limit: each runs a dozen or more git commands,
@@ -151,6 +151,32 @@ describe("isPrBranch", () => {
   test("does not match an unrelated branch that merely ends the same way", () => {
     expect(isPrBranch("other-issue-12-fix", "issue-12-fix")).toBe(false);
     expect(isPrBranch("main", "issue-12-fix")).toBe(false);
+  });
+});
+
+describe("mergedNextSteps", () => {
+  test("names the worktree script from the primary checkout, the pull and marking the task done, in that order", () => {
+    const steps = mergedNextSteps("issue-12-fix");
+    const order = [
+      steps.indexOf("bun run worktree remove issue-12-fix"),
+      steps.indexOf("primary checkout"),
+      steps.indexOf("git pull origin main"),
+      steps.indexOf("mark the task done"),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order[1]).toBeLessThan(order[0]);
+    expect(order[0]).toBeLessThan(order[2]);
+    expect(order[2]).toBeLessThan(order[3]);
+  });
+
+  test("names the worktree, not the branch, when the PR's remote branch carries the worktree prefix", () => {
+    const steps = mergedNextSteps("worktree-issue-12-fix");
+    expect(steps).toContain("bun run worktree remove issue-12-fix`");
+    expect(steps).not.toContain("worktree remove worktree-");
+  });
+
+  test("does not name ExitWorktree", () => {
+    expect(mergedNextSteps("issue-12-fix")).not.toContain("ExitWorktree");
   });
 });
 
