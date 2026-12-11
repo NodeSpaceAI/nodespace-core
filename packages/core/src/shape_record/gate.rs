@@ -130,16 +130,13 @@ pub fn release_name_problem(name: &str) -> Option<String> {
     (!numbers).then(|| format!("'{name}' is not a release name: use three numbers, like 0.3.10"))
 }
 
-/// Every problem that stops `name` from being recorded as a release: its own,
-/// and any the record has now. A release keeps the current snapshot as the
-/// next baseline, so it must not keep one with a change nobody classified.
 /// The problems with the fixture databases the upgrade tests run: an upgrade
 /// step N that has not run against a database made by the newest release
 /// below level N, the release before it, because that release has no
-/// fixture; and a fixture
-/// of a release the index does not hold, or of one below `floor`, which this
-/// build no longer upgrades. The tests run every step against every fixture,
-/// so a fixture of the release before a step is what makes the step tested.
+/// fixture; and a fixture of a release the index does not hold, or of one
+/// below `floor`, which this build no longer upgrades. The tests run every
+/// step against every fixture, so a fixture of the release before a step is
+/// what makes the step tested.
 pub fn fixture_problems(
     index: &str,
     floor: u32,
@@ -187,6 +184,9 @@ pub fn fixture_problems(
     problems
 }
 
+/// Every problem that stops `name` from being recorded as a release: its own,
+/// and any the record has now. A release keeps the current snapshot as the
+/// next baseline, so it must not keep one with a change nobody classified.
 pub fn check_release(inputs: &Inputs, name: &str) -> Vec<String> {
     let mut problems: Vec<String> = release_name_problem(name).into_iter().collect();
     problems.extend(check(inputs));

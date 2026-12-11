@@ -57,6 +57,16 @@ export interface FixtureNode {
   id: string;
   nodeType: string;
   content: string;
+  /** The node it was created under, when it was. */
+  parent?: string;
+  /** The status it was set to, when it was. */
+  status?: string;
+}
+
+export interface FixtureComment {
+  /** The node the comment is on. */
+  on: string;
+  content: string;
 }
 
 export interface Fixture {
@@ -68,6 +78,8 @@ export interface Fixture {
   nodes: FixtureNode[];
   /** The built-in skill the person edited, with their content. */
   editedSeed: FixtureNode;
+  /** The comments the script wrote. */
+  comments: FixtureComment[];
 }
 
 /** The releases a database of which this build still upgrades: at or above
@@ -172,7 +184,7 @@ async function waitForSocket(socket: string, daemon: ReturnType<typeof Bun.spawn
 async function writeContent(
   cli: string,
   env: Record<string, string>
-): Promise<{ nodes: FixtureNode[]; editedSeed: FixtureNode }> {
+): Promise<{ nodes: FixtureNode[]; editedSeed: FixtureNode; comments: FixtureComment[] }> {
   const run = async (args: string[]) => {
     const out = await $`${cli} ${args}`.env(env).quiet().nothrow();
     if (out.exitCode !== 0) {
@@ -181,27 +193,34 @@ async function writeContent(
     return out.stdout.toString();
   };
   const nodes: FixtureNode[] = [];
-  const create = async (nodeType: string, content: string, extra: string[] = []) => {
+  const create = async (nodeType: string, content: string, parent?: string) => {
+    const where = parent ? ['--parent', parent] : [];
     const id = idFrom(
-      await run(['node', 'create', '--type', nodeType, '--content', content, ...extra])
+      await run(['node', 'create', '--type', nodeType, '--content', content, ...where])
     );
-    nodes.push({ id, nodeType, content });
+    nodes.push({ id, nodeType, content, ...(parent ? { parent } : {}) });
     return id;
   };
 
   const page = await create('text', 'Upgrade fixture page');
-  await create('text', 'A first child of the page', ['--parent', page]);
-  await create('text', 'A second child, with a [link](https://example.com)', ['--parent', page]);
+  await create('text', 'A first child of the page', page);
+  await create('text', 'A second child, with a [link](https://example.com)', page);
   const task = await create('task', 'An upgrade fixture task');
   await run(['node', 'set-status', task, 'in_progress', '--version', '1']);
-  await run(['comment', 'add', page, '--content', 'A comment on the page']);
+  nodes[nodes.length - 1].status = 'in_progress';
+  const comment = { on: page, content: 'A comment on the page' };
+  await run(['comment', 'add', comment.on, '--content', comment.content]);
 
   // A built-in skill the person edited: its content is theirs from here on.
   const skill = idFrom(await run(['query', '--type', 'skill', '--limit', '1']));
   const version = versionFrom(await run(['node', 'get', skill]));
   const edited = 'A built-in skill the person rewrote';
   await run(['node', 'update', skill, '--version', String(version), '--content', edited]);
-  return { nodes, editedSeed: { id: skill, nodeType: 'skill', content: edited } };
+  return {
+    nodes,
+    editedSeed: { id: skill, nodeType: 'skill', content: edited },
+    comments: [comment]
+  };
 }
 
 /** Make the fixture of one release and return its manifest entry. */

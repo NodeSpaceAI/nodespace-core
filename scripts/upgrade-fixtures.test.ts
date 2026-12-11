@@ -57,7 +57,8 @@ describe('withFixture', () => {
     hash: 'h',
     file,
     nodes: [],
-    editedSeed: { id: 's', nodeType: 'skill', content: 'c' }
+    editedSeed: { id: 's', nodeType: 'skill', content: 'c' },
+    comments: []
   });
 
   it('replaces the same release and keeps release order', () => {

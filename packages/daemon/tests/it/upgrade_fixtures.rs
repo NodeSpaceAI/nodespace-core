@@ -41,6 +41,18 @@ struct FixtureNode {
     id: String,
     node_type: String,
     content: String,
+    /// The node it was created under, when it was.
+    parent: Option<String>,
+    /// The status it was set to, when it was.
+    status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FixtureComment {
+    /// The node the comment is on.
+    on: String,
+    content: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +64,7 @@ struct Fixture {
     file: String,
     nodes: Vec<FixtureNode>,
     edited_seed: FixtureNode,
+    comments: Vec<FixtureComment>,
 }
 
 fn fixtures_dir() -> PathBuf {
@@ -239,12 +252,13 @@ impl Home {
         }
     }
 
-    /// A node's content, read through this build's command line.
-    fn content_of(&self, id: &str) -> String {
+    /// A node with its children and comments, read through this build's
+    /// command line.
+    fn node(&self, id: &str) -> serde_json::Value {
         let mut command = Command::new(cli());
         self.env(&mut command);
         let out = command
-            .args(["--json", "node", "get", id])
+            .args(["--json", "node", "get", id, "--comments"])
             .output()
             .expect("run nodespace");
         assert!(
@@ -252,11 +266,48 @@ impl Home {
             "nodespace node get {id}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-        value["node"]["content"]
-            .as_str()
-            .unwrap_or_else(|| panic!("no content in {value}"))
-            .to_string()
+        serde_json::from_slice(&out.stdout).expect("JSON")
+    }
+
+    /// Check through the command line that everything the fixture's release
+    /// wrote is there: each node with `content(node)` as its content, its
+    /// status and its place under its parent, each comment, and the person's
+    /// edit of a built-in skill.
+    fn assert_survived(&self, fixture: &Fixture, content: impl Fn(&FixtureNode) -> String) {
+        let release = &fixture.release;
+        for node in &fixture.nodes {
+            let got = self.node(&node.id);
+            assert_eq!(got["node"]["content"], content(node), "{release}: {node:?}");
+            if let Some(status) = &node.status {
+                assert_eq!(
+                    got["node"]["properties"]["status"], *status,
+                    "{release}: the status of {node:?}"
+                );
+            }
+            if let Some(parent) = &node.parent {
+                let children = self.node(parent)["node"]["children"].clone();
+                assert!(
+                    children
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(|child| child["id"] == node.id)),
+                    "{release}: {node:?} is still under its parent: {children}"
+                );
+            }
+        }
+        for comment in &fixture.comments {
+            let comments = self.node(&comment.on)["comments"].clone();
+            assert!(
+                comments
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|c| c["content"] == comment.content)),
+                "{release}: {comment:?} survived: {comments}"
+            );
+        }
+        assert_eq!(
+            self.node(&fixture.edited_seed.id)["node"]["content"],
+            fixture.edited_seed.content,
+            "{release}: the person's edit of a seed stays theirs"
+        );
     }
 
     /// The backups the runner took, each a folder holding the database.
@@ -396,20 +447,7 @@ async fn each_fixture_opens_in_this_build() {
         );
 
         let daemon = home.serve(None);
-        for node in &fixture.nodes {
-            assert_eq!(
-                home.content_of(&node.id),
-                node.content,
-                "{}",
-                fixture.release
-            );
-        }
-        assert_eq!(
-            home.content_of(&fixture.edited_seed.id),
-            fixture.edited_seed.content,
-            "{}: the person's edit of a seed stays theirs",
-            fixture.release
-        );
+        home.assert_survived(&fixture, |node| node.content.clone());
         daemon.stop();
 
         let after = state_of(&home.db()).await;
@@ -443,21 +481,14 @@ async fn each_fixture_upgrades_through_the_daemon() {
         let to = build_level() + LEVELS;
 
         let daemon = home.serve(Some("upgrade"));
-        for node in &fixture.nodes {
-            // The first rehearsal step marks text nodes and leaves the rest.
-            let expected = if node.node_type == "text" {
+        // The first rehearsal step marks text nodes and leaves the rest.
+        home.assert_survived(&fixture, |node| {
+            if node.node_type == "text" {
                 rehearsed(&node.content)
             } else {
                 node.content.clone()
-            };
-            assert_eq!(home.content_of(&node.id), expected, "{}", fixture.release);
-        }
-        assert_eq!(
-            home.content_of(&fixture.edited_seed.id),
-            fixture.edited_seed.content,
-            "{}: the person's edit of a seed stays theirs",
-            fixture.release
-        );
+            }
+        });
         daemon.stop();
 
         let after = state_of(&home.db()).await;
@@ -500,22 +531,30 @@ async fn each_fixture_upgrades_through_the_daemon() {
     }
 }
 
-/// The content as the fixture holds it, read with the daemon stopped.
-async fn assert_as_made(home: &Home, fixture: &Fixture) {
+/// Check, with the daemon stopped, that each node holds the content its
+/// release wrote: a restore undid every step.
+async fn assert_content_as_made(home: &Home, fixture: &Fixture) -> State {
     let state = state_of(&home.db()).await;
-    assert_eq!(state.hash, fixture.hash);
-    assert_eq!(
-        state.stored, None,
-        "the level row of the upgrade went with it"
-    );
     for node in &fixture.nodes {
         let (_, content, _) = state
             .nodes
             .iter()
             .find(|(id, _, _)| *id == node.id)
             .expect("the node");
-        assert_eq!(*content, node.content, "the first step is undone");
+        assert_eq!(*content, node.content, "the steps are undone");
     }
+    state
+}
+
+/// The database is the fixture again, as a failed upgrade's restore leaves it:
+/// its release's shape, no level row, and the content as made.
+async fn assert_as_made(home: &Home, fixture: &Fixture) {
+    let state = assert_content_as_made(home, fixture).await;
+    assert_eq!(state.hash, fixture.hash);
+    assert_eq!(
+        state.stored, None,
+        "the level row of the upgrade went with it"
+    );
 }
 
 /// A daemon killed in the middle of a step leaves the marker; the next start
@@ -533,25 +572,12 @@ async fn a_daemon_killed_mid_step_is_restored_on_the_next_start() {
     let killed = state_of(&home.db()).await;
     assert_eq!(killed.stored.map(|(l, _)| l), Some(build_level() + 1));
 
-    // This build as it ships: the backup goes back and the database opens.
+    // This build as it ships: the backup goes back, undoing the steps before
+    // the one killed, and the database opens and is upgraded by the real ones.
     home.serve(None).stop();
     assert!(!marker_path(&home.db()).exists());
-    assert_as_made_but_opened(&home, &fixture).await;
-}
-
-/// After a restore, this build as it ships opens the database: the content is
-/// as the fixture made it, at the build's shape.
-async fn assert_as_made_but_opened(home: &Home, fixture: &Fixture) {
-    let state = state_of(&home.db()).await;
+    let state = assert_content_as_made(&home, &fixture).await;
     assert_eq!(state.hash, build_hash());
-    for node in &fixture.nodes {
-        let (_, content, _) = state
-            .nodes
-            .iter()
-            .find(|(id, _, _)| *id == node.id)
-            .expect("the node");
-        assert_eq!(*content, node.content, "the first step is undone");
-    }
 }
 
 /// An interrupted upgrade is retried once on its own; a second interruption
