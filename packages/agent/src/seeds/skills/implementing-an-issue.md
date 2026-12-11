@@ -1,8 +1,7 @@
 ---
-# One procedure start to finish, attached to nothing: it has no node
-# of its own to attach to, and is found by what it is for (ADR-094,
-# amendment of 2026-11-03). Its first step carries the search for the
-# ready issues. Adapted from `implement`, `implement-spec` and `tdd`
+# One procedure start to finish: the procedure of the "Ready issues"
+# queue, whose first step runs that queue to list what is ready.
+# Adapted from `implement`, `implement-spec` and `tdd`
 # (mattpocock/skills, MIT).
 id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c10
 title: Implementing an Issue
@@ -13,7 +12,7 @@ use_for: >-
   task, do the ready work, or continue or resume the issue or task in
   progress.
 tools:
-  - search_nodes
+  - run_query
   - get_node_context
   - update_task_status
   - update_node
@@ -30,11 +29,13 @@ applies_to:
   - text
 offered_for:
   - issue
+attached_to:
+  - Ready issues
 role: procedure
 ---
 This is the whole procedure for doing an issue, from the user's choice of it to the end of its review. An issue is one change that one pull request delivers. Reviewing it is separate work, done by another session with its own procedure: do not review an issue you implemented, and do not mark it ready to merge or done. When the review sends findings back, Addressing Review Findings is the procedure.
 
-STEP 1, THE USER CHOOSES THE WORK: you do not take an issue on your own. When the user names an issue, or you are resuming one already in progress, read that issue. <!-- include: task-context-read --> When the user asks what to work on, list what is ready and wait: <!-- include: task-implement-list --> Say what is ready in priority order, name the one you would take and why, and stop until the user chooses. An issue that is linked to no software project, itself or through its parent task, is not on that list, because it could not be started; when the user names such an issue, tell them it cannot be started until it is linked to one. Carrying on with an issue this conversation already holds, such as addressing its review findings, is not a new choice. An issue the user hands you that has no checklist is not ready: shape it first by following Creating an Issue from the step that asks what must be true (then its size, its brief and checklist), tell the user the checklist you wrote, and start only once they agree. An issue that is waiting on a question is not ready either: the question belongs to the person it is assigned to, and you do not answer it for them, so follow Answering a Question and put it to the user.
+STEP 1, THE USER CHOOSES THE WORK: you do not take an issue on your own. When the user names an issue, or you are resuming one already in progress, read that issue. <!-- include: task-context-read --> When the user asks what to work on, list what is ready from the "Ready issues" queue and wait: <!-- include: task-implement-list --> Say what is ready in priority order, name the one you would take and why, and stop until the user chooses. An issue that is linked to no software project, itself or through its parent task, is not on that list, because it could not be started; when the user names such an issue, tell them it cannot be started until it is linked to one. Carrying on with an issue this conversation already holds, such as addressing its review findings, is not a new choice. An issue the user hands you that has no checklist is not ready: shape it first by following Creating an Issue from the step that asks what must be true (then its size, its brief and checklist), tell the user the checklist you wrote, and start only once they agree. An issue that is waiting on a question is not ready either: the question belongs to the person it is assigned to, and you do not answer it for them, so follow Answering a Question and put it to the user.
 
 STEP 2, START IT WITH THE VERSION YOU READ, AS THE CURRENT PERSON: <!-- include: current-person --> <!-- include: task-implement-assigned --> Then start it: <!-- include: task-implement-start --> Starting is how an issue is claimed: of two sessions that read the same issue, the second start is refused, and a refused start means another session holds it, so choose again with the user. An issue that is blocked, has no project, or whose spec is not approved is refused the same way, and the message says what to do.
 

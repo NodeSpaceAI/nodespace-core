@@ -1,16 +1,19 @@
 //! Saved queries that ship with the product (ADR-092 §8, ADR-094).
 //!
-//! Two list specs and decisions by status, and three are queues of
-//! work: "Awaiting review", "Changes requested" and "Ready to merge". They
-//! follow an issue through review and are written against `issue`, which is
-//! the only scope that sees its own statuses (ADR-098 §6). A queue is not a
-//! type: it is an ordinary saved query, and the procedure for working it is a
-//! skill attached to the query node (ADR-094 §1 and §3).
+//! Two list specs and decisions by status, and four are queues of work:
+//! "Ready issues", the issues that can be picked up, and "Awaiting review",
+//! "Changes requested" and "Ready to merge", which follow an issue through
+//! review. The queues are written against `issue`, which is the only scope
+//! that sees its own statuses (ADR-098 §6). A queue is not a type: it is an
+//! ordinary saved query, and the procedure for working it is a skill attached
+//! to the query node (ADR-094 §1 and §3).
 //!
-//! Every seeded query is a view a person works from. A list only a procedure
-//! reads ("what is ready?", "what is waiting on me?") is not seeded: the rule
-//! or skill that needs it carries its filter and runs it as an ordinary
-//! filtered search (ADR-094, amendment of 2026-11-03).
+//! Every seeded query is a view a person works from, and a person and every
+//! agent pick up issues from the same "Ready issues" list. A list only a
+//! procedure reads ("what is waiting on me?") is not seeded: the rule or skill
+//! that needs it carries its filter and runs it as an ordinary filtered search
+//! ([A list only a procedure reads is a filter the procedure
+//! carries](nodespace://99380563-5ed3-55e6-b71b-ce6865fadb6a)).
 //!
 //! Core queries are one of the seed tables (ADR-086 §10): each is a
 //! [`NodeTemplate`] reconciled by its fixed id on every open, like a core
@@ -30,6 +33,8 @@ use serde_json::{json, Value};
 pub const SPECS_BY_STATUS_QUERY_ID: &str = "3b9c304f-f480-4f1d-8653-5876bb005f7c";
 /// Node id of the "Decisions by status" saved query.
 pub const DECISIONS_BY_STATUS_QUERY_ID: &str = "d0200c59-7df9-4bc0-bc78-b06d205b085c";
+/// Node id of the "Ready issues" queue.
+pub const READY_ISSUES_QUERY_ID: &str = "ce2e2707-de43-4ff8-9805-40dbc5035f7b";
 /// Node id of the "Awaiting review" queue.
 pub const AWAITING_REVIEW_QUERY_ID: &str = "3eff80e8-9672-4896-ac0b-76a169062511";
 /// Node id of the "Changes requested" queue.
@@ -42,6 +47,7 @@ pub const READY_TO_MERGE_QUERY_ID: &str = "e47b9d20-35a6-4c81-b0f2-91d8a65c3e74"
 pub const CORE_QUERY_IDS: &[&str] = &[
     SPECS_BY_STATUS_QUERY_ID,
     DECISIONS_BY_STATUS_QUERY_ID,
+    READY_ISSUES_QUERY_ID,
     AWAITING_REVIEW_QUERY_ID,
     CHANGES_REQUESTED_QUERY_ID,
     READY_TO_MERGE_QUERY_ID,
@@ -109,6 +115,34 @@ fn in_status(id: &str, title: &str, target_type: CoreNodeType, status: &str) -> 
     )
 }
 
+/// The issues that can be picked up, most urgent first, then oldest first: an
+/// open issue with a checklist, no `blocked_by` link to unfinished work, and
+/// whose start the rules would allow. An issue with an unfinished blocker is
+/// left out whatever its own status reads; the `permitted` condition keeps
+/// out one the rules would refuse, such as an issue in no software project.
+fn ready_issues() -> NodeTemplate {
+    seeded_query(
+        READY_ISSUES_QUERY_ID,
+        "Ready issues",
+        json!({
+            "target_type": CoreNodeType::Issue.as_str(),
+            "filters": [
+                { "type": "property", "operator": "equals", "property": "status", "value": "open" },
+                { "type": "checklist", "operator": "exists" },
+                {
+                    "type": "related", "operator": "exists", "path": ["blocked_by"], "negate": true,
+                    "filter": {
+                        "type": "property", "operator": "in", "property": "status",
+                        "value": ["done", "cancelled"], "negate": true
+                    }
+                },
+                { "type": "permitted", "operator": "equals", "property": "status", "value": "in_progress" }
+            ],
+            "sorting": by_priority_then_age(),
+        }),
+    )
+}
+
 /// Most urgent first, then oldest first. `priority` ascending is urgency
 /// order, not alphabetical, and a task with no priority sorts ahead of the
 /// scale (`Priority::ABSENT_RANK`).
@@ -134,6 +168,7 @@ pub fn core_query_templates() -> Vec<NodeTemplate> {
             CoreNodeType::Decision,
             "decision_status",
         ),
+        ready_issues(),
         in_status(
             AWAITING_REVIEW_QUERY_ID,
             "Awaiting review",
@@ -193,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_set_is_the_two_boards_and_the_three_issue_queues() {
+    fn the_seeded_set_is_the_two_boards_and_the_four_issue_queues() {
         let seeded: Vec<(String, String)> = core_query_templates()
             .into_iter()
             .map(|t| {
@@ -206,6 +241,7 @@ mod tests {
         let expected: Vec<(String, String)> = [
             ("Specs by status", "spec"),
             ("Decisions by status", "decision"),
+            ("Ready issues", "issue"),
             ("Awaiting review", "issue"),
             ("Changes requested", "issue"),
             ("Ready to merge", "issue"),
@@ -214,7 +250,7 @@ mod tests {
         .map(|(title, target)| (title.to_string(), target.to_string()))
         .collect();
         assert_eq!(seeded, expected);
-        assert_eq!(CORE_QUERY_IDS.len(), 5);
+        assert_eq!(CORE_QUERY_IDS.len(), 6);
     }
 
     #[test]
