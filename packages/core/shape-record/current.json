@@ -1,8 +1,8 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
-  "level": 2,
+  "hash": "eefd5a192b7f919e9619f88f53784748cc8fc382897f9aa086b1547966573288",
+  "level": 3,
   "registry": {
     "agent-guidance": {
       "abstract": false,
@@ -2354,6 +2354,23 @@
           "name": "attached_to",
           "reverseCardinality": "many",
           "reverseName": "attached_skills"
+        },
+        "replaces->skill/out": {
+          "cardinality": "one",
+          "description": "The skill this one takes the place of, for reads within its scope",
+          "direction": "out",
+          "name": "replaces",
+          "reverseCardinality": "many",
+          "reverseName": "replaced_by",
+          "targetType": "skill"
+        },
+        "scope->/out": {
+          "cardinality": "many",
+          "description": "Nodes, such as a project, within which this skill replaces the one it names",
+          "direction": "out",
+          "name": "scope",
+          "reverseCardinality": "many",
+          "reverseName": "scoped_skills"
         }
       },
       "schemaVersion": 1

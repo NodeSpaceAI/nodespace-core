@@ -595,12 +595,18 @@ mod tests {
     use crate::services::NodeService;
     use crate::shape_record::Release;
 
-    /// A database this build created and seeded, closed again.
+    /// A database this build created and seeded, closed again, recorded at
+    /// level 2 with the shape it holds: the floor of the test ladders, whose
+    /// shapes at every level are that one hash.
     async fn seeded_database(dir: &tempfile::TempDir) -> PathBuf {
         let path = dir.path().join("default.sqlite");
         let mut store = Arc::new(SqliteStore::new(path.clone()).await.unwrap());
         drop(NodeService::new(&mut store).await.unwrap());
         drop(store);
+        let hash = hash_of(&path).await;
+        crate::db::shape_level::record_level(&connect(&path).await, 2, &hash)
+            .await
+            .unwrap();
         path
     }
 
@@ -1352,5 +1358,64 @@ mod tests {
             message.contains("open it with the NodeSpace app"),
             "{message}"
         );
+    }
+
+    /// This build's step to level 3 on a database as level 2 left it: the
+    /// skill schema without its `replaces` and `scope` declarations. The
+    /// runner backs it up and brings it to the shape a database this build
+    /// creates holds, and the step run again changes nothing.
+    #[tokio::test]
+    async fn step_three_declares_skill_replacement_on_a_level_two_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = seeded_database(&dir).await;
+        let build_hash = hash_of(&path).await;
+        let level_two = crate::shape_record::embedded_releases()
+            .iter()
+            .rfind(|release| release.level == 2)
+            .unwrap()
+            .hash
+            .clone();
+        {
+            let conn = connect(&path).await;
+            conn.execute(
+                "DELETE FROM relationship WHERE in_node = 'skill' \
+                 AND relationship_type IN ('replaces', 'scope')",
+                (),
+            )
+            .await
+            .unwrap();
+            crate::db::shape_level::record_level(&conn, 2, &level_two)
+                .await
+                .unwrap();
+        }
+        assert_eq!(hash_of(&path).await, level_two);
+        let version_before = schema_version(&path).await;
+
+        let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+        let upgrade = upgrade_if_needed(&path, &settings)
+            .await
+            .unwrap()
+            .expect("the database is upgraded");
+        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!(hash_of(&path).await, build_hash);
+        assert_eq!(schema_version(&path).await, version_before + 1);
+
+        let conn = connect(&path).await;
+        let tx = conn.transaction().await.unwrap();
+        assert_eq!((STEPS[0].run)(&tx).await.unwrap(), 0);
+    }
+
+    async fn schema_version(path: &Path) -> i64 {
+        connect(path)
+            .await
+            .query("SELECT version FROM node WHERE id = 'skill'", ())
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get(0)
+            .unwrap()
     }
 }

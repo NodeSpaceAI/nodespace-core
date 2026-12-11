@@ -14,7 +14,7 @@ Compare the version it prints. If the version is older than {{MIN_CLI_VERSION}}:
 
 ## Then: List the Skills and Fetch the One for Each Step
 
-**Next, at the start of a session, run `nodespace skill list`: it prints every skill in the graph and what each is for. Before each step a skill covers, run `nodespace skill get "<name>"` (or `nodespace skill find "<what you are about to do>"`) and follow what it says; fetch again when the step changes.** Read a type's schema (`nodespace schema get <type>`) before you write a node of that type. A write that NodeSpace refuses names the rule that refused it: fix the cause, and never route around it. *The Instructions Live in NodeSpace* below says more.
+**Next, at the start of a session, run `nodespace skill list`: it prints every skill in the graph and what each is for. Before each step a skill covers, run `nodespace skill get "<name>"` (or `nodespace skill find "<what you are about to do>"`) and follow what it says; fetch again when the step changes.** In a project's checkout, add `--scope <project id>` to `skill list` and `skill find`. Read a type's schema (`nodespace schema get <type>`) before you write a node of that type. A write that NodeSpace refuses names the rule that refused it: fix the cause, and never route around it. *The Instructions Live in NodeSpace* below says more.
 
 NodeSpace is context infrastructure for AI-native development — a local-first knowledge graph running on this machine.
 

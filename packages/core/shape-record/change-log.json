@@ -637,7 +637,7 @@
     {
       "id": "ready-issues-query-seeded",
       "after": "0.3.17",
-      "level": 2,
+      "level": 3,
       "covers": [
         "seeded.ce2e2707-de43-4ff8-9805-40dbc5035f7b"
       ],
@@ -654,7 +654,7 @@
     {
       "id": "checklist-rule-reads-issues-only",
       "after": "0.3.17",
-      "level": 2,
+      "level": 3,
       "covers": [
         "seeded.5dc9b580-8840-4d02-b89d-9aa16ac552fd.configVersion",
         "seeded.95796b4d-f078-44f8-807b-8a2e92167a2d.configVersion",
@@ -673,7 +673,7 @@
     {
       "id": "findings-evidence-in-a-comment",
       "after": "0.3.17",
-      "level": 2,
+      "level": 3,
       "covers": [
         "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
       ],
@@ -685,6 +685,23 @@
         "aspect": "config",
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
+      }
+    },
+    {
+      "id": "skill-replaces-within-scope",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "schemas.skill.relationships.replaces->skill/out",
+        "schemas.skill.relationships.scope->/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core skill schema declares two relationships: `replaces`, to the one skill a skill takes the place of (one at most, never a chain), and `scope`, to the nodes such as a software project within which it does. A node read whose context reaches a scope node, and a skill list or search given one with `--scope`, hand over the replacing skill and not the one it replaces. Opening a database creates only the core schemas it lacks and never rewrites an existing one's declarations, so a database made before this change would never gain them and would refuse a `replaces` or `scope` link as undeclared.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The stored relationship declarations of the core `skill` schema node: no row is changed or removed, and no skill, link or other node is touched.",
+        "transformation": "Upgrade step 3 inserts the `replaces` and `scope` declaration rows on the `skill` schema node, as seeding writes them on a new database, where each is missing, and raises the schema node's version when it adds one."
       }
     }
   ]

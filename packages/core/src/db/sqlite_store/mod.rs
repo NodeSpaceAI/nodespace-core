@@ -985,6 +985,7 @@ mod relationship_paths;
 pub(crate) use relationship_paths::path_reaches_condition;
 pub use relationship_paths::PathReach;
 mod relationships;
+pub(crate) use relationships::declaration_out_node;
 pub use relationships::BulkHasChildOutcome;
 mod search;
 mod seed_updates;

@@ -657,6 +657,7 @@ async fn skill_guidance_without_embedding_service_reports_unavailable() {
         commands::skill::FindArgs {
             intent: "write an ADR".into(),
             limit: 3,
+            scope: None,
         },
         true,
     )
@@ -688,6 +689,7 @@ async fn skill_guidance_with_no_task_lists_every_skill_without_a_model() {
             .get_skill_guidance(SkillGuidanceRequest {
                 query: query.to_string(),
                 limit: 3,
+                scope: String::new(),
             })
             .await
             .expect("a listing needs no embedding model")
@@ -719,7 +721,7 @@ async fn skill_guidance_with_no_task_lists_every_skill_without_a_model() {
     }
 
     // The same through the command handler, which must not fail either.
-    commands::skill::run_list(&mut client, true)
+    commands::skill::run_list(&mut client, commands::skill::ListArgs { scope: None }, true)
         .await
         .expect("listing through the command handler");
 
@@ -831,6 +833,7 @@ async fn skill_listing_carries_a_version_that_changes_with_the_skills() {
                 .get_skill_guidance(SkillGuidanceRequest {
                     query: String::new(),
                     limit: 3,
+                    scope: String::new(),
                 })
                 .await
                 .expect("a listing needs no embedding model")
@@ -1081,6 +1084,7 @@ async fn skill_guidance_fetches_skills_and_schemas_end_to_end() {
     let fetch = |query: &str| SkillGuidanceRequest {
         query: query.to_string(),
         limit: 3,
+        scope: String::new(),
     };
 
     // A task worded as a built-in skill describes itself returns that skill
@@ -1193,6 +1197,7 @@ async fn skill_guidance_fetches_skills_and_schemas_end_to_end() {
             commands::skill::FindArgs {
                 intent: "add a ticket to the current sprint".into(),
                 limit: 3,
+                scope: None,
             },
             json,
         )

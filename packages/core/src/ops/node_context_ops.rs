@@ -384,7 +384,83 @@ pub async fn read_node_contexts(
         }
         items.push(item);
     }
+    replace_for_items(node_service, &mut attached, &items, &mut cache).await?;
     Ok(ContextItems { items, attached })
+}
+
+/// Swap, in `attached`, each skill of the query that ran for the skill that
+/// replaces it within the nodes the items returned, when no item still
+/// carries the replaced one. Each item's own set was swapped as it was read;
+/// a skill some item still carries, read outside the replacing skill's scope,
+/// stays.
+async fn replace_for_items(
+    node_service: &NodeService,
+    attached: &mut AttachedSkills,
+    items: &[NodeContext],
+    cache: &mut ReadCache,
+) -> Result<(), OpsError> {
+    let mut returned_ids: Vec<String> = Vec::new();
+    for item in items {
+        let reached = std::iter::once(&item.node).chain(item.paths.iter().flat_map(|p| &p.nodes));
+        for node in reached {
+            if !returned_ids.contains(&node.node.id) {
+                returned_ids.push(node.node.id.clone());
+            }
+        }
+    }
+    let replacements = skill_ops::replacements_within(node_service, &returned_ids).await?;
+    let carried = |id: &str| {
+        items
+            .iter()
+            .any(|item| item.attached.skills.iter().any(|s| s.skill.id == id))
+    };
+    let mut swaps: Vec<(usize, String)> = Vec::new();
+    for (index, known) in attached.skills.iter().enumerate() {
+        if let Some(replacing) = replacements.get(&known.skill.id) {
+            if !carried(&known.skill.id) {
+                swaps.push((index, replacing.clone()));
+            }
+        }
+    }
+    if swaps.is_empty() {
+        return Ok(());
+    }
+    let missing: Vec<String> = swaps
+        .iter()
+        .map(|(_, id)| id.clone())
+        .filter(|id| !attached.skills.iter().any(|s| s.skill.id == *id))
+        .collect();
+    let fetched = cache.guidance(node_service, missing).await?;
+    for (index, replacing) in swaps.iter().rev() {
+        let replaced = attached.skills.remove(*index);
+        if let Some(known) = attached
+            .skills
+            .iter_mut()
+            .find(|s| s.skill.id == *replacing)
+        {
+            for node_id in replaced.attached_to {
+                if !known.attached_to.contains(&node_id) {
+                    known.attached_to.push(node_id);
+                }
+            }
+            continue;
+        }
+        if let Some(skill) = fetched.skills.iter().find(|s| s.id == *replacing) {
+            attached.skills.insert(
+                *index,
+                AttachedSkill {
+                    skill: skill.clone(),
+                    ..replaced
+                },
+            );
+        }
+    }
+    for schema in fetched.schemas {
+        if !attached.schemas.iter().any(|known| known.id == schema.id) {
+            attached.schemas.push(schema);
+        }
+    }
+    Ok(())
 }
 
 /// Refuse a read that asks for more than one read returns.
@@ -751,6 +827,37 @@ async fn applicable_skills(
     }
     if order.is_empty() {
         return Ok(AttachedSkills::default());
+    }
+
+    // A skill replaced within a node the read returned is handed over as the
+    // skill that replaces it, reached through what reached it.
+    let replacements = skill_ops::replacements_within(node_service, returned_ids).await?;
+    if !replacements.is_empty() {
+        let mut swapped: Vec<Reached> = Vec::with_capacity(order.len());
+        for mut known in order {
+            if let Some(replacing) = replacements.get(&known.skill_id) {
+                known.skill_id = replacing.clone();
+            }
+            match swapped
+                .iter_mut()
+                .find(|seen| seen.skill_id == known.skill_id)
+            {
+                Some(seen) => {
+                    for node_id in known.attached_to {
+                        if !seen.attached_to.contains(&node_id) {
+                            seen.attached_to.push(node_id);
+                        }
+                    }
+                    for query in known.matched_queries {
+                        if !seen.matched_queries.contains(&query) {
+                            seen.matched_queries.push(query);
+                        }
+                    }
+                }
+                None => swapped.push(known),
+            }
+        }
+        order = swapped;
     }
 
     let skill_ids: Vec<String> = order.iter().map(|known| known.skill_id.clone()).collect();

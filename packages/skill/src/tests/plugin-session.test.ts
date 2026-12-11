@@ -251,6 +251,9 @@ describe('a session, whichever harness it runs in', () => {
     // Only a software project has a repository: a plain project is never matched.
     const query = w.calls.find(argv => argv[0] === 'nodespace' && argv.includes('query')) ?? [];
     expect(query[query.indexOf('--type') + 1]).toBe('software-project');
+    // The list is read within the project, so a skill the project replaces is left out.
+    const listed = w.calls.find(argv => argv.includes('skill') && argv.includes('list')) ?? [];
+    expect(listed.slice(listed.indexOf('--scope'))).toEqual(['--scope', 'p1']);
   });
 
   it('puts the orientation, the confirmation rules and the marked skill list in the section', async () => {
@@ -273,6 +276,9 @@ describe('a session, whichever harness it runs in', () => {
       `add \`--filters '[{"type":"relationship","operator":"equals","path":["project"],"node_id":"p1"}]'\` to each \`nodespace query run\``
     );
     expect(marked).not.toContain('--filters');
+    // A skill search within the project returns the project's own skill in
+    // place of the shipped one it replaces.
+    expect(section).toContain('add `--scope p1` to each `nodespace skill find`');
   });
 
   // Each cause gives its own line, so a session that lost its list says why.
@@ -338,6 +344,7 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(section).toContain('Project for this checkout: Widgets');
     expect(section).not.toContain('--filters');
+    expect(section).not.toContain('--scope');
     expect(section).not.toContain('rm -rf');
   });
 

@@ -324,9 +324,11 @@ function skillsOf(listing: unknown): Skill[] {
 }
 
 /**
- * How a queue is run for this checkout's project alone. A queue names no
- * project, so without the filter the next item may be another project's. The
- * id stands outside the marker, so one that is not an id's shape is left out.
+ * How a queue is run, and a skill searched for, for this checkout's project
+ * alone. A queue names no project, so without the filter the next item may be
+ * another project's; a search without the scope returns the shipped skill the
+ * project's own replaces. The id stands outside the marker, so one that is
+ * not an id's shape is left out.
  */
 function projectFilter(id: string): string[] {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
@@ -337,6 +339,7 @@ function projectFilter(id: string): string[] {
 
   return [
     `A queue holds every project's work. Take this project's only: add \`--filters '${filters}'\` to each \`nodespace query run\`.`,
+    `A skill the project has its own version of is replaced by it: add \`--scope ${id}\` to each \`nodespace skill find\`, so a search returns the project's skill and not the one it replaces.`,
     '',
   ]
 }
@@ -899,9 +902,12 @@ export function createSession(
     return { id: text(node.id), title: text(node.title) || text(node.content) || text(node.id) }
   }
 
-  /** Reads the skill list, waiting `timeoutMs` for it. */
-  async function readList(timeoutMs = CLI_TIMEOUT_MS): Promise<ListRead> {
-    return listOf(await nodespace(['skill', 'list'], true, timeoutMs))
+  /**
+   * Reads the skill list within the checkout's project, waiting `timeoutMs`
+   * for it: a shipped skill the project's own skill replaces is left out.
+   */
+  async function readList(within: string, timeoutMs = CLI_TIMEOUT_MS): Promise<ListRead> {
+    return listOf(await nodespace(['skill', 'list', '--scope', within], true, timeoutMs))
   }
 
   /** One context read as the watch keeps it; `null` when it cannot be read. */
@@ -1250,7 +1256,7 @@ export function createSession(
           }
         }
 
-        const listed = await readList(LIST_TIMEOUT_MS)
+        const listed = await readList(found.id, LIST_TIMEOUT_MS)
 
         project = found
         skills = 'cause' in listed ? [] : listed.skills
@@ -1293,7 +1299,7 @@ export function createSession(
           return joined(null)
         }
 
-        const listed = await readList()
+        const listed = await readList(project.id)
 
         if ('cause' in listed) {
           return joined(null)

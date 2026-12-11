@@ -6,9 +6,10 @@
 //! `nodespace skill find` is the surface for external agents.
 
 use crate::behaviors::ToolOrigin;
+use crate::governance;
 use crate::models::{
     CoreNodeType, Node, SchemaNode, SkillFields, SkillRole, SKILL_APPLIES_TO,
-    SKILL_APPLIES_TO_OFFERED,
+    SKILL_APPLIES_TO_OFFERED, SKILL_REPLACES, SKILL_SCOPE,
 };
 use crate::services::{render_subtree_markdown, NodeEmbeddingService, NodeService};
 use serde_json::{json, Value};
@@ -1626,6 +1627,155 @@ pub(crate) async fn fetch_skills(
         }
     }
     Ok(guidance)
+}
+
+/// The skills replaced within any of `scope_ids`, each mapped to the skill
+/// that takes its place there: a skill linked to one of them through `scope`
+/// that `replaces` another. Only a replacing skill that is a skill and is not
+/// archived counts. Where two replace the same skill, the one scoped to the
+/// earlier of `scope_ids` wins, then the one linked first.
+pub async fn replacements_within(
+    node_service: &NodeService,
+    scope_ids: &[String],
+) -> Result<HashMap<String, String>, OpsError> {
+    let mut replacements = HashMap::new();
+    if scope_ids.is_empty() {
+        return Ok(replacements);
+    }
+    let failed = |e: anyhow::Error| {
+        OpsError::Internal(format!(
+            "Failed to read the skills that replace others: {e}"
+        ))
+    };
+    let store = node_service.store();
+    let scoped = store
+        .get_edge_sources_by_target(scope_ids, SKILL_SCOPE)
+        .await
+        .map_err(failed)?;
+    let mut replacing: Vec<String> = Vec::new();
+    for skill_id in scope_ids.iter().filter_map(|id| scoped.get(id)).flatten() {
+        if !replacing.contains(skill_id) {
+            replacing.push(skill_id.clone());
+        }
+    }
+    if replacing.is_empty() {
+        return Ok(replacements);
+    }
+    let replaced = store
+        .get_edge_targets_by_source(&replacing, SKILL_REPLACES)
+        .await
+        .map_err(failed)?;
+    let nodes = store.get_nodes_by_ids(&replacing).await.map_err(failed)?;
+    for skill_id in &replacing {
+        let (Some(node), Some(target)) = (
+            nodes.get(skill_id),
+            replaced.get(skill_id).and_then(|targets| targets.first()),
+        ) else {
+            continue;
+        };
+        if governance::participates(node)
+            && node_service
+                .type_is_a(&node.node_type, CoreNodeType::Skill)
+                .await?
+        {
+            replacements
+                .entry(target.clone())
+                .or_insert_with(|| skill_id.clone());
+        }
+    }
+    Ok(replacements)
+}
+
+/// `listing` as it reads within `scope_id`: without the skills replaced
+/// there. The version also changes with which skills are left out, so a
+/// client that compares versions sees a replacement added or removed.
+pub async fn list_within_scope(
+    node_service: &NodeService,
+    mut listing: SkillListing,
+    scope_id: &str,
+) -> Result<SkillListing, OpsError> {
+    let replacements = replacements_within(node_service, &[scope_id.to_string()]).await?;
+    if replacements.is_empty() {
+        return Ok(listing);
+    }
+    let mut left_out: Vec<&String> = replacements.keys().collect();
+    left_out.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(listing.version.as_bytes());
+    for id in left_out {
+        hasher.update([0]);
+        hasher.update(id.as_bytes());
+    }
+    listing.version = format!("{:x}", hasher.finalize())[..16].to_string();
+    listing
+        .skills
+        .retain(|skill| !replacements.contains_key(&skill.id));
+    Ok(listing)
+}
+
+/// `guidance` as it reads within the scopes of `scope_ids`: each skill
+/// replaced there swapped, in its place and with its confidence and
+/// `offered_for`, for the skill that replaces it, fetched as a fetch by name
+/// returns it. A replacing skill already among the skills is not repeated.
+pub async fn replace_within_scope(
+    node_service: &NodeService,
+    guidance: SkillGuidance,
+    scope_ids: &[String],
+) -> Result<SkillGuidance, OpsError> {
+    let replacements = replacements_within(node_service, scope_ids).await?;
+    if !guidance
+        .skills
+        .iter()
+        .any(|skill| replacements.contains_key(&skill.id))
+    {
+        return Ok(guidance);
+    }
+    let mut replacing_ids: Vec<String> = Vec::new();
+    for skill in &guidance.skills {
+        if let Some(replacing) = replacements.get(&skill.id) {
+            if !replacing_ids.contains(replacing) {
+                replacing_ids.push(replacing.clone());
+            }
+        }
+    }
+    let mut loaded = node_service
+        .store()
+        .get_nodes_by_ids(&replacing_ids)
+        .await
+        .map_err(|e| OpsError::Internal(format!("Failed to read the replacing skills: {e}")))?;
+    let nodes: Vec<Node> = replacing_ids
+        .iter()
+        .filter_map(|id| loaded.remove(id))
+        .collect();
+    let fetched = fetch_skills(node_service, &nodes).await?;
+
+    let SkillGuidance {
+        skills: found,
+        mut schemas,
+    } = guidance;
+    let mut skills: Vec<GuidanceSkill> = Vec::with_capacity(found.len());
+    for skill in found {
+        let skill = match replacements
+            .get(&skill.id)
+            .and_then(|id| fetched.skills.iter().find(|known| known.id == *id))
+        {
+            Some(replacing) => GuidanceSkill {
+                confidence: skill.confidence,
+                offered_for: skill.offered_for,
+                ..replacing.clone()
+            },
+            None => skill,
+        };
+        if !skills.iter().any(|known| known.id == skill.id) {
+            skills.push(skill);
+        }
+    }
+    for schema in fetched.schemas {
+        if !schemas.iter().any(|known| known.id == schema.id) {
+            schemas.push(schema);
+        }
+    }
+    Ok(SkillGuidance { skills, schemas })
 }
 
 /// The skills matching `query`, each with its procedure and the command of

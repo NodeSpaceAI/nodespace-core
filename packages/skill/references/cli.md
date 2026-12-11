@@ -779,6 +779,15 @@ From then on `node get` returns the skill with that node, with any node whose co
 
 `attached_to` is not `applies_to`. `applies_to` says which types a skill's operations are about, and takes a schema only. `attached_to` says where to hand the skill over, and takes any node. Attaching a skill does not hide it: it is still listed by `skill list` and matched by an intent, so its `use_for` should still say when it applies.
 
+**A project's own skill in place of a shipped one.** When a project has its own version of a skill, such as its own review procedure, link it to the skill it replaces and to the project it is for:
+
+```bash
+nodespace relationship create --from <own-skill-id> --type replaces --to <shipped-skill-id>
+nodespace relationship create --from <own-skill-id> --type scope --to <project-id>
+```
+
+From then on a `node get` whose context reaches the project, and a `skill list --scope <project-id>` or `skill find --scope <project-id>`, hand over the project's skill and not the one it replaces; everywhere else the replaced skill is handed over as before. A skill replaces one skill at most, and a replaced skill never replaces another, so a link that would make a chain is refused.
+
 A skill you write is read exactly as stored by both audiences: the in-app agent, and any agent that fetches it with `nodespace skill find` or `nodespace skill get`. Its body may say which tool to use in which case, by the tool's registry name (`search_nodes`, `create_relationship`). An outside agent cannot call those tools, so a fetch returns, beside the skill, the `nodespace` command of every built-in tool the skill lists in `tool_whitelist` or names in its body. `tool_whitelist` scopes the in-app agent's tools; for an outside agent it only adds to those returned commands.
 
 ### Fetching skills
@@ -1607,10 +1616,13 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 **`nodespace skill list`** — List every skill by name and what it is for, with the list's version. Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
 
+- `--scope <SCOPE>` — The id of a node, such as a software project, to list skills within: a skill replaced there is left out, and the skill that replaces it stays
+
 **`nodespace skill find`** — Find the skills that match what you are about to do, each with its instructions, the commands of the tools it names, and the schemas of the types it touches. Provenance-marked the same way as `list`. After the matches come up to two skills offered for a type the request brings into play, beyond the limit, each with `offered_for` naming that type: follow one when the request is that type's work
 
 - `<INTENT>` — What you are about to do, in your own words (e.g. "add a ticket to the current sprint", "define a new type with an enum field"). Matched by meaning against every skill's name and `use_for`, ranked the way the in-app agent ranks skills. To see every skill, use `skill list` (required)
 - `--limit <LIMIT>` — Maximum number of skills to return. The daemon returns at most 10 whatever is asked for
+- `--scope <SCOPE>` — The id of a node, such as a software project, to find skills within: a skill replaced there is returned as the skill that replaces it
 
 **`nodespace skill get`** — Fetch one skill by its exact name or its id, with what `find` returns for a matched skill: its instructions, the commands of the tools it names and the schemas it is linked to, provenance-marked the same way. Use it when you already know which skill you need, from the list or from an earlier fetch. Fails when no skill has that name
 

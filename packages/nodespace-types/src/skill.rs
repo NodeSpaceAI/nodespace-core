@@ -26,6 +26,24 @@ pub const SKILL_ATTACHED_TO: &str = "attached_to";
 /// same link.
 pub const SKILL_ATTACHED_SKILLS: &str = "attached_skills";
 
+/// The relationship from a skill to the one skill it takes the place of
+/// within its [`SKILL_SCOPE`]: a read, a skill search or a skill list for a
+/// node there hands over this skill and not the one it replaces. A skill
+/// replaces one skill at most, and a replaced skill replaces none.
+pub const SKILL_REPLACES: &str = "replaces";
+
+/// The reverse name of [`SKILL_REPLACES`].
+pub const SKILL_REPLACED_BY: &str = "replaced_by";
+
+/// The relationship from a skill to a node of any type, such as a software
+/// project, within which its [`SKILL_REPLACES`] takes effect: for a read that
+/// reaches that node, or a list or search given it. It neither hands the
+/// skill over nor says what the skill works on.
+pub const SKILL_SCOPE: &str = "scope";
+
+/// The reverse name of [`SKILL_SCOPE`].
+pub const SKILL_SCOPED_SKILLS: &str = "scoped_skills";
+
 /// `max_iterations` when a skill doesn't set one — the core schema's default.
 pub const DEFAULT_SKILL_MAX_ITERATIONS: u32 = 2;
 
