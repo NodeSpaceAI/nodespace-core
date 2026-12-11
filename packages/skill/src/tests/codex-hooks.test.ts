@@ -212,6 +212,8 @@ describe('the registered hook command', () => {
     expect(started.systemMessage).toBe('NodeSpace: Widgets');
     expect(started.hookSpecificOutput.hookEventName).toBe('SessionStart');
     expect(started.hookSpecificOutput.additionalContext).toContain('Implementing a task');
+    expect(started.hookSpecificOutput.additionalContext).toContain('[Title](nodespace://<id>)');
+    expect(started.hookSpecificOutput.additionalContext).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(existsSync(join(TMP, '.nodespace', 'codex-sessions', 'abc-123.json'))).toBe(true);
   });
 

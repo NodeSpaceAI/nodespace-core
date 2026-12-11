@@ -54,6 +54,8 @@ const ORIENTATION = [
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
   'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node get <id>`.',
+  '',
+  'When you name a node to the user, write it as a markdown link, `[Title](nodespace://<id>)`, never as a bare id or a bare `nodespace://` URL.',
 ].join('\n')
 
 /** Shipped text: the rules that need the user's confirmation (ADR-093 §7). */

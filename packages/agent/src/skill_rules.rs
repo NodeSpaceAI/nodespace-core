@@ -1276,6 +1276,8 @@ mod tests {
             .contains("[Title](nodespace://abc-123)"));
         let prose = NODE_REFERENCE_LINK.prose;
         assert!(prose.contains("`[Title](nodespace://<id>)`"));
+        assert!(prose.contains("A terminal that renders markdown"));
+        assert!(prose.contains("uses the link form"));
         assert!(prose.contains("a command takes the plain id"));
         assert!(prose.contains("`nodespace node get 4f2a9c1e-…`"));
         assert!(!prose.contains("nodespace node get nodespace://"));
