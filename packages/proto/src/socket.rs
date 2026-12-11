@@ -202,6 +202,30 @@ pub const fn incompatible_database_name(is_debug: bool) -> &'static str {
     }
 }
 
+/// Every upgrading-databases folder name, in the same build-flavour order as
+/// [`DAEMON_SOCKET_NAMES`].
+///
+/// The daemon's upgrade runner writes a record into this folder, under the
+/// `.nodespace/` state directory, for each database it is upgrading, one file
+/// per database, and removes it when that upgrade ends. A database is
+/// upgraded when it is opened: the default before the daemon serves anything,
+/// any other on its first request. The desktop app reads the folder to show
+/// that an upgrade is running rather than a hang or a daemon that is down.
+/// Scoped by build flavour for the same reason the incompatible-database
+/// marker is.
+pub const UPGRADING_DATABASES_DIR_NAMES: [&str; 2] =
+    ["upgrading-databases", "upgrading-databases-dev"];
+
+/// The upgrading-databases folder name for one build flavour. See
+/// [`incompatible_database_name`] for the parameter contract, identical here.
+pub const fn upgrading_databases_dir_name(is_debug: bool) -> &'static str {
+    if is_debug {
+        UPGRADING_DATABASES_DIR_NAMES[1]
+    } else {
+        UPGRADING_DATABASES_DIR_NAMES[0]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +315,11 @@ mod tests {
         assert_eq!(
             incompatible_database_name(true),
             "incompatible-database-dev.json"
+        );
+        assert_eq!(upgrading_databases_dir_name(false), "upgrading-databases");
+        assert_eq!(
+            upgrading_databases_dir_name(true),
+            "upgrading-databases-dev"
         );
     }
 }

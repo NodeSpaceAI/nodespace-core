@@ -48,6 +48,11 @@ pub struct IncompatibleDatabase {
     pub upgrade_failure: Option<UpgradeFailure>,
 }
 
+/// The file beside a database, after its path, that the upgrade runner writes
+/// before it changes the database and removes when the upgrade is done. While
+/// it is there, no process but the runner opens the database.
+pub const UPGRADE_IN_PROGRESS_SUFFIX: &str = ".upgrade-in-progress.json";
+
 /// The file beside a database, after its path, where the upgrade runner
 /// records an upgrade that did not finish. Its content is an
 /// [`UpgradeFailure`]; removing it is the person's request to retry.
@@ -121,6 +126,27 @@ impl UpgradeFailure {
         lines.push(format!("error: {}", self.error));
         lines.join("\n")
     }
+}
+
+/// An upgrade of a database that is running now. The upgrade runner writes it
+/// into a file of its own in the `.nodespace/` state directory's folder
+/// `nodespace_proto::socket::upgrading_databases_dir_name` when it starts to
+/// change a database, and removes it when the upgrade ends, whatever its
+/// outcome. Nothing reads the database until then, so the app reads it to
+/// say that the database is being upgraded rather than that the daemon is
+/// down or the app hangs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseUpgrading {
+    /// Absolute path of the database being upgraded.
+    pub database_path: String,
+    /// The shape level the database is at.
+    pub from_level: u32,
+    /// The shape level the upgrade takes it to.
+    pub to_level: u32,
+    /// When the upgrade started, RFC 3339.
+    pub started_at: String,
 }
 
 #[cfg(test)]

@@ -198,6 +198,7 @@ describe('Database Store', () => {
     databaseStore.defaultDatabaseId = null;
     databaseStore.error = null;
     databaseStore.refusal = null;
+    databaseStore.upgradeFailure = null;
   });
 
   afterEach(() => {
@@ -1048,6 +1049,142 @@ describe('Database Store', () => {
 
       expect(mockInvoke).toHaveBeenCalledWith('remove_database', { id: 'b' });
       expect(databaseStore.databases).toHaveLength(1);
+    });
+  });
+
+  describe('upgrade of a database opened while the daemon serves', () => {
+    const FAILURE = {
+      reason: 'stepFailed',
+      fromLevel: 2,
+      toLevel: 3,
+      step: 3,
+      hashBefore: 'h',
+      hashTarget: 't',
+      error: 'boom',
+      backupPath: '/backups/b',
+      interruptions: 0,
+      failedAt: '2027-03-01T00:00:00Z'
+    };
+
+    /** The daemon refuses b's first read because its upgrade failed. */
+    function failedUpgradeOfB(record: unknown = { failure: FAILURE, report: 'step: 3' }) {
+      mockInvoke.mockImplementation(async (cmd: string, args?: { id?: string }) => {
+        if (cmd === 'list_conflicts') {
+          throw { message: 'the database upgrade did not finish', code: 'GRPC_ERROR' };
+        }
+        if (cmd === 'get_database_upgrade_failure') return args?.id === 'b' ? record : null;
+        return undefined;
+      });
+    }
+
+    beforeEach(() => {
+      databaseStore.databases = [db('a', { isDefault: true }), db('b')];
+      databaseStore.activeDatabaseId = 'a';
+    });
+
+    it('shows the failure of an upgrade that ran when a switched-to database first opened', async () => {
+      failedUpgradeOfB();
+
+      await databaseStore.switchTo('b');
+
+      await vi.waitFor(() =>
+        expect(databaseStore.activeUpgradeFailure).toEqual({ failure: FAILURE, report: 'step: 3' })
+      );
+      expect(mockInvoke).toHaveBeenCalledWith('get_database_upgrade_failure', { id: 'b' });
+      expect(databaseStore.openingDatabaseId).toBeNull();
+
+      // Another database opens normally: the failure is b's, not its.
+      mockInvoke.mockResolvedValue(undefined);
+      await databaseStore.switchTo('a');
+      expect(databaseStore.activeUpgradeFailure).toBeNull();
+    });
+
+    it('marks the database as opening while its first read is pending', async () => {
+      let answer: (value: unknown) => void = () => {};
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === 'list_conflicts' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve()
+      );
+
+      await databaseStore.switchTo('b');
+
+      expect(databaseStore.openingDatabaseId).toBe('b');
+      answer([]);
+      await vi.waitFor(() => expect(databaseStore.openingDatabaseId).toBeNull());
+      expect(databaseStore.activeUpgradeFailure).toBeNull();
+      expect(mockInvoke).not.toHaveBeenCalledWith('get_database_upgrade_failure', expect.anything());
+    });
+
+    it('marks the database as opening from routing on, before its saved tabs are read', async () => {
+      let restored: (value: boolean) => void = () => {};
+      restorePersistedState.mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => (restored = resolve))
+      );
+      mockInvoke.mockResolvedValue(undefined);
+
+      const switching = databaseStore.switchTo('b');
+      // The tab restore reads b's nodes, and that first read may be its upgrade.
+      await vi.waitFor(() => expect(restorePersistedState).toHaveBeenCalled());
+      expect(databaseStore.openingDatabaseId).toBe('b');
+
+      restored(false);
+      await switching;
+      await vi.waitFor(() => expect(databaseStore.openingDatabaseId).toBeNull());
+    });
+
+    it('marks the restored database as opening at startup, before its saved tabs are read', async () => {
+      localStorage.setItem('nodespace.activeDatabaseId', 'b');
+      databaseStore.activeDatabaseId = null;
+      let restored: (value: boolean) => void = () => {};
+      restorePersistedState.mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => (restored = resolve))
+      );
+      mockInvoke.mockImplementation(async (cmd: string) =>
+        cmd === 'list_databases'
+          ? { databases: [db('a', { isDefault: true }), db('b')], defaultDatabaseId: 'a' }
+          : undefined
+      );
+
+      const loading = databaseStore.load();
+      await vi.waitFor(() => expect(restorePersistedState).toHaveBeenCalled());
+      expect(databaseStore.openingDatabaseId).toBe('b');
+
+      restored(false);
+      await loading;
+      await vi.waitFor(() => expect(databaseStore.openingDatabaseId).toBeNull());
+    });
+
+    it('leaves no database marked as opening after a switch another switch superseded', async () => {
+      let restored: (value: boolean) => void = () => {};
+      restorePersistedState.mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => (restored = resolve))
+      );
+      mockInvoke.mockResolvedValue(undefined);
+
+      const first = databaseStore.switchTo('b');
+      await vi.waitFor(() => expect(restorePersistedState).toHaveBeenCalled());
+      await databaseStore.switchTo('a');
+      restored(false);
+      await first;
+
+      await vi.waitFor(() => expect(databaseStore.openingDatabaseId).toBeNull());
+    });
+
+    it('a retry clears the failure, reads the database again and reloads from it', async () => {
+      failedUpgradeOfB();
+      await databaseStore.switchTo('b');
+      await vi.waitFor(() => expect(databaseStore.activeUpgradeFailure).not.toBeNull());
+      mockInvoke.mockClear();
+      loadCollections.mockClear();
+      mockInvoke.mockResolvedValue(undefined);
+
+      await databaseStore.retryUpgrade();
+
+      expect(mockInvoke).toHaveBeenCalledWith('retry_database_upgrade_of', { id: 'b' });
+      expect(databaseStore.activeUpgradeFailure).toBeNull();
+      await vi.waitFor(() =>
+        expect(mockInvoke).toHaveBeenCalledWith('list_conflicts', expect.anything())
+      );
+      expect(loadCollections).toHaveBeenCalled();
     });
   });
 

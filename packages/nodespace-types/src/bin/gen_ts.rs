@@ -220,6 +220,7 @@ fn declarations(cfg: &Config) -> Vec<Declared> {
         IncompatibleDatabaseKind,
         UpgradeFailure,
         UpgradeFailureReason,
+        DatabaseUpgrading,
         // generated registries
         StructuralRules,
         CoreTypeEntry,

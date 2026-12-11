@@ -15,10 +15,14 @@ vi.mock('$lib/utils/logger', () => ({
 const getIncompatibleDatabase = vi.fn();
 const resetIncompatibleDatabase = vi.fn();
 const retryDaemonStart = vi.fn();
+const retryDatabaseUpgrade = vi.fn();
+const getUpgradeFailureReport = vi.fn();
 vi.mock('$lib/services/daemon-status', () => ({
   getIncompatibleDatabase: () => getIncompatibleDatabase(),
   resetIncompatibleDatabase: () => resetIncompatibleDatabase(),
-  retryDaemonStart: () => retryDaemonStart()
+  retryDaemonStart: () => retryDaemonStart(),
+  retryDatabaseUpgrade: () => retryDatabaseUpgrade(),
+  getUpgradeFailureReport: () => getUpgradeFailureReport()
 }));
 
 import IncompatibleDatabaseBanner from '$lib/components/layout/incompatible-database-banner.svelte';
@@ -106,5 +110,81 @@ describe('IncompatibleDatabaseBanner', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(retryDaemonStart).toHaveBeenCalledTimes(1));
     expect(resetIncompatibleDatabase).not.toHaveBeenCalled();
+  });
+
+  describe('after an upgrade that did not finish', () => {
+    const backupPath = '/Users/u/.nodespace/backups/nodespace.db-1a2b3c4d/20270101T000000Z-level2-0.4.0';
+    function failed(reason: string, withBackup = true) {
+      return {
+        ...record,
+        detail: 'the upgrade did not finish',
+        upgradeFailure: {
+          reason,
+          fromLevel: 2,
+          toLevel: 3,
+          step: reason === 'stepFailed' ? 3 : null,
+          hashBefore: 'before',
+          hashTarget: 'target',
+          error: 'boom',
+          backupPath: withBackup ? backupPath : null,
+          interruptions: 0,
+          failedAt: '2027-01-01T00:00:00Z'
+        }
+      };
+    }
+
+    it('says the data is as it was, the plain reason and where the backup is', async () => {
+      getIncompatibleDatabase.mockResolvedValue(failed('stepFailed'));
+      render(IncompatibleDatabaseBanner);
+
+      expect(await screen.findByText(new RegExp(backupPath))).toBeTruthy();
+      const text = screen.getByRole('alert').textContent ?? '';
+      expect(text).toContain('The update of your database did not finish. Your data is as it was.');
+      expect(text).toContain('A step of the upgrade failed.');
+      // Retrying is the way forward, not moving the database aside.
+      expect(screen.queryByRole('button', { name: 'Start fresh…' })).toBeNull();
+    });
+
+    it('names an interruption as the reason', async () => {
+      getIncompatibleDatabase.mockResolvedValue(failed('interrupted'));
+      render(IncompatibleDatabaseBanner);
+
+      expect(await screen.findByText(/The upgrade was interrupted/)).toBeTruthy();
+    });
+
+    it('after a failed disk space check says why no upgrade ran', async () => {
+      getIncompatibleDatabase.mockResolvedValue(failed('notEnoughSpace', false));
+      render(IncompatibleDatabaseBanner);
+
+      expect(await screen.findByText(/no upgrade ran/)).toBeTruthy();
+      const text = screen.getByRole('alert').textContent ?? '';
+      expect(text).toContain('not enough free disk space');
+      expect(text).toContain('Your database is as it was.');
+    });
+
+    it('tries the upgrade again when asked', async () => {
+      getIncompatibleDatabase.mockResolvedValue(failed('stepFailed'));
+      retryDatabaseUpgrade.mockResolvedValue('healthy');
+      render(IncompatibleDatabaseBanner);
+
+      await fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(retryDatabaseUpgrade).toHaveBeenCalledTimes(1));
+      expect(retryDaemonStart).not.toHaveBeenCalled();
+    });
+
+    it('copies the report for getting help', async () => {
+      getIncompatibleDatabase.mockResolvedValue(failed('stepFailed'));
+      getUpgradeFailureReport.mockResolvedValue('NodeSpace database upgrade: StepFailed');
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+      render(IncompatibleDatabaseBanner);
+
+      await fireEvent.click(await screen.findByRole('button', { name: 'Copy report' }));
+
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith('NodeSpace database upgrade: StepFailed')
+      );
+      expect(await screen.findByRole('button', { name: 'Report copied' })).toBeTruthy();
+    });
   });
 });

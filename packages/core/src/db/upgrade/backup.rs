@@ -216,6 +216,101 @@ pub(crate) fn prune(folder: &Path, now: DateTime<Utc>) -> Result<Vec<PathBuf>> {
     Ok(deleted)
 }
 
+/// A backup in a database's backups folder, as the person sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backup {
+    /// The backup's folder name, which names it.
+    pub name: String,
+    /// The backup's folder.
+    pub path: PathBuf,
+    /// When it was taken, RFC 3339 in UTC.
+    pub taken_at: String,
+    /// The shape level the database was at when it was taken.
+    pub level: Option<u32>,
+    /// The size of the copy, in bytes.
+    pub size_bytes: u64,
+    /// Whether it is the newest backup, the copy of the database from before
+    /// its latest upgrade, which may be the only one. It cannot be deleted.
+    pub latest: bool,
+}
+
+/// The level a backup named `name` was taken at, from its `-level<N>-` part.
+fn level_of(name: &str) -> Option<u32> {
+    let rest = name.get(16..)?.strip_prefix("-level")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The size of the files in `dir`, in bytes.
+fn size_of_dir(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| e.metadata().ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// The backups in `folder`, newest first, the newest marked as such. Folders
+/// whose name the runner did not give are not backups and are left out. A
+/// folder that does not exist holds none.
+pub(crate) fn list(folder: &Path) -> Result<Vec<Backup>> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to list {}", folder.display())),
+    };
+    let mut backups: Vec<(DateTime<Utc>, Backup)> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let at = taken_at(&name)?;
+            let path = e.path();
+            Some((
+                at,
+                Backup {
+                    level: level_of(&name),
+                    size_bytes: size_of_dir(&path),
+                    taken_at: at.to_rfc3339(),
+                    name,
+                    path,
+                    latest: false,
+                },
+            ))
+        })
+        .collect();
+    // Same-second backups sort by name, so `-2` is newer than its first.
+    backups.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| b.name.cmp(&a.name)));
+    let mut backups: Vec<Backup> = backups.into_iter().map(|(_, b)| b).collect();
+    if let Some(newest) = backups.first_mut() {
+        newest.latest = true;
+    }
+    Ok(backups)
+}
+
+/// Delete the backup named `name` in `folder`. Refuses a name that is not one
+/// of the folder's backups, and the newest backup, the copy from before the
+/// latest upgrade, so the only copy of a database from before an upgrade is
+/// never deleted.
+pub(crate) fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
+    let backups = list(folder)?;
+    let backup = backups
+        .iter()
+        .find(|b| b.name == name)
+        .with_context(|| format!("there is no backup named {name}"))?;
+    if backup.latest {
+        bail!("{name} is the copy of the database from before its latest upgrade, which is kept");
+    }
+    std::fs::remove_dir_all(&backup.path)
+        .with_context(|| format!("Failed to delete {}", backup.path.display()))?;
+    Ok(backup.path.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +398,49 @@ mod tests {
             )),
             Some(Utc.with_ymd_and_hms(2027, 1, 2, 3, 4, 5).unwrap())
         );
+    }
+
+    /// The backups are listed newest first with their level, the newest is
+    /// marked, and a folder the runner did not name is left out.
+    #[test]
+    fn backups_are_listed_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc.with_ymd_and_hms(2027, 6, 1, 12, 0, 0).unwrap();
+        let older = backup_at(dir.path(), now - Duration::days(40));
+        let newer = backup_at(dir.path(), now - Duration::days(1));
+        std::fs::create_dir_all(dir.path().join("kept by hand")).unwrap();
+
+        let listed = list(dir.path()).unwrap();
+        assert_eq!(
+            listed.iter().map(|b| b.path.clone()).collect::<Vec<_>>(),
+            [newer, older]
+        );
+        assert!(listed[0].latest);
+        assert!(!listed[1].latest);
+        assert_eq!(listed[1].level, Some(2));
+        assert_eq!(listed[1].size_bytes, 1);
+        assert!(list(&dir.path().join("none")).unwrap().is_empty());
+    }
+
+    /// Any backup but the newest can be deleted; the newest, which may be the
+    /// only copy from before an upgrade, and a name that is no backup cannot.
+    #[test]
+    fn the_newest_backup_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc.with_ymd_and_hms(2027, 6, 1, 12, 0, 0).unwrap();
+        let only = backup_at(dir.path(), now - Duration::days(2));
+        let only_name = only.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(delete(dir.path(), &only_name).is_err());
+        assert!(only.exists(), "the only backup is kept");
+
+        let newest = backup_at(dir.path(), now - Duration::days(1));
+        assert_eq!(delete(dir.path(), &only_name).unwrap(), only);
+        assert!(!only.exists());
+        assert!(newest.exists());
+
+        std::fs::create_dir_all(dir.path().join("kept by hand")).unwrap();
+        assert!(delete(dir.path(), "kept by hand").is_err());
+        assert!(delete(dir.path(), "../elsewhere").is_err());
+        assert!(dir.path().join("kept by hand").exists());
     }
 }

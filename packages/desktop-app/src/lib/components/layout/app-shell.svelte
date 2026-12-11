@@ -6,6 +6,9 @@
   import PaneManager from './pane-manager.svelte';
   import IncompatibleDatabaseBanner from './incompatible-database-banner.svelte';
   import OtherDaemonBanner from './other-daemon-banner.svelte';
+  import DatabaseUpgradingBanner from './database-upgrading-banner.svelte';
+  import DatabaseUpgradeFailed from './database-upgrade-failed.svelte';
+  import UpgradeNoticeBanner from './upgrade-notice-banner.svelte';
   import ForeignRegistrationNotice from './foreign-registration-notice.svelte';
   import DatabaseRequiresExtension from '$lib/components/database-requires-extension.svelte';
   import StatusBar from '$lib/components/status-bar.svelte';
@@ -69,6 +72,7 @@
   const daemonUnreachable = $derived($daemonStatus.unreachable);
   const daemonIncompatibleDatabase = $derived($daemonStatus.incompatibleDatabase);
   const daemonOtherDaemon = $derived($daemonStatus.otherDaemon);
+  const daemonUpgradingDatabase = $derived($daemonStatus.upgradingDatabase);
 
   // The not-running banner's Retry starts the daemon again rather than only
   // re-reading its status: a start is what brings a stopped daemon back, and
@@ -90,6 +94,10 @@
   // because it requires an extension this build does not support (ADR-083 §2).
   // The refusal view replaces the workspace until another database is opened.
   const activeRefusal = $derived(databaseStore.activeRefusal);
+  // The active database's upgrade did not finish when it was opened: its
+  // failure replaces the workspace, like a refusal, until it opens or another
+  // database is opened.
+  const activeUpgradeFailure = $derived(databaseStore.activeUpgradeFailure);
 
   // Conflict journal (ADR-068): load on every startup. The journal works on a
   // purely local install, where windows, the CLI and the agent write
@@ -389,7 +397,7 @@
       const updateStaleNodesCount = async () => {
         // Every read of a refused database is refused; poll again once another
         // opens, and drop the previous database's count meanwhile.
-        if (databaseStore.activeRefusal !== null) {
+        if (databaseStore.activeRefusal !== null || databaseStore.activeUpgradeFailure !== null) {
           if (lastStaleCount > 0) statusBar.clearMessage();
           lastStaleCount = 0;
           return;
@@ -662,6 +670,8 @@
         <IncompatibleDatabaseBanner />
       {:else if daemonOtherDaemon}
         <OtherDaemonBanner />
+      {:else if daemonUpgradingDatabase}
+        <DatabaseUpgradingBanner />
       {:else if daemonUnreachable}
         <div class="daemon-error-banner" role="alert">
           <span>
@@ -675,7 +685,13 @@
         <div class="daemon-connecting-banner" role="status">
           <span>Connecting to local service…</span>
         </div>
+      {:else if databaseStore.openingDatabaseId !== null}
+        <!-- The selected database's first open, which may be upgrading it. -->
+        <DatabaseUpgradingBanner />
       {/if}
+      {#key databaseStore.activeDatabaseId}
+        <UpgradeNoticeBanner />
+      {/key}
       <ForeignRegistrationNotice />
       <div
         class="app-shell"
@@ -690,6 +706,10 @@
                which have nothing to read. -->
           <div class="database-refusal-wrapper">
             <DatabaseRequiresExtension refusal={activeRefusal} />
+          </div>
+        {:else if activeUpgradeFailure !== null}
+          <div class="database-refusal-wrapper">
+            <DatabaseUpgradeFailed failed={activeUpgradeFailure} />
           </div>
         {:else}
           <!-- Navigation Sidebar -->

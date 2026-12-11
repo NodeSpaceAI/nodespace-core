@@ -135,11 +135,12 @@ pub(crate) const DATA_PLANE_READY_EVENT: &str = "daemon:data-plane-ready";
 
 /// Report the current daemon health to the frontend.
 ///
-/// Returns "healthy", "starting", "not_running", "incompatible_database" (not
-/// running because it refused a database another version created), or
-/// "other_daemon" (another daemon, outside this app's service registration,
-/// holds the socket). The frontend uses this to decide which error state to
-/// show.
+/// Returns "healthy", "starting", "upgrading_database" (starting, and
+/// upgrading a database before it serves), "not_running",
+/// "incompatible_database" (not running because it refused a database it
+/// cannot open or upgrade), or "other_daemon" (another daemon, outside this
+/// app's service registration, holds the socket). The frontend uses this to
+/// decide which state to show.
 #[tauri::command]
 async fn check_daemon_status(app: tauri::AppHandle) -> String {
     daemon_status(&app).await
@@ -170,10 +171,10 @@ pub(crate) async fn daemon_status(app: &tauri::AppHandle) -> String {
 /// app's daemon answering, so whatever answers on the socket does not count as
 /// healthy:
 ///
-/// - Holding: "starting". The frontend reloads only when the status turns
-///   healthy, and probes the channel only while it is healthy, so it neither
-///   reloads against an unchecked daemon nor sends a probe into the held
-///   channel.
+/// - Holding: "starting", or "upgrading_database" while the daemon upgrades a
+///   database. The frontend reloads only when the status turns healthy, and
+///   probes the channel only while it is healthy, so it neither reloads
+///   against an unchecked daemon nor sends a probe into the held channel.
 /// - Past its limit: the daemon is reported down, so the banner and its Retry
 ///   show. Retry runs a new start attempt, which ends the hold if it finds
 ///   this app's daemon answering.
@@ -187,6 +188,9 @@ pub(crate) async fn daemon_status_of(
     use services::StartupHoldState;
 
     match client.startup_hold() {
+        StartupHoldState::Holding if incompatible_database::upgrading().is_some() => {
+            incompatible_database::UPGRADING_DATABASE_STATUS.to_string()
+        }
         StartupHoldState::Holding => "starting".to_string(),
         StartupHoldState::Overdue => incompatible_database::daemon_down_status().to_string(),
         StartupHoldState::Released => socket_status(dialed).await,
@@ -933,6 +937,8 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             incompatible_database::get_incompatible_database,
             incompatible_database::reset_incompatible_database,
             incompatible_database::retry_database_upgrade,
+            incompatible_database::get_database_upgrade,
+            incompatible_database::get_upgrade_failure_report,
             coexistence::get_other_daemon,
             coexistence::retry_daemon_start,
             coexistence::foreign_machine_wide_registration,
@@ -1038,6 +1044,11 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             commands::database::remove_database,
             commands::database::set_active_database,
             commands::database::initial_database_id,
+            commands::database::take_upgrade_notice,
+            commands::database::list_database_backups,
+            commands::database::delete_database_backup,
+            commands::database::get_database_upgrade_failure,
+            commands::database::retry_database_upgrade_of,
             // Local agent commands
             commands::local_agent::local_agent_status,
             commands::local_agent::local_agent_cancel_turn,

@@ -18,6 +18,7 @@ mod daemon_binary_freshness_test;
 mod daemon_custom_socket_test;
 mod daemon_extensions_check_test;
 mod daemon_readiness_test;
+mod database_upgrade_seam_test;
 mod default_registry_agreement_test;
 mod extension_daemon_profile_test;
 mod extension_hooks_test;
