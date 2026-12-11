@@ -952,12 +952,21 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
     assert!(markdown.contains("- [x] Rows are streamed"), "{read}");
     assert!(markdown.contains("printed 4 passed"), "{read}");
 
-    // Step 4: the outcome, as a note under the task.
+    // Step 9: the outcome, as a comment on the issue, readable back through
+    // `get_node` with `comments=true`.
     h.ok(
-        "create_node",
-        json!({ "node_type": "text", "parent_id": task, "content": "Reviewed: both items hold." }),
+        "add_comment",
+        json!({ "node_id": task, "content": "Review note (abc1234 Stream rows): both items hold." }),
     )
     .await;
+    let with_comments = h
+        .ok("get_node", json!({ "id": task, "comments": true }))
+        .await;
+    assert_eq!(
+        with_comments["comments"][0]["content"],
+        "Review note (abc1234 Stream rows): both items hold.",
+        "{with_comments}"
+    );
 
     // Step 9: an issue that passed is ready to merge, not done, with the
     // version this read returned. It is listed to be landed, and is no
@@ -1705,19 +1714,22 @@ async fn an_issue_moves_through_review_by_its_findings() {
     try_status(&h, &work.task, "done").await.unwrap();
 }
 
-/// A suggestion is a text node, not a checkbox, so it is not a finding: it
-/// needs no decision and holds neither the move out of review nor the one to
-/// done. A finding that also states its severity is still read as a finding.
+/// A suggestion is a comment on the issue, not a checkbox, so it is not a
+/// finding: it needs no decision and holds neither the move out of review nor
+/// the one to done. A finding that also states its severity is still read as a
+/// finding.
 #[tokio::test]
 async fn a_suggestion_does_not_hold_the_issue_in_review() {
     let h = start().await;
     let work = planned_issue(&h).await;
     into_review(&h, &work).await;
 
-    h.child(
-        &work.task,
-        "text",
-        "Suggestion (change): rename `rows` to `streamed_rows`. Principle: names say intent.",
+    h.ok(
+        "add_comment",
+        json!({
+            "node_id": uri(&work.task),
+            "content": "Suggestion (change): rename `rows` to `streamed_rows`. Principle: names say intent.",
+        }),
     )
     .await;
     // A reviewer's finding with its severity opens the same way and still
@@ -2115,7 +2127,56 @@ fn the_delivery_procedures_state_what_they_are_held_to() {
         assert!(text.contains("An issue with no spec"), "{text}");
         // An issue that passed is not done.
         assert!(text.contains("ready to merge and not done"), "{text}");
+        // Review notes and suggestions are comments on the issue, not text
+        // nodes under it, and a re-review reads earlier notes from comments.
+        assert!(
+            text.contains("as a comment on the issue, opening with \"Review note (\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("post it as a comment on the issue that opens with \"Suggestion (\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("issue's comments already hold a review note"),
+            "{text}"
+        );
+        assert!(
+            text.contains("comment on the issue that opens with \"Re-review note (\""),
+            "{text}"
+        );
+        assert!(
+            !text.contains("as a note directly under the issue"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("text node directly under the issue"),
+            "{text}"
+        );
+        assert!(!text.contains("text node under the issue"), "{text}");
     }
+    let [reviewing_agent, reviewing_cli] = rendered(REVIEWING);
+    assert!(
+        reviewing_agent.contains("Call add_comment"),
+        "{reviewing_agent}"
+    );
+    assert!(
+        reviewing_agent.contains("comments=true"),
+        "{reviewing_agent}"
+    );
+    assert!(
+        reviewing_cli.contains("nodespace comment add <issue-id>"),
+        "{reviewing_cli}"
+    );
+    assert!(
+        reviewing_cli.contains("nodespace node get <issue-id> --comments"),
+        "{reviewing_cli}"
+    );
+    let reviewing_seed = skill_seeds().iter().find(|s| s.title == REVIEWING).unwrap();
+    assert!(
+        reviewing_seed.tools.contains(&"add_comment"),
+        "Reviewing an Issue must whitelist add_comment"
+    );
 
     for text in rendered(ADDRESSING) {
         assert!(text.contains("before any fix"), "{text}");
@@ -2124,7 +2185,49 @@ fn the_delivery_procedures_state_what_they_are_held_to() {
             "{text}"
         );
         assert!(text.contains("`in_review`"), "{text}");
+        // Re-review notes and suggestions live in the issue's comments.
+        assert!(
+            text.contains("post a re-review note as a comment on the issue, opening with \"Re-review note (\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("Comments on the issue that open with \"Suggestion (\""),
+            "{text}"
+        );
+        assert!(
+            !text.contains("text node directly under the issue"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Text nodes that open with Suggestion"),
+            "{text}"
+        );
     }
+    let [addressing_agent, addressing_cli] = rendered(ADDRESSING);
+    assert!(
+        addressing_agent.contains("Call add_comment"),
+        "{addressing_agent}"
+    );
+    assert!(
+        addressing_agent.contains("comments=true"),
+        "{addressing_agent}"
+    );
+    assert!(
+        addressing_cli.contains("nodespace comment add <issue-id>"),
+        "{addressing_cli}"
+    );
+    assert!(
+        addressing_cli.contains("nodespace node get <issue-id> --comments"),
+        "{addressing_cli}"
+    );
+    let addressing_seed = skill_seeds()
+        .iter()
+        .find(|s| s.title == ADDRESSING)
+        .unwrap();
+    assert!(
+        addressing_seed.tools.contains(&"add_comment"),
+        "Addressing Review Findings must whitelist add_comment"
+    );
 }
 
 // ---------------------------------------------------------------------------

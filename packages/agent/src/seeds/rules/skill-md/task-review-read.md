@@ -1,1 +1,1 @@
-Run `nodespace node get <issue-id>`: it prints the issue with its body, the checklist with the evidence written under each item.
+Run `nodespace node get <issue-id> --comments`: it prints the issue with its body, the checklist with its evidence, and every comment on the issue and beneath it (earlier review notes, re-review notes and suggestions).
