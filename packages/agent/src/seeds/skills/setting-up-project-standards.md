@@ -17,7 +17,6 @@ tools:
   - search_nodes
   - get_related_nodes
   - get_node_context
-  - search_skills
   - create_node
   - update_node
   - create_relationship

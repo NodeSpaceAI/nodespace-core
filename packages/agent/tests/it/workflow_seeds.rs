@@ -3001,6 +3001,27 @@ fn setting_up_project_standards_guards_approval_reuse_update_and_neutrality() {
 async fn setting_up_project_standards_can_be_followed_through_the_tools() {
     let h = start().await;
 
+    // Every tool declared in the skill's whitelist must be offered on the
+    // local model's tool surface (not withheld as a system-only tool).
+    let seed = skill_seeds()
+        .iter()
+        .find(|seed| seed.title == SETTING_UP_STANDARDS)
+        .unwrap();
+    let offered: Vec<String> = h
+        .executor
+        .available_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|def| def.name)
+        .collect();
+    for tool in seed.tools {
+        assert!(
+            offered.iter().any(|name| name == tool),
+            "{SETTING_UP_STANDARDS} whitelists `{tool}`, which is withheld from the model-facing tool surface ({offered:?})"
+        );
+    }
+
     let other_project = h
         .create(
             "software-project",
@@ -3026,6 +3047,18 @@ async fn setting_up_project_standards_can_be_followed_through_the_tools() {
     )
     .await;
     h.link(&shared_standards, SKILL_ATTACHED_TO, &other_project)
+        .await;
+
+    let unattached_standards = h
+        .create(
+            "skill",
+            "Company security standards",
+            json!({
+                "use_for": "Shared security standards for every software project.",
+                "role": "procedure",
+                "tool_whitelist": [],
+            }),
+        )
         .await;
 
     let target_project = h
@@ -3066,6 +3099,23 @@ async fn setting_up_project_standards_can_be_followed_through_the_tools() {
         .filter_map(|s| s["id"].as_str().map(bare))
         .collect();
     assert_eq!(offered_ids, vec![shared_standards.clone()]);
+
+    let found_skills = h
+        .ok(
+            "search_nodes",
+            json!({"node_type": "skill", "query": "standards"}),
+        )
+        .await;
+    let found_skill_ids: Vec<String> = found_skills["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["id"].as_str().map(bare))
+        .collect();
+    assert!(
+        found_skill_ids.contains(&unattached_standards),
+        "unattached shared standards skill not found by search_nodes: {found_skills}"
+    );
 
     // Step 6 (after user approval): attach the shared standards skill and
     // create + attach the project's own standards skill.
@@ -3122,7 +3172,7 @@ async fn setting_up_project_standards_can_be_followed_through_the_tools() {
         .ok(
             "get_related_nodes",
             json!({
-                "node_id": target_project,
+                "id": target_project,
                 "relationship_type": "tasks",
                 "direction": "out",
             }),
@@ -3157,7 +3207,7 @@ async fn setting_up_project_standards_can_be_followed_through_the_tools() {
     h.ok(
         "update_node",
         json!({
-            "node_id": rule_line,
+            "id": rule_line,
             "content": "Run the API contract suite and load test before opening a review.",
         }),
     )
