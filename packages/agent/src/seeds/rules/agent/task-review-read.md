@@ -1,1 +1,1 @@
-The body get_node_context or run_query with with_context returned holds the checklist with the evidence written under each item: read it there, without another call.
+The body get_node_context or run_query with with_context returned holds the checklist with the evidence written under each item: read it there, without another call. To read the issue's comments (earlier review notes, re-review notes and suggestions), call get_node with the issue's id and comments=true.

@@ -1784,11 +1784,11 @@ mod tests {
         // is a plausible home for it. The chat a play's Edit opens pins Play
         // Authoring, so there the tool does not depend on retrieval at all.
         //
-        // `add_comment`, `reply_to_comment`, `edit_comment`: a comment is
-        // its own intent, named by its own word ("comment", "reply"), and
-        // its rule (never write a comment into the node's content) belongs
-        // with its own guidance. Offered from Graph Editing as well, these
-        // would sit beside `update_node` with no rule there for choosing.
+        // `reply_to_comment`, `edit_comment`: a comment reply or edit is its
+        // own intent, named by its own word ("comment", "reply"), and its
+        // rule (never write a comment into the node's content) belongs with
+        // its own guidance. Offered from Graph Editing as well, these would
+        // sit beside `update_node` with no rule there for choosing.
         //
         // `delete_comment`: the same reasoning as `delete_node`, whose skill
         // it shares.
@@ -1799,7 +1799,6 @@ mod tests {
             "create_nodes_from_markdown",
             "merge_conflict",
             "update_play",
-            "add_comment",
             "reply_to_comment",
             "edit_comment",
             "delete_comment",

@@ -1,1 +1,1 @@
-Run `nodespace node create --type text --parent <issue-id> --content "<what was checked and what was found>"`.
+Run `nodespace comment add <issue-id> --content "<text>"`.
