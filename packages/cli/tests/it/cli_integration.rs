@@ -8425,6 +8425,113 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
     let _ = shutdown.send(());
 }
 
+/// `node get --comments` reads the comments on the node and on every node
+/// under it: the evidence on a checkbox under an "Acceptance Criteria"
+/// heading, two levels down, comes back named by that checkbox in text and
+/// by its id in JSON, after the comment on the node itself.
+#[tokio::test]
+async fn node_get_comments_reads_the_comments_on_every_node_under_it() {
+    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let mut client = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("connect");
+    let raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
+
+    let create = |node_type: &str, content: &str, parent_id: Option<String>| {
+        let mut raw = raw.clone();
+        let (node_type, content) = (node_type.to_string(), content.to_string());
+        async move {
+            raw.create_node(CreateNodeRequest {
+                node_type,
+                content,
+                parent_id,
+                properties: String::new(),
+                collections: Vec::new(),
+                collection_ids: Vec::new(),
+                lifecycle_status: None,
+                id: None,
+                position: None,
+                relationships: Vec::new(),
+                compare_skills: false,
+            })
+            .await
+            .expect("seed a node")
+            .into_inner()
+            .node_data
+            .expect("node data")
+            .id
+        }
+    };
+    let issue = create("text", "the issue", None).await;
+    let heading = create("header", "## Acceptance Criteria", Some(issue.clone())).await;
+    let checkbox = create("checkbox", "- [ ] the criterion", Some(heading.clone())).await;
+    for (node_id, content) in [(&checkbox, "evidence on the box"), (&issue, "on the issue")] {
+        commands::comment::run(
+            &mut client,
+            commands::comment::CommentAction::Add(commands::comment::AddArgs {
+                node_id: node_id.clone(),
+                content: content.into(),
+                quote: None,
+            }),
+            false,
+        )
+        .await
+        .expect("add a comment");
+    }
+    let read = |json: bool| {
+        let mut client = client.clone();
+        let issue = issue.clone();
+        async move {
+            commands::node::render_get(
+                &mut client,
+                commands::node::GetArgs {
+                    id: issue,
+                    read: Default::default(),
+                    comments: true,
+                },
+                json,
+            )
+            .await
+            .expect("node get --comments")
+        }
+    };
+
+    let text = read(false).await;
+    let on_issue = text
+        .find("    on the issue")
+        .unwrap_or_else(|| panic!("{text}"));
+    let evidence = text
+        .find(&format!(
+            "    node: - [ ] the criterion  ({checkbox})\n    evidence on the box"
+        ))
+        .unwrap_or_else(|| panic!("the checkbox's evidence, named by it: {text}"));
+    assert!(on_issue < evidence, "the node's own comment first: {text}");
+
+    let json: serde_json::Value = serde_json::from_str(&read(true).await).expect("json");
+    let comments: Vec<(&str, &str)> = json["comments"]
+        .as_array()
+        .expect("a comments array")
+        .iter()
+        .map(|c| {
+            (
+                c["node_id"].as_str().expect("a node_id"),
+                c["content"].as_str().expect("content"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        comments,
+        vec![
+            (issue.as_str(), "on the issue"),
+            (checkbox.as_str(), "evidence on the box"),
+        ]
+    );
+
+    let _ = shutdown.send(());
+}
+
 /// `comment add --quote` stores the quoted text's place in the displayed
 /// text, refuses a quote that is absent or repeated saying which, and once
 /// the text changes `node get` counts the lost highlight and `--comments`

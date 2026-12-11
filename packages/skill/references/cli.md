@@ -306,10 +306,10 @@ It searches one node's own content: not its properties (use `node update --prope
 
 ### Comments on a node
 
-A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count, never the text; fetch them when what people said matters. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
+A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count on the node itself, never the text; fetch them when what people said matters. `--comments` reads the comments on the node and on every node under it, such as the evidence on an issue's checkboxes, each one on a node under it naming that node. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
 
 ```bash
-nodespace node get <id> --comments                   # every comment, oldest first, with authors and replies
+nodespace node get <id> --comments                   # every comment on it and under it, with authors and replies
 nodespace comment add <node-id> --content "..." [--quote "text"]  # on the whole node, or on that text
 nodespace comment reply <comment-id> --content "..." # a reply; a reply cannot be replied to
 nodespace comment edit <id> --content "..."          # a comment or a reply; --version <n> as for a node
@@ -1155,7 +1155,7 @@ Operate on individual nodes (get, context, create, update, edit, set-status, mov
 - `--follow <RELATIONSHIP_PATH>` — A relationship path to follow from the node besides the context paths its type declares (repeatable): relationship names joined by `.`, e.g. `project` or `spec.decisions`. A name is one the node's type declares, a declared reverse name, or a built-in one (`has_child`, `child_of`, `member_of`, `mentions`, …). `*` after a name follows it repeatedly: `child_of*` reaches every ancestor. A name the type does not declare is an error
 - `--version-only` — Print the read's version and nothing else. The version changes when the node, a node the read returns (its body included), or a skill that applies to it changes: compare it with the one an earlier read with the same flags printed
 - `--export <FILE>` — Write the result to this file, in the chosen form, instead of printing it
-- `--comments` — Also show every comment on the node, oldest first, each with its author, its quote, whether its highlight is lost, and its replies. Without it only the number of comments and replies is shown, and of lost highlights when there are any
+- `--comments` — Also show every comment on the node and on every node under it, such as a checkbox's evidence, each with its author, its quote, whether its highlight is lost and its replies: first those on the node, then those on each node under it in outline order, each of these naming the node it is on (in JSON, `node_id` on every comment). Without it only the number of comments and replies on the node itself is shown, and of lost highlights when there are any
 
 **`nodespace node create`** — Create a new node
 

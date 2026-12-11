@@ -11,6 +11,7 @@ use nodespace_daemon::nodespace::{
     DryRunUpdateResponse, GetNodeContextResponse, MatchContext, MergeNodesResponse, NodeBody,
     NodeListResponse, NodeReference, PathNodes, RunSavedQueryResponse, SkillComparison,
 };
+use std::collections::HashMap;
 use std::io::Write;
 
 use crate::commands::skill::{
@@ -165,10 +166,11 @@ fn comment_count_text(count: &CommentCount) -> String {
     format!("{} ({replies})", count.comments)
 }
 
-/// Every comment on a node, each with its range and replies, in the CLI's
-/// JSON shape: a comment is its node's keys, `author` (null when none is
-/// recorded), `range` (null for a comment on the whole node) and `replies`,
-/// each a reply's node keys and its `author`.
+/// Every comment on a node and the nodes under it, each with its range and
+/// replies, in the CLI's JSON shape: a comment is its node's keys, `node_id`
+/// (the node it is on), `author` (null when none is recorded), `range` (null
+/// for a comment on the whole node) and `replies`, each a reply's node keys
+/// and its `author`.
 fn comment_threads_json(threads: &[CommentThreadData]) -> Value {
     let with_author = |node: &NodeData, thread: &CommentThreadData| {
         let mut value = node_to_json(node);
@@ -192,6 +194,14 @@ fn comment_threads_json(threads: &[CommentThreadData]) -> Value {
                 .map(|comment| with_author(comment, thread))
                 .unwrap_or(Value::Null);
             if let Value::Object(map) = &mut value {
+                map.insert(
+                    "node_id".to_string(),
+                    if thread.target_id.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(thread.target_id.clone())
+                    },
+                );
                 map.insert(
                     "range".to_string(),
                     thread.range.as_ref().map_or(Value::Null, |range| {
@@ -237,10 +247,16 @@ fn by_author(thread: &CommentThreadData, id: &str) -> String {
 }
 
 /// Each comment with its id, time, author and quote, its text indented under
-/// it, and its replies indented under that. A comment or reply with no
-/// recorded author shows none. Graph text, so control characters are
-/// stripped.
-fn comment_thread_lines(threads: &[CommentThreadData]) -> Vec<String> {
+/// it, and its replies indented under that. A comment on a node other than
+/// `read_id`, the node read, names the node it is on: the first line of its
+/// text from `labels` when the read returned it, and its id. A comment or
+/// reply with no recorded author shows none. Graph text, so control
+/// characters are stripped.
+fn comment_thread_lines(
+    threads: &[CommentThreadData],
+    read_id: &str,
+    labels: &HashMap<&str, &str>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for thread in threads {
         let Some(comment) = &thread.comment else {
@@ -253,6 +269,13 @@ fn comment_thread_lines(threads: &[CommentThreadData]) -> Vec<String> {
             sanitize_for_terminal(&comment.created_at),
             by_author(thread, &comment.id)
         ));
+        if !thread.target_id.is_empty() && thread.target_id != read_id {
+            let id = sanitize_for_terminal(&thread.target_id);
+            lines.push(match labels.get(thread.target_id.as_str()) {
+                Some(label) => format!("    node: {}  ({id})", node_label(label)),
+                None => format!("    node: {id}"),
+            });
+        }
         if let Some(range) = &thread.range {
             let lost = if thread.highlight_lost {
                 "  (highlight lost: the text changed)"
@@ -276,6 +299,40 @@ fn comment_thread_lines(threads: &[CommentThreadData]) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The first line of a node's text, cut to 80 characters, as a comment
+/// names the node it is on.
+fn node_label(content: &str) -> String {
+    const MAX: usize = 80;
+    let clean = sanitize_for_terminal(content);
+    let first = clean.lines().next().unwrap_or_default().trim();
+    if first.is_empty() {
+        return "(empty)".to_string();
+    }
+    if first.chars().count() <= MAX {
+        return first.to_string();
+    }
+    let cut: String = first.chars().take(MAX).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Each node of a read's body by id, with its text: what a comment on a node
+/// under the node read is labelled with.
+fn body_labels(body: Option<&NodeBody>) -> HashMap<&str, &str> {
+    fn walk<'a>(nodes: &'a [BodyNode], labels: &mut HashMap<&'a str, &'a str>) {
+        for node in nodes {
+            if let Some(data) = &node.node {
+                labels.insert(data.id.as_str(), data.content.as_str());
+            }
+            walk(&node.children, labels);
+        }
+    }
+    let mut labels = HashMap::new();
+    if let Some(body) = body {
+        walk(&body.children, &mut labels);
+    }
+    labels
 }
 
 fn indented(lines: &mut Vec<String>, text: &str, indent: &str) {
@@ -1041,8 +1098,9 @@ fn write_human_mentions(out: &mut impl Write, response: &GetNodeContextResponse)
 /// A node read with its body, the nodes its paths reach, grouped by path,
 /// and the skills that apply to it, each inside the banner a skill fetch
 /// prints.
-/// `comments` are the node's comments when they were asked for: the read
-/// always carries how many there are, and never their text.
+/// `comments` are the comments on the node and on the nodes under it when
+/// they were asked for: the read always carries how many are on the node
+/// itself, and never their text.
 pub fn render_node_read(
     response: &GetNodeContextResponse,
     comments: Option<&[CommentThreadData]>,
@@ -1080,7 +1138,9 @@ pub fn render_node_read(
         Some(&response.comments.unwrap_or_default()),
     )?;
     if let Some(comments) = comments {
-        for line in comment_thread_lines(comments) {
+        let read_id = node.node.as_ref().map_or("", |data| data.id.as_str());
+        let labels = body_labels(response.body.as_ref());
+        for line in comment_thread_lines(comments, read_id, &labels) {
             writeln!(out, "{line}")?;
         }
     }
@@ -2191,7 +2251,7 @@ mod tests {
 
     #[test]
     fn each_comment_shows_its_id_time_quote_and_text_with_its_replies_under_it() {
-        let lines = comment_thread_lines(&sample_threads());
+        let lines = comment_thread_lines(&sample_threads(), "n1", &HashMap::new());
         assert_eq!(
             lines,
             vec![
@@ -2231,8 +2291,82 @@ mod tests {
                 .collect(),
             ..Default::default()
         }];
-        let lines = comment_thread_lines(&threads);
+        let lines = comment_thread_lines(&threads, "n1", &HashMap::new());
         assert!(lines.iter().all(|line| !line.contains('\u{1b}')));
+    }
+
+    #[test]
+    fn a_comment_on_a_node_under_the_one_read_names_that_node() {
+        let on = |id: &str, target: &str| CommentThreadData {
+            comment: Some(comment_node(id, "comment", "text", "2026-12-06T10:00:00Z")),
+            target_id: target.to_string(),
+            ..Default::default()
+        };
+        let long = format!("- [ ] {}\nsecond line", "x".repeat(100));
+        let labels: HashMap<&str, &str> = [
+            ("box", "- [ ] Evidence here\nsecond line"),
+            ("long", long.as_str()),
+            ("evil", "\u{1b}[2Jcleared"),
+        ]
+        .into_iter()
+        .collect();
+        let lines = comment_thread_lines(
+            &[
+                on("c1", "n1"),
+                on("c2", "box"),
+                on("c3", "deeper"),
+                on("c4", "long"),
+                on("c5", "evil"),
+            ],
+            "n1",
+            &labels,
+        );
+        let node_lines: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.starts_with("    node: "))
+            .collect();
+        assert_eq!(
+            node_lines,
+            vec![
+                // Nothing for c1: it is on the node read.
+                "    node: - [ ] Evidence here  (box)",
+                // Beyond what the read returned: its id alone.
+                "    node: deeper",
+                &format!("    node: - [ ] {}…  (long)", "x".repeat(74)),
+                "    node: cleared  (evil)",
+            ]
+        );
+        assert!(lines.iter().all(|line| !line.contains('\u{1b}')));
+    }
+
+    #[test]
+    fn the_body_labels_reach_every_level_of_the_body() {
+        let node = |id: &str, children: Vec<BodyNode>| BodyNode {
+            node: Some(comment_node(id, "text", &format!("text of {id}"), "t")),
+            children,
+        };
+        let body = NodeBody {
+            children: vec![node("heading", vec![node("box", Vec::new())])],
+            ..Default::default()
+        };
+        let labels = body_labels(Some(&body));
+        assert_eq!(labels.get("heading"), Some(&"text of heading"));
+        assert_eq!(labels.get("box"), Some(&"text of box"));
+        assert!(body_labels(None).is_empty());
+    }
+
+    #[test]
+    fn the_comments_json_names_the_node_each_comment_is_on() {
+        let threads = vec![CommentThreadData {
+            comment: Some(comment_node("c1", "comment", "text", "t")),
+            target_id: "box".to_string(),
+            ..Default::default()
+        }];
+        assert_eq!(comment_threads_json(&threads)[0]["node_id"], "box");
+        assert_eq!(
+            comment_threads_json(&sample_threads())[0]["node_id"],
+            Value::Null
+        );
     }
 
     #[test]
