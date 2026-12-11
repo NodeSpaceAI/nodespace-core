@@ -2067,6 +2067,13 @@ const NOT_FOR_GUARDS: &[(&str, &[&str])] = &[
     // which Creating an Issue owns; the matrix ranks that request.
     ("Instrumenting a Change", &["skills_win_their_requests"]),
     ("Shipping a Change", &["skills_win_their_requests"]),
+    // Names linking a repository checkout to its software project and setting up
+    // coding agents, which Setting Up Agents and Repositories owns; the matrix
+    // ranks those requests.
+    (
+        "Setting Up Project Standards",
+        &["skills_win_their_requests"],
+    ),
     (
         "Schema Creation",
         &[

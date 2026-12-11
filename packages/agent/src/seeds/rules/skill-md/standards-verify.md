@@ -1,0 +1,1 @@
+Run `nodespace relationship get <project-id> --type tasks --direction out` to find an issue linked to the project; if one exists, run `nodespace node get <issue-id>` and check that the approved standards skill is returned with it. If the project has no issue yet, run `nodespace node get <project-id>` to confirm the approved standards skill is attached to the project.

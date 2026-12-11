@@ -1,0 +1,1 @@
+In the project's checkout (its `checkout_path` or the current directory), read the repository's own guide and key documents — such as its agent guide, README, contributing guide, and documented build, test, review, and release conventions. Where you cannot read files directly, ask the user to paste or summarize the repository's guide and key documents.

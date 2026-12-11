@@ -529,6 +529,28 @@ const CASES: &[Case] = &[
         "connect Claude Desktop to NodeSpace",
         "Setting Up Agents and Repositories",
     ),
+    // Setting Up Project Standards: draft, attach, or update standards of a
+    // software project.
+    first(
+        "set up standards for my software project",
+        "Setting Up Project Standards",
+    ),
+    first(
+        "draft project standards from our repository guide",
+        "Setting Up Project Standards",
+    ),
+    first(
+        "change the standards attached to this software project",
+        "Setting Up Project Standards",
+    ),
+    first(
+        "update the standards for my software project",
+        "Setting Up Project Standards",
+    ),
+    first(
+        "attach our shared engineering standards to this project",
+        "Setting Up Project Standards",
+    ),
     // Authoring a Skill: an instruction written down for later.
     first("write a skill for how we cut releases", "Authoring a Skill"),
     first(
