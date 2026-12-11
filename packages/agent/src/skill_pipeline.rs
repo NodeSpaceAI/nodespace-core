@@ -959,6 +959,132 @@ mod tests {
         );
     }
 
+    /// Each value an enum field of a built-in schema stores, with every label
+    /// the schemas give it.
+    fn core_enum_labels() -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut labels = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for schema in nodespace_core::models::core_schemas::get_core_schemas() {
+            for field in schema.fields.iter().chain(&schema.custom_fields) {
+                for value in field.core_values.iter().flatten() {
+                    labels
+                        .entry(value.value.clone())
+                        .or_default()
+                        .push(value.label.clone());
+                }
+            }
+        }
+        labels
+    }
+
+    /// Where `text` names the stored value of a built-in enum in backticks
+    /// other than beside one of its labels, as `Label (`value`)`: one entry
+    /// per such place, naming the value. A field's `protection` level
+    /// (`core`, `user`, `system`) is a schema attribute a skill quotes as the
+    /// schema writes it, and is spelled like a query's `generated_by` values,
+    /// so those words are not checked.
+    fn stored_values_named_without_a_label(text: &str) -> Vec<String> {
+        use nodespace_core::models::SchemaProtectionLevel;
+        let protection: Vec<String> = [
+            SchemaProtectionLevel::Core,
+            SchemaProtectionLevel::User,
+            SchemaProtectionLevel::System,
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        let mut bare = Vec::new();
+        for (value, labels) in core_enum_labels() {
+            if protection.contains(&value) {
+                continue;
+            }
+            let needle = format!("`{value}`");
+            for (at, _) in text.match_indices(&needle) {
+                let before = &text[..at];
+                if !labels
+                    .iter()
+                    .any(|label| before.ends_with(&format!("{label} (")))
+                {
+                    bare.push(value.clone());
+                }
+            }
+        }
+        bare
+    }
+
+    /// A skill's own prose names an enum value by the label a person reads,
+    /// and keeps the stored value for the commands and tool calls its rule
+    /// includes hold. A list of values gives each label beside its value.
+    #[test]
+    fn a_skill_names_an_enum_value_by_its_label() {
+        for seed in skill_seeds() {
+            let bare = stored_values_named_without_a_label(seed.body);
+            assert!(
+                bare.is_empty(),
+                "{} names the stored value of an enum in its prose: {bare:?}. Name each by \
+                 its label, or give the label beside it as `Label (`value`)`",
+                seed.title
+            );
+        }
+    }
+
+    /// A label written beside a stored value is the one the built-in schema
+    /// gives that value, in every skill as each audience reads it, rule
+    /// includes resolved.
+    #[test]
+    fn a_label_beside_a_value_is_the_schemas() {
+        let labels = core_enum_labels();
+        for seed in skill_seeds() {
+            for resolved in [seed.template().markdown_content, seed.external_body()] {
+                for (value, known) in &labels {
+                    let needle = format!(" (`{value}`)");
+                    for (at, _) in resolved.match_indices(&needle) {
+                        let before = &resolved[..at];
+                        assert!(
+                            known.iter().any(|label| before.ends_with(label.as_str())),
+                            "{} gives `{value}` a label the schema does not hold: ...{}; \
+                             the schema's labels are {known:?}",
+                            seed.title,
+                            &before[before.len().saturating_sub(30)..]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The skills that report an issue's status or priority to a person tell
+    /// the agent to name each value by its label.
+    #[test]
+    fn the_issue_skills_name_an_enum_value_by_its_label() {
+        let rule = crate::skill_rules::ENUM_LABEL;
+        let mut including: Vec<&str> = skill_seeds()
+            .iter()
+            .filter(|seed| {
+                let local = seed.template().markdown_content.contains(rule.imperative);
+                let external = seed.external_body().contains(rule.prose);
+                assert_eq!(
+                    local, external,
+                    "{} includes `enum-label` for one audience only",
+                    seed.title
+                );
+                local
+            })
+            .map(|seed| seed.title)
+            .collect();
+        including.sort_unstable();
+        assert_eq!(
+            including,
+            [
+                "Addressing Review Findings",
+                "Completing an Issue",
+                "Creating an Issue",
+                "Editing an Issue",
+                "Implementing an Issue",
+                "Reviewing an Issue",
+            ]
+        );
+    }
+
     /// `body` without the value of each `"action_type"` key. A play rule's
     /// action types (`update_node`, `create_node`) are spelled like the local
     /// agent's tools and are not them: they are part of the rule payload both

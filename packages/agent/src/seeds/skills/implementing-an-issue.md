@@ -55,13 +55,15 @@ STEP 6, RUN THE FULL SUITE ONCE: when every item is ticked, run the project's wh
 
 STEP 7, RECORD THE PULL REQUEST AND THE COMMITS: record the issue's pull request in `pull_request` and its branch commits in `commits`. <!-- include: task-implement-links --> These are the commits under review. When the change lands, the commit on the default branch is recorded too, by Completing an Issue: after a squash merge, the branch commits never reach that branch.
 
-STEP 8, MOVE IT TO REVIEW: when the suite passes, move the issue to `in_review`. <!-- include: task-implement-review --> Tell the user what was done, item by item, and where the pull request is.
+STEP 8, MOVE IT TO REVIEW: when the suite passes, move the issue to In Review. <!-- include: task-implement-review --> Tell the user what was done, item by item, and where the pull request is.
 
-STEP 9, STAY WITH IT THROUGH THE REVIEW: the review is another session's work and its outcome is the issue's status. Opening the pull request and moving the issue to review does not finish your work. <!-- include: task-implement-wait --> An issue with findings is `changes_requested`: keep this session, because it holds the context, follow Addressing Review Findings, which came with the issue from the Changes requested queue, and come back to this step. Your work ends only when the review has passed and the issue is `ready_to_merge`.
+STEP 9, STAY WITH IT THROUGH THE REVIEW: the review is another session's work and its outcome is the issue's status. Opening the pull request and moving the issue to review does not finish your work. <!-- include: task-implement-wait --> An issue with findings is Changes Requested: keep this session, because it holds the context, follow Addressing Review Findings, which came with the issue from the Changes requested queue, and come back to this step. Your work ends only when the review has passed and the issue is Ready to Merge.
 
-STEP 10, THE MERGE IS THE USER'S: once the issue is `ready_to_merge`, stop and tell the user it is ready to land. Landing the change is theirs to start, by whatever the project's standards name. When it has landed, the issue is closed with Completing an Issue.
+STEP 10, THE MERGE IS THE USER'S: once the issue is Ready to Merge, stop and tell the user it is ready to land. Landing the change is theirs to start, by whatever the project's standards name. When it has landed, the issue is closed with Completing an Issue.
 
 SEVERAL ISSUES OF ONE SPEC IN PARALLEL: each is a session of its own. The frontier is the list of ready issues in STEP 1, and the claim is the start in STEP 2: a session that is refused takes another from the list. Nothing else is tracked.
+
+<!-- include: enum-label -->
 
 <!-- include: code-host-link -->
 
