@@ -194,7 +194,10 @@ pub(crate) async fn upgrade_with(
     }
 
     let started_at = Utc::now();
-    let backup_dir = folder.join(backup::name_of(started_at, from, &settings.release));
+    let backup_dir = backup::free_dir(
+        &folder,
+        &backup::name_of(started_at, from, &settings.release),
+    );
     let backup_display = backup_dir.display().to_string();
     write_marker(
         &marker,
@@ -207,8 +210,9 @@ pub(crate) async fn upgrade_with(
     )?;
 
     if let Err(e) = take_backup(&conn, db_path, &backup_dir, from, ladder).await {
-        // Nothing was changed: the backup is incomplete, so it goes, and so
-        // does the marker.
+        // Nothing was changed: the backup this run made is incomplete, so it
+        // goes, and so does the marker. The folder was free when the run chose
+        // it, so anything in it is this run's.
         let _ = std::fs::remove_dir_all(&backup_dir);
         std::fs::remove_file(&marker)
             .with_context(|| format!("Failed to remove {}", marker.display()))?;
@@ -276,9 +280,13 @@ pub(crate) async fn upgrade_with(
     Ok(Some(upgrade))
 }
 
+/// Write the marker whole or not at all: to a file beside it, then renamed
+/// into place, so a crash mid-write never leaves a marker that cannot be read.
 fn write_marker(path: &Path, marker: &Marker) -> Result<()> {
-    std::fs::write(path, serde_json::to_string_pretty(marker)?)
-        .with_context(|| format!("Failed to write {}", path.display()))
+    let partial = backup::with_suffix(path, ".partial");
+    std::fs::write(&partial, serde_json::to_string_pretty(marker)?)
+        .with_context(|| format!("Failed to write {}", partial.display()))?;
+    std::fs::rename(&partial, path).with_context(|| format!("Failed to write {}", path.display()))
 }
 
 /// Checkpoint the write-ahead log of the database on `conn`, copy it into
@@ -590,6 +598,51 @@ mod tests {
             stored(&connect(&db).await).await.unwrap(),
             Some((3, at_three))
         );
+    }
+
+    /// A backup already under the name this run would give its own, as after
+    /// an upgrade of a restored database in the same second, is never touched:
+    /// the run takes a free name.
+    #[tokio::test]
+    async fn an_earlier_backup_under_the_same_name_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let settings = settings(&dir);
+        let folder = backup::folder_of(&settings.backups_dir, &db);
+        let now = Utc::now();
+        let earlier: Vec<PathBuf> = (0..5)
+            .map(|s| {
+                let at = now + chrono::Duration::seconds(s);
+                let path = folder.join(backup::name_of(at, 2, "0.4.0"));
+                std::fs::create_dir_all(&path).unwrap();
+                std::fs::write(path.join("default.sqlite"), b"the only copy").unwrap();
+                path
+            })
+            .collect();
+
+        let upgrade = upgrade_with(
+            &db,
+            &settings,
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap()
+        .expect("an upgrade");
+
+        for path in &earlier {
+            assert_eq!(
+                std::fs::read(path.join("default.sqlite")).unwrap(),
+                b"the only copy",
+                "{} was touched",
+                path.display()
+            );
+            assert_ne!(path.display().to_string(), upgrade.backup_path);
+        }
+        assert!(Path::new(&upgrade.backup_path)
+            .join("default.sqlite")
+            .exists());
     }
 
     /// Running the runner on a database it has upgraded changes nothing, and

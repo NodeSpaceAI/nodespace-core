@@ -72,6 +72,20 @@ pub(crate) fn name_of(at: DateTime<Utc>, level: u32, release: &str) -> String {
     format!("{}-level{level}-{release}", at.format(TIME_FORMAT))
 }
 
+/// A folder in `folder` for a backup named `name` that does not exist yet:
+/// `name` itself, or `name` with `-2`, `-3` and so on after it. An earlier
+/// backup is never written into or replaced.
+pub(crate) fn free_dir(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| folder.join(format!("{name}-{n}")))
+        .find(|p| !p.exists())
+        .expect("an unbounded range yields a free name")
+}
+
 /// When the backup named `name` was taken; `None` for a name the runner did
 /// not give.
 fn taken_at(name: &str) -> Option<DateTime<Utc>> {
