@@ -598,6 +598,22 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "ready-issues-query-seeded",
+      "after": "0.3.17",
+      "covers": [
+        "seeded.ce2e2707-de43-4ff8-9805-40dbc5035f7b"
+      ],
+      "area": "seeded_content",
+      "class": "additive",
+      "summary": "The saved query \"Ready issues\" ships: the open issues with a checklist, no unfinished blocker and a start the rules would allow, most urgent first, then oldest first. The built-in skill Implementing an Issue is attached to it and runs it to list what is ready, in place of the filter it carried. A database that holds no such query gets it created on open; a user can edit it, and the edit is kept. A 0.3.17 build that receives the query node (through Sync) holds an ordinary saved query it has no seed for, and runs it like any other.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": false,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

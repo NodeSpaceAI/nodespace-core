@@ -106,6 +106,7 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
     setBackendQueries([
       ['3b9c304f-f480-4f1d-8653-5876bb005f7c', 'Specs by status', 'spec'],
       ['d0200c59-7df9-4bc0-bc78-b06d205b085c', 'Decisions by status', 'decision'],
+      ['ce2e2707-de43-4ff8-9805-40dbc5035f7b', 'Ready issues', 'issue'],
       ['3eff80e8-9672-4896-ac0b-76a169062511', 'Awaiting review', 'issue'],
       ['6a1f0c52-8b47-4d3e-9a15-c2e07d4b8f13', 'Changes requested', 'issue'],
       ['e47b9d20-35a6-4c81-b0f2-91d8a65c3e74', 'Ready to merge', 'issue'],
@@ -129,6 +130,7 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
         'Awaiting review',
         'Changes requested',
         'My issues',
+        'Ready issues',
         'Ready to merge'
       ])
     );

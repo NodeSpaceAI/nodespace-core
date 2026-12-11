@@ -1,6 +1,6 @@
 //! The saved queries every database is seeded with (ADR-092 §7 and §8): the
-//! three status lists and the three review queues, and that a user's edit to
-//! one survives a reopen.
+//! two status boards, "Ready issues" and the three review queues, and that a
+//! user's edit to one survives a reopen.
 //!
 //! It also pins what the four task-level lists that are no longer seeded
 //! mean ("Ready tasks", "In progress", "Needs shaping" and "Waiting on you";
@@ -12,10 +12,10 @@ use anyhow::Result;
 use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
 use nodespace_core::models::{Node, NodeUpdate, QueryFields};
-use nodespace_core::ops::query_ops::{run_saved_query_nodes, RunSavedQueryInput};
+use nodespace_core::ops::query_ops::{run_saved_query_nodes, AgentFilterItem, RunSavedQueryInput};
 use nodespace_core::services::query_service::core_queries::{
     core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, CORE_QUERY_IDS,
-    READY_TO_MERGE_QUERY_ID,
+    READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID,
 };
 use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
 use serde_json::{json, Value};
@@ -131,11 +131,20 @@ async fn ready_task(service: &NodeService, name: &str, props: Value) -> String {
 
 /// The titles a saved query returns, in the order it returns them.
 async fn run(service: &Arc<NodeService>, query: &str) -> Vec<String> {
+    run_with(service, query, Vec::new()).await
+}
+
+/// [`run`], with `filters` ANDed with the stored ones for this run.
+async fn run_with(
+    service: &Arc<NodeService>,
+    query: &str,
+    filters: Vec<AgentFilterItem>,
+) -> Vec<String> {
     run_saved_query_nodes(
         service,
         RunSavedQueryInput {
             query: query.to_string(),
-            filters: Vec::new(),
+            filters,
             limit: None,
             max_rows: None,
         },
@@ -149,7 +158,7 @@ async fn run(service: &Arc<NodeService>, query: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_database_is_seeded_with_the_five_queries_under_their_fixed_ids() -> Result<()> {
+async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -> Result<()> {
     let (service, _tmp) = test_service().await?;
 
     let mut titles = Vec::new();
@@ -168,6 +177,7 @@ async fn every_database_is_seeded_with_the_five_queries_under_their_fixed_ids() 
         [
             "Specs by status",
             "Decisions by status",
+            "Ready issues",
             "Awaiting review",
             "Changes requested",
             "Ready to merge"
@@ -175,7 +185,7 @@ async fn every_database_is_seeded_with_the_five_queries_under_their_fixed_ids() 
     );
 
     // Nothing task-level is seeded: those lists are filters a procedure carries.
-    assert_eq!(CORE_QUERY_IDS.len(), 5);
+    assert_eq!(CORE_QUERY_IDS.len(), 6);
     for title in [
         "Ready tasks",
         "In progress",
@@ -333,6 +343,137 @@ async fn a_plain_task_is_in_none_of_the_issue_review_queues() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// An issue in a software project, with one unchecked checklist item: the
+/// rules start an issue only once it is in a project.
+async fn ready_issue(service: &NodeService, project: &str, name: &str, props: Value) -> String {
+    let id = create(service, "issue", name, props).await;
+    create_child(service, &id, "checkbox", "- [ ] It works").await;
+    link(service, project, "tasks", &id).await;
+    id
+}
+
+/// "Ready issues" lists the open issues with a checklist and no unfinished
+/// blocker, most urgent first, then oldest first. Each condition leaves an
+/// issue out on its own, whatever its priority, and a plain task is never
+/// listed. Its `permitted` condition needs the rules engine, so an issue the
+/// rules would refuse to start is checked in the agent's workflow tests.
+#[tokio::test]
+async fn ready_issues_lists_the_open_unblocked_issues_with_a_checklist() -> Result<()> {
+    let (service, _tmp) = test_service().await?;
+    let project = create(&service, "software-project", "Core", json!({})).await;
+
+    // Ready, listed by priority and then by age.
+    ready_issue(&service, &project, "low", json!({ "priority": "low" })).await;
+    ready_issue(
+        &service,
+        &project,
+        "first high",
+        json!({ "priority": "high" }),
+    )
+    .await;
+    ready_issue(
+        &service,
+        &project,
+        "highest",
+        json!({ "priority": "highest" }),
+    )
+    .await;
+    ready_issue(
+        &service,
+        &project,
+        "second high",
+        json!({ "priority": "high" }),
+    )
+    .await;
+    // Ready: its only blocker is finished, and that blocker is not.
+    let finished = ready_issue(&service, &project, "finished", json!({ "priority": "low" })).await;
+    let freed = ready_issue(&service, &project, "freed", json!({ "priority": "low" })).await;
+    link(&service, &finished, "blocks", &freed).await;
+    set(&service, &finished, json!({ "status": "cancelled" })).await;
+
+    // Not ready: an unfinished blocker, however its own status reads.
+    let blocker = ready_issue(&service, &project, "blocker", json!({ "priority": "low" })).await;
+    let blocked = ready_issue(
+        &service,
+        &project,
+        "blocked",
+        json!({ "priority": "highest" }),
+    )
+    .await;
+    link(&service, &blocker, "blocks", &blocked).await;
+    // Not ready: started.
+    let started = ready_issue(
+        &service,
+        &project,
+        "started",
+        json!({ "priority": "highest" }),
+    )
+    .await;
+    set(&service, &started, json!({ "status": "in_progress" })).await;
+    // Not ready: no checklist, only notes.
+    let bare = create(
+        &service,
+        "issue",
+        "no checklist",
+        json!({ "priority": "highest" }),
+    )
+    .await;
+    create_child(&service, &bare, "text", "Notes").await;
+    link(&service, &project, "tasks", &bare).await;
+    // Not listed: a plain task, however ready.
+    ready_task(&service, "plain task", json!({ "priority": "highest" })).await;
+
+    assert_eq!(
+        run(&service, READY_ISSUES_QUERY_ID).await,
+        [
+            "highest",
+            "first high",
+            "second high",
+            "low",
+            "freed",
+            "blocker"
+        ]
+    );
+    // It runs by its title as by its id.
+    assert_eq!(
+        run(&service, "Ready issues").await,
+        run(&service, READY_ISSUES_QUERY_ID).await
+    );
+    Ok(())
+}
+
+/// Run with a project filter, "Ready issues" lists only that project's ready
+/// issues.
+#[tokio::test]
+async fn ready_issues_with_a_project_filter_lists_that_project_only() -> Result<()> {
+    let (service, _tmp) = test_service().await?;
+    let core = create(&service, "software-project", "Core", json!({})).await;
+    let sync = create(&service, "software-project", "Sync", json!({})).await;
+    ready_issue(&service, &core, "core work", json!({})).await;
+    ready_issue(&service, &sync, "sync work", json!({})).await;
+
+    let mut everything = run(&service, "Ready issues").await;
+    everything.sort();
+    assert_eq!(everything, ["core work", "sync work"]);
+
+    let in_project = |project: &str| -> Vec<AgentFilterItem> {
+        vec![serde_json::from_value(json!({
+            "type": "relationship", "operator": "equals",
+            "path": ["project"], "node_id": project
+        }))
+        .unwrap()]
+    };
+    assert_eq!(
+        run_with(&service, "Ready issues", in_project(&core)).await,
+        ["core work"]
+    );
+    assert_eq!(
+        run_with(&service, "Ready issues", in_project(&sync)).await,
+        ["sync work"]
+    );
     Ok(())
 }
 
@@ -498,31 +639,34 @@ async fn waiting_on_you_leaves_out_a_task_that_blocks_nothing() -> Result<()> {
 /// restores what ships.
 #[tokio::test]
 async fn an_edited_query_survives_a_reopen_and_a_reset_restores_it() -> Result<()> {
-    let temp_dir = TempDir::new()?;
-    let path = temp_dir.path().join("test.db");
-    let limit = |node: &Node| QueryFields::from_node(node).unwrap().limit;
+    for id in [AWAITING_REVIEW_QUERY_ID, READY_ISSUES_QUERY_ID] {
+        let temp_dir = TempDir::new()?;
+        let path = temp_dir.path().join("test.db");
+        let limit = |node: &Node| QueryFields::from_node(node).unwrap().limit;
 
-    {
+        {
+            let service = open(&path).await?;
+            set(&service, id, json!({ "limit": 3 })).await;
+        }
+
         let service = open(&path).await?;
-        set(&service, AWAITING_REVIEW_QUERY_ID, json!({ "limit": 3 })).await;
+        let edited = service.get_node(id).await?.unwrap();
+        assert_eq!(limit(&edited), Some(3), "{id}");
+
+        let template = core_query_templates()
+            .into_iter()
+            .find(|template| template.id == id)
+            .unwrap();
+        service
+            .reset_seed_node(&prepare_nodes_from_template(&template)?, true, false)
+            .await?;
+        let reset = service.get_node(id).await?.unwrap();
+        assert_eq!(limit(&reset), None, "{id}");
+        assert_eq!(
+            QueryFields::from_node(&reset)?.filters,
+            QueryFields::from_properties(&template.root_properties)?.filters,
+            "{id}"
+        );
     }
-
-    let service = open(&path).await?;
-    let edited = service.get_node(AWAITING_REVIEW_QUERY_ID).await?.unwrap();
-    assert_eq!(limit(&edited), Some(3));
-
-    let template = core_query_templates()
-        .into_iter()
-        .find(|template| template.id == AWAITING_REVIEW_QUERY_ID)
-        .unwrap();
-    service
-        .reset_seed_node(&prepare_nodes_from_template(&template)?, true, false)
-        .await?;
-    let reset = service.get_node(AWAITING_REVIEW_QUERY_ID).await?.unwrap();
-    assert_eq!(limit(&reset), None);
-    assert_eq!(
-        QueryFields::from_node(&reset)?.filters,
-        QueryFields::from_properties(&template.root_properties)?.filters
-    );
     Ok(())
 }

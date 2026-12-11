@@ -343,7 +343,8 @@ mod tests {
     use super::*;
     use crate::services::query_service::core_queries::{
         core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID,
-        DECISIONS_BY_STATUS_QUERY_ID, READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
+        DECISIONS_BY_STATUS_QUERY_ID, READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID,
+        SPECS_BY_STATUS_QUERY_ID,
     };
     use serde_json::json;
 
@@ -662,6 +663,16 @@ mod tests {
         assert_eq!(
             sentence(DECISIONS_BY_STATUS_QUERY_ID),
             "Lists decisions. Shown as a board with a column per decision_status."
+        );
+        assert_eq!(
+            sentence(READY_ISSUES_QUERY_ID),
+            format!(
+                "Lists issues whose status is open, \
+                 that have a checklist, \
+                 that have no node through blocked_by where status is none of done, cancelled, \
+                 and for which setting status to in_progress would not be refused by a rule. \
+                 {by_priority}"
+            )
         );
         assert_eq!(
             sentence(AWAITING_REVIEW_QUERY_ID),

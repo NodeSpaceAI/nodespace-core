@@ -22,8 +22,9 @@ use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
 use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SKILL_ATTACHED_TO};
 use nodespace_core::services::query_service::core_queries::{
-    AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, DECISIONS_BY_STATUS_QUERY_ID,
-    READY_TO_MERGE_QUERY_ID, SPECS_BY_STATUS_QUERY_ID,
+    core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID,
+    DECISIONS_BY_STATUS_QUERY_ID, READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID,
+    SPECS_BY_STATUS_QUERY_ID,
 };
 use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
 use nodespace_core::PlaybookEngine;
@@ -182,12 +183,14 @@ impl Harness {
         self.ok("get_node_context", json!({ "id": uri(id) })).await
     }
 
-    /// The ready tasks, listed by the search the rule for listing them
-    /// carries, run as the rule says to run it.
-    async fn ready_tasks(&self, limit: usize) -> Value {
-        let mut args = recipe("task-implement-list");
-        args["limit"] = json!(limit);
-        self.ok("search_nodes", args).await
+    /// The ready issues: the seeded "Ready issues" queue, run as the rule for
+    /// listing them says to run it.
+    async fn ready_issues(&self, limit: usize) -> Value {
+        self.ok(
+            "run_query",
+            json!({ "query": "Ready issues", "limit": limit }),
+        )
+        .await
     }
 
     /// The questions waiting on the user, found by the search the rule for
@@ -431,9 +434,8 @@ async fn the_procedures_are_seeded_with_their_links() {
             .unwrap()
             .attached_to
     };
-    // The procedures of work that is not a node of its own are attached to
-    // nothing: they are found by what they are for.
-    assert!(attached(IMPLEMENTING).is_empty());
+    // Each stage of an issue's work carries the procedure of its queue.
+    assert_eq!(attached(IMPLEMENTING), [READY_ISSUES_QUERY_ID]);
     assert_eq!(attached(REVIEWING), [AWAITING_REVIEW_QUERY_ID]);
     assert_eq!(attached(ADDRESSING), [CHANGES_REQUESTED_QUERY_ID]);
     assert_eq!(attached("Writing a Spec"), [SPECS_BY_STATUS_QUERY_ID]);
@@ -442,6 +444,8 @@ async fn the_procedures_are_seeded_with_their_links() {
         [SPECS_BY_STATUS_QUERY_ID]
     );
     assert_eq!(attached("Asking the User"), [SPECS_BY_STATUS_QUERY_ID]);
+    // The procedures of work that is not a node of its own are attached to
+    // nothing: they are found by what they are for.
     assert!(attached(CREATING).is_empty());
     assert!(attached(ANSWERING).is_empty());
     // A design question comes up while a spec is written, and a proposed
@@ -462,6 +466,7 @@ async fn the_procedures_are_seeded_with_their_links() {
     assert!(attached(SETTING_UP).is_empty());
     // No other built-in is attached to anything.
     let attached_titles = [
+        IMPLEMENTING,
         REVIEWING,
         ADDRESSING,
         "Writing a Spec",
@@ -741,7 +746,7 @@ async fn a_spec_is_split_into_linked_issues_with_briefs_and_checklists() {
     }
 
     // Readiness is the search, not a mark: only the unblocked issue is listed.
-    let run = h.with_context(&h.ready_tasks(10).await).await;
+    let run = h.with_context(&h.ready_issues(10).await).await;
     let listed: Vec<&str> = run["items"]
         .as_array()
         .unwrap()
@@ -751,15 +756,16 @@ async fn a_spec_is_split_into_linked_issues_with_briefs_and_checklists() {
     assert_eq!(listed, [uri(&issues[0])], "{run}");
 }
 
-/// The search for ready tasks, read with context, hands over the top task
-/// whole. Implementing an Issue is attached to nothing, so no stage of the task
-/// carries it; the review stage still does.
+/// The "Ready issues" queue, read with context, hands over the top issue
+/// whole with Implementing an Issue, the procedure attached to the queue.
+/// Started, the issue leaves the queue and its procedure; in review it carries
+/// the review procedure.
 #[tokio::test]
-async fn a_ready_task_is_read_whole_and_no_stage_carries_the_implementing_procedure() {
+async fn a_ready_issue_is_read_whole_with_the_implementing_procedure() {
     let h = start().await;
     let work = planned_issue(&h).await;
 
-    let run = h.with_context(&h.ready_tasks(1).await).await;
+    let run = h.with_context(&h.ready_issues(1).await).await;
     assert_eq!(run["count"], 1, "{run}");
     let item = &run["items"][0];
     assert_eq!(item["id"], uri(&work.task));
@@ -780,17 +786,24 @@ async fn a_ready_task_is_read_whole_and_no_stage_carries_the_implementing_proced
         item["paths"][1]["nodes"][0]["checkboxes"][0]["content"],
         "- [ ] Exports finish in a second"
     );
-    // The implementing procedure is not handed over with it: it is found by
-    // what it is for.
-    assert!(skill_names(&run).is_empty(), "{run}");
+    // The implementing procedure comes with it, from the queue it is in.
+    assert_eq!(skill_names(&run), [IMPLEMENTING], "{run}");
+    let queued = h
+        .ok(
+            "run_query",
+            json!({ "query": "Ready issues", "with_context": true, "limit": 1 }),
+        )
+        .await;
+    assert_eq!(queued["items"][0]["id"], uri(&work.task), "{queued}");
+    assert_eq!(skill_names(&queued), [IMPLEMENTING], "{queued}");
 
-    // Started: it leaves the search, and still carries no procedure.
+    // Started: it leaves the queue, and carries no procedure.
     h.ok(
         "update_task_status",
         json!({ "id": uri(&work.task), "status": "in_progress", "version": item["node_version"] }),
     )
     .await;
-    assert_eq!(h.ready_tasks(10).await["count"], 0);
+    assert_eq!(h.ready_issues(10).await["count"], 0);
     let started = h.context(&work.task).await;
     assert!(skill_names(&started).is_empty(), "{started}");
 
@@ -826,9 +839,14 @@ async fn a_skill_attached_to_a_project_comes_with_each_of_its_tasks() {
     h.child(&standard, "text", "Name things plainly.").await;
     h.link(&standard, SKILL_ATTACHED_TO, &work.project).await;
 
-    for task in [&work.task, &second] {
+    // The ready issue carries its queue's procedure beside the standard; the
+    // plain task is in no queue.
+    for (task, skills) in [
+        (&work.task, vec![IMPLEMENTING, "Apollo Naming"]),
+        (&second, vec!["Apollo Naming"]),
+    ] {
         let read = h.ok("get_node_context", json!({ "id": uri(task) })).await;
-        assert_eq!(skill_names(&read), ["Apollo Naming"]);
+        assert_eq!(skill_names(&read), skills);
     }
     // A task of no project does not.
     let other = h.create("task", "Unrelated", json!({})).await;
@@ -850,10 +868,10 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
     // -- Implementing --
     // Step 1: list what is ready, take nothing; the user chooses, and the
     // chosen task is read with what governs it.
-    let listed = h.ready_tasks(10).await;
+    let listed = h.ready_issues(10).await;
     assert_eq!(listed["nodes"][0]["id"], task, "{listed}");
     assert_eq!(h.status(&work.task).await, "open", "listing starts nothing");
-    let run = h.with_context(&h.ready_tasks(1).await).await;
+    let run = h.with_context(&h.ready_issues(1).await).await;
     let item = &run["items"][0];
     assert_eq!(item["id"], task);
 
@@ -1120,14 +1138,14 @@ async fn a_checkbox_beneath_a_section_is_not_a_checklist_item() {
     h.link(&repository, "tasks", &hidden).await;
     let section = h.section(&hidden, "Acceptance", &[]).await;
     h.child(&section, "checkbox", "- [ ] Not a criterion").await;
-    let run = h.ready_tasks(10).await;
+    let run = h.ready_issues(10).await;
     assert_eq!(run["count"], 0, "{run}");
 
     // With a direct checklist it is ready, and the nested gap does not stop
     // it being closed once the direct item is ticked.
     h.child(&hidden, "checkbox", "- [x] The change landed")
         .await;
-    let run = h.ready_tasks(10).await;
+    let run = h.ready_issues(10).await;
     assert_eq!(run["nodes"][0]["id"], uri(&hidden), "{run}");
     for status in ["in_progress", "in_review", "done"] {
         h.ok(
@@ -1450,14 +1468,14 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
     .await;
 
     // It is ready the moment it exists.
-    let ready = h.ready_tasks(1).await;
+    let ready = h.ready_issues(1).await;
     assert_eq!(ready["nodes"][0]["id"], uri(&issue), "{ready}");
 
     // A task typed by hand has no checklist, so it is not ready.
     let by_hand = h
         .create("task", "Look at the export timeout", json!({}))
         .await;
-    let ready = h.ready_tasks(10).await;
+    let ready = h.ready_issues(10).await;
     assert_eq!(ready["count"], 1, "{ready}");
     assert!(!ready.to_string().contains(&by_hand), "{ready}");
 
@@ -1486,7 +1504,7 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
 
     // The stopped issue is no longer ready and has not changed.
     assert_eq!(h.status(&issue).await, "open");
-    let ready = h.ready_tasks(10).await;
+    let ready = h.ready_issues(10).await;
     assert_eq!(ready["count"], 0, "{ready}");
 
     // Answering, steps 1 to 3: the question is the user's; the search finds
@@ -1516,7 +1534,7 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
 
     // The issue is ready again, with nothing else changed on it.
     assert_eq!(h.status(&issue).await, "open");
-    let ready = h.ready_tasks(1).await;
+    let ready = h.ready_issues(1).await;
     assert_eq!(ready["nodes"][0]["id"], uri(&issue), "{ready}");
     let waiting = h.waiting_questions(10).await;
     assert_eq!(waiting["count"], 0, "{waiting}");
@@ -1639,7 +1657,7 @@ async fn an_issue_moves_through_review_by_its_findings() {
     // It carries the addressing procedure alone, and a sent-back issue is
     // not ready to be started again.
     assert_eq!(skill_names(&back), [ADDRESSING], "{back}");
-    assert_eq!(h.ready_tasks(10).await["count"], 0);
+    assert_eq!(h.ready_issues(10).await["count"], 0);
     for queue in ["Awaiting review", "Ready to merge"] {
         let run = h.ok("run_query", json!({ "query": queue })).await;
         assert_eq!(run["count"], 0, "{queue}: {run}");
@@ -2185,13 +2203,13 @@ fn cli_recipe(rule: &str) -> (Value, Value) {
     (argument("--filters '"), argument("--sorting '"))
 }
 
-/// The checklist condition of the ready search: a checkbox directly under the
+/// The checklist condition of "Ready issues": a checkbox directly under the
 /// task or under its Acceptance Criteria heading.
 fn has_checklist() -> Value {
     json!({ "type": "checklist", "operator": "exists" })
 }
 
-/// The removed "Ready tasks" list with the one change the ready search makes
+/// The removed "Ready tasks" list with the one change "Ready issues" makes
 /// to it: its checklist condition, which read only the checkboxes directly
 /// under a task, reads its Acceptance Criteria heading too.
 fn ready_definition(removed: &Value) -> Value {
@@ -2205,55 +2223,79 @@ fn ready_definition(removed: &Value) -> Value {
     definition
 }
 
-/// Both forms of a rule carry the definition the removed list had: the same
-/// filters and sort, as exact JSON, over the type the list now runs on, with
-/// the ready search's checklist condition in place of the removed list's.
+/// The seeded "Ready issues" queue is the removed "Ready tasks" list over
+/// `issue`, with its own checklist condition, and the rule for
+/// listing ready issues runs the queue in both forms and carries none of its
+/// conditions.
 #[test]
-fn the_rules_carry_the_removed_lists_as_exact_json() {
+fn ready_issues_is_the_removed_list_and_the_rule_runs_it() {
     let removed: Value = serde_json::from_str(REMOVED_QUEUES).unwrap();
-    for (rule, title, limit, target) in [
-        ("task-implement-list", "Ready tasks", 10, "issue"),
-        ("task-question-take", "Waiting on you", 1, "task"),
-    ] {
-        let definition = &if title == "Ready tasks" {
-            ready_definition(&removed)
-        } else {
-            removed[title].clone()
-        };
-        let args = recipe(rule);
-        assert_eq!(
-            &args["node_type"],
-            ready_list_type(title).unwrap_or(&definition["target_type"]),
-            "{rule}"
-        );
-        assert_eq!(args["filters"], definition["filters"], "{rule}");
-        assert_eq!(args["sorting"], definition["sorting"], "{rule}");
-        assert_eq!(args["limit"], limit, "{rule}");
+    let definition = ready_definition(&removed);
+    let seeded = core_query_templates()
+        .into_iter()
+        .find(|template| template.id == READY_ISSUES_QUERY_ID)
+        .expect("Ready issues is seeded")
+        .root_properties;
+    assert_eq!(seeded["target_type"], "issue");
+    assert_eq!(seeded["filters"], definition["filters"]);
+    assert_eq!(seeded["sorting"], definition["sorting"]);
 
-        let (filters, sorting) = cli_recipe(rule);
-        assert_eq!(filters, definition["filters"], "{rule} (command)");
-        assert_eq!(sorting, definition["sorting"], "{rule} (command)");
-        let command = rule_text(rule, RuleForm::SkillMd).unwrap();
-        assert!(
-            command.contains(&format!("nodespace query --type {target} ")),
-            "{command}"
-        );
-        assert!(command.contains(&format!("--limit {limit}")), "{command}");
+    for form in [RuleForm::Agent, RuleForm::SkillMd] {
+        let text = rule_text("task-implement-list", form).unwrap();
+        assert!(text.contains("\"Ready issues\""), "{text}");
+        for condition in ["blocked_by", "\"checklist\"", "\"permitted\"", "sorting"] {
+            assert!(
+                !text.contains(condition),
+                "{form:?} carries {condition}: {text}"
+            );
+        }
     }
+    assert!(rule_text("task-implement-list", RuleForm::Agent)
+        .unwrap()
+        .contains("run_query"));
+    assert!(rule_text("task-implement-list", RuleForm::SkillMd)
+        .unwrap()
+        .contains("nodespace query run \"Ready issues\""));
+}
+
+/// Both forms of the rule for taking a question carry the definition the
+/// removed "Waiting on you" list had: the same filters and sort, as exact
+/// JSON, and read the question with its context in a second step.
+#[test]
+fn the_question_rule_carries_the_removed_list_as_exact_json() {
+    let removed: Value = serde_json::from_str(REMOVED_QUEUES).unwrap();
+    let rule = "task-question-take";
+    let definition = &removed["Waiting on you"];
+    let args = recipe(rule);
+    assert_eq!(args["node_type"], definition["target_type"]);
+    assert_eq!(args["filters"], definition["filters"]);
+    assert_eq!(args["sorting"], definition["sorting"]);
+    assert_eq!(args["limit"], 1);
+
+    let (filters, sorting) = cli_recipe(rule);
+    assert_eq!(filters, definition["filters"], "(command)");
+    assert_eq!(sorting, definition["sorting"], "(command)");
+    let command = rule_text(rule, RuleForm::SkillMd).unwrap();
+    assert!(
+        command.contains("nodespace query --type task "),
+        "{command}"
+    );
+    assert!(command.contains("--limit 1"), "{command}");
+
     // A question is read with its context in a second step.
-    assert!(rule_text("task-question-take", RuleForm::Agent)
+    assert!(rule_text(rule, RuleForm::Agent)
         .unwrap()
         .contains("get_node_context"));
-    assert!(rule_text("task-question-take", RuleForm::SkillMd)
+    assert!(rule_text(rule, RuleForm::SkillMd)
         .unwrap()
         .contains("nodespace node get"));
 }
 
-/// On a seeded fixture the search the rule carries returns the issues the
-/// removed "Ready tasks" filters return, in the same order: a blocked issue,
-/// one the rules would refuse and a plain task are left out.
+/// On a seeded fixture "Ready issues" returns the issues the removed "Ready
+/// tasks" filters return, in the same order: a blocked issue, one the rules
+/// would refuse and a plain task are left out.
 #[tokio::test]
-async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
+async fn ready_issues_returns_what_the_removed_list_returned() {
     let h = start().await;
     let saved = save_removed_queue(&h, "Ready tasks").await;
     // An issue is started only in a software project.
@@ -2309,12 +2351,9 @@ async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     h.child(&plain_task, "checkbox", "- [ ] It works").await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let by_search = ids_of(&h.ready_tasks(50).await);
+    let by_search = ids_of(&h.ready_issues(50).await);
     let by_query = ids_of_saved(&h, &saved).await;
-    assert_eq!(
-        by_search, by_query,
-        "the search and the removed list differ"
-    );
+    assert_eq!(by_search, by_query, "the queue and the removed list differ");
 
     // Most urgent first, and within one priority the oldest first. A task
     // that blocks another is itself ready, and one whose blocker was
@@ -2336,12 +2375,12 @@ async fn the_ready_tasks_search_returns_what_the_removed_list_returned() {
     }
 }
 
-/// The ready search lists an open issue whose checklist sits under its
+/// "Ready issues" lists an open issue whose checklist sits under its
 /// Acceptance Criteria heading, at any level and in any case, as it lists one
 /// whose checklist sits directly under it. A checkbox under any other heading
 /// is not a checklist, and a blocked issue stays off the list.
 #[tokio::test]
-async fn the_ready_tasks_search_reads_the_acceptance_criteria_heading() {
+async fn ready_issues_reads_the_acceptance_criteria_heading() {
     let h = start().await;
     // An issue is started only once it is in a software project, so each one
     // here is in one and only its checklist decides whether it is listed.
@@ -2369,17 +2408,13 @@ async fn the_ready_tasks_search_reads_the_acceptance_criteria_heading() {
     h.link(&direct, "blocks", &blocked).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let by_search = ids_of(&h.ready_tasks(50).await);
+    let by_search = ids_of(&h.ready_issues(50).await);
     for listed in [&criteria, &short, &direct] {
         assert!(by_search.contains(&uri(listed)), "{listed} is not listed");
     }
     for left_out in [&elsewhere, &draft, &blocked] {
         assert!(!by_search.contains(&uri(left_out)), "{left_out} is listed");
     }
-
-    // The command an agent outside the app runs carries the same filters.
-    let (filters, _) = cli_recipe("task-implement-list");
-    assert!(filters.as_array().unwrap().contains(&has_checklist()));
 }
 
 /// The same for "Waiting on you": the open questions assigned to the user
@@ -2489,17 +2524,15 @@ fn a_skill_names_only_tools_in_its_list() {
             "{pair:?} no longer lacks the tool: take it off the list above"
         );
     }
-    // The two skills that run a recipe list the search tool it calls.
-    for title in [IMPLEMENTING, ANSWERING] {
+    // Each skill that runs a list lists the tool it calls: Implementing an
+    // Issue runs the "Ready issues" queue, Answering a Question a search.
+    for (title, tool) in [(IMPLEMENTING, "run_query"), (ANSWERING, "search_nodes")] {
         let seed = skill_seeds()
             .iter()
             .find(|seed| seed.title == title)
             .unwrap();
-        assert!(seed.tools.contains(&"search_nodes"), "{title}");
-        assert!(
-            seed.template().markdown_content.contains("search_nodes"),
-            "{title}"
-        );
+        assert!(seed.tools.contains(&tool), "{title}");
+        assert!(seed.template().markdown_content.contains(tool), "{title}");
     }
 }
 

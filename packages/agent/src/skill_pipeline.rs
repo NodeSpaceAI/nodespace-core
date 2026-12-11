@@ -86,8 +86,8 @@ use std::sync::LazyLock;
 /// (ADR-090 §3).
 pub const PLAY_AUTHORING_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c0c";
 
-/// The Implementing an Issue skill's fixed id: the procedure for doing an
-/// issue, found by what it is for.
+/// The Implementing an Issue skill's fixed id: the procedure of the "Ready
+/// issues" queue.
 pub const IMPLEMENTING_AN_ISSUE_SKILL_ID: &str = "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c10";
 
 /// The Reviewing an Issue skill's fixed id: the procedure of the "Awaiting
