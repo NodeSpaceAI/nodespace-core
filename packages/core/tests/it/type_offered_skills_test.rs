@@ -50,24 +50,21 @@ impl Env {
     }
 
     async fn new() -> Result<Self> {
-        let dir = TempDir::new()?;
-        let mut store = Arc::new(SqliteStore::new(dir.path().join("test.db")).await?);
-        let nodes = NodeService::new(&mut store).await?;
+        let mut env = Self::without_model().await?;
         let mut nlp = EmbeddingService::new(NlpConfig::default())?;
         nlp.initialize()
             .expect("embedding model should load from ~/.nodespace/models/");
-        let accessor: Arc<dyn NodeAccessor> = Arc::new(nodes.clone());
-        let behaviors = nodes.behaviors().clone();
-        let embeddings =
-            NodeEmbeddingService::new(Arc::new(nlp), store.clone(), accessor, behaviors);
-        for schema in nodes.get_all_schemas().await? {
+        let accessor: Arc<dyn NodeAccessor> = env.nodes.clone();
+        let embeddings = NodeEmbeddingService::new(
+            Arc::new(nlp),
+            env.nodes.store().clone(),
+            accessor,
+            env.nodes.behaviors().clone(),
+        );
+        for schema in env.nodes.get_all_schemas().await? {
             embeddings.embed_root_node(&schema.envelope.id).await?;
         }
-        let env = Self {
-            nodes: Arc::new(nodes),
-            embeddings: Some(Arc::new(embeddings)),
-            _dir: dir,
-        };
+        env.embeddings = Some(Arc::new(embeddings));
         // Skills whose own text matches the requests, so each request has
         // matched skills of its own.
         env.skill(
