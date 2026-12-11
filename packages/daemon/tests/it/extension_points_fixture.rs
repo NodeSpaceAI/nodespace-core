@@ -1072,6 +1072,7 @@ async fn a_change_applied_from_another_device_records_no_author() {
             skip_playbook_triggers: true,
             skip_invariant_rules: true,
             skip_author_links: true,
+            skip_date_stamps: true,
         });
     let arrived = apply
         .create_node(Node::new(

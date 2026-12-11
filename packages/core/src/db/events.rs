@@ -321,6 +321,13 @@ pub struct WriteContext {
     /// as neither; core's seeding of built-in items is too, so they have no
     /// author.
     pub skip_author_links: bool,
+    /// Core stamps no date the write would otherwise derive: a task's
+    /// `started_at` on its first move to a started status and its
+    /// `completed_at` on its first move to done. A change applied from
+    /// another device is written with it, so the task keeps the dates its
+    /// sender stamped (or none, as the sender sent it) instead of the day it
+    /// arrived.
+    pub skip_date_stamps: bool,
 }
 
 /// Metadata for cross-cutting concerns on domain events

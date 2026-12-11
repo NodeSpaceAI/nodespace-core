@@ -2124,6 +2124,110 @@ async fn started_at_is_stamped_on_the_first_start() -> Result<()> {
     Ok(())
 }
 
+/// A change applied from another device keeps the dates its sender sent:
+/// a write with `skip_date_stamps` stamps neither `started_at` nor
+/// `completed_at`, on an update or a create. That flag alone decides it: a
+/// write that skips every other rule (the author links among them, as core's
+/// seeding does) and an ordinary write still stamp.
+#[tokio::test]
+async fn a_replicated_write_keeps_the_dates_it_was_sent_with() -> Result<()> {
+    let h = Harness::start().await?;
+    let today = chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+    let applying =
+        h.service
+            .with_client("apply")
+            .with_write_context(nodespace_core::db::WriteContext {
+                skip_date_stamps: true,
+                ..Default::default()
+            });
+    let apply = |id: &str, properties: Value| {
+        let id = id.to_string();
+        let applying = &applying;
+        async move {
+            let node = applying.get_node(&id).await?.expect("node exists");
+            applying
+                .update_node(
+                    &id,
+                    node.version,
+                    NodeUpdate::default().with_properties(properties),
+                )
+                .await
+        }
+    };
+    let dates = |id: &str| {
+        let id = id.to_string();
+        let h = &h;
+        async move {
+            Ok::<_, anyhow::Error>((
+                h.field(&id, "task", "started_at").await?,
+                h.field(&id, "task", "completed_at").await?,
+            ))
+        }
+    };
+
+    // The sender's dates arrive with the move and are kept as sent.
+    let task = h.task().await?;
+    apply(
+        &task,
+        json!({ "status": "done", "started_at": "2026-01-02", "completed_at": "2026-01-03" }),
+    )
+    .await?;
+    assert_eq!(
+        dates(&task).await?,
+        (Some(json!("2026-01-02")), Some(json!("2026-01-03")))
+    );
+
+    // A move that arrives without dates gets none of this device's.
+    let bare = h.task().await?;
+    apply(&bare, json!({ "status": "in_progress" })).await?;
+    apply(&bare, json!({ "status": "done" })).await?;
+    assert_eq!(dates(&bare).await?, (None, None));
+
+    // A task created already done by a replicated write is not stamped.
+    let created = applying
+        .create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: "task".to_string(),
+            content: "Arrived done".to_string(),
+            parent_id: None,
+            position: InsertPositionOwned::End,
+            properties: json!({ "status": "done" }),
+            lifecycle_status: None,
+        })
+        .await?;
+    assert_eq!(dates(&created).await?, (None, None));
+
+    // An ordinary write on this device still stamps.
+    let local = h.task().await?;
+    h.set_status(&local, "done").await?;
+    assert_eq!(dates(&local).await?, (None, Some(json!(today))));
+
+    // So does a write that skips every other rule but keeps the date stamps.
+    let unsigned = h
+        .service
+        .with_write_context(nodespace_core::db::WriteContext {
+            skip_playbook_triggers: true,
+            skip_invariant_rules: true,
+            skip_author_links: true,
+            skip_date_stamps: false,
+        });
+    let seeded_like = h.task().await?;
+    let node = unsigned.get_node(&seeded_like).await?.expect("node exists");
+    unsigned
+        .update_node(
+            &seeded_like,
+            node.version,
+            NodeUpdate::default().with_properties(json!({ "status": "in_progress" })),
+        )
+        .await?;
+    assert_eq!(dates(&seeded_like).await?, (Some(json!(today)), None));
+    h.stop().await;
+    Ok(())
+}
+
 /// `completed_at` is stamped on the first move to `done`, and only then, on
 /// every write path that stamps `started_at`.
 #[tokio::test]
