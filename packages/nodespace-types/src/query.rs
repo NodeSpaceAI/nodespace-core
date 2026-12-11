@@ -47,7 +47,7 @@ pub enum FilterType {
     /// node, or under a direct child that is its Acceptance Criteria heading
     /// (`Acceptance Criteria` or `AC`, at any level, in any letter case). A
     /// checkbox under any other heading is not part of it. These are the
-    /// checkboxes the rules for finishing a task and approving a spec read.
+    /// checkboxes the rules for finishing an issue and approving a spec read.
     /// Its operator is `exists`; negated, it keeps the nodes with none.
     Checklist,
 }
