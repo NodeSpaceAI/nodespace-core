@@ -353,8 +353,8 @@ pub use error::NodeServiceError;
 pub use node_service::{
     normalize_schema_id, render_subtree_markdown, CommentCount, CommentHighlight,
     CompletenessResult, CreateNodeParams, CreatedRelationship, DryRunVerdict, NewNodeLink,
-    NewRelationship, NodeHighlights, NodeService, ShippedLinks, StoredEdge, SubtreeData,
-    TrustedImportFollowUp, WriteVerificationFault, DEFAULT_QUERY_LIMIT,
+    NewRelationship, NodeHighlights, NodeService, ReplicatedAuthors, ShippedLinks, StoredEdge,
+    SubtreeData, TrustedImportFollowUp, WriteVerificationFault, DEFAULT_QUERY_LIMIT,
 };
 pub use query_service::{
     FilterAnchor, FilterOperator, FilterType, QueryDefinition, QueryFilter, QueryService,
