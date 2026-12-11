@@ -57,7 +57,7 @@ describe('Quote Block Reversion', () => {
   describe('Forward Conversion: Text → Quote Block', () => {
     it('should convert to quote-block when typing "> "', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       element.value = '> ';
       element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -70,7 +70,7 @@ describe('Quote Block Reversion', () => {
 
     it('should convert to quote-block with content', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       element.value = '> Hello';
       element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -86,7 +86,7 @@ describe('Quote Block Reversion', () => {
     it('should revert to text when removing space from "> Hello" to ">Hello"', async () => {
       // Start with quote-block node
       controller = new TextareaController(element, 'test-node', 'quote-block', 'default', mockEvents);
-      controller.initialize('> Hello', true);
+      controller.initialize('> Hello');
 
       // Remove space: ">Hello"
       element.value = '>Hello';
@@ -101,7 +101,7 @@ describe('Quote Block Reversion', () => {
 
     it('should revert to text when removing > entirely', async () => {
       controller = new TextareaController(element, 'test-node', 'quote-block', 'default', mockEvents);
-      controller.initialize('> Hello', true);
+      controller.initialize('> Hello');
 
       // Remove > entirely
       element.value = 'Hello';
@@ -117,7 +117,7 @@ describe('Quote Block Reversion', () => {
   describe('Bidirectional Conversion', () => {
     it('should handle text → quote → text → quote sequence', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // 1. Text → Quote: Type "> "
       element.value = '> Hello';

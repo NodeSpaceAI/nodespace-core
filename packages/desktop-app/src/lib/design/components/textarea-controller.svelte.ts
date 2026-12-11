@@ -35,7 +35,11 @@ import { NavigateUpCommand } from '$lib/commands/keyboard/navigate-up.command';
 import { NavigateDownCommand } from '$lib/commands/keyboard/navigate-down.command';
 import { FormatTextCommand } from '$lib/commands/keyboard/format-text.command';
 import { CursorPositioningService } from '$lib/services/cursor-positioning-service';
-import { focusManager } from '$lib/services/focus-manager.svelte';
+import {
+  focusManager,
+  type EditSelection,
+  type EditSurface
+} from '$lib/services/focus-manager.svelte';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import { navigationStore } from '$lib/stores/navigation.svelte';
 import { untrack } from 'svelte';
@@ -138,9 +142,6 @@ export interface TextareaControllerState {
   // Dropdown state
   slashCommandDropdownActive: boolean;
   autocompleteDropdownActive: boolean;
-  // Status flags
-  recentEnter: boolean;
-  justCreated: boolean;
   // Expose as getters for external access
   getMarkdownContent(): string;
   getCursorPosition(): number;
@@ -149,11 +150,10 @@ export interface TextareaControllerState {
   getCurrentColumn(): number;
   getCurrentPixelOffset(): number;
   // Methods
-  initialize(content: string, autoFocus?: boolean): void;
+  initialize(content: string): void;
   focus(): void;
   setCursorPosition(position: number): void;
   updateContent(content: string): void;
-  forceUpdateContent(content: string): void;
   adjustHeight(): void;
   positionCursorAtLineBeginning(lineNumber?: number, skipSyntax?: boolean): void;
   enterFromArrowNavigation(direction: 'up' | 'down', pixelOffset: number): void;
@@ -165,7 +165,6 @@ export interface TextareaControllerState {
   isProcessingInput(): boolean;
   getCursorPositionInMarkdown(): number;
   convertHtmlToTextWithNewlines(html: string): string;
-  setLiveFormattedContent(content: string): void;
   prepareForArrowNavigation(): void;
   updateNodeType(newNodeType: string): void;
   destroy(): void;
@@ -186,7 +185,7 @@ const MAX_QUERY_LENGTH = 100;
 // TextareaController - Core implementation class
 // Can be used directly in tests with 'new TextareaController(...)'
 // Or used reactively via createTextareaController() factory in components
-export class TextareaController {
+export class TextareaController implements EditSurface {
     public element: HTMLTextAreaElement;
     private nodeId: string;
     private nodeType: string;
@@ -215,15 +214,13 @@ export class TextareaController {
     private mentionSession: { startPosition: number; active: boolean } | null = null;
 
     private skipPatternDetection: boolean = false;
-    public recentEnter: boolean = false;
-    public justCreated: boolean = false;
     private focusedViaArrowNavigation: boolean = false;
-    private pendingCursorPosition: number | null = null;
 
     private boundHandleFocus = this.handleFocus.bind(this);
     private boundHandleBlur = this.handleBlur.bind(this);
     private boundHandleInput = this.handleInput.bind(this);
     private boundHandleKeyDown = this.handleKeyDown.bind(this);
+    private boundRecordSelection = this.recordSelection.bind(this);
 
     constructor(
       element: HTMLTextAreaElement,
@@ -242,7 +239,7 @@ export class TextareaController {
        * - 'user': User created node (patterns can be detected)
        * - 'pattern': Node created via pattern detection (can revert to text)
        * - 'inherited': Node inherits type from parent (reverts only if the plugin's canRevert allows)
-       * If not provided, inferred from focusManager for backward compatibility
+       * If not provided, inferred from the caret request of the node's edit session
        */
       creationSource?: NodeCreationSource
     ) {
@@ -254,21 +251,9 @@ export class TextareaController {
       // Store config getter - reads on-demand instead of via $effect
       this.getConfig = getConfig;
 
-      // Initialize pattern state
-      // If creationSource not provided, infer from focusManager for backward compatibility
-      //
-      // focusManager.cursorPosition is a SINGLE module-level signal, not scoped to any
-      // particular node. When several node components mount within the same reactive
-      // flush (e.g. an Enter-created sibling mounting around the same time as an
-      // unrelated node re-mounts for its own reasons), every constructor that runs
-      // before the signal is cleared would otherwise read it — even ones for a
-      // completely different node than the one focusNodeFromInheritedType /
-      // focusNodeFromTypeConversion was actually called for. Gate the read on
-      // editingNodeId so only the node the signal was actually set for can consume it;
-      // this mirrors the same guard base-node.svelte already applies when deriving its
-      // own cursorPosition prop (`focusManager.editingNodeId === nodeId`).
-      const cursorType =
-        focusManager.editingNodeId === nodeId ? focusManager.cursorPosition?.type : undefined;
+      // The creation source follows the caret request that opened or retargeted this
+      // node's session: an Enter that inherits the parent's type, or a conversion.
+      const cursorType = focusManager.sessionFor(nodeId, paneId)?.caret?.type;
       const isTypeConversion = cursorType === 'node-type-conversion';
       const isInheritedType = cursorType === 'inherited-type';
 
@@ -341,138 +326,131 @@ export class TextareaController {
     // The $effect that previously synced config changes is eliminated
     // Config updates now automatically reflect when getConfig() returns new values
 
-    public initialize(content: string, autoFocus: boolean = false): void {
+    /**
+     * Show the node in this textarea. When the node is in session in this pane, the
+     * textarea attaches to the session: it shows the session's draft (the store's
+     * `content` when the session has none yet) and applies the session's caret request
+     * or selection. Otherwise it shows `content`.
+     */
+    public initialize(content: string): void {
       if (this.isInitialized) {
         return;
       }
 
-      this.element.value = content;
+      // The value is written before the textarea attaches, so a select event the write
+      // fires is not recorded over the session's selection.
+      const shown = focusManager.sessionFor(this.nodeId, this.paneId)?.draft ?? content;
+      this.element.value = shown;
+      const session = focusManager.attachSurface(this.nodeId, this.paneId, this, content);
 
-      // Check if FocusManager has a pending cursor position
-      // ANY cursor position type should skip the default setCursorAtBeginningOfLine
-      // because the positionCursor action handles all cursor positioning cases.
-      // Previously only checked for 'node-type-conversion', but 'absolute', 'default', etc.
-      // also need to be handled by the action, not overridden here.
-      //
-      // Scope to this node (see constructor comment above) — like the constructor,
-      // this runs inside a Svelte $effect (base-node.svelte's element-watcher) rather
-      // than a synchronous DOM event handler, so it is subject to the same reactive-flush
-      // timing hazard: another node's component can mount (and its own initialize() run)
-      // in the same flush before the signal — set for a *different* nodeId — is cleared.
-      // An unscoped read here would let that unrelated node wrongly skip its own default
-      // cursor positioning (or schedule a premature clear of a signal meant for someone
-      // else) based on a pending position that was never actually meant for it.
-      const hasPendingCursorPosition =
-        focusManager.editingNodeId === this.nodeId && focusManager.cursorPosition !== null;
-      const isTypeConversion =
-        focusManager.editingNodeId === this.nodeId &&
-        focusManager.cursorPosition?.type === 'node-type-conversion';
-
-      // Clear cursor position AFTER checking type
-      // The positionCursor action will handle cursor positioning
-      // This must happen here (not in the action) to avoid a race condition where
-      // RAF runs before initialize() and clears the position before we can check it
-      // Clear for ALL position types, not just node-type-conversion
-      if (hasPendingCursorPosition) {
-        // Use RAF to ensure positionCursor action has a chance to read and process the position
-        requestAnimationFrame(() => {
-          focusManager.clearCursorPosition();
-        });
-      }
-
-      // Initialize pattern state for non-text types
-      // This enables reversion to text type when the pattern is deleted
-      if (!isA(this.nodeType, 'text')) {
-        // If this component is being created due to a type conversion (via pattern detection),
-        // the patternState was already set to 'pattern' in constructor
-        if (!isTypeConversion) {
-          // For non-conversion cases (e.g., page load), check if content matches pattern
-          const detection = pluginRegistry.detectPatternInContent(content);
-          if (detection && detection.config.targetNodeType === this.nodeType) {
-            // Content matches pattern - enable reversion capability
-            this.patternState.setPluginPatternExists(detection.plugin);
-          }
-        }
-      }
-
-      if (autoFocus) {
-        this.justCreated = true;
-        setTimeout(() => {
-          this.justCreated = false;
-        }, 50);
-
-        // Skip cursor positioning here if FocusManager has a pending position
-        // The positionCursor action will handle ALL cursor positioning types
-        // This prevents the cursor from being positioned at 0 before the action can apply
-        // the correct position (e.g., 'absolute' position from Enter key node creation)
-        if (!hasPendingCursorPosition) {
-          // An empty/new node gets the cursor at the beginning. But when the
-          // textarea (re)initializes while it ALREADY has content and no explicit
-          // cursor position was requested — e.g. a remount the moment a freshly
-          // created node first persists, while the user is mid-typing its first
-          // word — snapping to position 0 makes the next keystrokes land BEFORE the
-          // existing text ("Hello" -> "lloHe"). Put the cursor at the end of the
-          // existing content (where the user was typing) instead.
-          if (content.length > 0) {
-            cursorService.setCursorAtPosition(this.element, content.length, {
-              focus: true,
-              delay: 0
-            });
-          } else {
-            cursorService.setCursorAtBeginningOfLine(this.element, 0, {
-              focus: true,
-              delay: 0,
-              skipSyntax: true
-            });
-          }
+      // A non-text node whose content matches its type's pattern can revert to text when
+      // the pattern is deleted. A conversion already set the pattern state at construction.
+      if (!isA(this.nodeType, 'text') && session?.caret?.type !== 'node-type-conversion') {
+        const detection = pluginRegistry.detectPatternInContent(shown);
+        if (detection && detection.config.targetNodeType === this.nodeType) {
+          this.patternState.setPluginPatternExists(detection.plugin);
         }
       }
 
       this.isInitialized = true;
       this.adjustHeight();
+
+      if (session) {
+        this.applySessionPlacement();
+      }
     }
 
+    /**
+     * Apply the session's caret request, turning it into the session's selection, or
+     * restore the selection a previous textarea of the session left. Does nothing unless
+     * this textarea is the session's attached surface.
+     */
+    public applySessionPlacement(): void {
+      const session = focusManager.sessionFor(this.nodeId, this.paneId);
+      if (!session || session.surface !== this) return;
+
+      const caret = session.caret;
+      session.caret = null;
+      if (caret) {
+        switch (caret.type) {
+          case 'default':
+            this.focus();
+            this.positionCursorAtLineBeginning(0, caret.skipSyntax ?? true);
+            break;
+          case 'line-column':
+            this.focus();
+            this.positionCursorAtLineBeginning(caret.line, caret.skipSyntax ?? true);
+            break;
+          case 'arrow-navigation':
+            this.enterFromArrowNavigation(caret.direction, caret.pixelOffset);
+            break;
+          case 'absolute':
+          case 'node-type-conversion':
+          case 'inherited-type':
+            this.focus();
+            this.setCursorPosition(caret.position);
+            break;
+        }
+      } else {
+        this.focus();
+        const length = this.element.value.length;
+        const selection = session.selection ?? { start: length, end: length, direction: 'none' };
+        this.element.setSelectionRange(
+          Math.min(selection.start, length),
+          Math.min(selection.end, length),
+          selection.direction
+        );
+      }
+      session.selection = this.readSelection();
+    }
+
+    /** Show the session's draft after the session accepted a remote change. */
+    public showDraft(): void {
+      const session = focusManager.sessionFor(this.nodeId, this.paneId);
+      if (!session || session.surface !== this || session.draft === null) return;
+      this.element.value = session.draft;
+      this.adjustHeight();
+      if (session.selection) {
+        this.element.setSelectionRange(
+          session.selection.start,
+          session.selection.end,
+          session.selection.direction
+        );
+      }
+    }
+
+    private readSelection(): EditSelection {
+      return {
+        start: this.element.selectionStart,
+        end: this.element.selectionEnd,
+        direction: this.element.selectionDirection ?? 'none'
+      };
+    }
+
+    private recordSelection(): void {
+      focusManager.recordSelection(this, this.readSelection());
+    }
+
+    /**
+     * Show store content in a textarea that is not in session. A textarea in session is
+     * uncontrolled: the factory does not call this for it.
+     */
     public updateContent(content: string): void {
       if (this.element.value === content) {
         return;
       }
 
-      if (this.recentEnter) {
-        return;
-      }
-
-      // While the textarea is focused, the user's keystrokes ARE the content —
-      // the DOM is the source of truth. A reactive content update that lags
-      // behind fast typing (the store hasn't caught up to the latest keystroke)
-      // would reset element.value to a stale string and reposition the cursor,
-      // scrambling characters ("Tests" → "stsTE"). Skip the soft update while
-      // focused: cross-window updates for the edited node are already dropped by
-      // the SharedNodeStore skip-while-editing guard, and forceUpdateContent()
-      // remains for explicit programmatic overrides (paste, blur-sync, etc.).
-      if (typeof document !== 'undefined' && document.activeElement === this.element) {
-        return;
-      }
-
-      // Preserve cursor position when updating content from external source
-      // Setting element.value resets cursor to position 0
+      // Setting element.value moves the caret to the end; keep it where it was.
       const cursorPosition = this.element.selectionStart;
       const cursorEnd = this.element.selectionEnd;
 
       this.element.value = content;
       this.adjustHeight();
 
-      // Restore cursor position, clamping to new content length
-      const newPosition = Math.min(cursorPosition, content.length);
-      const newEnd = Math.min(cursorEnd, content.length);
-      this.element.setSelectionRange(newPosition, newEnd);
-    }
-
-    public forceUpdateContent(content: string): void {
-      requestAnimationFrame(() => {
-        this.element.value = content;
-        this.adjustHeight();
-        this.setCursorPosition(content.length);
-      });
+      this.element.setSelectionRange(
+        Math.min(cursorPosition, content.length),
+        Math.min(cursorEnd, content.length)
+      );
     }
 
     public updateNodeType(newNodeType: string): void {
@@ -490,11 +468,6 @@ export class TextareaController {
       // 2. Tab switching - scroll position should be restored, not overridden by focus
       // 3. Arrow navigation - maintains scroll state during node-to-node navigation
       this.element.focus({ preventScroll: true });
-
-      if (this.pendingCursorPosition !== null) {
-        this.setCursorPosition(this.pendingCursorPosition);
-        this.pendingCursorPosition = null;
-      }
     }
 
     public positionCursorAtLineBeginning(lineNumber: number = 0, skipSyntax: boolean = true): void {
@@ -511,6 +484,12 @@ export class TextareaController {
 
     public destroy(): void {
       this.removeEventListeners();
+      // A textarea removed while it shows a session ends the session unless another
+      // textarea took it over in the same DOM update (that one has attached by the time
+      // this runs). WebKit fires no blur on removal, so the blur handler cannot do this.
+      globalThis.queueMicrotask(() => {
+        focusManager.closeFromSurface(this);
+      });
       delete (this.element as unknown as { _textareaController?: TextareaController })
         ._textareaController;
       if (this.measurementElement && this.measurementElement.parentNode) {
@@ -524,6 +503,9 @@ export class TextareaController {
       this.element.addEventListener('blur', this.boundHandleBlur);
       this.element.addEventListener('input', this.boundHandleInput);
       this.element.addEventListener('keydown', this.boundHandleKeyDown);
+      this.element.addEventListener('keyup', this.boundRecordSelection);
+      this.element.addEventListener('mouseup', this.boundRecordSelection);
+      this.element.addEventListener('select', this.boundRecordSelection);
     }
 
     private removeEventListeners(): void {
@@ -531,6 +513,9 @@ export class TextareaController {
       this.element.removeEventListener('blur', this.boundHandleBlur);
       this.element.removeEventListener('input', this.boundHandleInput);
       this.element.removeEventListener('keydown', this.boundHandleKeyDown);
+      this.element.removeEventListener('keyup', this.boundRecordSelection);
+      this.element.removeEventListener('mouseup', this.boundRecordSelection);
+      this.element.removeEventListener('select', this.boundRecordSelection);
     }
 
     public adjustHeight(): void {
@@ -860,12 +845,22 @@ export class TextareaController {
         this.slashCommandSession = null;
       }
 
+      // Only the textarea attached to the session ends it. In Chromium a focused textarea
+      // also blurs synchronously while its row is being removed (a re-render or a type
+      // conversion); when the row's next textarea mounts in that same DOM update, it
+      // attaches to the session and this close does nothing. So the close waits until
+      // that update has finished. Removal itself is handled in destroy().
+      globalThis.queueMicrotask(() => {
+        focusManager.closeFromSurface(this);
+      });
       this.events.blur();
     }
 
     private handleInput(): void {
       const content = this.element.value;
       const cursorPosition = this.element.selectionStart ?? content.length;
+
+      focusManager.recordEdit(this, content, this.readSelection());
 
       this.events.contentChanged(content, cursorPosition);
 
@@ -1134,6 +1129,7 @@ export class TextareaController {
       this.setCursorPosition(newCursorPosition);
 
       this.mentionSession = null;
+      focusManager.recordEdit(this, newContent, this.readSelection());
       this.events.contentChanged(newContent, newCursorPosition);
       this.adjustHeight();
     }
@@ -1158,6 +1154,7 @@ export class TextareaController {
       this.setCursorPosition(cursorPosition);
 
       this.slashCommandSession = null;
+      focusManager.recordEdit(this, newContent, this.readSelection());
       this.events.contentChanged(newContent, cursorPosition);
       this.adjustHeight();
 
@@ -1201,6 +1198,7 @@ export class TextareaController {
       this.element.selectionStart = newCursorStart;
       this.element.selectionEnd = newCursorEnd;
 
+      focusManager.recordEdit(this, newContent, this.readSelection());
       this.events.contentChanged(newContent, newCursorEnd);
       this.adjustHeight();
     }
@@ -1217,10 +1215,6 @@ export class TextareaController {
       return this.element.value;
     }
 
-    public setLiveFormattedContent(content: string): void {
-      this.element.value = content;
-      this.adjustHeight();
-    }
   }
 
 // Re-export NodeCreationSource for use by components
@@ -1244,33 +1238,34 @@ export function createTextareaController(
    * - 'user': User-created node, patterns can be detected and can revert
    * - 'pattern': Created via pattern detection, can revert to text
    * - 'inherited': Inherited type from parent (Enter key), reverts only if the plugin's canRevert allows
-   * If not provided, inferred from focusManager for backward compatibility
+   * If not provided, inferred from the caret request of the node's edit session
    */
   creationSource?: NodeCreationSource
 ): TextareaControllerState {
   // Internal mutable state (using $state for Svelte 5 reactivity)
   let controller: TextareaController | null = null;
 
-  // Create the controller when the element appears and destroy it when the
-  // element goes away or the owning component unmounts. Only the element is
-  // tracked: the node id, type and pane are read once, at creation, and a later
-  // change to them keeps the existing controller.
+  // The one construction path: when the element appears, create the controller and
+  // show the node in it (initialize attaches it to the node's edit session, if any);
+  // destroy it when the element goes away or the owning component unmounts. Only the
+  // element is tracked: the node id, type, pane and content are read once, here.
   $effect(() => {
     const element = getElement();
     if (!element) return;
-    const instance = untrack(
-      () =>
-        new TextareaController(
-          element,
-          getNodeId(),
-          getNodeType(),
-          getPaneId(),
-          events,
-          // Passed as a getter: the controller reads the config on demand.
-          getEditableConfig,
-          creationSource
-        )
-    );
+    const instance = untrack(() => {
+      const created = new TextareaController(
+        element,
+        getNodeId(),
+        getNodeType(),
+        getPaneId(),
+        events,
+        // Passed as a getter: the controller reads the config on demand.
+        getEditableConfig,
+        creationSource
+      );
+      created.initialize(getContent() ?? '');
+      return created;
+    });
     controller = instance;
     return () => {
       instance.destroy();
@@ -1278,20 +1273,14 @@ export function createTextareaController(
     };
   });
 
-  // The TextareaController is a vanilla TypeScript class that doesn't inherently
-  // react to prop changes, so this effect bridges Svelte's reactive system with
-  // the imperative controller by syncing external content changes (database sync
-  // via daemon events, undo/redo, parent programmatic updates, initial prop hydration).
-  // updateContent() early-returns when the textarea value already matches the
-  // prop, so typing doesn't trigger unnecessary DOM operations.
-  //
-  // The controller can't read content directly from a getter instead, because
-  // that would require a reactive context, breaking test isolation and direct
-  // instantiation with `new TextareaController(...)`.
+  // Store content reaches the textarea only while the node is not in session in this
+  // pane. In session the textarea is uncontrolled: the session's draft is the text, and
+  // a remote change reaches it through focusManager.acceptRemoteContent.
   $effect(() => {
     const content = getContent();
-    if (controller && content !== undefined) {
-      controller.updateContent(content);
+    const inSession = focusManager.sessionFor(getNodeId(), getPaneId()) !== null;
+    if (controller && content !== undefined && !inSession) {
+      untrack(() => controller?.updateContent(content));
     }
   });
 
@@ -1317,24 +1306,6 @@ export function createTextareaController(
     set autocompleteDropdownActive(value: boolean) {
       if (controller) {
         controller.autocompleteDropdownActive = value;
-      }
-    },
-
-    get recentEnter(): boolean {
-      return controller?.recentEnter ?? false;
-    },
-    set recentEnter(value: boolean) {
-      if (controller) {
-        controller.recentEnter = value;
-      }
-    },
-
-    get justCreated(): boolean {
-      return controller?.justCreated ?? false;
-    },
-    set justCreated(value: boolean) {
-      if (controller) {
-        controller.justCreated = value;
       }
     },
 
@@ -1374,12 +1345,8 @@ export function createTextareaController(
       controller?.updateContent(content);
     },
 
-    forceUpdateContent(content: string): void {
-      controller?.forceUpdateContent(content);
-    },
-
-    initialize(content: string, autoFocus?: boolean): void {
-      controller?.initialize(content, autoFocus);
+    initialize(content: string): void {
+      controller?.initialize(content);
     },
 
     adjustHeight(): void {
@@ -1428,10 +1395,6 @@ export function createTextareaController(
 
     convertHtmlToTextWithNewlines(html: string): string {
       return controller?.convertHtmlToTextWithNewlines(html) ?? '';
-    },
-
-    setLiveFormattedContent(content: string): void {
-      controller?.setLiveFormattedContent(content);
     },
 
     prepareForArrowNavigation(): void {

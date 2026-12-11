@@ -24,7 +24,7 @@
 -->
 
 <script lang="ts">
-  import { onMount, onDestroy, untrack, tick, getContext } from 'svelte';
+  import { onMount, onDestroy, tick, getContext } from 'svelte';
   // import { type NodeType } from '$lib/design/icons'; // Unused but preserved for future use
 
   import {
@@ -52,7 +52,6 @@
   import { getNodeServices } from '$lib/contexts/node-service-context.svelte';
   import { focusManager } from '$lib/services/focus-manager.svelte';
   import type { Node as NodeData } from '$lib/types/node';
-  import { positionCursor } from '$lib/actions/position-cursor';
   import {
     createMockElementForView,
     findCharacterFromClick,
@@ -173,18 +172,9 @@
     window.getSelection()?.removeAllRanges();
   }
 
-  // isEditing is now derived from FocusManager (single source of truth)
-  // This replaces the old bindable prop approach
-  // CRITICAL: Check both nodeId AND paneId to support same node in multiple panes
-  let isEditing = $derived(
-    focusManager.editingNodeId === nodeId && focusManager.editingPaneId === paneId
-  );
-
-  // Derive cursor positioning data for the action (reactive architecture)
-  // Only provide cursor data when this node is actively being edited
-  let cursorPositionData = $derived(
-    isEditing && focusManager.editingNodeId === nodeId ? focusManager.cursorPosition : null
-  );
+  // Editing while this node is in session in this pane; the same node shown in another
+  // pane is not in session there.
+  let isEditing = $derived(focusManager.sessionFor(nodeId, paneId) !== null);
 
   // Get services from context
   // In test environment, enable mock service to allow autocomplete testing
@@ -193,9 +183,6 @@
 
   // DOM element - Svelte bind:this assignment
   let textareaElement = $state<HTMLTextAreaElement | undefined>(undefined);
-
-  // Controller created via factory with reactive prop syncing
-  let controller = $state<TextareaControllerState | null>(null);
 
   // View mode element for rendering markdown
   let viewElement = $state<HTMLDivElement | undefined>(undefined);
@@ -541,7 +528,7 @@
       // Don't update nodeType locally - let parent handle it to avoid double re-renders
       // The parent (base-node-viewer) will update nodeType via nodeManager and trigger autoFocus
       //
-      // ARCHITECTURE: Header level changes are handled by HeaderNode component via $effect
+      // Header level changes need nothing here: HeaderNode derives its level from the content
       // TextareaController only detects pattern → header conversion, NOT level changes within headers
       // This separation ensures BaseNode remains node-type agnostic
     }
@@ -587,51 +574,13 @@
   // Controller event handlers
   const controllerEvents: TextareaControllerEvents = {
     contentChanged: (content: string, cursorPosition: number) => {
-      // Clear node-type-conversion cursor after first content change
-      // This allows normal blur behavior to resume after placeholder promotion is complete
-      //
-      // Scope to this node: contentChanged is not exclusively driven by a synchronous
-      // native 'input' DOM event on this node's own textarea (which would make
-      // focusManager.editingNodeId === nodeId a given). TextareaController.insertNodeReference()
-      // also calls events.contentChanged() directly, and its caller
-      // (handleAutocompleteSelect's "create new node" branch) awaits a real backend round
-      // trip before invoking it. If a *different* node's node-type-conversion signal
-      // becomes pending during that await, this node's stale post-await callback must not
-      // read/clear it - it was never this node's signal to consume.
-      if (
-        focusManager.editingNodeId === nodeId &&
-        focusManager.cursorPosition?.type === 'node-type-conversion'
-      ) {
-        focusManager.clearCursorPosition();
-      }
       onContentChanged?.({ content, cursorPosition });
     },
     focus: () => {
-      // Use FocusManager as single source of truth
-      // Only update if this node isn't already set as editing
-      // (Don't overwrite arrow navigation context set by focusNodeFromArrowNav)
-      if (focusManager.editingNodeId !== nodeId) {
-        focusManager.focusNode(nodeId, paneId);
-      }
-
-      // REMOVED: Don't clear node-type-conversion flag here
-      // The flag must remain active until ALL old component blur events have fired
-      // Otherwise, the old placeholder's blur event will clear editing state
-      // The flag will be cleared after the first content change (typing continues)
+      focusManager.ensureSession(nodeId, paneId);
     },
     blur: () => {
-      // Use FocusManager as single source of truth
-      // Only clear editing if THIS node is still the editing node
-      // (Don't clear if focus has already moved to another node via arrow navigation)
-      // CRITICAL: Don't clear if this is a node type conversion (component is re-mounting)
-      untrack(() => {
-        const cursorType = focusManager.cursorPosition?.type;
-        const isNodeTypeConversion = cursorType === 'node-type-conversion' || cursorType === 'inherited-type';
-        if (focusManager.editingNodeId === nodeId && !isNodeTypeConversion) {
-          focusManager.clearEditing();
-        }
-      });
-
+      // The controller has already closed the session if it was this textarea's.
       // Hide autocomplete modal when losing focus
       setTimeout(() => {
         if (showAutocomplete && controller && !controller.isProcessingInput()) {
@@ -747,46 +696,25 @@
     }
   };
 
-  // Initialize controller via factory (uses runes for reactive prop syncing)
-  // Factory eliminates need for manual content/config sync effects
-  onMount(() => {
-    controller = createTextareaController(
-      () => textareaElement,
-      () => nodeId,
-      () => nodeType,
-      () => paneId,
-      () => content,
-      () => editableConfig,
-      controllerEvents
-    );
-  });
+  // The factory creates and initializes the controller when the textarea appears.
+  const controller: TextareaControllerState = createTextareaController(
+    () => textareaElement,
+    () => nodeId,
+    () => nodeType,
+    () => paneId,
+    () => content,
+    () => editableConfig,
+    controllerEvents
+  );
 
   onDestroy(() => {
-    if (controller) {
-      controller.destroy();
-    }
+    controller?.destroy();
   });
 
-  // Watch for element initialization to call controller.initialize()
-  // CRITICAL: Use untrack for content to prevent re-running on content changes
-  // Content updates are handled by the factory's reactive effect in textarea-controller.svelte.ts
-  $effect(() => {
-    const element = textareaElement;
-    if (element && controller) {
-      const shouldFocus = autoFocus || isEditing;
-      // Initialize controller with content - this sets nodeTypeSetViaPattern flag
-      // for non-text nodes if content matches the pattern
-      // Use untrack to read content without creating a dependency
-      const initialContent = untrack(() => content);
-      controller.initialize(initialContent, shouldFocus);
-    }
-  });
-
-  // AutoFocus on mount: When a node mounts with autoFocus=true, set it as the editing node
-  // This is the standard Svelte pattern - request focus when component mounts
+  // A row mounted to take focus (the blank row of an empty page) opens its session.
   onMount(() => {
     if (autoFocus) {
-      focusManager.focusNode(nodeId, paneId);
+      focusManager.ensureSession(nodeId, paneId);
     }
   });
 
@@ -868,7 +796,6 @@
   {#if isEditing && !readonly}
     <textarea
       bind:this={textareaElement}
-      use:positionCursor={{ data: cursorPositionData, controller }}
       class="node__content node__content--textarea"
       id="textarea__{paneId}__{nodeId}"
       rows="1"

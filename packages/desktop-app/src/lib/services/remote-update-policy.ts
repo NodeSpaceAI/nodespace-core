@@ -3,16 +3,18 @@
  *
  * Extracted from the skip-while-editing guard inline in `setNode` /
  * `batchSetNodes`. A daemon-broadcast event (`source.type === 'database'`)
- * arriving for a node the user is actively editing — or has unsaved local
- * changes pending — would otherwise overwrite the optimistic store with the
- * *older* server-confirmed state. The optimistic state is authoritative
- * until persistence settles.
+ * arriving for a node whose edit session holds an unsaved draft — or that has
+ * a local write pending — would otherwise overwrite the optimistic store with
+ * the *older* server-confirmed state. The optimistic state is authoritative
+ * until persistence settles. A node in session whose draft still equals its
+ * base takes the update ([An explicit edit session owns a focused node's draft
+ * and caret](nodespace://502f49b8-b2ec-43a5-b939-86051b5ba5bc)).
  *
  * `decideRemoteUpdate` is a pure function: it takes the incoming node, the
  * existing local node (if any), the update source, and the caller's
  * pre-computed editing state, and returns a decision the caller applies.
  * It does not read `focusManager` or `PersistenceCoordinator` itself — the
- * caller computes `isFocused`/`hasPending` once (each is a live read that
+ * caller computes `hasUnsavedDraft`/`hasPending` once (each is a live read that
  * can disagree between two reads within the same guard) and passes them in,
  * so this module stays reactivity-free and independently testable.
  *
@@ -46,7 +48,8 @@ import type { Node } from '$lib/types';
 import type { UpdateSource } from '$lib/types/update-protocol';
 
 export interface EditingState {
-  isFocused: boolean;
+  /** The node is in an edit session whose draft differs from the base it opened with. */
+  hasUnsavedDraft: boolean;
   hasPending: boolean;
 }
 
@@ -64,8 +67,8 @@ export type RemoteUpdateDecision =
  * source, and the caller's editing state, decide whether the caller should
  * apply the incoming node to the store.
  *
- * A `database`-sourced update to a node the user is actively editing is
- * never applied — the optimistic local content is always protected. A
+ * A `database`-sourced update to a node with an unsaved draft or a pending
+ * write is never applied — the optimistic local content is protected. A
  * conflict notification is raised only when the incoming version is
  * strictly newer than the local version (a genuine foreign write); a
  * same-or-older version is a stale broadcast (most commonly a replayed
@@ -83,7 +86,7 @@ export function decideRemoteUpdate(
   editingState: EditingState
 ): RemoteUpdateDecision {
   const isDatabaseSource = source.type === 'database';
-  const isActivelyEdited = editingState.isFocused || editingState.hasPending;
+  const isActivelyEdited = editingState.hasUnsavedDraft || editingState.hasPending;
 
   // A snapshot older than the one held is stale whoever is editing: a tree
   // read or a fetch that was served before a newer one it resolved after.

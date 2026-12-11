@@ -166,10 +166,6 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   },
   { file: `${L}components/viewers/query-node-viewer.svelte`, effects: [{ drives: PIN }] },
   {
-    file: `${L}design/components/base-node.svelte`,
-    effects: [{ drives: "DOM: initializes the textarea controller with the element, its content and focus" }],
-  },
-  {
     file: `${L}design/components/code-block-node.svelte`,
     effects: [
       { drives: "DOM: sets the mermaid diagram container's innerHTML" },
@@ -187,8 +183,8 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     file: `${L}design/components/textarea-controller.svelte.ts`,
     effects: [
-      { drives: "DOM: creates the textarea controller (a plain, non-reactive variable) when the element appears and destroys it when the element goes away or the component unmounts" },
-      { drives: "DOM: pushes content changes into the textarea controller" },
+      { drives: "DOM: creates the textarea controller (a plain, non-reactive variable) and shows the node in the element when it appears, and destroys it when the element goes away or the component unmounts" },
+      { drives: "DOM: pushes store content into the textarea while its node is not in an edit session in its pane" },
     ],
   },
 ];

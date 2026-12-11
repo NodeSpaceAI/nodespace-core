@@ -52,7 +52,6 @@ describe('Keyboard Command Integration', () => {
       element: document.createElement('div'),
       getCurrentColumn: vi.fn(() => 5),
       isEditing: true,
-      justCreated: false,
       slashCommandDropdownActive: false,
       autocompleteDropdownActive: false,
       isAtFirstLine: vi.fn(() => true),

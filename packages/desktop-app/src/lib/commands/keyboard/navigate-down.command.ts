@@ -28,11 +28,7 @@ export class NavigateDownCommand implements KeyboardCommand {
       return false;
     }
 
-    // Don't execute if node was just created (layout not settled)
     const controller = context.controller;
-    if (controller.justCreated) {
-      return false;
-    }
 
     // Don't execute if any dropdown is active - let dropdowns handle navigation
     if (controller.slashCommandDropdownActive || controller.autocompleteDropdownActive) {

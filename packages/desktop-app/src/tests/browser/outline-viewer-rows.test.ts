@@ -24,6 +24,7 @@ import BaseNodeViewerInPane from '../fixtures/base-node-viewer-in-pane.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
+import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
@@ -40,6 +41,9 @@ const C = '11111111-0000-4000-8000-00000000000c';
 // A node deleted in one test is not reused by another: the store remembers deletions.
 const D = '11111111-0000-4000-8000-00000000000d';
 const E = '11111111-0000-4000-8000-00000000000e';
+// Nodes no other test writes, so no write of theirs is still pending (the backend is offline).
+const F = '11111111-0000-4000-8000-00000000000f';
+const G = '11111111-0000-4000-8000-000000000010';
 
 function node(id: string, content: string, nodeType = 'text'): Node {
   return {
@@ -90,8 +94,6 @@ async function mountViewer(): Promise<HTMLElement> {
 async function edit(host: HTMLElement, id: string): Promise<HTMLTextAreaElement> {
   focusManager.focusNode(id, DEFAULT_PANE_ID);
   await waitFor(() => expect(textareaFor(host, id)).toBeTruthy());
-  // the controller ignores arrow navigation for a moment after a node is focused
-  await new Promise((resolve) => setTimeout(resolve, 150));
   const ta = textareaFor(host, id) as HTMLTextAreaElement;
   ta.focus();
   await waitFor(() => expect(document.activeElement).toBe(ta));
@@ -155,7 +157,6 @@ describe('BaseNodeViewer rows (browser mode)', () => {
     sharedNodeStore.clearAll();
     structureTree.clear();
     focusManager.clearEditing();
-    focusManager.clearCursorPosition();
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
   });
 
@@ -457,6 +458,200 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       expect(contentOf(A)).toBe('bare text');
     }
   );
+
+  describe('the edit session', () => {
+    const remote = (id: string, content: string, version: number, nodeType = 'text') =>
+      sharedNodeStore.setNode({ ...node(id, content, nodeType), version }, {
+        type: 'database',
+        reason: 'domain-event'
+      });
+
+    afterEach(() => {
+      conflictNotifications.dismissAll();
+    });
+
+    it('Enter split: the new row opens with the caret at its start and takes typing at once', async () => {
+      seed([[A, 'alpha']]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      ta.setSelectionRange(2, 2);
+      press(ta, 'Enter');
+
+      await waitFor(() => expect(childIds()).toHaveLength(2));
+      const created = childIds()[1];
+      const nta = await waitFor(() => {
+        const el = textareaFor(host as HTMLElement, created);
+        expect(el).toBeTruthy();
+        return el as HTMLTextAreaElement;
+      });
+      expect(document.activeElement).toBe(nta);
+      expect(nta.value).toBe('pha');
+      expect(nta.selectionStart).toBe(0);
+      expect(focusManager.session?.draft).toBe('pha');
+
+      type(nta, 'Xpha', 1);
+      await waitFor(() => expect(contentOf(created)).toBe('Xpha'));
+      expect(contentOf(A)).toBe('al');
+
+      // ArrowUp straight away goes back to the split row: nothing holds the new row back.
+      nta.setSelectionRange(0, 0);
+      press(nta, 'ArrowUp');
+      await waitFor(() => expect(focusManager.editingNodeId).toBe(A));
+    });
+
+    it('a store write that lags the typing does not reach the textarea being edited', async () => {
+      seed([[C, 'Test']]);
+      host = await mountViewer();
+
+      const ta = await edit(host, C);
+      type(ta, 'Tests');
+      await waitFor(() => expect(contentOf(C)).toBe('Tests'));
+
+      // An older value written to the store after the keystroke (a slow save's echo).
+      sharedNodeStore.updateNode(C, { content: 'Test' }, { type: 'viewer', viewerId: 'other' });
+      await waitFor(() => expect(contentOf(C)).toBe('Test'));
+
+      expect(ta.value).toBe('Tests');
+      expect(ta.selectionStart).toBe(5);
+      expect(focusManager.session?.draft).toBe('Tests');
+    });
+
+    it('typing a heading marker converts the row and keeps the caret for the next character', async () => {
+      seed([[A, '']]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      type(ta, '# ');
+
+      await waitFor(() => expect(typeOf(A)).toBe('header'));
+      // The row's component is replaced; its new textarea takes the session.
+      const hta = await waitFor(() => {
+        const el = textareaFor(host as HTMLElement, A);
+        expect(el).toBeTruthy();
+        expect(el).not.toBe(ta);
+        return el as HTMLTextAreaElement;
+      });
+      expect(focusManager.editingNodeId).toBe(A);
+      expect(document.activeElement).toBe(hta);
+      expect(hta.value).toBe('# ');
+      expect(hta.selectionStart).toBe(2);
+
+      type(hta, '# H');
+      await waitFor(() => expect(contentOf(A)).toBe('# H'));
+      expect(typeOf(A)).toBe('header');
+    });
+
+    it('Backspace merge: the previous row opens with the merged text and the caret at the join', async () => {
+      seed([
+        [A, 'alpha'],
+        [B, 'beta']
+      ]);
+      host = await mountViewer();
+
+      const ta = await edit(host, B);
+      ta.value = 'beta';
+      ta.textContent = 'beta';
+      ta.setSelectionRange(0, 0);
+      press(ta, 'Backspace');
+
+      const ata = await waitFor(() => {
+        const el = textareaFor(host as HTMLElement, A);
+        expect(el).toBeTruthy();
+        return el as HTMLTextAreaElement;
+      });
+      expect(ata.value).toBe('alphabeta');
+      expect(ata.selectionStart).toBe(5);
+      expect(document.activeElement).toBe(ata);
+    });
+
+    it('arrow navigation opens the next row at the matching caret column', async () => {
+      seed([
+        [A, 'alpha'],
+        [B, 'beta gamma']
+      ]);
+      host = await mountViewer();
+
+      const ta = await edit(host, A);
+      ta.setSelectionRange(5, 5);
+      press(ta, 'ArrowDown');
+
+      const bta = await waitFor(() => {
+        const el = textareaFor(host as HTMLElement, B);
+        expect(el).toBeTruthy();
+        return el as HTMLTextAreaElement;
+      });
+      expect(document.activeElement).toBe(bta);
+      // Same font, so the column under the end of "alpha" is 5 in "beta gamma" (give or take one).
+      expect(Math.abs(bta.selectionStart - 5)).toBeLessThanOrEqual(1);
+      expect(focusManager.session?.caret).toBeNull();
+    });
+
+    it('a remote change reaches a row being edited with no local draft', async () => {
+      seed([[F, 'alpha']]);
+      host = await mountViewer();
+
+      const ta = await edit(host, F);
+      remote(F, 'alpha from elsewhere', 2);
+
+      expect(contentOf(F)).toBe('alpha from elsewhere');
+      expect(ta.value).toBe('alpha from elsewhere');
+      expect(focusManager.session?.base).toBe('alpha from elsewhere');
+      expect(conflictNotifications.notifications).toHaveLength(0);
+    });
+
+    it('a remote change does not overwrite a local draft and raises the conflict indicator', async () => {
+      seed([[G, 'alpha']]);
+      host = await mountViewer();
+
+      const ta = await edit(host, G);
+      type(ta, 'alpha mine');
+      await waitFor(() => expect(contentOf(G)).toBe('alpha mine'));
+
+      remote(G, 'alpha theirs', 9);
+
+      expect(ta.value).toBe('alpha mine');
+      expect(contentOf(G)).toBe('alpha mine');
+      expect(focusManager.session?.draft).toBe('alpha mine');
+      expect(
+        conflictNotifications.notifications.some(
+          (n) => n.nodeId === G && n.conflictType === 'version-mismatch'
+        )
+      ).toBe(true);
+    });
+
+    it('a node edited in one pane is shown, not edited, in the other, which follows the saved text', async () => {
+      seed([[A, 'alpha']]);
+      const left = document.createElement('div');
+      const right = document.createElement('div');
+      for (const pane of [left, right]) {
+        pane.style.width = '320px';
+        pane.style.height = '400px';
+        document.body.appendChild(pane);
+      }
+      render(BaseNodeViewerInPane, { target: left, props: { nodeId: VIEWED, paneId: 'pane-left' } });
+      render(BaseNodeViewerInPane, { target: right, props: { nodeId: VIEWED, paneId: 'pane-right' } });
+      host = left;
+      try {
+        await waitFor(() => expect(right.textContent).toContain('alpha'));
+        focusManager.focusNodeAtPosition(A, 5, 'pane-left');
+        const ta = await waitFor(() => {
+          const el = left.querySelector<HTMLTextAreaElement>(`#textarea__pane-left__${A}`);
+          expect(el).toBeTruthy();
+          return el as HTMLTextAreaElement;
+        });
+        expect(focusManager.sessionFor(A, 'pane-left')).not.toBeNull();
+        expect(focusManager.sessionFor(A, 'pane-right')).toBeNull();
+
+        type(ta, 'alpha typed');
+        await waitFor(() => expect(right.textContent).toContain('alpha typed'));
+        expect(right.querySelector(`#textarea__pane-right__${A}`)).toBeNull();
+        expect(ta.value).toBe('alpha typed');
+      } finally {
+        right.remove();
+      }
+    });
+  });
 
   it('typing a heading marker on an empty page makes its placeholder a stored header row', async () => {
     sharedNodeStore.setNode(node(VIEWED, 'Empty page'), { type: 'database', reason: 'seed' });

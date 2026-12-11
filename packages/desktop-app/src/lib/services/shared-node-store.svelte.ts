@@ -2634,12 +2634,12 @@ export class SharedNodeStore {
                     // bookkeeping and treat it as "an edit is pending" every
                     // time — self-referential and racy, not a signal of a
                     // genuinely different in-flight write.
-                    const isFocused = focusManager.isNodeEditing(nodeId);
+                    const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
                     const decision = decideRemoteUpdate(
                       currentNode,
                       this.nodes.get(nodeId),
                       { type: 'database', reason: 'occ-resync' },
-                      { isFocused, hasPending: hadQueuedWrite }
+                      { hasUnsavedDraft, hasPending: hadQueuedWrite }
                     );
 
                     if (decision.apply) {
@@ -2652,6 +2652,7 @@ export class SharedNodeStore {
                         type: 'database',
                         reason: 'occ-resync'
                       });
+                      focusManager.acceptRemoteContent(nodeId, currentNode.content);
                     } else {
                       // Node is actively being edited — keep the local,
                       // in-progress content and skip the clobber. The
@@ -2666,7 +2667,7 @@ export class SharedNodeStore {
                       // case).
                       this.persistedNodeIds.add(nodeId);
                       log.debug(
-                        `OCC direct hydration for ${nodeId} skipped — node is actively being edited (focused=${isFocused})`
+                        `OCC direct hydration for ${nodeId} skipped — node is actively being edited (unsavedDraft=${hasUnsavedDraft})`
                       );
                     }
                   } else {
@@ -2866,7 +2867,7 @@ export class SharedNodeStore {
     // pending/executing/queued maps, so reading it twice can return
     // different answers — the log message would otherwise contradict the
     // branch taken.
-    const isFocused = focusManager.editingNodeId === node.id;
+    const hasUnsavedDraft = focusManager.hasUnsavedDraft(node.id);
     const hasPending = PersistenceCoordinator.getInstance().hasPending(node.id);
 
     if (shouldSkipStaleAiChatUpdate(node, existingNode, source, hasPending)) {
@@ -2877,12 +2878,12 @@ export class SharedNodeStore {
       return false;
     }
 
-    const decision = decideRemoteUpdate(node, existingNode, source, { isFocused, hasPending });
+    const decision = decideRemoteUpdate(node, existingNode, source, { hasUnsavedDraft, hasPending });
 
     if (!decision.apply) {
       log.debug(
         `setNode: skipping clobber of actively-edited node ${node.id} ` +
-          `(focused=${isFocused}, pending=${hasPending})`
+          `(unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
       );
       if (decision.notifyConflict) {
         // A foreign write to a node the user is actively editing. We skip
@@ -2915,6 +2916,7 @@ export class SharedNodeStore {
     this.nodesSet(node.id, node);
     this.versions.set(node.id, this.getNextVersion(node.id));
     this.notifySubscribers(node.id, node, source);
+    this.offerToEditSession(node, source);
 
     if (isHierarchyChange) {
       log.debug(`Hierarchy change for node: ${node.id}`);
@@ -3285,7 +3287,7 @@ export class SharedNodeStore {
       // Computed once, ahead of both guards below (mirrors setNode's
       // ordering): `shouldSkipStaleAiChatUpdate`'s equal-version case also
       // needs it, not just `decideRemoteUpdate`.
-      const isFocused = focusManager.editingNodeId === node.id;
+      const hasUnsavedDraft = focusManager.hasUnsavedDraft(node.id);
       const hasPending = PersistenceCoordinator.getInstance().hasPending(node.id);
 
       // Same guard as setNode: never overwrite an ai-chat node with a stale
@@ -3306,11 +3308,11 @@ export class SharedNodeStore {
       // node the user is actively editing — `doLoadChildrenTree` passes a
       // database source, so a reload for a parent whose child is mid-keystroke
       // would overwrite the child's optimistic content.
-      const decision = decideRemoteUpdate(node, existingNode, source, { isFocused, hasPending });
+      const decision = decideRemoteUpdate(node, existingNode, source, { hasUnsavedDraft, hasPending });
       if (!decision.apply) {
         log.debug(
           `batchSetNodes: skipping clobber of actively-edited node ${node.id} ` +
-            `(focused=${isFocused}, pending=${hasPending})`
+            `(unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
         );
         // Every database-sourced event reaching here is a genuine foreign
         // write (the daemon suppresses this client's own echoes before they
@@ -3333,6 +3335,7 @@ export class SharedNodeStore {
 
       // Defer notification - collect for batch
       this.batchedNotifications.set(node.id, { node, source });
+      this.offerToEditSession(node, source);
 
       // Determine persistence behavior
       const options: UpdateOptions = { skipPersistence };
@@ -3748,12 +3751,12 @@ export class SharedNodeStore {
         // is `hadQueuedWrite` (captured before clearQueued()) rather than a
         // live `hasPending()` read, which from inside the failing write would
         // just see its own not-yet-cleared bookkeeping.
-        const isFocused = focusManager.isNodeEditing(nodeId);
+        const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
         const decision = decideRemoteUpdate(
           currentNode,
           this.nodes.get(nodeId),
           { type: 'database', reason: 'occ-resync' },
-          { isFocused, hasPending: hadQueuedWrite }
+          { hasUnsavedDraft, hasPending: hadQueuedWrite }
         );
 
         if (decision.apply) {
@@ -3765,12 +3768,13 @@ export class SharedNodeStore {
             type: 'database',
             reason: 'occ-resync'
           });
+          focusManager.acceptRemoteContent(nodeId, currentNode.content);
         } else {
           // Actively edited — keep the local content. The conflict payload
           // still proves the node exists server-side.
           this.persistedNodeIds.add(nodeId);
           log.debug(
-            `OCC direct hydration for ${nodeType} node ${nodeId} skipped — node is actively being edited (focused=${isFocused})`
+            `OCC direct hydration for ${nodeType} node ${nodeId} skipped — node is actively being edited (unsavedDraft=${hasUnsavedDraft})`
           );
         }
       } else {
@@ -4776,7 +4780,7 @@ export class SharedNodeStore {
         // `executingOperations` entry) has settled, so a live `hasPending()`
         // reading here reflects a genuinely different, still-in-flight write,
         // not this method's own residue — worth protecting for real.
-        const isFocused = focusManager.isNodeEditing(nodeId);
+        const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
         const hasPending = _isQueuedFollowUp
           ? PersistenceCoordinator.getInstance().hasPending(nodeId)
           : directCallHadQueuedWrite;
@@ -4784,7 +4788,7 @@ export class SharedNodeStore {
           serverNode,
           nodeBeforeFetch,
           { type: 'database', reason: 'occ-resync' },
-          { isFocused, hasPending }
+          { hasUnsavedDraft, hasPending }
         );
         if (!decision.apply) {
           // Still mark as persisted, same as `setNode()`'s equivalent skip
@@ -4797,7 +4801,7 @@ export class SharedNodeStore {
           // self-correct — with nothing else positioned to fix it.
           this.persistedNodeIds.add(nodeId);
           log.debug(
-            `resyncNodeFromServer: skipping clobber of actively-edited node ${nodeId} (focused=${isFocused}, pending=${hasPending})`
+            `resyncNodeFromServer: skipping clobber of actively-edited node ${nodeId} (unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
           );
           // Mirrors `setNode()`'s identical-shaped guard: a skip caused by a
           // genuinely newer incoming version is a real foreign-write signal
@@ -4839,6 +4843,7 @@ export class SharedNodeStore {
           type: 'database',
           reason: 'occ-resync'
         });
+        focusManager.acceptRemoteContent(nodeId, serverNode.content);
 
         log.warn(
           `Node ${nodeId} resynced from server after OCC error ` +
@@ -4937,6 +4942,16 @@ export class SharedNodeStore {
       this.wildcardSubscriptions.delete(subscription);
       this.metrics.subscriptionCount--;
     };
+  }
+
+  /**
+   * A database change applied to the store reaches the node's edit session, which takes
+   * it only while its draft equals its base (focusManager.acceptRemoteContent).
+   */
+  private offerToEditSession(node: Node, source: UpdateSource): void {
+    if (source.type === 'database') {
+      focusManager.acceptRemoteContent(node.id, node.content);
+    }
   }
 
   /**

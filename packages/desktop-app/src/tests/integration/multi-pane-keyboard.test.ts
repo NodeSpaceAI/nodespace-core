@@ -78,8 +78,8 @@ describe('Multi-Pane Keyboard Coordination', () => {
     );
 
     // Initialize both controllers
-    leftController.initialize('Left pane content', true);
-    rightController.initialize('Right pane content', true);
+    leftController.initialize('Left pane content');
+    rightController.initialize('Right pane content');
 
     // Create registry
     registry = KeyboardCommandRegistry.getInstance();
@@ -240,7 +240,7 @@ describe('Multi-Pane Keyboard Coordination', () => {
       centerPaneId,
       centerEvents
     );
-    centerController.initialize('Center pane content', true);
+    centerController.initialize('Center pane content');
 
     const event = new KeyboardEvent('keydown', {
       key: 'b',

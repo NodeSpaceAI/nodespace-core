@@ -1,35 +1,15 @@
 /**
- * Focus-Drop Race Regression Tests (Browser Mode)
- *
- * Regression coverage for a bug where the first character typed immediately after
- * (a) clicking into an empty node's view-mode content, or (b) pressing Enter to create
- * a new sibling node, was silently dropped.
- *
- * Root cause: focus was deferred via `requestAnimationFrame` (in
- * `$lib/actions/position-cursor.ts`, driving both transitions -- click-to-edit-at-position
- * and Enter-creates-sibling both resolve through `focusManager.focusNodeAtPosition` /
- * `focusManager.focusNodeFromInheritedType`, both consumed by this one action) and, in a
- * secondary path, via a bare `setTimeout(..., 0)` (in base-node.svelte's Enter/Space
- * handler on the read-only view-mode div). Both defer focus by waiting for the *next
- * animation frame* or *next macrotask* -- up to ~16ms -- which a fast-following keystroke
- * (real typing, or Playwright's own 15ms per-keystroke delay) can arrive before. With
- * nothing focused yet, that keystroke has nowhere to land and is lost.
- *
- * The fix defers focus via Svelte's `tick()` instead, which resolves on the next
- * *microtask* -- always before the browser can dispatch another keydown, even one
- * typed as fast as physically/synthetically possible.
- *
- * Happy-DOM cannot be trusted to prove this: it doesn't reproduce a real engine's
- * relative scheduling of rAF vs. microtasks vs. keyboard event dispatch (the existing
- * Happy-DOM unit tests for this action have to install a *synchronous* rAF stand-in to
- * make assertions possible at all -- see position-cursor.test.ts -- which sidesteps the
- * exact timing question this bug is about). These tests run in real Chromium via
- * Playwright to measure the real scheduling relationship.
+ * The first character typed right after clicking into a node's view or pressing Enter
+ * must not be dropped: the textarea has to be focused before the browser can dispatch
+ * the next keydown. A textarea mounted for an edit session applies the session's caret
+ * request and focuses itself synchronously when it is initialized; the view-mode
+ * Enter/Space handler waits only for Svelte's tick(), a microtask. The first tests
+ * measure, in real Chromium, that a microtask runs before a frame or a macrotask, which
+ * is why neither may be used to defer focus.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { tick } from 'svelte';
-import { positionCursor, type CursorPosition } from '$lib/actions/position-cursor';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { focusManager } from '$lib/services/focus-manager.svelte';
 import { TextareaController } from '$lib/design/components/textarea-controller';
 
 function makeController(textarea: HTMLTextAreaElement): TextareaController {
@@ -104,66 +84,53 @@ describe('Deferred-focus scheduling (Browser Mode)', () => {
   });
 });
 
-describe('positionCursor action - focus lands before the next keydown could arrive (Browser Mode)', () => {
+describe('a textarea mounted for an edit session is focused when it is initialized (Browser Mode)', () => {
   let textarea: HTMLTextAreaElement;
-  let controller: TextareaController;
 
   beforeEach(() => {
     document.body.innerHTML = '';
+    focusManager.clearEditing();
     textarea = document.createElement('textarea');
-    textarea.value = 'hello world';
     document.body.appendChild(textarea);
-    controller = makeController(textarea);
   });
 
-  it('focuses the textarea by the time a single tick() resolves (click-to-edit-at-position path)', async () => {
-    // Nothing is focused yet -- simulates the outgoing view-mode element having just
-    // been removed from the DOM as part of the view -> edit transition.
+  afterEach(() => {
+    focusManager.clearEditing();
+  });
+
+  it('applies a click-to-edit caret synchronously (no tick, frame or timer)', () => {
+    focusManager.focusNodeAtPosition('test-node', 5, 'default');
     expect(document.activeElement).not.toBe(textarea);
 
-    const data: CursorPosition = { type: 'absolute', position: 5 };
-    positionCursor(textarea, { data, controller });
-
-    // Deliberately await only tick() -- not a macrotask, not requestAnimationFrame.
-    // This is the real deadline a fast-following keystroke has to beat.
-    await tick();
+    makeController(textarea).initialize('hello world');
 
     expect(document.activeElement).toBe(textarea);
     expect(textarea.selectionStart).toBe(5);
+    expect(focusManager.session?.caret).toBeNull();
+    expect(focusManager.session?.selection).toEqual({ start: 5, end: 5, direction: 'none' });
   });
 
-  it('focuses the textarea by the time a single tick() resolves (Enter-creates-sibling / inherited-type path)', async () => {
-    expect(document.activeElement).not.toBe(textarea);
+  it('applies an Enter-created node caret synchronously', () => {
+    focusManager.focusNodeFromInheritedType('test-node', 0, 'default');
 
-    const data: CursorPosition = { type: 'inherited-type', position: 0 };
-    positionCursor(textarea, { data, controller });
-
-    await tick();
+    makeController(textarea).initialize('');
 
     expect(document.activeElement).toBe(textarea);
+    expect(textarea.selectionStart).toBe(0);
   });
 
-  it('a keystroke dispatched right after positionCursor() (no macrotask wait) is NOT silently lost: the textarea is already the dispatch target', async () => {
-    const data: CursorPosition = { type: 'absolute', position: 0 };
-    positionCursor(textarea, { data, controller });
-    await tick();
+  it('a keystroke dispatched right after mount lands in the textarea', () => {
+    focusManager.focusNodeAtPosition('test-node', 0, 'default');
+    makeController(textarea).initialize('hello world');
 
-    // Simulate "the next keystroke": a real KeyboardEvent + character insertion,
-    // dispatched at the earliest possible moment (right after the microtask-based
-    // focus lands, with no artificial delay). Because activeElement is already the
-    // textarea, the browser routes this at the correct target instead of dropping it
-    // on the floor (or landing it on whatever the previously-focused element was).
+    // The browser routes the next keystroke to the active element; an unfocused target
+    // is how the original bug dropped a character.
     expect(document.activeElement).toBe(textarea);
-
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'U', bubbles: true }));
-    // Synthetic KeyboardEvents don't trigger the browser's native text-insertion
-    // pipeline, so insertion is simulated explicitly here -- the assertion that
-    // matters for this regression is the activeElement check above: an unfocused
-    // target is the actual mechanism by which the real bug dropped a character.
     textarea.value = 'U' + textarea.value;
     textarea.setSelectionRange(1, 1);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
 
-    expect(textarea.value.startsWith('U')).toBe(true);
+    expect(focusManager.session?.draft).toBe('Uhello world');
   });
 });
-

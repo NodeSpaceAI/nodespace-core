@@ -18,9 +18,6 @@
 import type { KeyboardCommand, KeyboardContext } from '$lib/services/keyboard-command-registry';
 import { patternSplitter } from '$lib/patterns/splitter';
 
-// Constants for timing coordination
-const ENTER_FLAG_RESET_DELAY_MS = 100; // Timeout for recentEnter flag to prevent cursor restoration race conditions
-
 // DOM selectors for dropdown detection
 const SLASH_COMMAND_DROPDOWN_SELECTOR = '[role="listbox"][aria-label="Slash command palette"]';
 const AUTOCOMPLETE_DROPDOWN_SELECTOR = '[role="listbox"][aria-label="Node reference autocomplete"]';
@@ -57,10 +54,6 @@ export class CreateNodeCommand implements KeyboardCommand {
     const currentContent = this.getCurrentContent(context);
     const cursorPosition = this.getCursorPosition(context);
 
-    // Set flag to prevent cursor restoration during node creation
-    // This is a bit of a hack but necessary for timing coordination
-    this.setRecentEnterFlag(context);
-
     // Check if we should create new node above (at beginning/syntax area)
     const shouldCreateAbove = this.shouldCreateNodeAbove(currentContent, cursorPosition);
 
@@ -81,11 +74,8 @@ export class CreateNodeCommand implements KeyboardCommand {
       // Auto-detect pattern from content (preserves legacy behavior)
       const splitResult = patternSplitter.split(currentContent, cursorPosition);
 
-      // NOTE: We don't update the element content here because:
-      // 1. Direct DOM manipulation can cause focus issues
-      // 2. The recentEnter flag prevents updateContent from working anyway
-      // 3. The reactive system will update it via nodeManager.updateNodeContent in handleCreateNewNode
-      // The currentContent in the event triggers the proper update via the reactive flow
+      // The element keeps the unsplit text: the node is in session, so the store's
+      // first half is not pushed into it, and the session moves to the new node.
 
       context.controller.events.createNewNode({
         afterNodeId: context.nodeId,
@@ -133,40 +123,6 @@ export class CreateNodeCommand implements KeyboardCommand {
       return getCursorInMarkdown.call(context.controller);
     }
     return context.cursorPosition;
-  }
-
-  /**
-   * Set recentEnter flag to prevent cursor restoration
-   * This is necessary for timing coordination during node creation
-   */
-  private setRecentEnterFlag(context: KeyboardContext): void {
-    const controller = context.controller;
-    if (controller) {
-      controller.recentEnter = true;
-      setTimeout(() => {
-        controller.recentEnter = false;
-      }, ENTER_FLAG_RESET_DELAY_MS);
-    }
-  }
-
-  /**
-   * Update element content immediately
-   * Reflects the split in the DOM before event processing
-   *
-   * CRITICAL: Must call setLiveFormattedContent to preserve inline markdown formatting
-   * Without it, textContent strips formatting and displays raw markdown (e.g., **bo** as plain text)
-   */
-  private updateElementContent(context: KeyboardContext, newContent: string): void {
-    const controller = context.controller;
-    if (controller && controller.element) {
-      // CRITICAL: Blur the element FIRST before updating its value
-      // Updating a focused textarea's value can cause focus issues
-      controller.element.blur();
-
-      // Now update the value safely (element is no longer focused)
-      controller.element.value = newContent;
-      controller.adjustHeight();
-    }
   }
 
   /**

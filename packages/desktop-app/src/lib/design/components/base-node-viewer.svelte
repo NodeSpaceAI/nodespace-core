@@ -484,13 +484,6 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
     }
   }
 
-  // Focus a node with the cursor at `position`
-  function requestNodeFocus(nodeId: string, position: number) {
-    // FocusManager is the single source of truth for focus; the textarea controller
-    // syncs the merged content into the DOM through its content effect.
-    focusManager.focusNodeAtPosition(nodeId, position, paneId);
-  }
-
   /**
    * Handle creating new nodes when Enter is pressed.
    * Promotes the viewer-local placeholder to a real persisted node (when Enter fires
@@ -792,21 +785,9 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         return; // Silently prevent merge - user can still delete current node if empty
       }
 
-      // Store the original content length before merge (this is where cursor should be positioned)
-      const cursorPositionAfterMerge = previousNode.content.length;
-
-      // Always use combineNodes (handles both empty and non-empty nodes with proper child promotion)
+      // combineNodes writes the merged content and opens the session on the previous
+      // node with the caret at the join.
       nodeManager.combineNodes(eventNodeId, previousNode.id, paneId);
-
-      // Always request focus at the merge point (end of original previous node content)
-      // Use setTimeout to ensure DOM has updated after the merge operation
-      // This ensures:
-      // 1. Cursor is positioned at the merge point (not at beginning)
-      // 2. Textarea shows the merged content (the controller's content effect syncs it)
-      // 3. Consistent behavior for both empty and non-empty node merges
-      setTimeout(() => {
-        requestNodeFocus(previousNode.id, cursorPositionAfterMerge);
-      }, 0);
     } catch (error) {
       log.error('Error during node combination:', error);
     }
@@ -855,7 +836,6 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
 
       // Use combineNodes even for empty nodes (handles child promotion properly)
       nodeManager.combineNodes(eventNodeId, previousNode.id, paneId);
-      requestNodeFocus(previousNode.id, previousNode.content.length);
     } catch (error) {
       log.error('Error during node deletion:', error);
     }
@@ -912,7 +892,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       const promotionParentId = nodeId;
       tick().then(() => {
         // Set editing state BEFORE store update
-        focusManager.focusNodeFromTypeConversion(promotedNode.id, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(
+          promotedNode.id,
+          cursorPosition,
+          paneId,
+          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
+        );
 
         // Add to shared store with persistence enabled
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
@@ -931,6 +916,15 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       // Regular node content update (placeholder flag is handled automatically)
       nodeManager.updateNodeContent(rowId, content);
     }
+  }
+
+  /**
+   * Whether giving `rowId` the type `newNodeType` replaces its row's component, and with it
+   * the textarea: a row is keyed on its node type. Read before the type is written. A
+   * placeholder row has no stored node and reads as text.
+   */
+  function replacesRowComponent(rowId: string, newNodeType: string): boolean {
+    return (sharedNodeStore.getNode(rowId)?.nodeType ?? 'text') !== newNodeType;
   }
 
   /**
@@ -1007,7 +1001,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       tick().then(() => {
         // Set editing state so the promoted component sees focus on mount (deferred:
         // a synchronous focus write runs during the render flush and also throws).
-        focusManager.focusNodeFromTypeConversion(promotedNode.id, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(
+          promotedNode.id,
+          cursorPosition,
+          paneId,
+          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
+        );
 
         // Add to store and trigger persistence
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
@@ -1031,7 +1030,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       // through nodeManager.updateNodeContent/updateNodeType, which internally
       // `if (!node) return` when node.id was promoted/removed since the event fired.
       tick().then(() => {
-        focusManager.focusNodeFromTypeConversion(rowId, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(
+          rowId,
+          cursorPosition,
+          paneId,
+          replacesRowComponent(rowId, newNodeType)
+        );
 
         // Update content if cleanedContent is provided (e.g., from contentTemplate)
         if (cleanedContent !== undefined) {
@@ -1102,7 +1106,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         // Set editing state so the promoted component sees focus on mount.
         // Deferred with the store writes — a synchronous focus write here runs during
         // the keystroke's render flush and also throws state_unsafe_mutation.
-        focusManager.focusNodeFromTypeConversion(promotedNode.id, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(
+          promotedNode.id,
+          cursorPosition,
+          paneId,
+          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
+        );
 
         // Add to store and trigger persistence
         // Note: domain events handles parent-child relationship via edge:created events
@@ -1137,7 +1146,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       // (which would log "Cannot update non-existent node"), and the custom-entity flow.
       tick().then(() => {
         if (!sharedNodeStore.hasNode(rowId)) return;
-        focusManager.focusNodeFromTypeConversion(rowId, cursorPosition, paneId);
+        focusManager.focusNodeFromTypeConversion(
+          rowId,
+          cursorPosition,
+          paneId,
+          replacesRowComponent(rowId, newNodeType)
+        );
         sharedNodeStore.updateNode(rowId, updatePayload, { type: 'viewer', viewerId });
       });
     }

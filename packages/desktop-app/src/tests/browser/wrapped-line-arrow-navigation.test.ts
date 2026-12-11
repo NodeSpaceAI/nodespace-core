@@ -137,7 +137,7 @@ describe('Arrow navigation across soft-wrapped lines (Browser Mode)', () => {
       createEvents(navigateCalls),
       () => ({ allowMultiline: true })
     );
-    controller.initialize(TEXT, false);
+    controller.initialize(TEXT);
   });
 
   afterEach(() => {
@@ -280,7 +280,7 @@ describe('Arrow navigation across soft-wrapped lines (Browser Mode)', () => {
       createEvents(navigateCalls),
       () => ({ allowMultiline: false })
     );
-    controller.initialize(WORDS, false);
+    controller.initialize(WORDS);
     const tops = rowTops();
 
     setCaret(WORDS.length);

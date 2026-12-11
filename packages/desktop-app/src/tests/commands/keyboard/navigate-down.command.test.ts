@@ -31,7 +31,6 @@ describe('NavigateDownCommand', () => {
         navigateArrow: navigateArrowSpy
       },
       element: document.createElement('div'),
-      justCreated: false,
       slashCommandDropdownActive: false,
       autocompleteDropdownActive: false,
       isAtLastLine: vi.fn(() => true),
@@ -130,17 +129,6 @@ describe('NavigateDownCommand', () => {
         key: 'ArrowUp',
         allowMultiline: false
       });
-
-      expect(command.canExecute(context)).toBe(false);
-    });
-
-    it('should not execute when node was just created', () => {
-      const context = createContext({
-        key: 'ArrowDown',
-        allowMultiline: false
-      });
-
-      mockController.justCreated = true;
 
       expect(command.canExecute(context)).toBe(false);
     });
