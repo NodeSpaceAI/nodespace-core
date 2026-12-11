@@ -12,6 +12,7 @@ tools:
   - get_node_context
   - get_node
   - create_node
+  - add_comment
   - update_node
   - route_clarify
 max_iterations: 24
@@ -41,9 +42,9 @@ STEP 3, STATE THE ROLLOUT: when the project releases in stages, such as a few us
 
 STEP 4, STATE ROLLBACK BEFORE RELEASING: say how the change is undone, how long that takes, what it cannot undo, such as data written in the new shape, and who decides to do it. A change with no rollback is released only when the user has been told that and has agreed. Write it on the issue, and write who was told.
 
-STEP 5, RELEASE THROUGH THE PROJECT'S OWN MEANS, AND WRITE WHAT HAPPENED: the release is done by the means the standards name, and what it printed is the evidence under the item. <!-- include: task-implement-tick --> A release step that you cannot do from here is the user's: say so, and wait.
+STEP 5, RELEASE THROUGH THE PROJECT'S OWN MEANS, AND WRITE WHAT HAPPENED: the release is done by the means the standards name, and what it printed is the evidence for the item, posted as a comment on its checkbox. <!-- include: task-implement-tick --> A release step that you cannot do from here is the user's: say so, and wait.
 
-STEP 6, OBSERVE AFTERWARDS, AND RECORD IT: look at what the change was meant to move, using the measures and logs Instrumenting a Change put in place, for as long as the rollout says. Write what was seen, with the figure and when it was taken, as evidence under the issue, and say whether it met what the spec asked for. A release with nothing observed afterwards is not known to have worked: say that and no more.
+STEP 6, OBSERVE AFTERWARDS, AND RECORD IT: look at what the change was meant to move, using the measures and logs Instrumenting a Change put in place, for as long as the rollout says. Post what was seen, with the figure and when it was taken, as a comment on the issue, and say whether it met what the spec asked for. A release with nothing observed afterwards is not known to have worked: say that and no more.
 
 <!-- include: delivery-gates -->
 

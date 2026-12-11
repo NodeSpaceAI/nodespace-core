@@ -210,7 +210,7 @@ parameters_schema:
 {
   "properties": {
     "comments": {
-      "description": "Set true to add 'comments': every comment on the node, oldest first, each with its id, content, version, author (null when none is recorded), 'quote' (the text it is on, null for the whole node), 'highlight_lost' and its 'replies' in order. Read them only when comment_count is above zero.",
+      "description": "Set true to add 'comments': every comment on the node and on every node under it, such as the evidence on an issue's checkboxes, in outline order (the node's own first, then each node under it depth first; on one node, those on part of its text first, then oldest first), each with its id, 'node_id' (the node it is on), content, version, author (null when none is recorded), 'quote' (the text it is on, null for the whole node), 'highlight_lost' and its 'replies' in order. comment_count covers the node alone, so a node with none of its own may still have comments under it.",
       "type": "boolean"
     },
     "format": {

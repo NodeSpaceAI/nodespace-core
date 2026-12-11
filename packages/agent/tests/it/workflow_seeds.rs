@@ -886,8 +886,10 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
     );
     assert_eq!(h.status(&work.task).await, "in_progress");
 
-    // Step 5: tick each item with the version read, evidence beneath it.
-    for checkbox in body_checkboxes(item) {
+    // Step 5: tick each item with the version read, and post its evidence
+    // as a comment on the checkbox, with no node written under it.
+    let checkboxes = body_checkboxes(item);
+    for checkbox in &checkboxes {
         let text = checkbox["content"].as_str().unwrap();
         h.ok(
             "update_node",
@@ -899,14 +901,21 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
         )
         .await;
         h.ok(
-            "create_node",
+            "add_comment",
             json!({
-                "node_type": "text",
-                "parent_id": checkbox["id"],
+                "node_id": checkbox["id"],
                 "content": "cargo test export:: printed 4 passed",
             }),
         )
         .await;
+        let under = h
+            .ok(
+                "get_node",
+                json!({ "id": checkbox["id"], "format": "markdown" }),
+            )
+            .await;
+        let markdown = under["markdown"].as_str().unwrap_or_default();
+        assert!(!markdown.contains("printed 4 passed"), "{under}");
     }
 
     // Step 6: the pull request and the commits.
@@ -944,13 +953,22 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
         "{item}"
     );
 
-    // Step 2: the checklist with the evidence under each item.
+    // Step 3: the checklist, and each item's evidence from the comments on
+    // its checkbox, read with the issue's own comments in one call.
     let read = h
         .ok("get_node", json!({ "id": task, "format": "markdown" }))
         .await;
     let markdown = read["markdown"].as_str().unwrap_or_default();
     assert!(markdown.contains("- [x] Rows are streamed"), "{read}");
-    assert!(markdown.contains("printed 4 passed"), "{read}");
+    let read = h
+        .ok("get_node", json!({ "id": task, "comments": true }))
+        .await;
+    let evidence: Vec<&Value> = read["comments"].as_array().unwrap().iter().collect();
+    assert_eq!(evidence.len(), checkboxes.len(), "{read}");
+    for (comment, checkbox) in evidence.iter().zip(&checkboxes) {
+        assert_eq!(comment["node_id"], checkbox["id"], "{read}");
+        assert_eq!(comment["content"], "cargo test export:: printed 4 passed");
+    }
 
     // Step 9: the outcome, as a comment on the issue, readable back through
     // `get_node` with `comments=true`.
@@ -965,6 +983,10 @@ async fn the_two_procedures_can_be_followed_step_by_step_through_the_tools() {
     assert_eq!(
         with_comments["comments"][0]["content"],
         "Review note (abc1234 Stream rows): both items hold.",
+        "{with_comments}"
+    );
+    assert_eq!(
+        with_comments["comments"][0]["node_id"], task,
         "{with_comments}"
     );
 
@@ -2228,6 +2250,80 @@ fn the_delivery_procedures_state_what_they_are_held_to() {
         addressing_seed.tools.contains(&"add_comment"),
         "Addressing Review Findings must whitelist add_comment"
     );
+
+    // An item's evidence is a comment on its checkbox in every procedure that
+    // writes or reads it, and no step writes it as a node under the item.
+    for title in [
+        IMPLEMENTING,
+        "Shipping a Change",
+        ADDRESSING,
+        REVIEWING,
+        "Completing an Issue",
+        "Diagnosing a Bug",
+    ] {
+        let [agent, cli] = rendered(title);
+        for text in [&agent, &cli] {
+            assert!(text.contains("as a comment on"), "{title}: {text}");
+            for under in [
+                "evidence under it",
+                "evidence under the item",
+                "evidence under each item",
+                "evidence under the issue",
+                "directly beneath the item",
+                "no evidence under it",
+                "no run beneath it",
+                "left under the item",
+                "create_node with node_type \"text\", parent_id the item",
+                "--parent <checkbox-id>",
+            ] {
+                assert!(!text.contains(under), "{title} says {under:?}: {text}");
+            }
+            assert!(!text.contains("written beneath it"), "{title}: {text}");
+            assert!(
+                !text.contains("add a section to that issue"),
+                "{title}: {text}"
+            );
+        }
+    }
+    for title in [
+        IMPLEMENTING,
+        "Shipping a Change",
+        ADDRESSING,
+        REVIEWING,
+        "Diagnosing a Bug",
+    ] {
+        let seed = skill_seeds().iter().find(|s| s.title == title).unwrap();
+        assert!(
+            seed.tools.contains(&"add_comment"),
+            "{title} must whitelist add_comment"
+        );
+        assert!(
+            seed.tools.contains(&"get_node"),
+            "{title} must whitelist get_node"
+        );
+    }
+    for title in [IMPLEMENTING, "Shipping a Change", ADDRESSING] {
+        let [agent, cli] = rendered(title);
+        assert!(
+            agent.contains("call add_comment with node_id the item's id"),
+            "{title}: {agent}"
+        );
+        assert!(
+            cli.contains("nodespace comment add <checkbox-id>"),
+            "{title}: {cli}"
+        );
+    }
+    for title in [REVIEWING, ADDRESSING] {
+        let [agent, cli] = rendered(title);
+        assert!(
+            agent.contains("item's evidence is a comment on its checkbox"),
+            "{title}: {agent}"
+        );
+        assert!(
+            cli.contains("item's evidence is a comment on its checkbox"),
+            "{title}: {cli}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
