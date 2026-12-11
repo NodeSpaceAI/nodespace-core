@@ -10,6 +10,13 @@
 //! dotted route into the snapshot document (`schemas.task.fields.priority`,
 //! `tables.node`, `seeded.<id>.config`); [`diff`] reports the paths that
 //! differ and an entry covers a path it names or contains.
+//!
+//! The log also gives each release its shape level ([`level_of_release`]): one
+//! more than the release before it when the changes it ships include a
+//! `rebuild` or `migrate` entry, the same level otherwise, because seeding on
+//! open takes up an `additive` or `reconcile` change by itself. Every entry
+//! records the level of the release that ships it, and [`validate`] holds that
+//! record to what the log gives.
 
 use std::collections::BTreeSet;
 
@@ -50,7 +57,7 @@ pub enum Class {
     Reconcile,
     /// The system regenerates it from what is stored.
     Rebuild,
-    /// Existing rows must change. No mechanism exists to do it.
+    /// Existing rows must change; an upgrade step moves them.
     Migrate,
     /// An older database cannot be opened.
     Refuse,
@@ -95,6 +102,9 @@ pub struct Entry {
     pub id: String,
     /// The snapshot the change is measured from, by its name in `snapshots/`.
     pub after: String,
+    /// The shape level of the release that ships the change: the level the
+    /// log gives the release after `after` ([`level_after`]).
+    pub level: u32,
     /// The snapshot paths the entry covers. Empty for an area the snapshot
     /// does not list.
     #[serde(default)]
@@ -160,13 +170,82 @@ pub fn aspect_of_path(path: &str) -> Option<Aspect> {
     }
 }
 
+/// Orders release names oldest first: dotted numbers by value, anything else
+/// (the starting `baseline`) before them.
+pub fn release_order(name: &str) -> (bool, Vec<u64>) {
+    let parts: Option<Vec<u64>> = name
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect();
+    match parts {
+        Some(parts) => (true, parts),
+        None => (false, Vec::new()),
+    }
+}
+
+/// The releases whose following release raised the shape level: each `after`
+/// that has a `rebuild` or `migrate` entry, oldest first.
+fn level_raising_releases(log: &ChangeLog) -> Vec<&str> {
+    let mut raising: Vec<&str> = log
+        .entries
+        .iter()
+        .filter(|e| matches!(e.class, Class::Rebuild | Class::Migrate))
+        .map(|e| e.after.as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    raising.sort_by_key(|name| release_order(name));
+    raising
+}
+
+/// The shape level of the release named `name`: how many releases before it
+/// shipped a `rebuild` or `migrate` change. The starting `baseline` is level 0.
+pub fn level_of_release(log: &ChangeLog, name: &str) -> u32 {
+    let order = release_order(name);
+    count(
+        level_raising_releases(log)
+            .into_iter()
+            .filter(|after| release_order(after) < order),
+    )
+}
+
+/// The shape level of the release that ships the changes measured from
+/// `after`: the level of `after`, plus one when those changes include a
+/// `rebuild` or `migrate` entry.
+pub fn level_after(log: &ChangeLog, after: &str) -> u32 {
+    let order = release_order(after);
+    count(
+        level_raising_releases(log)
+            .into_iter()
+            .filter(|raising| release_order(raising) <= order),
+    )
+}
+
+/// The shape level of the working tree: every `rebuild` or `migrate` change in
+/// the log has raised it once per release.
+pub fn build_level(log: &ChangeLog) -> u32 {
+    count(level_raising_releases(log).into_iter())
+}
+
+fn count<'a>(releases: impl Iterator<Item = &'a str>) -> u32 {
+    u32::try_from(releases.count()).unwrap_or(u32::MAX)
+}
+
 /// Every problem with how the log is written, apart from what it covers.
 pub fn validate(log: &ChangeLog) -> Vec<String> {
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
     for entry in &log.entries {
         let id = &entry.id;
+        let level = level_after(log, &entry.after);
         let mut problem = |text: String| problems.push(format!("entry '{id}': {text}"));
+        if entry.level != level {
+            problem(format!(
+                "records shape level {}, but the release that ships it is at level {level}",
+                entry.level
+            ));
+        }
         if id.trim().is_empty() {
             problem("has no id".to_string());
         } else if !seen.insert(id.clone()) {
@@ -251,9 +330,9 @@ fn reports_at(prefix: &[String]) -> usize {
     }
 }
 
-/// Keys of the snapshot document that follow from the rest and are not
-/// compared.
-const NOT_COMPARED: [&str; 2] = ["hash", "formatVersion"];
+/// Keys of the snapshot document that follow from the rest, or from the log,
+/// and are not compared.
+const NOT_COMPARED: [&str; 3] = ["hash", "formatVersion", "level"];
 
 /// The snapshot paths at which `new` differs from `old`: a table, a field, a
 /// relationship, a schema's other declarations, a seed's aspect, or a whole
@@ -347,6 +426,7 @@ mod tests {
         Entry {
             id: "e1".to_string(),
             after: "baseline".to_string(),
+            level: 0,
             covers: covers.iter().map(|c| c.to_string()).collect(),
             area,
             class,
@@ -365,8 +445,19 @@ mod tests {
         }
     }
 
+    /// The problems of a log of `entries`, each given the level the log gives
+    /// it, so a test about another field is not also about levels.
     fn problems_of(entries: Vec<Entry>) -> Vec<String> {
-        validate(&ChangeLog { entries })
+        let mut log = ChangeLog { entries };
+        let levels: Vec<u32> = log
+            .entries
+            .iter()
+            .map(|e| level_after(&log, &e.after))
+            .collect();
+        for (entry, level) in log.entries.iter_mut().zip(levels) {
+            entry.level = level;
+        }
+        validate(&log)
     }
 
     #[test]
@@ -395,6 +486,79 @@ mod tests {
             },
         ])
         .is_empty());
+    }
+
+    /// A release's level rises by one when the changes it ships include a
+    /// `rebuild` or `migrate` entry, and stays when they are only `additive`,
+    /// `reconcile` or `refuse`.
+    #[test]
+    fn only_a_rebuild_or_migrate_change_raises_the_level() {
+        let after = |name: &str, class: Class| Entry {
+            id: format!("{name}-{class:?}"),
+            after: name.to_string(),
+            ..entry(Area::WireTooling, class, &[])
+        };
+        let log = ChangeLog {
+            entries: vec![
+                after("0.1.0", Class::Migrate),
+                after("0.1.0", Class::Rebuild),
+                after("0.1.1", Class::Additive),
+                after("0.1.1", Class::Refuse),
+                after("0.1.2", Class::Reconcile),
+                after("0.1.10", Class::Rebuild),
+            ],
+        };
+        assert_eq!(level_of_release(&log, "baseline"), 0);
+        assert_eq!(level_of_release(&log, "0.1.0"), 0);
+        assert_eq!(
+            level_of_release(&log, "0.1.1"),
+            1,
+            "0.1.0's changes raised it"
+        );
+        assert_eq!(
+            level_of_release(&log, "0.1.2"),
+            1,
+            "refuse and additive keep it"
+        );
+        assert_eq!(
+            level_of_release(&log, "0.1.10"),
+            1,
+            "ordered by number, not text"
+        );
+        assert_eq!(level_of_release(&log, "0.1.11"), 2);
+        assert_eq!(level_after(&log, "0.1.0"), 1);
+        assert_eq!(level_after(&log, "0.1.1"), 1);
+        assert_eq!(level_after(&log, "0.1.10"), 2);
+        assert_eq!(build_level(&log), 2);
+    }
+
+    /// An entry that records a level other than the one the log gives the
+    /// release that ships it is refused, in both directions.
+    #[test]
+    fn an_entry_with_the_wrong_level_is_refused() {
+        let migrate = entry(Area::WireTooling, Class::Migrate, &[]);
+        let right = ChangeLog {
+            entries: vec![Entry {
+                level: 1,
+                ..migrate.clone()
+            }],
+        };
+        assert_eq!(validate(&right), Vec::<String>::new());
+        for wrong in [0, 2] {
+            let log = ChangeLog {
+                entries: vec![Entry {
+                    level: wrong,
+                    ..migrate.clone()
+                }],
+            };
+            let problems = validate(&log);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.contains(&format!("records shape level {wrong}"))),
+                "{problems:?}"
+            );
+        }
     }
 
     #[test]

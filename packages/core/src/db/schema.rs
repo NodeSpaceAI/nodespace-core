@@ -21,9 +21,12 @@
 //! (virtual tables included, though not the shadow tables their modules keep
 //! their data in), and each of its ordinary tables exactly the expected
 //! columns. Any difference returns a [`SchemaMismatch`]
-//! and writes nothing. That is a shape check, not a version check — nothing on
-//! disk records a version — and it carries nothing forward: the only resolution
-//! it offers is moving the database aside and starting fresh. It compares
+//! and writes nothing. Before that, the database is placed by its shape level
+//! ([`super::shape_level`]): one made by a newer release, one older than this
+//! build can upgrade, or one that does not hold the shape it records, is
+//! refused for that reason. The shape check carries nothing forward: the only
+//! resolution it offers is moving the database aside and starting fresh. It
+//! compares
 //! table and column *names* only: a change to a column's type or constraints,
 //! or to an index or trigger body, is not detected, since `IF NOT EXISTS`
 //! leaves an existing index or trigger as it was.
@@ -437,13 +440,22 @@ async fn create_schema_body(conn: &libsql::Connection, expected: &ExpectedShape)
     // nothing about why. A missing table would not fail here at all: the DDL
     // would add it to the old file, and the failure would come later, from
     // seeding or a query, after the file had already been rewritten.
+    let new = !read_schema(conn).await?.any;
     if let Some(mismatch) = find_shape_mismatch(conn, expected).await? {
         return Err(anyhow::Error::new(mismatch));
     }
 
     execute_schema_sql(conn).await?;
 
-    create_schema_objects(conn).await
+    create_schema_objects(conn).await?;
+
+    // Only a database this build creates records its level here. One an
+    // earlier build created keeps the shape it has, and is placed by its shape
+    // hash on every open.
+    if new {
+        super::shape_level::record_build_level(conn).await?;
+    }
+    Ok(())
 }
 
 /// Run every `CREATE TABLE`/`CREATE INDEX` in [`SCHEMA_SQL`] on `conn`.
@@ -1082,7 +1094,10 @@ pub(crate) async fn tables_of(
     let found = read_schema(conn).await?;
     let mut tables = Vec::new();
     for name in &found.tables {
-        if !expected.table_names.contains(name) && is_shadow_table(name, &found.virtual_tables) {
+        if name == super::shape_level::TABLE
+            || (!expected.table_names.contains(name)
+                && is_shadow_table(name, &found.virtual_tables))
+        {
             continue;
         }
         if found.virtual_tables.contains(name) {
@@ -1177,7 +1192,11 @@ async fn table_columns(conn: &libsql::Connection, table: &str) -> Result<Vec<Str
 /// matches.
 ///
 /// A database that holds no schema objects at all (no table, index, view or
-/// trigger) is new, and the DDL creates every one. Any other database must
+/// trigger) is new, and the DDL creates every one. Any other database is first
+/// placed by its shape level ([`super::shape_level::place`]), and one refused
+/// for its level is reported with that reason alone. One whose shape matches no
+/// release is compared as below, and refused as an unknown shape when the
+/// comparison finds nothing. Any other database must
 /// hold exactly the expected tables: a table this build adds is missing from
 /// every database an earlier build created, and creating it would rewrite that
 /// file only for the open to fail later, on rows or rules the earlier build
@@ -1201,6 +1220,13 @@ async fn find_shape_mismatch(
     if !found.any {
         return Ok(None);
     }
+    let unknown_shape = match super::shape_level::place(conn).await? {
+        super::shape_level::Placement::Refused(refusal) => {
+            return Ok(Some(SchemaMismatch::of_level(refusal)));
+        }
+        super::shape_level::Placement::Unknown(hash) => Some(hash),
+        super::shape_level::Placement::Build(_) | super::shape_level::Placement::Undecided => None,
+    };
     let shadow_owners: BTreeSet<String> = expected
         .virtual_tables
         .intersection(&found.virtual_tables)
@@ -1209,7 +1235,10 @@ async fn find_shape_mismatch(
     let actual: BTreeSet<String> = found
         .tables
         .into_iter()
-        .filter(|t| expected.table_names.contains(t) || !is_shadow_table(t, &shadow_owners))
+        .filter(|t| {
+            t != super::shape_level::TABLE
+                && (expected.table_names.contains(t) || !is_shadow_table(t, &shadow_owners))
+        })
         .collect();
     let missing_tables: Vec<String> = expected.table_names.difference(&actual).cloned().collect();
     let unexpected_tables: Vec<String> =
@@ -1218,9 +1247,15 @@ async fn find_shape_mismatch(
     if missing_tables.is_empty() && unexpected_tables.is_empty() && tables.is_empty() {
         let core_types = find_core_type_mismatches(conn).await?;
         if core_types.is_empty() {
-            return Ok(None);
+            // The tables and core types match, but the shape hash is no
+            // release's: a difference this comparison does not read, such as a
+            // core type's relationships.
+            return Ok(unknown_shape.map(|hash| {
+                SchemaMismatch::of_level(super::shape_level::LevelRefusal::UnknownShape { hash })
+            }));
         }
         return Ok(Some(SchemaMismatch {
+            level: None,
             missing_tables,
             unexpected_tables,
             tables,
@@ -1228,6 +1263,7 @@ async fn find_shape_mismatch(
         }));
     }
     Ok(Some(SchemaMismatch {
+        level: None,
         missing_tables,
         unexpected_tables,
         tables,
@@ -1301,6 +1337,9 @@ pub struct TableShapeMismatch {
 /// this as a stop condition rather than a transient failure worth retrying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaMismatch {
+    /// Why the database is refused for its shape level, when it is. The
+    /// shape is not compared then, so the other four are empty.
+    pub level: Option<super::shape_level::LevelRefusal>,
     /// Tables this build creates that the database lacks, by name.
     pub missing_tables: Vec<String>,
     /// Tables the database holds that this build does not create, by name.
@@ -1315,6 +1354,18 @@ pub struct SchemaMismatch {
 }
 
 impl SchemaMismatch {
+    /// A refusal for the database's shape level alone: the shape is not
+    /// compared.
+    fn of_level(refusal: super::shape_level::LevelRefusal) -> Self {
+        SchemaMismatch {
+            level: Some(refusal),
+            missing_tables: Vec::new(),
+            unexpected_tables: Vec::new(),
+            tables: Vec::new(),
+            core_types: Vec::new(),
+        }
+    }
+
     /// The `SchemaMismatch` anywhere in `err`'s cause chain, if there is one.
     /// Callers wrap [`create_schema`]'s error in their own context on the way
     /// up, so the mismatch is rarely the outermost error.
@@ -1326,6 +1377,9 @@ impl SchemaMismatch {
 
 impl fmt::Display for SchemaMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(level) = &self.level {
+            return write!(f, "{level}");
+        }
         write!(
             f,
             "this database was created by a different version of NodeSpace and does not \
@@ -1391,12 +1445,20 @@ mod tests {
         db.connect().unwrap()
     }
 
+    /// Create this build's schema on `conn`, as an earlier build would have
+    /// left it: with no stored shape level, so the database is placed by its
+    /// shape hash and refused by the shape check.
+    async fn create_as_an_earlier_build(conn: &libsql::Connection) {
+        create_schema(conn).await.unwrap();
+        conn.execute("DROP TABLE database_shape", ()).await.unwrap();
+    }
+
     /// Build a database with the full current schema, then rebuild
     /// `relationship` without `reverse_relationship_type` — an old-shape
     /// database, carrying a row so the rebuild is not trivially empty.
     async fn old_shape_database(path: &std::path::Path) {
         let conn = open(path).await;
-        create_schema(&conn).await.unwrap();
+        create_as_an_earlier_build(&conn).await;
         conn.execute_batch(&format!(
             "INSERT INTO node (id, node_type, created_at, modified_at) VALUES ('a', 'text', 't', 't');
              INSERT INTO node (id, node_type, created_at, modified_at) VALUES ('b', 'text', 't', 't');
@@ -1429,6 +1491,7 @@ mod tests {
         assert_eq!(
             mismatch,
             &SchemaMismatch {
+                level: None,
                 missing_tables: vec![],
                 unexpected_tables: vec![],
                 tables: vec![TableShapeMismatch {
@@ -1465,7 +1528,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("extra.db");
         let conn = open(&path).await;
-        create_schema(&conn).await.unwrap();
+        create_as_an_earlier_build(&conn).await;
         conn.execute("ALTER TABLE conflict ADD COLUMN retired_field TEXT", ())
             .await
             .unwrap();
@@ -1475,6 +1538,7 @@ mod tests {
         assert_eq!(
             mismatch,
             &SchemaMismatch {
+                level: None,
                 missing_tables: vec![],
                 unexpected_tables: vec![],
                 tables: vec![TableShapeMismatch {
@@ -1525,7 +1589,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing-tables.db");
         let conn = open(&path).await;
-        create_schema(&conn).await.unwrap();
+        create_as_an_earlier_build(&conn).await;
         conn.execute_batch(
             "DROP TABLE structural_rule;
              DROP TABLE type_ancestry;",
@@ -1544,6 +1608,7 @@ mod tests {
         assert_eq!(
             mismatch,
             &SchemaMismatch {
+                level: None,
                 missing_tables: vec!["structural_rule".to_string(), "type_ancestry".to_string()],
                 unexpected_tables: vec![],
                 tables: vec![],
@@ -1567,7 +1632,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("extra-table.db");
         let conn = open(&path).await;
-        create_schema(&conn).await.unwrap();
+        create_as_an_earlier_build(&conn).await;
         conn.execute("CREATE TABLE retired_table (id TEXT PRIMARY KEY)", ())
             .await
             .unwrap();
@@ -1577,6 +1642,7 @@ mod tests {
         assert_eq!(
             mismatch,
             &SchemaMismatch {
+                level: None,
                 missing_tables: vec![],
                 unexpected_tables: vec!["retired_table".to_string()],
                 tables: vec![],
@@ -1658,7 +1724,15 @@ mod tests {
             .filter(|t| !is_shadow_table(t, &listed.virtual_tables))
             .cloned()
             .collect();
-        assert_eq!(own, expected.table_names);
+        assert!(
+            own.contains(super::super::shape_level::TABLE),
+            "a new database records its shape level"
+        );
+        let shape: BTreeSet<String> = own
+            .into_iter()
+            .filter(|t| t != super::super::shape_level::TABLE)
+            .collect();
+        assert_eq!(shape, expected.table_names);
         for shadow in ["node_title_fts_data", "vec_embeddings_chunks"] {
             assert!(listed.tables.contains(shadow), "{shadow} missing");
         }
@@ -1672,7 +1746,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("other-vtab.db");
         let conn = open(&path).await;
-        create_schema(&conn).await.unwrap();
+        create_as_an_earlier_build(&conn).await;
         conn.execute("CREATE VIRTUAL TABLE retired USING fts5(body)", ())
             .await
             .unwrap();

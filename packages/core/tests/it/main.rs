@@ -78,6 +78,7 @@ mod schema_relationship_declarations_test;
 mod schema_test;
 mod search_result_scaling_test;
 mod seeded_links_test;
+mod shape_level_test;
 mod shape_record_test;
 mod sibling_order_rebalance_test;
 mod skill_applies_to_test;

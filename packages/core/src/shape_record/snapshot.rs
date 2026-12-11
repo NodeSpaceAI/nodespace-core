@@ -8,6 +8,7 @@
 //! ```text
 //! {
 //!   "formatVersion": 1,
+//!   "level":   the shape level the change log gives this snapshot,
 //!   "hash":    canonical hash of "tables" and "schemas" (see below),
 //!   "tables":  { name: { "columns": [...], "virtual": bool } },
 //!   "schemas": { type id: { name, fields{}, relationships{}, extends,
@@ -443,8 +444,10 @@ pub fn shape_hash(tables: &Value, schemas: &Value) -> String {
     format!("{:x}", Sha256::digest(canonical_compact(&whole).as_bytes()))
 }
 
-/// Puts the pieces together: the snapshot document, hash included.
+/// Puts the pieces together: the snapshot document, hash included. `level` is
+/// the shape level the change log gives it, which the hash does not cover.
 pub fn assemble(
+    level: u32,
     tables: &[TableRow],
     schemas: &[SchemaNode],
     registry: Value,
@@ -454,6 +457,7 @@ pub fn assemble(
     let schemas = schemas_view(schemas);
     json!({
         "formatVersion": FORMAT_VERSION,
+        "level": level,
         "hash": shape_hash(&tables, &schemas),
         "tables": tables,
         "schemas": schemas,
@@ -473,11 +477,15 @@ pub fn core_seed_templates() -> Vec<NodeTemplate> {
 }
 
 /// The snapshot of this build, as the canonical text committed in
-/// `shape-record/current.json`.
+/// `shape-record/current.json`. Its level is the build level the embedded
+/// change log gives.
 pub async fn generate() -> Result<String> {
+    let log = super::change_log::ChangeLog::parse(super::EMBEDDED_CHANGE_LOG)
+        .map_err(anyhow::Error::msg)?;
     let tables = crate::db::schema::built_in_tables().await?;
     let seeded = seeded_view(&core_seed_templates())?;
     let snapshot = assemble(
+        super::change_log::build_level(&log),
         &tables,
         &crate::models::core_schemas::get_core_schemas(),
         registry_view(),
@@ -634,6 +642,7 @@ mod tests {
     fn the_hash_recorded_in_a_snapshot_matches_its_content() {
         let tables = tables_view(&[("node".to_string(), vec!["id".to_string()], false)]);
         let snapshot = assemble(
+            0,
             &[("node".to_string(), vec!["id".to_string()], false)],
             &[task()],
             json!({}),

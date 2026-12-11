@@ -5,6 +5,7 @@ pub mod fractional_ordering;
 pub(crate) mod json_path;
 pub mod required_extensions;
 pub mod schema;
+pub mod shape_level;
 mod sqlite_store;
 
 pub use error::DatabaseError;

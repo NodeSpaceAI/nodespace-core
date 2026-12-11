@@ -4822,13 +4822,19 @@ impl SqliteStore {
     /// All schemas, each filled from its declaration edges (one batched
     /// query — no per-schema round trip).
     pub async fn get_all_schemas(&self) -> Result<Vec<crate::models::SchemaNode>> {
-        // Drain and drop the cursor before `get_all_schema_declarations` checks out
-        // a second reader connection — see `ReadRows` in `connections.rs`.
+        let conn = self.read().await?;
+        Self::schemas_on(conn.connection()).await
+    }
+
+    /// All schemas on `conn`, each filled from its declaration edges. Reads
+    /// only, so it also serves a database being checked before it is opened
+    /// for writing. A schema node this build cannot read is skipped.
+    pub(crate) async fn schemas_on(
+        conn: &libsql::Connection,
+    ) -> Result<Vec<crate::models::SchemaNode>> {
         let mut nodes = Vec::new();
         {
-            let mut rows = self
-                .read()
-                .await?
+            let mut rows = conn
                 .query(
                     &format!(
                         "SELECT * FROM node WHERE {} ORDER BY id",
@@ -4847,7 +4853,7 @@ impl SqliteStore {
             }
         }
 
-        let mut declarations = self.get_all_schema_declarations().await?;
+        let mut declarations = Self::schema_declarations_on(conn).await?;
         let mut schemas = Vec::with_capacity(nodes.len());
         for node in nodes {
             let own = declarations.remove(&node.id).unwrap_or_default();

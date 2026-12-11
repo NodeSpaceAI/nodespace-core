@@ -1905,6 +1905,12 @@ impl NodeService {
         }
 
         Self::seed_core_schemas_if_needed(store).await?;
+        // The shape hash covers the tables and the core schemas, which seeding
+        // has just brought up to this build.
+        store
+            .refresh_stored_shape_hash()
+            .await
+            .map_err(|e| NodeServiceError::initialization_error(format!("{e:#}")))?;
 
         let service = Self {
             store: Arc::clone(store),

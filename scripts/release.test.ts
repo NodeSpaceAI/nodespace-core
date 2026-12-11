@@ -289,7 +289,7 @@ describe("runReleaseSteps order", () => {
     const config = { version: "0.3.12" } as { version: string; target?: string };
     expect(await runReleaseSteps(config, false, s)).toBe(true);
     expect(calls.filter((c) => !c.startsWith("files:"))).toEqual(STEPS);
-    expect(calls).toContain("files:snap.json");
+    expect(calls).toContain("files:snap.json,packages/core/shape-record/releases.json");
     expect(config.target).toBe("sha");
   });
 

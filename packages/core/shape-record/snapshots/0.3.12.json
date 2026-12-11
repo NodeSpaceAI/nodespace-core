@@ -1,6 +1,7 @@
 {
   "formatVersion": 1,
   "hash": "81645863a88501cd63bea9f0c9a7c755f1fc4689faa43982161d4185cbda4b0e",
+  "level": 1,
   "registry": {
     "agent-guidance": {
       "abstract": false,
