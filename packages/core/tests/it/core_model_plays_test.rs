@@ -2125,8 +2125,10 @@ async fn started_at_is_stamped_on_the_first_start() -> Result<()> {
 }
 
 /// A change applied from another device keeps the dates its sender sent:
-/// a replicated write stamps neither `started_at` nor `completed_at`, on an
-/// update or a create, and an ordinary write still stamps both.
+/// a write with `skip_date_stamps` stamps neither `started_at` nor
+/// `completed_at`, on an update or a create. That flag alone decides it: a
+/// write that skips every other rule (the author links among them, as core's
+/// seeding does) and an ordinary write still stamp.
 #[tokio::test]
 async fn a_replicated_write_keeps_the_dates_it_was_sent_with() -> Result<()> {
     let h = Harness::start().await?;
@@ -2138,10 +2140,8 @@ async fn a_replicated_write_keeps_the_dates_it_was_sent_with() -> Result<()> {
         h.service
             .with_client("apply")
             .with_write_context(nodespace_core::db::WriteContext {
-                skip_playbook_triggers: true,
-                skip_invariant_rules: true,
-                skip_author_links: true,
                 skip_date_stamps: true,
+                ..Default::default()
             });
     let apply = |id: &str, properties: Value| {
         let id = id.to_string();
@@ -2204,6 +2204,26 @@ async fn a_replicated_write_keeps_the_dates_it_was_sent_with() -> Result<()> {
     let local = h.task().await?;
     h.set_status(&local, "done").await?;
     assert_eq!(dates(&local).await?, (None, Some(json!(today))));
+
+    // So does a write that skips every other rule but keeps the date stamps.
+    let unsigned = h
+        .service
+        .with_write_context(nodespace_core::db::WriteContext {
+            skip_playbook_triggers: true,
+            skip_invariant_rules: true,
+            skip_author_links: true,
+            skip_date_stamps: false,
+        });
+    let seeded_like = h.task().await?;
+    let node = unsigned.get_node(&seeded_like).await?.expect("node exists");
+    unsigned
+        .update_node(
+            &seeded_like,
+            node.version,
+            NodeUpdate::default().with_properties(json!({ "status": "in_progress" })),
+        )
+        .await?;
+    assert_eq!(dates(&seeded_like).await?, (Some(json!(today)), None));
     h.stop().await;
     Ok(())
 }
