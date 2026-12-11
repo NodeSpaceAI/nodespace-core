@@ -21,8 +21,8 @@ Include this as Step 0 in your plan:
   Step 0: Complete startup sequence
     - git status (commit any pending changes), on the primary checkout
     - git fetch origin && git pull origin main
-    - EnterWorktree({name: "issue-<N>-brief-desc"})  (the tool owns the location and branch name)
-    - bun install
+    - bun run worktree issue-<N>-brief-desc  (creates .worktrees/<name> on worktree-<name> and installs;
+      a Claude Code session then enters it with EnterWorktree({path: "<printed path>"}))
     - bun run test  →  record baseline
     - claim the task in NodeSpace (start it with the version you read)
 
@@ -33,7 +33,7 @@ Also include at the end of the plan:
     - git push origin HEAD:issue-<N>-brief-desc  (lint only)
     - gh pr create --head issue-<N>-brief-desc
     - after the user approves the merge: bun run merge <PR#>,
-      then ExitWorktree({action: "remove", discard_changes: true})
+      then bun run worktree remove issue-<N>-brief-desc from the primary checkout
 
 Inline the standards the implementing agent needs as well.
 

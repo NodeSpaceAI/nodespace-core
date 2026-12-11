@@ -113,6 +113,10 @@ describe("invalidNameReason", () => {
     expect(invalidNameReason("-x")).not.toBeNull();
     expect(invalidNameReason("_gate")).toContain("merge gate");
     expect(invalidNameReason("x".repeat(65))).not.toBeNull();
+    // Names git refuses as a branch: a clean refusal, not a raw git error.
+    expect(invalidNameReason("a..b")).not.toBeNull();
+    expect(invalidNameReason("x.lock")).not.toBeNull();
+    expect(invalidNameReason("x.")).not.toBeNull();
   });
 });
 

@@ -47,6 +47,9 @@ export function invalidNameReason(name: string): string | null {
   if (name.length > 64) return "a name is at most 64 characters";
   if (!/^[A-Za-z0-9._-]+$/.test(name)) return "a name takes letters, digits, '.', '_' and '-' only";
   if (name.startsWith(".") || name.startsWith("-")) return "a name starts with a letter, digit or '_'";
+  // The rest of git's branch-name rules (git check-ref-format) that these characters can break.
+  if (name.includes("..")) return "a name has no '..'";
+  if (name.endsWith(".") || name.endsWith(".lock")) return "a name does not end with '.' or '.lock'";
   if (RESERVED_NAMES.has(name)) return `'${name}' is reserved for the merge gate's checkout`;
   return null;
 }
