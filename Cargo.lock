@@ -3671,6 +3671,7 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "dirs 5.0.1",
+ "flate2",
  "hyper-util",
  "image",
  "libc",

@@ -96,6 +96,11 @@ pub struct LastUpgrade {
 
 /// The level this build ships.
 pub fn build_level() -> Result<u32> {
+    Ok(shipped_level()? + crate::db::upgrade::rehearsal::extra_levels())
+}
+
+/// The level the embedded snapshot records, without a rehearsal's levels.
+fn shipped_level() -> Result<u32> {
     embedded_shape_level().context("The embedded shape snapshot records no shape level")
 }
 
@@ -107,7 +112,7 @@ pub fn build_hash() -> Result<String> {
 /// The lowest level this build can upgrade a database from
 /// ([`floor_of_level`]).
 pub fn floor_level() -> Result<u32> {
-    Ok(floor_of_level(build_level()?))
+    Ok(floor_of_level(shipped_level()?))
 }
 
 /// Why a database is refused for its level, before its shape is compared.
@@ -447,12 +452,16 @@ impl Ladder<'static> {
     /// This build's ladder, from the embedded shape record and the upgrade
     /// steps this build carries.
     pub(crate) fn of_this_build() -> Result<Self> {
+        use crate::db::upgrade::rehearsal;
+        let shipped = shipped_level()?;
+        let floor = floor_level()?;
+        let build_hash = build_hash()?;
         Ok(Ladder {
             build: build_level()?,
-            floor: floor_level()?,
-            build_hash: build_hash()?,
-            releases: embedded_releases(),
-            steps: crate::db::upgrade::STEPS,
+            floor,
+            releases: rehearsal::releases(embedded_releases(), shipped, floor, &build_hash),
+            build_hash,
+            steps: rehearsal::steps(crate::db::upgrade::STEPS, shipped),
         })
     }
 }

@@ -10,6 +10,12 @@
 //! a `migrate` or `rebuild` change above the floor has no step, or a step names
 //! no such change ([`crate::shape_record::change_log::step_problems`]). A step
 //! at or below the floor is deleted in the release that raises it.
+//!
+//! The daemon's upgrade tests run every step against each fixture database in
+//! `shape-record/fixtures/`, made by running an earlier release
+//! (`bun run upgrade:fixtures`), and the gate fails while step N has no
+//! fixture of the newest release below level N
+//! ([`crate::shape_record::gate::fixture_problems`]).
 
 use anyhow::{Context, Result};
 use futures::future::BoxFuture;

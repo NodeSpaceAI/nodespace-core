@@ -29,3 +29,4 @@ mod sigterm_during_model_load;
 mod single_instance;
 mod system_field_grpc_test;
 mod unrecognized_flag;
+mod upgrade_fixtures;

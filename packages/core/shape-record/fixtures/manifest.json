@@ -1,0 +1,88 @@
+{
+  "fixtures": [
+    {
+      "release": "0.3.16",
+      "level": 2,
+      "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
+      "file": "0.3.16.sqlite.gz",
+      "nodes": [
+        {
+          "id": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d",
+          "nodeType": "text",
+          "content": "Upgrade fixture page"
+        },
+        {
+          "id": "3f0d77fd-33be-4ad5-bfb6-a7f33fe41988",
+          "nodeType": "text",
+          "content": "A first child of the page",
+          "parent": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d"
+        },
+        {
+          "id": "2b211ca2-3806-44f2-997e-92e1f984e52e",
+          "nodeType": "text",
+          "content": "A second child, with a [link](https://example.com)",
+          "parent": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d"
+        },
+        {
+          "id": "617e5b04-da3c-4efb-a04d-91f2a687ae65",
+          "nodeType": "task",
+          "content": "An upgrade fixture task",
+          "status": "in_progress"
+        }
+      ],
+      "editedSeed": {
+        "id": "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c01",
+        "nodeType": "skill",
+        "content": "A built-in skill the person rewrote"
+      },
+      "comments": [
+        {
+          "on": "56780ccf-4a9e-4e2a-b80a-d2415fa0f37d",
+          "content": "A comment on the page"
+        }
+      ]
+    },
+    {
+      "release": "0.3.17",
+      "level": 2,
+      "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
+      "file": "0.3.17.sqlite.gz",
+      "nodes": [
+        {
+          "id": "7f3244dc-76c1-462b-90da-45fe481d07b5",
+          "nodeType": "text",
+          "content": "Upgrade fixture page"
+        },
+        {
+          "id": "8cd070bc-2b41-41ac-9b51-af06a6d88ca0",
+          "nodeType": "text",
+          "content": "A first child of the page",
+          "parent": "7f3244dc-76c1-462b-90da-45fe481d07b5"
+        },
+        {
+          "id": "09468990-4de3-42fd-84bf-f4e87f711537",
+          "nodeType": "text",
+          "content": "A second child, with a [link](https://example.com)",
+          "parent": "7f3244dc-76c1-462b-90da-45fe481d07b5"
+        },
+        {
+          "id": "f3ea55b5-e0ec-4123-8f29-9c70f93e1a5e",
+          "nodeType": "task",
+          "content": "An upgrade fixture task",
+          "status": "in_progress"
+        }
+      ],
+      "editedSeed": {
+        "id": "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a",
+        "nodeType": "skill",
+        "content": "A built-in skill the person rewrote"
+      },
+      "comments": [
+        {
+          "on": "7f3244dc-76c1-462b-90da-45fe481d07b5",
+          "content": "A comment on the page"
+        }
+      ]
+    }
+  ]
+}

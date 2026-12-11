@@ -46,6 +46,26 @@ fn releases() -> Result<Vec<(String, String)>, String> {
     Ok(releases)
 }
 
+/// The releases with a fixture database, as `fixtures/manifest.json` names
+/// them; none when there is no manifest.
+fn fixtures() -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        fixtures: Vec<Fixture>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        release: String,
+    }
+    let path = dir().join("fixtures").join("manifest.json");
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let manifest: Manifest = serde_json::from_str(&read(path.clone())?)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(manifest.fixtures.into_iter().map(|f| f.release).collect())
+}
+
 /// Write `releases.json`, the release index, from the release snapshots.
 fn write_index() -> Result<(), String> {
     let index = release_index(&releases()?)?;
@@ -57,6 +77,7 @@ fn write_index() -> Result<(), String> {
 async fn run(args: &[String]) -> Result<(), String> {
     let generated = generate().await.map_err(|e| format!("{e:#}"))?;
     let steps = step_refs(STEPS);
+    let fixtures = fixtures()?;
     match args.first().map(String::as_str) {
         Some("generate") => {
             fs::write(dir().join("current.json"), &generated).map_err(|e| e.to_string())?;
@@ -74,6 +95,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                 change_log: &change_log,
                 index: &index,
                 steps: &steps,
+                fixtures: &fixtures,
             });
             if problems.is_empty() {
                 println!("shape-record: the snapshot and the change log are in step");
@@ -103,6 +125,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                     change_log: &change_log,
                     index: &index,
                     steps: &steps,
+                    fixtures: &fixtures,
                 },
                 name,
             );
