@@ -472,6 +472,19 @@ pub async fn build_database_services(
             })?;
     }
 
+    // The upgrade runner, before the store opens the database: a database
+    // below this build's shape level and at or above its floor is backed up
+    // into the state directory and upgraded here, and only here. Its refusals
+    // are `SchemaMismatch` errors, recorded like any incompatible database.
+    let backups_dir = crate::nodespace_dir()
+        .map(|dir| dir.join("backups"))
+        .unwrap_or_else(|_| db_path.with_file_name("backups"));
+    nodespace_core::db::upgrade::upgrade_if_needed(
+        db_path,
+        &nodespace_core::db::upgrade::UpgradeSettings::new(backups_dir, env!("CARGO_PKG_VERSION")),
+    )
+    .await?;
+
     let mut store = Arc::new(
         SqliteStore::new(db_path.to_path_buf())
             .await

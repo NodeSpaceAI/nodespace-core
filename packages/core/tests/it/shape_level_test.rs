@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use nodespace_core::db::schema::SchemaMismatch;
-use nodespace_core::db::shape_level::{build_hash, build_level, LevelRefusal, ShapeLevel};
+use nodespace_core::db::shape_level::{
+    build_hash, build_level, LastUpgrade, LevelRefusal, ShapeLevel,
+};
 use nodespace_core::db::SqliteStore;
 use nodespace_core::services::NodeService;
 use sha2::{Digest, Sha256};
@@ -74,7 +76,36 @@ async fn a_new_database_records_the_build_level() -> Result<()> {
             level: build_level()?,
             hash: build_hash()?,
             stored: true,
+            last_upgrade: None,
         }
+    );
+    Ok(())
+}
+
+/// The extension point that reports the shape level also reports the last
+/// upgrade the runner recorded in the database.
+#[tokio::test]
+async fn the_shape_level_reports_the_last_upgrade() -> Result<()> {
+    let (_dir, path) = created_database().await?;
+    let to = build_level()?;
+    alter(
+        &path,
+        &format!(
+            "UPDATE database_shape SET upgraded_from = {}, \
+             upgraded_at = '2027-01-02T03:04:05+00:00', backup_path = '/backups/b';",
+            to.saturating_sub(1)
+        ),
+    )
+    .await?;
+    let store = SqliteStore::new(path).await?;
+    assert_eq!(
+        store.shape_level().await?.last_upgrade,
+        Some(LastUpgrade {
+            from: to.saturating_sub(1),
+            to,
+            upgraded_at: "2027-01-02T03:04:05+00:00".to_string(),
+            backup_path: "/backups/b".to_string(),
+        })
     );
     Ok(())
 }
@@ -92,6 +123,7 @@ async fn a_database_without_a_level_is_placed_by_its_hash_and_left_as_it_is() ->
             level: build_level()?,
             hash: build_hash()?,
             stored: false,
+            last_upgrade: None,
         }
     );
     drop(store);
@@ -135,7 +167,7 @@ async fn a_database_at_a_higher_level_is_refused_and_not_written_to() -> Result<
 }
 
 /// A database below this build's floor is refused, with a message naming a
-/// release that can open it.
+/// release whose floor reaches its level, one that can upgrade it.
 #[tokio::test]
 async fn a_database_below_the_floor_is_refused_naming_a_release() -> Result<()> {
     if build_level()? == 0 {
@@ -153,7 +185,18 @@ async fn a_database_below_the_floor_is_refused_naming_a_release() -> Result<()> 
         panic!("expected a refusal below the floor, got {refusal:?}");
     };
     assert_eq!(*level, lower);
-    assert!(refusal.to_string().contains("open it with"), "{refusal}");
+    let LevelRefusal::BelowFloor { releases, .. } = &refusal else {
+        unreachable!()
+    };
+    let latest = releases
+        .last()
+        .expect("a release whose floor reaches the level");
+    assert!(
+        refusal.to_string().contains(&format!(
+            "open it first with NodeSpace {latest}, which can upgrade it"
+        )),
+        "{refusal}"
+    );
     Ok(())
 }
 
@@ -218,6 +261,7 @@ async fn the_stored_hash_follows_what_seeding_took_up() -> Result<()> {
             level: build_level()?,
             hash: build_hash()?,
             stored: true,
+            last_upgrade: None,
         }
     );
     drop(store);

@@ -2,10 +2,11 @@
 import type { IncompatibleDatabaseKind } from './incompatible-database-kind';
 
 /**
- * The daemon's default database was created by a different version of
- * NodeSpace and does not match this version's schema. NodeSpace does
- * not migrate databases, so the only way forward is to move the file aside
- * and start with a fresh one.
+ * The daemon's default database could not be opened by this version of
+ * NodeSpace: it was made by a newer or much older release, holds a shape no
+ * release made, or could not be upgraded. The detail says which, and what to
+ * do; for a shape no release made, the only way forward is to move the file
+ * aside and start with a fresh one.
  */
 export type IncompatibleDatabase = {
   /**

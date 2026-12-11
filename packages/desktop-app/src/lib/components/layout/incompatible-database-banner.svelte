@@ -2,9 +2,9 @@
   Incompatible database banner.
 
   Shown instead of the generic "background service is not running" banner when
-  the daemon stopped because its database was created by a different version
-  of NodeSpace. NodeSpace does not migrate databases, so Retry cannot help: the
-  way forward is to move that database aside and start fresh. This banner says
+  the daemon stopped because it could not open or upgrade its database. The
+  daemon's upgrade runner already ran, so Retry cannot help: the way forward is
+  to move that database aside and start fresh. This banner says
   so and offers exactly that, behind a confirm step that states where the old
   file goes. Nothing is deleted.
 -->

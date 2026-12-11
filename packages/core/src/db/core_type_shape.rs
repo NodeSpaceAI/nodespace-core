@@ -5,8 +5,9 @@
 //! never rewritten, so a database an earlier build created keeps that
 //! build's core types. Opening it would leave `task` without a field this
 //! build writes, or leave a type this build ships as a core type held by a
-//! schema a user or an installer created under the same id. Neither can be
-//! carried forward: NodeSpace does not migrate databases.
+//! schema a user or an installer created under the same id. Neither is carried
+//! forward here: only the upgrade runner ([`super::upgrade`]) moves a database
+//! from an older shape, and it runs before this check.
 //!
 //! So a database that already holds schema nodes must hold, for every core
 //! type it has, a core schema whose fields are the ones this build declares.

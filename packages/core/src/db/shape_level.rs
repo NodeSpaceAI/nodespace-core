@@ -5,7 +5,8 @@
 //! before it when that release shipped a `rebuild` or `migrate` change
 //! (`shape_record::change_log::level_of_release`). A database records its
 //! level and the shape hash it holds in one row of [`TABLE`], written when
-//! this build creates the database. Once core schemas are seeded on open, the
+//! this build creates the database and by each upgrade step, which records the
+//! last upgrade there too. Once core schemas are seeded on open, the
 //! stored hash is brought up to the shape the database then holds
 //! (`refresh_stored_hash`), since an `additive` or `reconcile` change raises
 //! no level.
@@ -15,7 +16,8 @@
 //! hash leaves it out. So a database an earlier build created, which has no
 //! such row, keeps the shape and the hash it had, and is placed instead by
 //! matching its measured shape hash to the release index
-//! (`shape_record::embedded_releases`).
+//! (`shape_record::embedded_releases`). Only releases at or below
+//! `HIGHEST_UNRECORDED_LEVEL` made such a database, so only they are matched.
 //!
 //! An open places the database before it writes anything ([`place`]):
 //!
@@ -23,17 +25,19 @@
 //!   before its hash is compared: this build cannot know a newer shape;
 //! - a measured shape that no release made at the stored level means the
 //!   database does not hold the shape it records: it is refused as damaged;
-//! - a level below this build's floor is refused, naming the releases that
-//!   made a database of that shape;
-//! - a level between the floor and this build's waits for the upgrade runner,
-//!   and until then is left to the shape check, which refuses it;
+//! - a level below this build's floor is refused, naming the releases whose
+//!   floor reaches it, which can upgrade it;
+//! - a level between the floor and this build's is upgraded by the runner
+//!   ([`crate::db::upgrade`]) before the daemon opens it; any other open
+//!   refuses it as needing an upgrade;
 //! - a level equal to this build's goes on to the shape check;
 //! - a database with no stored level whose hash matches neither this build nor
 //!   any release goes to the shape check, and is refused as an unknown shape
 //!   when the shape check finds no difference of its own to report.
 //!
-//! The floor is the lowest level this build can upgrade from. No upgrade step
-//! exists yet, so it is this build's own level.
+//! The floor is the lowest level this build can upgrade from: two shape
+//! changes below its level, and never below the level of the release that
+//! ships the runner (`shape_record::change_log::floor_of_level`).
 //!
 //! [Automatic upgrade of a local database]: nodespace://6e478a5a-8a51-461a-b3f8-6d62a99d1de8
 
@@ -41,7 +45,9 @@ use std::fmt;
 
 use anyhow::{Context, Result};
 
-use crate::shape_record::identify::measure;
+use crate::db::upgrade::Step;
+use crate::shape_record::change_log::{floor_of_level, HIGHEST_UNRECORDED_LEVEL};
+use crate::shape_record::identify::{measure, MeasuredShape};
 use crate::shape_record::{embedded_releases, embedded_shape_hash, embedded_shape_level, Release};
 
 /// The table that holds a database's shape level, in one row.
@@ -49,10 +55,15 @@ pub const TABLE: &str = "database_shape";
 
 /// The level and hash this build records in a database it creates, in the one
 /// row (`id = 1`) of [`TABLE`].
-const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS database_shape (
-    id    INTEGER PRIMARY KEY CHECK (id = 1),
-    level INTEGER NOT NULL,
-    hash  TEXT    NOT NULL
+/// After an upgrade, the row also records the level it started from, when it
+/// ran and where the backup of the database as it was is kept.
+pub(crate) const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS database_shape (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    level         INTEGER NOT NULL,
+    hash          TEXT    NOT NULL,
+    upgraded_from INTEGER,
+    upgraded_at   TEXT,
+    backup_path   TEXT
 ) STRICT";
 
 /// The shape level of a database, and the shape hash that goes with it.
@@ -64,6 +75,21 @@ pub struct ShapeLevel {
     /// Whether the database records the level itself. `false` for a database
     /// an earlier build created, placed by its shape hash.
     pub stored: bool,
+    /// The last upgrade the runner made to the database, if it made one.
+    pub last_upgrade: Option<LastUpgrade>,
+}
+
+/// An upgrade the runner made: the level it started from, the level it brought
+/// the database to, when, and where it kept the backup of the database as it
+/// was before.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastUpgrade {
+    pub from: u32,
+    pub to: u32,
+    /// RFC 3339, in UTC.
+    pub upgraded_at: String,
+    pub backup_path: String,
 }
 
 /// The level this build ships.
@@ -76,10 +102,10 @@ pub fn build_hash() -> Result<String> {
     embedded_shape_hash().context("The embedded shape snapshot records no shape hash")
 }
 
-/// The lowest level this build can upgrade a database from. No upgrade step
-/// exists yet, so a build opens only its own level.
+/// The lowest level this build can upgrade a database from
+/// ([`floor_of_level`]).
 pub fn floor_level() -> Result<u32> {
-    build_level()
+    Ok(floor_of_level(build_level()?))
 }
 
 /// Why a database is refused for its level, before its shape is compared.
@@ -88,8 +114,8 @@ pub enum LevelRefusal {
     /// A newer release made it.
     Newer { level: u32, build: u32 },
     /// It is older than this build can upgrade. `releases` names the releases
-    /// that made a database of its shape, oldest first; empty when its shape is
-    /// not one the index lists.
+    /// that can upgrade it, those whose floor reaches its level, oldest first;
+    /// empty when the index lists none.
     BelowFloor {
         level: u32,
         floor: u32,
@@ -101,6 +127,26 @@ pub enum LevelRefusal {
     /// It records no level, and its shape hash is neither this build's nor
     /// any release's.
     UnknownShape { hash: String },
+    /// It is below this build's level and at or above its floor: only the
+    /// upgrade runner, which a daemon runs before it opens a database, may
+    /// open it.
+    NeedsUpgrade { level: u32, build: u32 },
+    /// The upgrade-in-progress marker is beside it: another process is
+    /// upgrading it.
+    UpgradeRunning,
+    /// An upgrade of it started and did not finish: the marker the runner
+    /// writes first is still beside it.
+    UpgradeInterrupted { from: u32, to: u32, backup: String },
+    /// Too little disk space for a backup and an upgrade: none was started.
+    NotEnoughSpace { needed: u64, available: u64 },
+    /// The backup could not be made or verified: no upgrade was started.
+    BackupFailed { detail: String },
+    /// An upgrade step failed; its transaction was rolled back.
+    StepFailed {
+        level: u32,
+        detail: String,
+        backup: String,
+    },
 }
 
 impl fmt::Display for LevelRefusal {
@@ -125,8 +171,8 @@ impl fmt::Display for LevelRefusal {
                 match releases.last() {
                     Some(latest) => write!(
                         f,
-                        "open it with NodeSpace {latest}, or move it aside and start with a \
-                         fresh one"
+                        "open it first with NodeSpace {latest}, which can upgrade it, then \
+                         open it here again; or move it aside and start with a fresh one"
                     ),
                     None => write!(
                         f,
@@ -155,6 +201,42 @@ impl fmt::Display for LevelRefusal {
                 "this database holds a shape no release of NodeSpace made (shape {hash}). It \
                  has not been changed: move it aside and start with a fresh one"
             ),
+            LevelRefusal::NeedsUpgrade { level, build } => write!(
+                f,
+                "this database is at shape level {level} and needs an upgrade to shape level \
+                 {build}. It has not been changed: open it with the NodeSpace app, which \
+                 upgrades it"
+            ),
+            LevelRefusal::UpgradeRunning => write!(
+                f,
+                "this database is being upgraded by NodeSpace. It has not been changed: open \
+                 it again once the upgrade is done"
+            ),
+            LevelRefusal::UpgradeInterrupted { from, to, backup } => write!(
+                f,
+                "an upgrade of this database from shape level {from} to {to} did not finish. \
+                 A copy of it from before the upgrade is kept at {backup}"
+            ),
+            LevelRefusal::NotEnoughSpace { needed, available } => write!(
+                f,
+                "this database needs an upgrade, and there is not enough disk space to back \
+                 it up first ({needed} bytes needed, {available} available). It has not been \
+                 changed: free some space and open it again"
+            ),
+            LevelRefusal::BackupFailed { detail } => write!(
+                f,
+                "this database needs an upgrade, and its backup could not be made ({detail}). \
+                 It has not been changed and no upgrade was started"
+            ),
+            LevelRefusal::StepFailed {
+                level,
+                detail,
+                backup,
+            } => write!(
+                f,
+                "the upgrade of this database to shape level {level} failed ({detail}). A copy \
+                 of it from before the upgrade is kept at {backup}"
+            ),
         }
     }
 }
@@ -170,8 +252,11 @@ pub(crate) enum Placement {
     /// reports how it differs, and when it finds nothing, it is refused as
     /// [`LevelRefusal::UnknownShape`].
     Unknown(String),
-    /// Its shape cannot be read, or it waits for an upgrade this build cannot
-    /// run yet: the shape check decides, as for any other shape.
+    /// It is below this build's level and at or above its floor: the upgrade
+    /// runner takes it from `from` to the build.
+    Upgradable { from: u32 },
+    /// It records no level and its shape cannot be read: the shape check
+    /// decides, as for any other shape.
     Undecided,
 }
 
@@ -233,6 +318,80 @@ pub(crate) async fn record_build_level(conn: &libsql::Connection) -> Result<()> 
     Ok(())
 }
 
+/// Record `level` and `hash` in the database on `conn`, creating the table
+/// when the database has none: the last write of an upgrade step, inside its
+/// transaction.
+pub(crate) async fn record_level(conn: &libsql::Connection, level: u32, hash: &str) -> Result<()> {
+    conn.execute(CREATE_TABLE_SQL, ())
+        .await
+        .context("Failed to create the shape level table")?;
+    conn.execute(
+        "INSERT INTO database_shape (id, level, hash) VALUES (1, ?1, ?2) \
+         ON CONFLICT (id) DO UPDATE SET level = excluded.level, hash = excluded.hash",
+        libsql::params![i64::from(level), hash],
+    )
+    .await
+    .context("Failed to record the shape level")?;
+    Ok(())
+}
+
+/// Record a finished upgrade from `from` in the database on `conn`: when it
+/// ran and where the backup is.
+pub(crate) async fn record_upgrade(
+    conn: &libsql::Connection,
+    from: u32,
+    upgraded_at: &str,
+    backup_path: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE database_shape SET upgraded_from = ?1, upgraded_at = ?2, backup_path = ?3 \
+         WHERE id = 1",
+        libsql::params![i64::from(from), upgraded_at, backup_path],
+    )
+    .await
+    .context("Failed to record the upgrade")?;
+    Ok(())
+}
+
+/// The last upgrade the runner recorded in the database on `conn`, if any.
+pub(crate) async fn last_upgrade(conn: &libsql::Connection) -> Result<Option<LastUpgrade>> {
+    if !has_table(conn).await? {
+        return Ok(None);
+    }
+    let mut rows = conn
+        .query(
+            "SELECT level, upgraded_from, upgraded_at, backup_path FROM database_shape \
+             WHERE id = 1",
+            (),
+        )
+        .await
+        .context("Failed to read the last upgrade")?;
+    let Some(row) = rows
+        .next()
+        .await
+        .context("Failed to read the last upgrade")?
+    else {
+        return Ok(None);
+    };
+    let from: Option<i64> = row.get(1).context("Failed to read the last upgrade")?;
+    let (Some(from), Some(upgraded_at), Some(backup_path)) = (
+        from,
+        row.get::<Option<String>>(2)
+            .context("Failed to read the last upgrade")?,
+        row.get::<Option<String>>(3)
+            .context("Failed to read the last upgrade")?,
+    ) else {
+        return Ok(None);
+    };
+    let to: i64 = row.get(0).context("Failed to read the last upgrade")?;
+    Ok(Some(LastUpgrade {
+        from: u32::try_from(from).context("The recorded upgrade level is not a level")?,
+        to: u32::try_from(to).context("The stored shape level is not a level")?,
+        upgraded_at,
+        backup_path,
+    }))
+}
+
 /// Bring the stored hash of the database on `conn` up to the shape it holds,
 /// once seeding has run. An `additive` or `reconcile` change raises no level,
 /// and seeding takes it up on open, so the shape a database holds can move on
@@ -263,24 +422,45 @@ pub(crate) async fn refresh_stored_hash(conn: &libsql::Connection) -> Result<boo
 }
 
 /// What an open places a database against: this build's level, floor and
-/// hash, and the releases a database without a stored level can match.
-#[derive(Debug, Clone)]
+/// hash, the releases a database without a stored level can match, and the
+/// upgrade steps from the floor to the build.
+#[derive(Clone)]
 pub(crate) struct Ladder<'a> {
     pub build: u32,
     pub floor: u32,
     pub build_hash: String,
     pub releases: &'a [Release],
+    pub steps: &'a [Step],
 }
 
 impl Ladder<'static> {
-    /// This build's ladder, from the embedded shape record.
+    /// This build's ladder, from the embedded shape record and the upgrade
+    /// steps this build carries.
     pub(crate) fn of_this_build() -> Result<Self> {
         Ok(Ladder {
             build: build_level()?,
             floor: floor_level()?,
             build_hash: build_hash()?,
             releases: embedded_releases(),
+            steps: crate::db::upgrade::STEPS,
         })
+    }
+}
+
+impl Ladder<'_> {
+    /// Whether `hash` is a shape a database at `level` may hold: this build's
+    /// at the build level, or a release's at that level.
+    pub(crate) fn knows(&self, level: u32, hash: &str) -> bool {
+        (level == self.build && hash == self.build_hash)
+            || self
+                .releases
+                .iter()
+                .any(|r| r.level == level && r.hash == hash)
+    }
+
+    /// [`Self::knows`] for either form of a measured shape.
+    pub(crate) fn knows_measured(&self, level: u32, measured: &MeasuredShape) -> bool {
+        self.knows(level, &measured.hash) || self.knows(level, &measured.completed_hash)
     }
 }
 
@@ -300,6 +480,7 @@ pub(crate) async fn place_with(
         floor,
         ref build_hash,
         releases,
+        ..
     } = *ladder;
     let measured = measure(conn).await;
     let stored = match stored(conn).await {
@@ -332,12 +513,7 @@ pub(crate) async fn place_with(
             // `additive` or `reconcile` change raises no level, and seeding
             // takes it up on open, so the stored hash can be an earlier shape
             // of the same level than the one the database now holds.
-            let known_at_level = |h: &str| {
-                h == hash
-                    || (level == build && h == *build_hash)
-                    || releases.iter().any(|r| r.level == level && r.hash == h)
-            };
-            if !(known_at_level(&m.hash) || known_at_level(&m.completed_hash)) {
+            if !(m.is(&hash) || ladder.knows_measured(level, m)) {
                 return Ok(Placement::Refused(LevelRefusal::Damaged {
                     level: Some(level),
                     detail: format!(
@@ -353,10 +529,15 @@ pub(crate) async fn place_with(
             let Ok(measured) = measured else {
                 return Ok(Placement::Undecided);
             };
-            if measured.is(build_hash) {
+            // Only releases from before levels were recorded made a database
+            // without one; above their levels, one hash can mean two levels.
+            if build <= HIGHEST_UNRECORDED_LEVEL && measured.is(build_hash) {
                 (build, build_hash.clone(), false)
             } else {
-                match releases.iter().find(|r| r.hash == measured.hash) {
+                match releases
+                    .iter()
+                    .find(|r| r.level <= HIGHEST_UNRECORDED_LEVEL && r.hash == measured.hash)
+                {
                     Some(release) => (release.level, measured.hash, false),
                     None => return Ok(Placement::Unknown(measured.hash)),
                 }
@@ -371,17 +552,18 @@ pub(crate) async fn place_with(
             floor,
             releases: releases
                 .iter()
-                .filter(|r| r.hash == hash)
+                .filter(|r| r.floor <= level && level <= r.level)
                 .map(|r| r.name.clone())
                 .collect(),
         })
     } else if level < build {
-        Placement::Undecided
+        Placement::Upgradable { from: level }
     } else {
         Placement::Build(ShapeLevel {
             level,
             hash,
             stored: is_stored,
+            last_upgrade: None,
         })
     })
 }
@@ -413,6 +595,7 @@ mod tests {
         Release {
             name: name.to_string(),
             level,
+            floor: level,
             hash: hash.to_string(),
         }
     }
@@ -423,6 +606,7 @@ mod tests {
             floor: build,
             build_hash: build_hash.to_string(),
             releases,
+            steps: &[],
         }
     }
 
@@ -439,7 +623,8 @@ mod tests {
             Placement::Build(ShapeLevel {
                 level: build,
                 hash,
-                stored: true
+                stored: true,
+                last_upgrade: None,
             })
         );
     }
@@ -455,38 +640,50 @@ mod tests {
 
         let older = [release("0.0.1", 1, &measured.hash)];
         assert_eq!(
-            place_with(&conn, &ladder(3, "another", &older))
+            place_with(&conn, &ladder(2, "another", &older))
                 .await
                 .unwrap(),
             Placement::Refused(LevelRefusal::BelowFloor {
                 level: 1,
-                floor: 3,
+                floor: 2,
                 releases: vec!["0.0.1".to_string()],
             })
         );
 
-        let same = [release("0.0.3", 3, &measured.hash)];
+        let same = [release("0.0.3", 2, &measured.hash)];
         assert_eq!(
-            place_with(&conn, &ladder(3, "another", &same))
+            place_with(&conn, &ladder(2, "another", &same))
                 .await
                 .unwrap(),
             Placement::Build(ShapeLevel {
-                level: 3,
+                level: 2,
                 hash: measured.hash.clone(),
                 stored: false,
+                last_upgrade: None,
             })
         );
 
         assert_eq!(
-            place_with(&conn, &ladder(3, &measured.completed_hash, &[]))
+            place_with(&conn, &ladder(2, &measured.completed_hash, &[]))
                 .await
                 .unwrap(),
             Placement::Build(ShapeLevel {
-                level: 3,
+                level: 2,
                 hash: measured.completed_hash.clone(),
                 stored: false,
+                last_upgrade: None,
             }),
             "a core type not seeded yet is not a difference"
+        );
+
+        // Above the levels releases made databases without a level at, a
+        // release's hash places nothing: one hash can mean two levels there.
+        let recorded = [release("0.0.4", 3, &measured.hash)];
+        assert_eq!(
+            place_with(&conn, &ladder(3, "another", &recorded))
+                .await
+                .unwrap(),
+            Placement::Unknown(measured.hash.clone())
         );
         assert_eq!(stored(&conn).await.unwrap(), None, "placing writes nothing");
     }
@@ -568,6 +765,7 @@ mod tests {
                 level: build,
                 hash: measured.hash.clone(),
                 stored: true,
+                last_upgrade: None,
             })
         );
         let release_at_level = [release("0.0.9", build, &measured.hash)];
@@ -622,7 +820,7 @@ mod tests {
     }
 
     /// Each refusal says what happened and what to do next, and names the
-    /// latest release that made a database of that shape.
+    /// latest release that can upgrade a database below the floor.
     #[test]
     fn each_refusal_says_what_to_do() {
         let below = LevelRefusal::BelowFloor {
@@ -631,7 +829,10 @@ mod tests {
             releases: vec!["0.0.1".to_string(), "0.0.2".to_string()],
         }
         .to_string();
-        assert!(below.contains("open it with NodeSpace 0.0.2"), "{below}");
+        assert!(
+            below.contains("open it first with NodeSpace 0.0.2, which can upgrade it"),
+            "{below}"
+        );
         let newer = LevelRefusal::Newer { level: 4, build: 3 }.to_string();
         assert!(newer.contains("install a newer release"), "{newer}");
         let damaged = LevelRefusal::Damaged {

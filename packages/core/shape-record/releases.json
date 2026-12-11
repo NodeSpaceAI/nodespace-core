@@ -1,36 +1,43 @@
 {
   "releases": [
     {
+      "floor": 0,
       "hash": "21ec6981916634a39cc740d13a0c1205f6a054981d6acaa8c12b5e6dc5ad247d",
       "level": 0,
       "name": "0.3.11"
     },
     {
+      "floor": 1,
       "hash": "81645863a88501cd63bea9f0c9a7c755f1fc4689faa43982161d4185cbda4b0e",
       "level": 1,
       "name": "0.3.12"
     },
     {
+      "floor": 1,
       "hash": "9067399d6c24c12930d899d52fba0efa8cbbb5ad4a33d4190af9f8291eb6edb1",
       "level": 1,
       "name": "0.3.13"
     },
     {
+      "floor": 1,
       "hash": "f8f737bae1b14f6df54f867f9a4a196a201e6386bdeefe6b5f6cb94318f22556",
       "level": 1,
       "name": "0.3.14"
     },
     {
+      "floor": 1,
       "hash": "f8f737bae1b14f6df54f867f9a4a196a201e6386bdeefe6b5f6cb94318f22556",
       "level": 1,
       "name": "0.3.15"
     },
     {
+      "floor": 2,
       "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
       "level": 2,
       "name": "0.3.16"
     },
     {
+      "floor": 2,
       "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
       "level": 2,
       "name": "0.3.17"

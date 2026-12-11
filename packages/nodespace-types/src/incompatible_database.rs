@@ -22,10 +22,11 @@ pub enum IncompatibleDatabaseKind {
     Registry,
 }
 
-/// The daemon's default database was created by a different version of
-/// NodeSpace and does not match this version's schema. NodeSpace does
-/// not migrate databases, so the only way forward is to move the file aside
-/// and start with a fresh one.
+/// The daemon's default database could not be opened by this version of
+/// NodeSpace: it was made by a newer or much older release, holds a shape no
+/// release made, or could not be upgraded. The detail says which, and what to
+/// do; for a shape no release made, the only way forward is to move the file
+/// aside and start with a fresh one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

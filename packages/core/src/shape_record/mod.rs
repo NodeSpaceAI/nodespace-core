@@ -40,6 +40,8 @@ pub const EMBEDDED_RELEASES: &str = include_str!("../../shape-record/releases.js
 pub struct Release {
     pub name: String,
     pub level: u32,
+    /// The lowest level the release upgrades a database from.
+    pub floor: u32,
     pub hash: String,
 }
 

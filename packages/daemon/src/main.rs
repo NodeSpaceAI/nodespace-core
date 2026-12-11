@@ -1684,6 +1684,67 @@ mod open_default_database_tests {
         .expect("this build's own database opens");
         assert!(!marker.exists());
     }
+
+    /// A default whose upgrade did not finish is not opened at startup: the
+    /// runner refuses it before anything is written, the refusal is recorded
+    /// for the app like any incompatible database, and the daemon stops with
+    /// exit status 0 rather than restarting into it.
+    #[tokio::test]
+    async fn a_default_left_mid_upgrade_is_refused_and_left_unchanged() {
+        use nodespace_core::db::schema::SchemaMismatch;
+        use nodespace_core::db::shape_level::LevelRefusal;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("default.sqlite");
+        database_changed_by_hand(&db_path, &[]).await;
+        std::fs::write(
+            nodespace_core::db::upgrade::marker_path(&db_path),
+            r#"{"from":2,"to":3,"startedAt":"2027-01-01T00:00:00Z","backupPath":"/backups/b"}"#,
+        )
+        .unwrap();
+        let before = sha256(&db_path);
+        let marker = dir.path().join("incompatible-database.json");
+
+        let err = match open_default_database(
+            dir.path().join("databases.toml"),
+            &marker,
+            &db_path,
+            test_context(),
+        )
+        .await
+        {
+            Ok(_) => panic!("a default left mid-upgrade must stop startup"),
+            Err(e) => e,
+        };
+
+        let mismatch = SchemaMismatch::find_in(&err)
+            .unwrap_or_else(|| panic!("expected a SchemaMismatch, got: {err:#}"));
+        assert_eq!(
+            mismatch.level,
+            Some(LevelRefusal::UpgradeInterrupted {
+                from: 2,
+                to: 3,
+                backup: "/backups/b".to_string()
+            })
+        );
+        let recorded: nodespace_types::IncompatibleDatabase =
+            serde_json::from_slice(&std::fs::read(&marker).expect("the marker is written"))
+                .unwrap();
+        assert!(
+            recorded.detail.contains("/backups/b"),
+            "{}",
+            recorded.detail
+        );
+        assert_eq!(
+            sha256(&db_path),
+            before,
+            "the refused default is byte-identical"
+        );
+        assert!(
+            incompatible_database::stop_cleanly_on_incompatible_database(Err(err)).is_ok(),
+            "the refusal ends the daemon with exit status 0"
+        );
+    }
 }
 
 #[cfg(test)]

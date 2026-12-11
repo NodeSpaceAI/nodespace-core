@@ -153,7 +153,7 @@ fn wal_path(db_path: &Path) -> std::path::PathBuf {
 /// The path is made absolute first: in a URI with an authority a relative path
 /// would read as the authority, and SQLite refuses any authority but an empty
 /// one or `localhost`.
-fn read_only_uri(db_path: &Path, query: &str) -> Result<String> {
+pub(crate) fn read_only_uri(db_path: &Path, query: &str) -> Result<String> {
     let absolute = std::path::absolute(db_path)
         .with_context(|| format!("Failed to resolve {}", db_path.display()))?;
     let Some(path) = absolute.to_str() else {
