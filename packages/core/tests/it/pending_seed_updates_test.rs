@@ -10,8 +10,8 @@ use nodespace_core::db::SqliteStore;
 use nodespace_core::markdown::{prepare_nodes_from_template, NodeTemplate, SeedTier};
 use nodespace_core::models::{NodeUpdate, SeedAspect, SkillFields};
 use nodespace_core::playbook::core_plays::{
-    core_play_templates, parent_task_completion_rules, seed_core_plays,
-    PARENT_TASK_COMPLETION_PLAY_ID,
+    core_play_templates, issue_criteria_rules, parent_task_completion_rules, seed_core_plays,
+    ISSUE_CRITERIA_PLAY_ID, PARENT_TASK_COMPLETION_PLAY_ID,
 };
 use nodespace_core::services::{
     CreateNodeParams, InsertPosition, InsertPositionOwned, NodeService,
@@ -614,6 +614,65 @@ async fn the_changed_roll_up_is_put_to_a_user_who_edited_theirs() -> Result<()> 
     assert_eq!(
         stored.properties["play"]["rules"],
         parent_task_completion_rules()
+    );
+    assert!(service.list_pending_seed_updates().await?.is_empty());
+    Ok(())
+}
+
+/// The criteria Play as the release before it read issues only, under its
+/// real id: both rules were registered against every task, under a title and
+/// description that said task.
+fn criteria_play_of_the_previous_release() -> NodeTemplate {
+    let mut template = core_play_templates()
+        .into_iter()
+        .find(|play| play.id == ISSUE_CRITERIA_PLAY_ID)
+        .expect("the criteria Play is a core play");
+    let mut rules = issue_criteria_rules();
+    for rule in rules.as_array_mut().expect("a list of rules") {
+        rule["trigger"]["select"]["target_type"] = json!("task");
+        rule["trigger"]["property_key"] = json!("task.status");
+    }
+    template.title = "Require a completed checklist before finishing a task".to_string();
+    template.root_properties["description"] =
+        json!("Rejects marking a task done while a checkbox directly under it is unchecked.");
+    template.root_properties["rules"] = rules.clone();
+    template.root_properties["_seed"]["default_rules"] = rules;
+    template
+}
+
+/// A database opened by this release after the previous one: the criteria
+/// Play nobody edited takes the rules registered against `issue`, live and as
+/// its reset target, with the title and description that say issue.
+#[tokio::test]
+async fn the_criteria_play_nobody_edited_reads_issues_once_opened() -> Result<()> {
+    let (service, _temp) = create_test_service().await?;
+    let previous = criteria_play_of_the_previous_release();
+    seed(&service, &previous).await?;
+    let stored = service.get_node(ISSUE_CRITERIA_PLAY_ID).await?.unwrap();
+    assert_eq!(
+        stored.properties["play"]["rules"][0]["trigger"]["select"]["target_type"],
+        "task"
+    );
+
+    seed_core_plays(&service).await?;
+
+    let shipped = core_play_templates()
+        .into_iter()
+        .find(|play| play.id == ISSUE_CRITERIA_PLAY_ID)
+        .expect("the criteria Play is a core play");
+    let stored = service.get_node(ISSUE_CRITERIA_PLAY_ID).await?.unwrap();
+    assert_eq!(stored.properties["play"]["rules"], issue_criteria_rules());
+    assert_eq!(
+        stored.properties["_seed"]["default_rules"],
+        issue_criteria_rules()
+    );
+    for rule in stored.properties["play"]["rules"].as_array().unwrap() {
+        assert_eq!(rule["trigger"]["select"]["target_type"], "issue");
+    }
+    assert_eq!(stored.content, shipped.title);
+    assert_eq!(
+        stored.properties["play"]["description"],
+        shipped.root_properties["description"]
     );
     assert!(service.list_pending_seed_updates().await?.is_empty());
     Ok(())

@@ -27,8 +27,8 @@ use crate::core_queries_test::define_removed_queue;
 
 const TASK_SPEC_NOT_APPROVED: &str = "none of its specs is approved";
 const TASK_IS_BLOCKED: &str = "blocked by a task that is not finished";
-const TASK_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
-const TASK_NEEDS_CRITERIA: &str = "cannot be marked done without acceptance criteria";
+const ISSUE_HAS_UNCHECKED_ITEM: &str = "its checklist has an unchecked item";
+const ISSUE_NEEDS_CRITERIA: &str = "cannot be marked done without acceptance criteria";
 
 #[track_caller]
 fn assert_rejected<T: std::fmt::Debug>(
@@ -769,7 +769,7 @@ async fn the_criteria_rule_holds_an_issue_at_done() -> Result<()> {
     }
     assert_rejected(
         h.set_status(&unmet, "done").await,
-        TASK_HAS_UNCHECKED_ITEM,
+        ISSUE_HAS_UNCHECKED_ITEM,
         "an issue with an unchecked item",
     );
     h.set_content(&item, "- [x] Met").await?;
@@ -781,7 +781,7 @@ async fn the_criteria_rule_holds_an_issue_at_done() -> Result<()> {
     h.set_status(&governed, "ready_to_merge").await?;
     assert_rejected(
         h.set_status(&governed, "done").await,
-        TASK_NEEDS_CRITERIA,
+        ISSUE_NEEDS_CRITERIA,
         "an issue under a spec with no checklist",
     );
     h.stop().await;

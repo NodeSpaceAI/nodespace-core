@@ -1285,7 +1285,7 @@ impl QueryService {
     /// nodes with a checkbox directly under them, or under a direct child
     /// that is their Acceptance Criteria heading.
     ///
-    /// The heading is the one the rules for finishing a task and approving a
+    /// The heading is the one the rules for finishing an issue and approving a
     /// spec read ([`crate::playbook::core_plays::AC_HEADING`]): a header
     /// whose text, after its `#` prefix and surrounding whitespace, is
     /// `acceptance criteria` or `ac` in any letter case. The whitespace

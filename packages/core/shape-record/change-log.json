@@ -650,6 +650,25 @@
         "editedUsersAffected": false,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "checklist-rule-reads-issues-only",
+      "after": "0.3.17",
+      "level": 2,
+      "covers": [
+        "seeded.5dc9b580-8840-4d02-b89d-9aa16ac552fd.configVersion",
+        "seeded.95796b4d-f078-44f8-807b-8a2e92167a2d.configVersion",
+        "seeded.95796b4d-f078-44f8-807b-8a2e92167a2d.key"
+      ],
+      "area": "seeded_content",
+      "class": "reconcile",
+      "summary": "The Play \"Require a completed checklist before finishing a task\" is renamed \"Require a completed checklist before finishing an issue\", and both its rules are registered against `issue` instead of `task`: an issue (or a type extending it) is still refused done while a checkbox directly under it or under its Acceptance Criteria heading is unchecked, or while it is linked to a spec with no checkbox in either place, and a plain task (or a type extending only `task`) can be marked done with a box unchecked or with no checklist. The parent roll-up Play's description says so: a plain parent task completes with its sub-tasks whatever its own checkboxes say, and a parent issue with an unchecked item is still left open. A Play nobody edited is replaced on open, its title with it; a user who edited either keeps the edit and the shipped change is recorded for them to decide on. Nothing is rewritten: a plain task already held open is simply no longer refused. Older builds: a 0.3.17 build reopening a database replaces an unedited Play back to its own config and title, under which plain tasks are checked again, and the next newer open replaces it again.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": true,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

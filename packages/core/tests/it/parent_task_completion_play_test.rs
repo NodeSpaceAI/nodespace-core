@@ -66,11 +66,12 @@ async fn task_node(service: &NodeService, status: &str) -> Result<String> {
     Ok(service.create_node(node).await?)
 }
 
+/// The status of a task, or of an issue, which keeps it in its own bucket.
 async fn status_of(service: &NodeService, id: &str) -> Option<String> {
     let node = service.get_node(id).await.ok()??;
-    node.properties
-        .get("task")
-        .and_then(|t| t.get("status"))
+    ["task", "issue"]
+        .iter()
+        .find_map(|bucket| node.properties.get(*bucket).and_then(|b| b.get("status")))
         .or_else(|| node.properties.get("status"))
         .and_then(|v| v.as_str())
         .map(str::to_string)
@@ -124,6 +125,23 @@ async fn set_content(service: &NodeService, id: &str, content: &str) -> Result<(
 /// A parent task with one open sub-task under it.
 async fn parent_with_sub_task(service: &NodeService) -> Result<(String, String)> {
     let parent = task_node(service, "open").await?;
+    let sub_task = task_node(service, "open").await?;
+    service
+        .create_relationship(&parent, "has_child", &sub_task, json!({}))
+        .await?;
+    Ok((parent, sub_task))
+}
+
+/// A parent issue with one open plain sub-task under it. The criteria rule
+/// reads issues only, so an issue is the parent its checklist holds open.
+async fn issue_with_sub_task(service: &NodeService) -> Result<(String, String)> {
+    let parent = service
+        .create_node(Node::new(
+            "issue".to_string(),
+            "an issue".to_string(),
+            json!({ "status": "open" }),
+        ))
+        .await?;
     let sub_task = task_node(service, "open").await?;
     service
         .create_relationship(&parent, "has_child", &sub_task, json!({}))
@@ -567,14 +585,14 @@ async fn a_parent_with_a_checked_checklist_completes_with_its_last_sub_task() ->
     Ok(())
 }
 
-/// An unchecked item under the parent's Acceptance Criteria heading holds the
-/// parent open as one directly under it does, and the roll-up keeps running.
+/// An unchecked item under a parent issue's Acceptance Criteria heading holds
+/// it open as one directly under it does, and the roll-up keeps running.
 #[tokio::test]
-async fn a_parent_with_an_open_criterion_under_the_heading_stays_open() -> Result<()> {
+async fn an_issue_with_an_open_criterion_under_the_heading_stays_open() -> Result<()> {
     let (service, _tmp) = create_test_service().await?;
     let (tx, engine_task) = spawn_engine(&service).await;
 
-    let (parent, sub_task) = parent_with_sub_task(&service).await?;
+    let (parent, sub_task) = issue_with_sub_task(&service).await?;
     let heading = child_node(&service, &parent, "header", "## Acceptance Criteria").await?;
     child_node(&service, &heading, "checkbox", "- [ ] Not met yet").await?;
     set_status(&service, &sub_task, "done").await?;
@@ -594,15 +612,44 @@ async fn a_parent_with_an_open_criterion_under_the_heading_stays_open() -> Resul
     Ok(())
 }
 
-/// The criteria rule is the judge of the checklist: a parent with an
-/// unchecked item is left open by it, the roll-up is not suspended, and it
-/// goes on completing other parents.
+/// A plain parent task is a to-do, and the criteria rule reads issues only:
+/// it completes with its sub-tasks whatever its own checkboxes say, directly
+/// under it or under its Acceptance Criteria heading.
 #[tokio::test]
-async fn a_parent_with_an_unchecked_item_stays_open_and_the_roll_up_keeps_running() -> Result<()> {
+async fn a_plain_parent_with_an_unchecked_item_completes_with_its_sub_tasks() -> Result<()> {
     let (service, _tmp) = create_test_service().await?;
     let (tx, engine_task) = spawn_engine(&service).await;
 
-    let (parent, sub_task) = parent_with_sub_task(&service).await?;
+    let (direct, direct_sub_task) = parent_with_sub_task(&service).await?;
+    child_node(&service, &direct, "checkbox", "- [ ] Not met yet").await?;
+    let (under_heading, heading_sub_task) = parent_with_sub_task(&service).await?;
+    let heading = child_node(&service, &under_heading, "header", "## Acceptance Criteria").await?;
+    child_node(&service, &heading, "checkbox", "- [ ] Not met yet").await?;
+
+    set_status(&service, &direct_sub_task, "done").await?;
+    set_status(&service, &heading_sub_task, "done").await?;
+    assert!(
+        wait_for_status(&service, &direct, "done").await,
+        "an unchecked item directly under a plain parent must not hold it open"
+    );
+    assert!(
+        wait_for_status(&service, &under_heading, "done").await,
+        "an unchecked item under a plain parent's heading must not hold it open"
+    );
+
+    shutdown_engine(tx, engine_task).await;
+    Ok(())
+}
+
+/// The criteria rule is the judge of an issue's checklist: a parent issue with
+/// an unchecked item is left open by it, the roll-up is not suspended, and it
+/// goes on completing other parents.
+#[tokio::test]
+async fn an_issue_with_an_unchecked_item_stays_open_and_the_roll_up_keeps_running() -> Result<()> {
+    let (service, _tmp) = create_test_service().await?;
+    let (tx, engine_task) = spawn_engine(&service).await;
+
+    let (parent, sub_task) = issue_with_sub_task(&service).await?;
     child_node(&service, &parent, "checkbox", "- [x] It works").await?;
     child_node(&service, &parent, "checkbox", "- [ ] Not met yet").await?;
     set_status(&service, &sub_task, "done").await?;
@@ -629,16 +676,17 @@ async fn a_parent_with_an_unchecked_item_stays_open_and_the_roll_up_keeps_runnin
     Ok(())
 }
 
-/// ADR-079 §8: ticking the last item after the sub-tasks have finished does
-/// not complete the parent. A checklist gates completion and never causes
-/// it, so the parent is finished by hand, which the criteria rule now allows.
+/// ADR-079 §8: ticking the last item of a parent issue after its sub-tasks
+/// have finished does not complete it. A checklist gates an issue's
+/// completion and never causes it, so the issue is finished by hand, which
+/// the criteria rule now allows.
 #[tokio::test]
-async fn a_checklist_finished_after_the_sub_tasks_leaves_the_parent_to_be_finished_by_hand(
+async fn a_checklist_finished_after_the_sub_tasks_leaves_the_issue_to_be_finished_by_hand(
 ) -> Result<()> {
     let (service, _tmp) = create_test_service().await?;
     let (tx, engine_task) = spawn_engine(&service).await;
 
-    let (parent, sub_task) = parent_with_sub_task(&service).await?;
+    let (parent, sub_task) = issue_with_sub_task(&service).await?;
     let item = child_node(&service, &parent, "checkbox", "- [ ] Not met yet").await?;
     set_status(&service, &sub_task, "done").await?;
 
