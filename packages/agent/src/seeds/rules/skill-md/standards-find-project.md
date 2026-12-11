@@ -1,0 +1,1 @@
+Run `nodespace node query --type software-project` to find the project the user named (or match its `checkout_path` or `repository` to the current checkout). If several match or none was named, ask which project. If no software-project exists yet, tell the user and stop until one is created or linked.

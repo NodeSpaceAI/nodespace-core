@@ -1,5 +1,5 @@
 request	owner	want	rank	score	leader	leader_score	closest_other	margin	routed_leader
-Start keeping the calls we make on how the system is built, and who made each one	Schema Creation	Window	2	0.887	Building and Changing a View	0.913	Building and Changing a View	-0.026	Schema Creation
+Start keeping the calls we make on how the system is built, and who made each one	Schema Creation	Window	2	0.887	Setting Up Project Standards	0.919	Setting Up Project Standards	-0.032	Schema Creation
 track architecture decisions and who made them	Schema Creation	Window	2	0.788	Recording a Decision	1.025	Recording a Decision	-0.237	Schema Creation
 log the design decisions for the system and who authored each one	Recording a Decision	Window	1	1.000	Recording a Decision	1.000	Play Authoring	+0.121	Node Creation
 create a record of who made which architecture decision	Recording a Decision	Window	1	1.135	Recording a Decision	1.135	Node Creation	+0.253	Node Creation
@@ -84,7 +84,7 @@ record an edge between the rebuild task and the storage decision	Relationship Ma
 connect the retro notes to the sprint they belong to	Relationship Management	First	1	0.806	Relationship Management	0.806	Node Merge	+0.005	Relationship Management
 this task depends on the API migration	Relationship Management	First	4	0.814	Deprecating and Migrating	0.906	Deprecating and Migrating	-0.093	Node Creation
 the launch task is blocked by the security review	Relationship Management	First	4	0.763	Reviewing an Issue	0.900	Reviewing an Issue	-0.138	Play Workflow State
-attach the contract to the Harbor Freight account	Relationship Management	First	2	0.716	Shipping a Change	0.736	Shipping a Change	-0.020	Relationship Management
+attach the contract to the Harbor Freight account	Relationship Management	First	2	0.716	Setting Up Project Standards	0.749	Setting Up Project Standards	-0.033	Relationship Management
 which tasks depend on the API migration?	Relationship Management	Window	2	0.799	Deprecating and Migrating	0.864	Deprecating and Migrating	-0.065	Relationship Management
 group these notes under Travel	Organization	First	1	0.864	Organization	0.864	Researching	+0.049	Organization
 move the recipe notes into the Cooking collection	Organization	First	1	0.840	Organization	0.840	Building and Changing a View	+0.000	Organization
@@ -170,6 +170,11 @@ set NodeSpace up for my agents	Setting Up Agents and Repositories	First	1	1.087	
 link this repository to its software project	Setting Up Agents and Repositories	First	1	0.947	Setting Up Agents and Repositories	0.947	Research & Search	+0.079	Research & Search
 which of my coding agents have the NodeSpace skill	Setting Up Agents and Repositories	First	1	1.047	Setting Up Agents and Repositories	1.047	Node Creation	+0.170	Node Creation
 connect Claude Desktop to NodeSpace	Setting Up Agents and Repositories	First	1	0.932	Setting Up Agents and Repositories	0.932	Bulk Import	+0.075	Bulk Import
+set up standards for my software project	Setting Up Project Standards	First	1	1.182	Setting Up Project Standards	1.182	Schema Creation	+0.328	Schema Creation
+draft project standards from our repository guide	Setting Up Project Standards	First	1	1.032	Setting Up Project Standards	1.032	Research & Search	+0.233	Research & Search
+change the standards attached to this software project	Setting Up Project Standards	First	1	1.178	Setting Up Project Standards	1.178	Play Authoring	+0.331	Play Authoring
+update the standards for my software project	Setting Up Project Standards	First	1	1.170	Setting Up Project Standards	1.170	Graph Editing	+0.299	Graph Editing
+attach our shared engineering standards to this project	Setting Up Project Standards	First	1	1.057	Setting Up Project Standards	1.057	Relationship Management	+0.246	Relationship Management
 write a skill for how we cut releases	Authoring a Skill	First	1	1.030	Authoring a Skill	1.030	Play Authoring	+0.133	Play Authoring
 save this procedure so the agent follows it next time	Authoring a Skill	First	1	0.945	Authoring a Skill	0.945	Graph Editing	+0.059	Graph Editing
 teach the agent our naming conventions	Authoring a Skill	First	1	0.949	Authoring a Skill	0.949	Schema Creation	+0.144	Schema Creation
@@ -210,7 +215,7 @@ deal with pending question for me to reply to	not Commenting on a Node	NotFirst	
 I need a tracker for the venues I book	not Node Creation	NotFirst	-	0.787	Researching	0.885	-	-	Schema Creation
 start keeping tabs on who owes me money	not Node Creation	NotFirst	-	0.763	Answering a Question	0.919	-	-	Graph Editing
 link this invoice to the Acme account	not Graph Editing	NotFirst	-	0.682	Relationship Management	0.776	-	-	Relationship Management
-attach the contract to the Harbor Freight account	not Graph Editing	NotFirst	-	0.672	Shipping a Change	0.736	-	-	Relationship Management
+attach the contract to the Harbor Freight account	not Graph Editing	NotFirst	-	0.672	Setting Up Project Standards	0.749	-	-	Relationship Management
 Add this note to my reading list collection	not Relationship Management	NotFirst	-	0.778	Researching	0.882	-	-	Node Creation
 move the recipe notes into the Cooking collection	not Relationship Management	NotFirst	-	-	Organization	0.840	-	-	Organization
 merge the two Sarah Chen records	not Conflict Journal	NotFirst	-	0.838	Node Merge	0.955	-	-	Node Merge

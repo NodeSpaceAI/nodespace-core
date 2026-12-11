@@ -963,6 +963,13 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("setup-default-database"),
     procedure_rule!("setup-link-find"),
     procedure_rule!("setup-link-write"),
+    // Setting Up Project Standards
+    procedure_rule!("standards-ask-first"),
+    procedure_rule!("standards-find-project"),
+    procedure_rule!("standards-find-existing"),
+    procedure_rule!("standards-read-repo"),
+    procedure_rule!("standards-apply"),
+    procedure_rule!("standards-verify"),
 ];
 
 /// Which audience a body is being built for, and so which form of a rule an

@@ -1,0 +1,1 @@
+Because you cannot read local repository files directly, check with search_nodes whether the project's guide or reference documents are already stored in the workspace, and ask the user with route_clarify to share or paste the repository's guide and key documents (or summarize the rules they want enforced) if they are not already here.

@@ -38,6 +38,7 @@ const ADDRESSING: &str = "Addressing Review Findings";
 const CREATING: &str = "Creating an Issue";
 const ANSWERING: &str = "Answering a Question";
 const SETTING_UP: &str = "Setting Up Agents and Repositories";
+const SETTING_UP_STANDARDS: &str = "Setting Up Project Standards";
 
 struct Harness {
     executor: GraphToolExecutor,
@@ -390,6 +391,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         "Shipping a Change",
         "Instrumenting a Change",
         SETTING_UP,
+        SETTING_UP_STANDARDS,
     ];
     for title in titles {
         let seed = skill_seeds()
@@ -464,6 +466,8 @@ async fn the_procedures_are_seeded_with_their_links() {
     assert!(attached("Instrumenting a Change").is_empty());
     // Setting NodeSpace up is asked for in words, not reached from a queue.
     assert!(attached(SETTING_UP).is_empty());
+    // Project standards setup is asked for in words; nothing is attached in advance.
+    assert!(attached(SETTING_UP_STANDARDS).is_empty());
     // No other built-in is attached to anything.
     let attached_titles = [
         IMPLEMENTING,
@@ -2860,4 +2864,321 @@ fn setting_up_asks_before_every_install_or_configuration() {
         |url: &str| nodespace_types::LinkValue::from_json(&json!({"title": "repo", "url": url}));
     assert!(link("https://github.com/org/repo").is_ok());
     assert!(link("git@github.com:org/repo.git").is_err());
+}
+
+/// Setting Up Project Standards drafts from the repository's guide and
+/// documents, offers any shared workspace standards, updates existing project
+/// standards in place, waits for the user's approval before any write, and
+/// names no NodeSpace project, repository or development tool.
+#[test]
+fn setting_up_project_standards_guards_approval_reuse_update_and_neutrality() {
+    let seed = skill_seeds()
+        .iter()
+        .find(|seed| seed.title == SETTING_UP_STANDARDS)
+        .unwrap();
+    assert!(
+        seed.attached_to.is_empty(),
+        "nothing is attached in advance"
+    );
+    assert!(
+        seed.offered_for.is_empty(),
+        "project standards setup is not offered by type mark"
+    );
+
+    let agent_body = seed.template().markdown_content;
+    let external_body = seed.external_body();
+
+    for (form, text, rule_form) in [
+        ("agent", agent_body.as_str(), RuleForm::Agent),
+        ("external", external_body.as_str(), RuleForm::SkillMd),
+    ] {
+        let ask = rule_text("standards-ask-first", rule_form).unwrap();
+        let rule = text
+            .find(ask)
+            .unwrap_or_else(|| panic!("{form}: missing standards-ask-first rule"));
+        let first_step = text.find("STEP 1,").expect("a first step");
+        assert!(
+            rule < first_step,
+            "{form}: the approval-before-write rule must appear before STEP 1"
+        );
+        for phrase in [
+            "own guide",
+            "shared standards skill",
+            "instead of adding a second set",
+            "do not attach project standards to a node type",
+        ] {
+            assert!(
+                text.to_lowercase().contains(&phrase.to_lowercase()),
+                "{form}: missing required rule {phrase:?}"
+            );
+        }
+    }
+
+    let agent_writes: &[&str] = &["create_node", "update_node", "create_relationship"];
+    let external_writes: &[&str] = &[
+        "node create",
+        "node update",
+        "node edit",
+        "relationship create",
+    ];
+    for (form, text, writes) in [
+        ("agent", agent_body.as_str(), agent_writes),
+        ("external", external_body.as_str(), external_writes),
+    ] {
+        let steps: Vec<&str> = text
+            .split("\n\n")
+            .filter(|paragraph| paragraph.starts_with("STEP "))
+            .collect();
+        assert_eq!(steps.len(), 7, "{form}: {text}");
+        for step in steps {
+            let first_yes = step.find("says yes");
+            for write in writes {
+                for (at, _) in step.match_indices(write) {
+                    assert!(
+                        first_yes.is_some_and(|yes| yes < at),
+                        "{form}: `{write}` appears before the user says yes: {step}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Shipped text names no NodeSpace project, repository or development tool.
+    // Built from fragments where a literal would trip the sync-boundary checker.
+    let forbidden_substrings = [
+        "nodespace core",
+        concat!("nodespace ", "sync"),
+        "nodespace cloud",
+        "nodespace website",
+        "nodespace-core",
+        concat!("nodespace-", "sync"),
+        "nodespace-cloud",
+        "nodespace-website",
+        "claude.md",
+        "agents.md",
+        "github",
+        "gitlab",
+        "vitest",
+        "playwright",
+        "svelte",
+        "typescript",
+        "cargo",
+        "claude",
+        "codex",
+        "linear",
+        "jira",
+    ];
+    let forbidden_tokens = ["git", "bun", "rust", "npm", "pnpm", "yarn"];
+    for (surface, text) in [
+        ("title", seed.title),
+        ("use_for", seed.use_for),
+        ("not_for", seed.not_for.unwrap_or("")),
+        ("agent", agent_body.as_str()),
+        ("external", external_body.as_str()),
+    ] {
+        let lower = text.to_lowercase();
+        for needle in forbidden_substrings {
+            assert!(
+                !lower.contains(needle),
+                "{surface} names forbidden term {needle:?}"
+            );
+        }
+        for token in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+            assert!(
+                !forbidden_tokens.contains(&token),
+                "{surface} names forbidden tool token {token:?}"
+            );
+        }
+    }
+}
+
+/// Following Setting Up Project Standards through the tools discovers an
+/// existing shared standards skill, creates and attaches an approved project
+/// standards skill (plus the approved shared skill), updates an existing
+/// project standards skill in place without duplicating it, and returns the
+/// approved standards when an issue of that project is read with its context.
+#[tokio::test]
+async fn setting_up_project_standards_can_be_followed_through_the_tools() {
+    let h = start().await;
+
+    let other_project = h
+        .create(
+            "software-project",
+            "Billing Service",
+            json!({"status": "active"}),
+        )
+        .await;
+    let shared_standards = h
+        .create(
+            "skill",
+            "Shared engineering standards",
+            json!({
+                "use_for": "Shared engineering rules handed over with every software project.",
+                "role": "procedure",
+                "tool_whitelist": [],
+            }),
+        )
+        .await;
+    h.child(
+        &shared_standards,
+        "text",
+        "Every change carries a test covering the behaviour it changes.",
+    )
+    .await;
+    h.link(&shared_standards, SKILL_ATTACHED_TO, &other_project)
+        .await;
+
+    let target_project = h
+        .create(
+            "software-project",
+            "Search API",
+            json!({"status": "active"}),
+        )
+        .await;
+    let issue = h
+        .create("issue", "Add rate limiting", json!({"priority": "medium"}))
+        .await;
+    h.link(&target_project, "tasks", &issue).await;
+
+    // Step 1: find the software projects in the workspace.
+    let projects = h
+        .ok("search_nodes", json!({"node_type": "software-project"}))
+        .await;
+    let project_ids: Vec<String> = projects["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["id"].as_str().map(bare))
+        .collect();
+    assert!(project_ids.contains(&target_project), "{projects}");
+    assert!(project_ids.contains(&other_project), "{projects}");
+
+    // Step 2: target project has no attached skills yet; other project reveals
+    // the shared standards skill to offer for attaching.
+    let target_ctx = h.context(&target_project).await;
+    assert!(skill_names(&target_ctx).is_empty(), "{target_ctx}");
+
+    let other_ctx = h.context(&other_project).await;
+    let offered_ids: Vec<String> = other_ctx["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["id"].as_str().map(bare))
+        .collect();
+    assert_eq!(offered_ids, vec![shared_standards.clone()]);
+
+    // Step 6 (after user approval): attach the shared standards skill and
+    // create + attach the project's own standards skill.
+    h.ok(
+        "create_relationship",
+        json!({
+            "from_id": shared_standards,
+            "relationship_type": SKILL_ATTACHED_TO,
+            "to_id": target_project,
+        }),
+    )
+    .await;
+    let created = h
+        .ok(
+            "create_node",
+            json!({
+                "node_type": "skill",
+                "content": "Search API standards",
+                "field_values": {
+                    "use_for": "The standards of the Search API project, handed over with the project.",
+                    "role": "procedure",
+                    "tool_whitelist": [],
+                },
+            }),
+        )
+        .await;
+    let project_standards = bare(created["id"].as_str().unwrap());
+    let rule_line = bare(
+        h.ok(
+            "create_node",
+            json!({
+                "node_type": "text",
+                "parent_id": project_standards,
+                "content": "Run the API contract suite before opening a review.",
+            }),
+        )
+        .await["id"]
+            .as_str()
+            .unwrap(),
+    );
+    h.ok(
+        "create_relationship",
+        json!({
+            "from_id": project_standards,
+            "relationship_type": SKILL_ATTACHED_TO,
+            "to_id": target_project,
+        }),
+    )
+    .await;
+
+    // Step 7: find an issue of the project and confirm get_node_context returns
+    // both approved standards skills.
+    let project_issues = h
+        .ok(
+            "get_related_nodes",
+            json!({
+                "node_id": target_project,
+                "relationship_type": "tasks",
+                "direction": "out",
+            }),
+        )
+        .await;
+    let found_issue = bare(project_issues["nodes"][0]["id"].as_str().unwrap());
+    assert_eq!(found_issue, issue);
+
+    let ctx = h.context(&issue).await;
+    let names = skill_names(&ctx);
+    assert!(
+        names.contains(&"Shared engineering standards"),
+        "shared standards missing from issue context: {names:?}"
+    );
+    assert!(
+        names.contains(&"Search API standards"),
+        "project standards missing from issue context: {names:?}"
+    );
+
+    // Updating existing standards changes the existing skill in place rather
+    // than adding a second set.
+    let existing = h.context(&target_project).await;
+    assert_eq!(skill_names(&existing).len(), 2);
+    let inspected = h
+        .ok(
+            "get_node_context",
+            json!({"id": project_standards, "format": "json"}),
+        )
+        .await;
+    assert!(inspected.to_string().contains(&rule_line), "{inspected}");
+
+    h.ok(
+        "update_node",
+        json!({
+            "node_id": rule_line,
+            "content": "Run the API contract suite and load test before opening a review.",
+        }),
+    )
+    .await;
+
+    let after_update = h.context(&target_project).await;
+    assert_eq!(
+        skill_names(&after_update).len(),
+        2,
+        "updating standards must not add a second set"
+    );
+
+    let updated_ctx = h.context(&issue).await;
+    let project_skill = updated_ctx["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"].as_str() == Some("Search API standards"))
+        .expect("project standards still returned on issue context");
+    assert!(
+        project_skill.to_string().contains("load test"),
+        "updated standards guidance must reach the issue context: {project_skill}"
+    );
 }

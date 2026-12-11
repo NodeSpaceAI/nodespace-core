@@ -1294,7 +1294,7 @@ mod tests {
     #[test]
     fn seed_skills_have_valid_properties() {
         let seeds = seed_skill_nodes();
-        assert_eq!(seeds.len(), 35, "Should have 35 seed skills");
+        assert_eq!(seeds.len(), 36, "Should have 36 seed skills");
 
         for seed in &seeds {
             assert!(!seed.title.is_empty());

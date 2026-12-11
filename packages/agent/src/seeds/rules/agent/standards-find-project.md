@@ -1,0 +1,1 @@
+Call search_nodes with node_type "software-project" to find the project the user named. If several match or none was named, ask which project with route_clarify. If no software-project exists yet, tell the user and stop until one is created or linked.
