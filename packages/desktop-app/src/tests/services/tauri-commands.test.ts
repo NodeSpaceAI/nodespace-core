@@ -10,7 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { mockTauriCore } from '../helpers/mock-tauri-core';
+import { mockTauriCore, MockChannel } from '../helpers/mock-tauri-core';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () =>
@@ -74,6 +74,27 @@ describe('Tauri System Commands - API Surface', () => {
 
       expect(mockInvoke).toHaveBeenCalledWith('launch_session', { input });
       expect(result).toEqual({ sessionId: 's1', createdAt: 123 });
+    });
+
+    it('ptyStreamOutput invokes stream_output with sessionId and Channel', async () => {
+      mockInvoke.mockResolvedValue('stream-1');
+      const channel = new MockChannel<tauriCommands.PtyOutputMessage>();
+
+      const streamId = await tauriCommands.ptyStreamOutput('s1', channel as unknown as Parameters<typeof tauriCommands.ptyStreamOutput>[1]);
+
+      expect(mockInvoke).toHaveBeenCalledWith('stream_output', {
+        sessionId: 's1',
+        onOutput: channel
+      });
+      expect(streamId).toBe('stream-1');
+    });
+
+    it('ptyStopStreamOutput invokes stop_stream_output with streamId', async () => {
+      mockInvoke.mockResolvedValue(undefined);
+
+      await tauriCommands.ptyStopStreamOutput('stream-1');
+
+      expect(mockInvoke).toHaveBeenCalledWith('stop_stream_output', { streamId: 'stream-1' });
     });
 
     it('ptyWriteInput invokes write_input with sessionId and data', async () => {

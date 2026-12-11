@@ -1,19 +1,19 @@
 //! Tauri command proxies for `AgentSessionService` gRPC RPCs.
 //!
-//! Each command wraps one RPC. `launch_session` additionally spawns a
-//! background task that reads the `StreamOutput` server-streaming response
-//! and emits Tauri events keyed by session ID so the frontend's
-//! `PtyTerminal.svelte` can subscribe via `listen("pty-output-{sessionId}")`.
+//! Each command wraps one RPC. `stream_output` opens the `StreamOutput`
+//! server-streaming response and forwards chunks to the caller's
+//! `tauri::ipc::Channel`: raw PTY bytes travel on the channel's binary (`Raw`)
+//! path without JSON byte-array encoding, and control frames (`dropped` and
+//! `closed`) travel on the same ordered channel so the panel observes every
+//! byte, loss marker, and end-of-stream signal in sequence.
 //!
 //! ## Streaming task lifecycle
 //!
-//! Each launched session gets a `CancellationToken` stored in
-//! `StreamingTaskRegistry`. When `terminate_session` is called, the registry
-//! cancels the token, which causes the background streaming loop to exit
-//! promptly rather than waiting for the next gRPC message or a closed stream.
-//! The reader task removes its own entry when it exits for any other reason
-//! (stream ended, or `StreamOutput` failed to open), so no entry outlives its
-//! reader.
+//! Each active output stream gets an entry (`stream_id` + `session_id` +
+//! `CancellationToken`) in `StreamingTaskRegistry`. Unmounting a terminal panel
+//! cancels its own stream via `stop_stream_output`, while `terminate_session`
+//! cancels every stream attached to that session. A reader task removes its own
+//! entry when it exits for any other reason, so no entry outlives its reader.
 //!
 //! ## Client-side timeouts
 //!
@@ -27,55 +27,88 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
+use nodespace_proto::nodespace::OutputChunk;
 use nodespace_proto::{
     CheckAvailabilityRequest, LaunchSessionRequest, ListSessionsRequest, ResizeRequest,
     TerminateSessionRequest, WriteInputRequest,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
+use tauri::State;
 use tokio_util::sync::CancellationToken;
 use tonic::Request;
+use uuid::Uuid;
 
 use crate::commands::nodes::CommandError;
-use crate::services::{AgentSessionClient, GrpcClient};
+use crate::services::GrpcClient;
 
 // ---------------------------------------------------------------------------
-// Streaming task registry — tracks cancellation tokens by session ID
+// Streaming task registry — tracks cancellation tokens by stream ID
 // ---------------------------------------------------------------------------
 
-/// Tauri managed state that maps session IDs to cancellation tokens for their
-/// background `StreamOutput` reader tasks. Allows `terminate_session` to stop
-/// the reader promptly rather than waiting for the gRPC stream to drain.
-#[derive(Default)]
+struct StreamEntry {
+    session_id: String,
+    token: CancellationToken,
+}
+
+/// Tauri managed state that tracks background `StreamOutput` reader tasks by
+/// stream ID (and the session ID each belongs to). Allows `stop_stream_output`
+/// to stop one panel's reader on unmount and `terminate_session` to stop every
+/// reader for a terminated session promptly rather than waiting for the gRPC
+/// stream to drain.
+#[derive(Default, Clone)]
 pub struct StreamingTaskRegistry {
-    tokens: Mutex<HashMap<String, CancellationToken>>,
+    entries: Arc<Mutex<HashMap<String, StreamEntry>>>,
 }
 
 impl StreamingTaskRegistry {
-    pub fn insert(&self, session_id: &str, token: CancellationToken) {
-        if let Ok(mut map) = self.tokens.lock() {
-            map.insert(session_id.to_string(), token);
+    pub fn insert(&self, stream_id: &str, session_id: &str, token: CancellationToken) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.insert(
+                stream_id.to_string(),
+                StreamEntry {
+                    session_id: session_id.to_string(),
+                    token,
+                },
+            );
         }
     }
 
-    /// Drop a session's entry without cancelling it — for a reader task that
-    /// has already exited on its own. Removing by id alone is safe because the
-    /// daemon issues a fresh id per launch, so this never drops another
-    /// reader's token.
-    pub fn remove(&self, session_id: &str) {
-        if let Ok(mut map) = self.tokens.lock() {
-            map.remove(session_id);
+    /// Drop one stream's entry without cancelling it — for a reader task that
+    /// has already exited on its own.
+    pub fn remove(&self, stream_id: &str) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.remove(stream_id);
         }
     }
 
-    pub fn cancel_and_remove(&self, session_id: &str) {
-        if let Ok(mut map) = self.tokens.lock() {
-            if let Some(token) = map.remove(session_id) {
-                token.cancel();
+    /// Cancel and remove a single output stream (e.g. when a terminal panel
+    /// unmounts while the underlying PTY session continues running).
+    pub fn cancel_stream(&self, stream_id: &str) {
+        if let Ok(mut map) = self.entries.lock() {
+            if let Some(entry) = map.remove(stream_id) {
+                entry.token.cancel();
+            }
+        }
+    }
+
+    /// Cancel and remove every output stream attached to `session_id` (e.g.
+    /// when `terminate_session` ends the PTY session).
+    pub fn cancel_session(&self, session_id: &str) {
+        if let Ok(mut map) = self.entries.lock() {
+            let matching: Vec<String> = map
+                .iter()
+                .filter(|(_, entry)| entry.session_id == session_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for stream_id in matching {
+                if let Some(entry) = map.remove(&stream_id) {
+                    entry.token.cancel();
+                }
             }
         }
     }
@@ -94,15 +127,45 @@ pub struct LaunchSessionResult {
     pub working_dir: String,
 }
 
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PtyOutputPayload {
-    pub data: Vec<u8>,
-    pub timestamp_ms: i64,
-    /// Non-zero when the daemon dropped this many chunks because the stream
-    /// fell behind; `data` is then empty and the frontend shows a truncation
-    /// notice in place of the missing output.
-    pub dropped_chunks: u64,
+/// One frame sent over a terminal panel's [`Channel`].
+///
+/// Ordinary output bytes travel as [`InvokeResponseBody::Raw`] so Tauri hands
+/// the webview an `ArrayBuffer` without JSON-encoding every byte. Control
+/// frames (`Dropped` and `Closed`) travel on the same channel as small JSON
+/// objects so Tauri preserves ordering across bytes and signals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PtyOutputFrame {
+    /// Raw bytes read from the PTY (`dropped_chunks == 0`).
+    Data(Vec<u8>),
+    /// Daemon loss marker: `dropped_chunks` chunks were discarded because this
+    /// stream fell behind a burst.
+    Dropped { dropped_chunks: u64 },
+    /// End-of-stream sentinel sent once the gRPC stream ends or is cancelled.
+    Closed,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PtyControlEvent {
+    #[serde(rename_all = "camelCase")]
+    Dropped {
+        dropped_chunks: u64,
+    },
+    Closed,
+}
+
+impl IpcResponse for PtyOutputFrame {
+    fn body(self) -> tauri::Result<InvokeResponseBody> {
+        match self {
+            Self::Data(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
+            Self::Dropped { dropped_chunks } => Ok(InvokeResponseBody::Json(
+                serde_json::to_string(&PtyControlEvent::Dropped { dropped_chunks })?,
+            )),
+            Self::Closed => Ok(InvokeResponseBody::Json(serde_json::to_string(
+                &PtyControlEvent::Closed,
+            )?)),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -225,16 +288,14 @@ fn status_to_command_error(status: tonic::Status) -> CommandError {
 // Commands
 // ---------------------------------------------------------------------------
 
-/// Launch a PTY agent session and start streaming its output as Tauri events.
+/// Launch a PTY agent session in the daemon.
 ///
-/// The frontend should listen on `"pty-output-{sessionId}"` immediately after
-/// calling this command. The background streaming task runs until the session
-/// closes, the client disconnects, or `terminate_session` cancels it.
+/// The terminal panel attaches to the session's output stream separately via
+/// [`stream_output`], which works identically for fresh launches and panels
+/// re-attaching to an already-running session.
 #[tauri::command]
 pub async fn launch_session(
     client: State<'_, GrpcClient>,
-    registry: State<'_, StreamingTaskRegistry>,
-    app: AppHandle,
     input: LaunchSessionInput,
 ) -> Result<LaunchSessionResult, CommandError> {
     let mut c = client.agent_session_client().await;
@@ -254,64 +315,73 @@ pub async fn launch_session(
         .map_err(status_to_command_error)?;
 
     let inner = resp.into_inner();
-    let session_id = inner.session_id.clone();
-    let created_at = inner.created_at;
-    let working_dir = inner.working_dir.clone();
-
-    // Obtain the client before spawning (State<'_> has a non-'static lifetime).
-    let stream_client = client.agent_session_client().await;
-
-    let cancel_token = CancellationToken::new();
-    registry.insert(&session_id, cancel_token.clone());
-
-    // Spawn background task: reads StreamOutput and emits Tauri events.
-    let session_id_for_task = session_id.clone();
-    tauri::async_runtime::spawn(async move {
-        read_stream_output(stream_client, &app, &session_id_for_task, cancel_token).await;
-        // Whichever way the reader exits — cancelled, stream ended, or
-        // StreamOutput failing to open — its entry must not outlive it.
-        app.state::<StreamingTaskRegistry>()
-            .remove(&session_id_for_task);
-    });
-
     Ok(LaunchSessionResult {
-        session_id,
-        created_at,
-        working_dir,
+        session_id: inner.session_id,
+        created_at: inner.created_at,
+        working_dir: inner.working_dir,
     })
 }
 
-/// Read a session's `StreamOutput` and emit each chunk as a
-/// `pty-output-{sessionId}` event until the stream ends or `cancel_token`
-/// fires, then emit `pty-closed-{sessionId}`.
-async fn read_stream_output(
-    mut stream_client: AgentSessionClient,
-    app: &AppHandle,
+/// Open a `StreamOutput` subscription for `session_id` and forward its raw
+/// bytes, dropped-chunk notices, and closed signal over `on_output`.
+///
+/// Returns a `stream_id` the caller passes to [`stop_stream_output`] when the
+/// terminal panel unmounts while the session keeps running.
+#[tauri::command]
+pub async fn stream_output(
+    client: State<'_, GrpcClient>,
+    registry: State<'_, StreamingTaskRegistry>,
+    session_id: String,
+    on_output: Channel<PtyOutputFrame>,
+) -> Result<String, CommandError> {
+    let mut stream_client = client.agent_session_client().await;
+    let stream = with_timeout(
+        PTY_RPC_TIMEOUT,
+        "StreamOutput",
+        stream_client.stream_output(Request::new(nodespace_proto::StreamOutputRequest {
+            session_id: session_id.clone(),
+        })),
+    )
+    .await?;
+
+    let stream_id = Uuid::new_v4().to_string();
+    let cancel_token = CancellationToken::new();
+    registry.insert(&stream_id, &session_id, cancel_token.clone());
+
+    let registry_for_task = registry.inner().clone();
+    let stream_id_for_task = stream_id.clone();
+    let session_id_for_task = session_id;
+    tauri::async_runtime::spawn(async move {
+        forward_output_stream(stream, &on_output, &session_id_for_task, cancel_token).await;
+        // Whichever way the reader exits — cancelled, stream ended, or channel
+        // send failed — its entry must not outlive it.
+        registry_for_task.remove(&stream_id_for_task);
+    });
+
+    Ok(stream_id)
+}
+
+/// Cancel a single panel's background `StreamOutput` reader task without
+/// terminating the underlying PTY session.
+#[tauri::command]
+pub fn stop_stream_output(registry: State<'_, StreamingTaskRegistry>, stream_id: String) {
+    registry.cancel_stream(&stream_id);
+}
+
+/// Forward every chunk from `stream` to `on_output` as raw bytes (or a dropped
+/// marker) until the stream ends, `cancel_token` fires, or sending fails, then
+/// send [`PtyOutputFrame::Closed`] on the same channel.
+async fn forward_output_stream<S>(
+    mut stream: S,
+    on_output: &Channel<PtyOutputFrame>,
     session_id: &str,
     cancel_token: CancellationToken,
-) {
-    let stream_result = stream_client
-        .stream_output(Request::new(nodespace_proto::StreamOutputRequest {
-            session_id: session_id.to_string(),
-        }))
-        .await;
-
-    let mut stream = match stream_result {
-        Ok(r) => r.into_inner(),
-        Err(e) => {
-            tracing::warn!(
-                session_id = %session_id,
-                error = %e,
-                "Failed to open StreamOutput for session"
-            );
-            return;
-        }
-    };
-
-    let event_name = format!("pty-output-{}", session_id);
+) where
+    S: Stream<Item = Result<OutputChunk, tonic::Status>> + Unpin,
+{
     loop {
         tokio::select! {
-            // Stop the loop when terminate_session cancels the token.
+            // Stop the loop when stop_stream_output or terminate_session cancels the token.
             _ = cancel_token.cancelled() => {
                 tracing::debug!(session_id = %session_id, "StreamOutput reader cancelled");
                 break;
@@ -319,18 +389,27 @@ async fn read_stream_output(
             chunk_result = stream.next() => {
                 match chunk_result {
                     Some(Ok(chunk)) => {
-                        let payload = PtyOutputPayload {
-                            data: chunk.data.to_vec(),
-                            timestamp_ms: chunk.timestamp_ms,
-                            dropped_chunks: chunk.dropped_chunks,
-                        };
-                        if let Err(e) = app.emit(&event_name, payload) {
-                            tracing::warn!(
-                                session_id = %session_id,
-                                error = %e,
-                                "Failed to emit pty-output event"
-                            );
-                            break;
+                        if chunk.dropped_chunks > 0 {
+                            if let Err(e) = on_output.send(PtyOutputFrame::Dropped {
+                                dropped_chunks: chunk.dropped_chunks,
+                            }) {
+                                tracing::warn!(
+                                    session_id = %session_id,
+                                    error = %e,
+                                    "Failed to send dropped-chunks marker on PTY output channel"
+                                );
+                                break;
+                            }
+                        }
+                        if !chunk.data.is_empty() {
+                            if let Err(e) = on_output.send(PtyOutputFrame::Data(chunk.data)) {
+                                tracing::warn!(
+                                    session_id = %session_id,
+                                    error = %e,
+                                    "Failed to send raw bytes on PTY output channel"
+                                );
+                                break;
+                            }
                         }
                     }
                     Some(Err(e)) => {
@@ -347,8 +426,9 @@ async fn read_stream_output(
         }
     }
 
-    // Emit a sentinel so the frontend knows the stream is done.
-    let _ = app.emit(&format!("pty-closed-{}", session_id), ());
+    // Send a sentinel on the same ordered channel so the panel knows the stream
+    // is done after every preceding output frame.
+    let _ = on_output.send(PtyOutputFrame::Closed);
 }
 
 /// Write raw bytes (keystrokes) to a PTY session's stdin.
@@ -414,7 +494,7 @@ pub async fn terminate_session(
         })),
     )
     .await?;
-    registry.cancel_and_remove(&session_id);
+    registry.cancel_session(&session_id);
     Ok(TerminateSessionResult {
         session_id: inner.session_id,
         was_running: inner.was_running,
@@ -498,24 +578,155 @@ mod tests {
     fn registry_remove_drops_the_entry_without_cancelling() {
         let registry = StreamingTaskRegistry::default();
         let token = CancellationToken::new();
-        registry.insert("s1", token.clone());
+        registry.insert("stream-1", "s1", token.clone());
 
-        registry.remove("s1");
+        registry.remove("stream-1");
 
-        assert!(registry.tokens.lock().unwrap().is_empty());
+        assert!(registry.entries.lock().unwrap().is_empty());
         assert!(!token.is_cancelled());
     }
 
     #[test]
-    fn registry_cancel_and_remove_cancels_and_drops_the_entry() {
+    fn registry_cancel_stream_cancels_only_the_named_stream() {
         let registry = StreamingTaskRegistry::default();
+        let token1 = CancellationToken::new();
+        let token2 = CancellationToken::new();
+        registry.insert("stream-1", "s1", token1.clone());
+        registry.insert("stream-2", "s1", token2.clone());
+
+        registry.cancel_stream("stream-1");
+
+        assert!(token1.is_cancelled());
+        assert!(!token2.is_cancelled());
+        assert_eq!(registry.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn registry_cancel_session_cancels_every_stream_for_that_session_only() {
+        let registry = StreamingTaskRegistry::default();
+        let token1 = CancellationToken::new();
+        let token2 = CancellationToken::new();
+        let other = CancellationToken::new();
+        registry.insert("stream-1", "s1", token1.clone());
+        registry.insert("stream-2", "s1", token2.clone());
+        registry.insert("stream-3", "s2", other.clone());
+
+        registry.cancel_session("s1");
+
+        assert!(token1.is_cancelled());
+        assert!(token2.is_cancelled());
+        assert!(!other.is_cancelled());
+        assert_eq!(registry.entries.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn forward_output_stream_sends_raw_bytes_dropped_markers_and_closed_over_channel() {
+        let received = Arc::new(Mutex::new(Vec::<InvokeResponseBody>::new()));
+        let sink = received.clone();
+        let channel = Channel::new(move |body| {
+            sink.lock().unwrap().push(body);
+            Ok(())
+        });
+
+        let ansi_bytes = b"\x1b[38;2;255;128;0mtruecolor\x1b[0m".to_vec();
+        let chunks = vec![
+            Ok(OutputChunk {
+                data: ansi_bytes.clone(),
+                timestamp_ms: 1,
+                dropped_chunks: 0,
+            }),
+            Ok(OutputChunk {
+                data: Vec::new(),
+                timestamp_ms: 2,
+                dropped_chunks: 14,
+            }),
+            Ok(OutputChunk {
+                data: b"after".to_vec(),
+                timestamp_ms: 3,
+                dropped_chunks: 0,
+            }),
+        ];
+
+        forward_output_stream(
+            futures::stream::iter(chunks),
+            &channel,
+            "s1",
+            CancellationToken::new(),
+        )
+        .await;
+
+        let frames = received.lock().unwrap();
+        assert_eq!(frames.len(), 4);
+
+        match &frames[0] {
+            InvokeResponseBody::Raw(bytes) => assert_eq!(bytes, &ansi_bytes),
+            InvokeResponseBody::Json(json) => {
+                panic!("expected raw bytes for output chunk, got JSON: {json}")
+            }
+        }
+
+        match &frames[1] {
+            InvokeResponseBody::Json(json) => {
+                let value: serde_json::Value = serde_json::from_str(json).unwrap();
+                assert_eq!(
+                    value,
+                    serde_json::json!({ "kind": "dropped", "droppedChunks": 14 })
+                );
+            }
+            InvokeResponseBody::Raw(bytes) => {
+                panic!("expected JSON dropped marker, got raw bytes: {bytes:?}")
+            }
+        }
+
+        match &frames[2] {
+            InvokeResponseBody::Raw(bytes) => assert_eq!(bytes, b"after"),
+            InvokeResponseBody::Json(json) => {
+                panic!("expected raw bytes for trailing chunk, got JSON: {json}")
+            }
+        }
+
+        match &frames[3] {
+            InvokeResponseBody::Json(json) => {
+                let value: serde_json::Value = serde_json::from_str(json).unwrap();
+                assert_eq!(value, serde_json::json!({ "kind": "closed" }));
+            }
+            InvokeResponseBody::Raw(bytes) => {
+                panic!("expected JSON closed sentinel, got raw bytes: {bytes:?}")
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn forward_output_stream_sends_closed_when_cancelled() {
+        let received = Arc::new(Mutex::new(Vec::<InvokeResponseBody>::new()));
+        let sink = received.clone();
+        let channel = Channel::new(move |body| {
+            sink.lock().unwrap().push(body);
+            Ok(())
+        });
+
         let token = CancellationToken::new();
-        registry.insert("s1", token.clone());
+        token.cancel();
 
-        registry.cancel_and_remove("s1");
+        forward_output_stream(
+            futures::stream::pending::<Result<OutputChunk, tonic::Status>>(),
+            &channel,
+            "s1",
+            token,
+        )
+        .await;
 
-        assert!(registry.tokens.lock().unwrap().is_empty());
-        assert!(token.is_cancelled());
+        let frames = received.lock().unwrap();
+        assert_eq!(frames.len(), 1);
+        match &frames[0] {
+            InvokeResponseBody::Json(json) => {
+                let value: serde_json::Value = serde_json::from_str(json).unwrap();
+                assert_eq!(value, serde_json::json!({ "kind": "closed" }));
+            }
+            InvokeResponseBody::Raw(bytes) => {
+                panic!("expected JSON closed sentinel, got raw bytes: {bytes:?}")
+            }
+        }
     }
 
     #[tokio::test]

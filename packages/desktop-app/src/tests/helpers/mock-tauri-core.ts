@@ -59,12 +59,38 @@
  */
 import { vi } from 'vitest';
 
+let nextMockChannelId = 1;
+
+/**
+ * Deterministic `Channel` stand-in for test tiers where `window.__TAURI_INTERNALS__`
+ * is absent (the real `@tauri-apps/api/core` `Channel` calls
+ * `window.__TAURI_INTERNALS__.transformCallback` in its constructor).
+ */
+export class MockChannel<T = unknown> {
+  id: number;
+  onmessage: (response: T) => void;
+
+  constructor(onmessage?: (response: T) => void) {
+    this.id = nextMockChannelId++;
+    this.onmessage = onmessage ?? (() => {});
+  }
+
+  __TAURI_TO_IPC_KEY__(): string {
+    return `__CHANNEL__:${this.id}`;
+  }
+
+  toJSON(): string {
+    return this.__TAURI_TO_IPC_KEY__();
+  }
+}
+
 export async function mockTauriCore(overrides: Record<string, unknown> = {}) {
   const actual = await vi.importActual<typeof import('@tauri-apps/api/core')>(
     '@tauri-apps/api/core'
   );
   return {
     ...actual,
+    Channel: MockChannel,
     invoke: vi.fn(),
     isTauri: vi.fn(() => false),
     ...overrides

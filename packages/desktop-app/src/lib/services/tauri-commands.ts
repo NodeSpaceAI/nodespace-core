@@ -5,7 +5,7 @@
  */
 
 import type { AcpAgentInfo, LocalAgentStatus } from '$lib/types/agent-types';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 // ============================================================================
 // Local Agent Commands
@@ -205,8 +205,24 @@ export interface PtyTerminateResult {
   wasRunning: boolean;
 }
 
+export type PtyOutputMessage =
+  | ArrayBuffer
+  | { kind: 'dropped'; droppedChunks: number }
+  | { kind: 'closed' };
+
 export async function ptyLaunchSession(input: PtyLaunchInput): Promise<PtyLaunchResult> {
   return invoke<PtyLaunchResult>('launch_session', { input });
+}
+
+export async function ptyStreamOutput(
+  sessionId: string,
+  onOutput: Channel<PtyOutputMessage>
+): Promise<string> {
+  return invoke<string>('stream_output', { sessionId, onOutput });
+}
+
+export async function ptyStopStreamOutput(streamId: string): Promise<void> {
+  return invoke<void>('stop_stream_output', { streamId });
 }
 
 export async function ptyWriteInput(sessionId: string, data: number[]): Promise<number> {
