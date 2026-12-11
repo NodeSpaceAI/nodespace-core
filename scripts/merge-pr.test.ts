@@ -143,7 +143,7 @@ describe("replayCommits", () => {
 });
 
 describe("isPrBranch", () => {
-  test("matches the PR branch and its EnterWorktree-prefixed local name", () => {
+  test("matches the PR branch and its `bun run worktree` local name", () => {
     expect(isPrBranch("issue-12-fix", "issue-12-fix")).toBe(true);
     expect(isPrBranch("worktree-issue-12-fix", "issue-12-fix")).toBe(true);
   });

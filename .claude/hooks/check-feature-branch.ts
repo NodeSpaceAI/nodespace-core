@@ -35,10 +35,10 @@ If it is not issue work, ignore this reminder.
 
   1. git status  (commit any pending changes)
   2. git fetch origin && git pull origin main
-  3. EnterWorktree({name: "issue-<N>-brief-desc"})
-  4. bun install
-  5. bun run test  (record baseline)
-  6. claim the task in NodeSpace (start it with the version you read)
+  3. bun run worktree issue-<N>-brief-desc  (creates .worktrees/<name> and installs;
+     in Claude Code, then EnterWorktree({path: "<printed path>"}))
+  4. bun run test  (record baseline)
+  5. claim the task in NodeSpace (start it with the version you read)
 
 Detail: AGENTS.md, "Mandatory Startup Sequence".
 `);
