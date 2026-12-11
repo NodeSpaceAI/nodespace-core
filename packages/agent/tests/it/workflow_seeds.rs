@@ -566,7 +566,12 @@ fn the_planning_skills_name_no_harness_tracker_or_link() {
         ".md",
         "GitHub",
         "issue tracker",
-        "label",
+        // A tracker's labels, put on an issue. An enum value's label, the
+        // word the app shows for a status, is named in these skills.
+        "labels",
+        "label to",
+        "labelled",
+        "labeled",
         "Linear",
         "Jira",
         "ready-for-agent",
@@ -1906,7 +1911,7 @@ fn the_decision_guidance_states_the_two_status_paths() {
             "{text}"
         );
         assert!(
-            text.contains("straight from `proposed` to `in_effect`, and needs no issue"),
+            text.contains("straight from Proposed to In effect, and needs no issue"),
             "{text}"
         );
         assert!(
@@ -1920,7 +1925,7 @@ fn the_decision_guidance_states_the_two_status_paths() {
     // A declined request files no work, so its decision is never accepted.
     for text in rendered(CREATING) {
         assert!(
-            text.contains("straight from `proposed` to `in_effect`"),
+            text.contains("straight from Proposed to In effect"),
             "{text}"
         );
         assert!(!text.contains("decision_status=accepted"), "{text}");

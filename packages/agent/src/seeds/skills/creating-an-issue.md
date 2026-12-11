@@ -56,9 +56,11 @@ STEP 8, WRITE THE CHECKLIST: the checkboxes are the issue's acceptance criteria 
 
 STEP 9, WRITE THE ISSUE IN ITS PROJECT: <!-- include: task-create-whole -->
 
-WHEN A REQUEST IS DECLINED: when the user decides this will not be done, leave no open issue. Record a decision that says what will not be done and why, so STEP 2 finds it next time. <!-- include: decision-create --> If an issue was already created for it, cancel it. <!-- include: issue-cancel --> What will not be done is a standing rule with no work to wait for, so once they agree the decision goes straight from `proposed` to `in_effect`. <!-- include: decision-in-effect -->
+WHEN A REQUEST IS DECLINED: when the user decides this will not be done, leave no open issue. Record a decision that says what will not be done and why, so STEP 2 finds it next time. <!-- include: decision-create --> If an issue was already created for it, cancel it. <!-- include: issue-cancel --> What will not be done is a standing rule with no work to wait for, so once they agree the decision goes straight from Proposed to In effect. <!-- include: decision-in-effect -->
 
 WHEN YOU CANNOT GO ON WITHOUT AN ANSWER: when the user is the one who owes it, ask them directly and wait. When it must come from someone else, or cannot come now, do not leave the issue looking ready: put the question to that person as Answering a Question says, as a question task that blocks the issue. <!-- include: task-question-create --> The issue keeps its status, and is ready again when the question is finished.
+
+<!-- include: enum-label -->
 
 <!-- include: rejected-write -->
 

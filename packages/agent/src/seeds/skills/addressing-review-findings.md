@@ -40,7 +40,9 @@ STEP 3, FIX EACH FINDING DECIDED FIX, TEST-FIRST: for each one, in the order of 
 
 STEP 4, CHECK THE WHOLE: run the project's full test suite once. A real failure gets three fix attempts at most and then you stop and tell the user. A flaky failure gets a single rerun. A failure of the environment, or one that was already there, is reported and not fixed here.
 
-STEP 5, RECORD THE COMMITS AND SEND IT BACK TO REVIEW: when every finding decided fix is ticked, record the new commits. <!-- include: task-implement-links --> Then post a re-review note as a comment on the issue, opening with "Re-review note (": which findings changed behaviour and which only changed a standard, and the depth you recommend: none when only standards or documentation changed, the delta when behaviour changed within what the findings named, or the whole change when a fix reached beyond them. <!-- include: task-review-note --> The reviewer decides the depth. Then move the issue back to `in_review` for the reviewer to confirm. <!-- include: task-fix-resubmit --> The move is refused while a finding decided fix is unchecked, and the message names it. Tell the user what was fixed, finding by finding, and that the issue is back in review.
+STEP 5, RECORD THE COMMITS AND SEND IT BACK TO REVIEW: when every finding decided fix is ticked, record the new commits. <!-- include: task-implement-links --> Then post a re-review note as a comment on the issue, opening with "Re-review note (": which findings changed behaviour and which only changed a standard, and the depth you recommend: none when only standards or documentation changed, the delta when behaviour changed within what the findings named, or the whole change when a fix reached beyond them. <!-- include: task-review-note --> The reviewer decides the depth. Then move the issue back to In Review for the reviewer to confirm. <!-- include: task-fix-resubmit --> The move is refused while a finding decided fix is unchecked, and the message names it. Tell the user what was fixed, finding by finding, and that the issue is back in review.
+
+<!-- include: enum-label -->
 
 <!-- include: code-host-link -->
 

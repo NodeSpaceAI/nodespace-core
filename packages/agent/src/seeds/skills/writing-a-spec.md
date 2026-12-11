@@ -78,13 +78,13 @@ CHECK IT BEFORE ASKING FOR APPROVAL, the way an engineering lead would before co
 - The failure modes: for each new path, one realistic way it fails, and whether a test covers it, the work handles it and the user would see it. One with no test, no handling and a silent result is a gap: add the test or the handling to the spec before it is shown.
 A finding that changes the spec is put to the user with Asking the User, and a correction of fact that changes nothing is fixed and reported.
 
-APPROVAL IS THE USER'S: a new spec is a `draft`, and stays one until the user approves it. Show them the objective, the boundaries, the sections, the decisions it links and the criteria word for word, and ask whether to approve. <!-- include: approval-ask-first --> <!-- include: spec-approve --> A spec with no checkbox under its Acceptance Criteria header cannot be approved: that write is rejected. A recommendation to approve is never an approval.
+APPROVAL IS THE USER'S: a new spec is a Draft, and stays one until the user approves it. Show them the objective, the boundaries, the sections, the decisions it links and the criteria word for word, and ask whether to approve. <!-- include: approval-ask-first --> <!-- include: spec-approve --> A spec with no checkbox under its Acceptance Criteria header cannot be approved: that write is rejected. A recommendation to approve is never an approval.
 
 WHEN IT IS APPROVED, THE DESIGN PAGE CHANGES IN THE SAME STEP: update the design page of the area so it describes the design the spec decides, in the present tense, with nothing on it saying what is built or planned. What is not built yet is carried by the issues cut from the spec. When no design page covers the area, say so and ask the user whether to write one.
 
 A DELIVERED SPEC IS NOT EDITED: once its issues are done, the spec stays as it was approved. A later change is a new spec, or an issue.
 
-REPLACING A SPEC: an approved spec that turns out wrong is not edited into a different one. Write a new spec, then set the old one's `spec_status` to `superseded`, in a write that changes nothing else. A superseded spec's fields are locked and it cannot be moved back, so what was built against it still reads what it was built against.
+REPLACING A SPEC: an approved spec that turns out wrong is not edited into a different one. Write a new spec, then set the old one's spec status to Superseded, in a write that changes nothing else. A superseded spec's fields are locked and it cannot be moved back, so what was built against it still reads what it was built against.
 
 <!-- include: rejected-write -->
 

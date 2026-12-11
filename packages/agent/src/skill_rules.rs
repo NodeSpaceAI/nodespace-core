@@ -795,6 +795,18 @@ pub const CODE_HOST_LINK: InteractionRule = InteractionRule {
     prose: skill_md_form!("code-host-link"),
 };
 
+/// How an agent names the value of an enum field to a person: by the label
+/// the app shows, with the stored value kept for commands, tool calls,
+/// fields and filters. It lists no field's values: a status vocabulary is
+/// extensible, so the labels are read from the record's schema. Both forms are the same
+/// words, since the rule names no tool and no command. Included by every
+/// built-in skill that reports an issue's status or priority to a person.
+pub const ENUM_LABEL: InteractionRule = InteractionRule {
+    id: "enum-label",
+    imperative: agent_form!("enum-label"),
+    prose: skill_md_form!("enum-label"),
+};
+
 /// All generic interaction-pattern rules, in no particular required order —
 /// each is consumed independently by whichever skill needs it.
 pub const INTERACTION_RULES: &[InteractionRule] = &[
@@ -817,6 +829,7 @@ pub const INTERACTION_RULES: &[InteractionRule] = &[
     BULK_IMPORT_NO_FOLLOWUP_SEARCH,
     NODE_REFERENCE_LINK,
     CODE_HOST_LINK,
+    ENUM_LABEL,
 ];
 
 /// Every step of a seeded skill's procedure that names a tool or a command,
