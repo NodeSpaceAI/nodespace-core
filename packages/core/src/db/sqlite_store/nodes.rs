@@ -3554,8 +3554,6 @@ impl SqliteStore {
         }
 
         let start = std::time::Instant::now();
-        let roots_json =
-            serde_json::to_string(root_ids).context("Failed to encode subtree root ids")?;
 
         // WITH RECURSIVE to collect all descendants. Scoped so the cursor drops
         // before subsequent queries check out another reader connection —
@@ -3567,6 +3565,8 @@ impl SqliteStore {
                 all_ids.push(root_id.clone());
             }
         }
+        let roots_json =
+            serde_json::to_string(&all_ids).context("Failed to encode subtree root ids")?;
         let mut has_descendants = false;
         {
             let mut id_rows = self
