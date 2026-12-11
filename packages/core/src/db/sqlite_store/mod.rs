@@ -505,6 +505,15 @@ impl SqliteStore {
         // picks up the `vec0` module. See `ensure_sqlite_vec_registered`.
         ensure_sqlite_vec_registered().await;
 
+        // A database the upgrade runner is changing, or left mid-upgrade, is
+        // not opened: only the runner may touch it until its marker is gone.
+        if crate::db::upgrade::upgrade_in_progress(&db_path) {
+            return Err(crate::db::schema::SchemaMismatch::of_level(
+                crate::db::shape_level::LevelRefusal::UpgradeRunning,
+            )
+            .into());
+        }
+
         let conns = Connections::open(&db_path).await?;
 
         // Bootstrap runs through the writer guard like any other write. The
@@ -613,16 +622,23 @@ impl SqliteStore {
 
     /// The shape level of this database, for a daemon that embeds core: the
     /// level it records, or for a database an earlier build created, the level
-    /// its shape hash places it at. An open database is always at this build's
-    /// level, since an open refuses any other.
+    /// its shape hash places it at, with the last upgrade the runner made to
+    /// it. An open database is always at this build's level, since an open
+    /// refuses any other.
     pub async fn shape_level(&self) -> Result<crate::db::shape_level::ShapeLevel> {
         let conn = self.read().await?;
         match crate::db::shape_level::place(conn.connection()).await? {
-            crate::db::shape_level::Placement::Build(level) => Ok(level),
+            crate::db::shape_level::Placement::Build(level) => {
+                Ok(crate::db::shape_level::ShapeLevel {
+                    last_upgrade: crate::db::shape_level::last_upgrade(conn.connection()).await?,
+                    ..level
+                })
+            }
             crate::db::shape_level::Placement::Refused(refusal) => {
                 Err(anyhow::anyhow!("{refusal}"))
             }
             crate::db::shape_level::Placement::Unknown(_)
+            | crate::db::shape_level::Placement::Upgradable { .. }
             | crate::db::shape_level::Placement::Undecided => Err(anyhow::anyhow!(
                 "this database's shape level could not be found"
             )),

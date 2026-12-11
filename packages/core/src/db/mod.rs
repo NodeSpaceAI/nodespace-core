@@ -7,6 +7,7 @@ pub mod required_extensions;
 pub mod schema;
 pub mod shape_level;
 mod sqlite_store;
+pub mod upgrade;
 
 pub use error::DatabaseError;
 pub use events::{

@@ -3,9 +3,9 @@
 //!
 //! When the default database's tables do not have the shape this build's DDL
 //! defines, or it holds a core type that is not the one this build ships, the
-//! store refuses it with a [`SchemaMismatch`]. Retrying can
-//! never succeed: NodeSpace does not migrate databases, so the file is the
-//! same on every attempt. Yet a daemon that simply fails startup is restarted
+//! store refuses it with a [`SchemaMismatch`], as the upgrade runner does for a
+//! database it cannot upgrade. Retrying can never succeed: the runner already
+//! ran before the open, so the file is the same on every attempt. Yet a daemon that simply fails startup is restarted
 //! by its service manager (launchd's `KeepAlive`, systemd's
 //! `Restart=on-failure`) every few seconds, forever, with the reason buried in
 //! a log file.

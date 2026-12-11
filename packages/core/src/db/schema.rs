@@ -1,11 +1,14 @@
 //! The database's schema, created in one pass on a fresh database.
 //!
-//! NodeSpace has no released builds and no user databases, so there is no older
-//! on-disk shape to carry forward: the only database that exists is one this
-//! build creates. That makes the schema a single current-shape definition rather
-//! than a replayable history. When the shape changes, edit the DDL below and
-//! reset the database — never write code that moves existing rows from an old
-//! shape to a new one.
+//! The DDL below is a single current-shape definition, not a replayable
+//! history: it creates a fresh database at this build's shape, and carries
+//! nothing forward. A database an earlier release made reaches this build's
+//! shape through the upgrade runner alone ([`super::upgrade`]), which a daemon
+//! runs before it opens a database: its numbered steps are the only code that
+//! moves existing rows from an older shape to a newer one. When the shape
+//! changes, edit the DDL below, record the change in the shape record's change
+//! log, and, for a change existing data does not take up by itself, add the
+//! upgrade step that moves it.
 //!
 //! [`create_schema`] is idempotent (every statement is `IF NOT EXISTS`), so
 //! opening a database this build already created is a no-op.
@@ -23,10 +26,11 @@
 //! columns. Any difference returns a [`SchemaMismatch`]
 //! and writes nothing. Before that, the database is placed by its shape level
 //! ([`super::shape_level`]): one made by a newer release, one older than this
-//! build can upgrade, or one that does not hold the shape it records, is
-//! refused for that reason. The shape check carries nothing forward: the only
-//! resolution it offers is moving the database aside and starting fresh. It
-//! compares
+//! build can upgrade, one that needs an upgrade the runner has not made, or one
+//! that does not hold the shape it records, is refused for that reason. The
+//! shape check carries nothing forward: for a database of a shape no release
+//! made, the only resolution it offers is moving it aside and starting fresh.
+//! It compares
 //! table and column *names* only: a change to a column's type or constraints,
 //! or to an index or trigger body, is not detected, since `IF NOT EXISTS`
 //! leaves an existing index or trigger as it was.
@@ -1120,6 +1124,12 @@ struct SchemaObjects {
     virtual_tables: BTreeSet<String>,
 }
 
+/// Whether the database on `conn` holds no schema object yet: a file an open
+/// has just created, or an empty one. Reads only.
+pub(crate) async fn is_empty(conn: &libsql::Connection) -> Result<bool> {
+    Ok(!read_schema(conn).await?.any)
+}
+
 async fn read_schema(conn: &libsql::Connection) -> Result<SchemaObjects> {
     let mut rows = conn
         .query(
@@ -1225,6 +1235,14 @@ async fn find_shape_mismatch(
             return Ok(Some(SchemaMismatch::of_level(refusal)));
         }
         super::shape_level::Placement::Unknown(hash) => Some(hash),
+        super::shape_level::Placement::Upgradable { from } => {
+            return Ok(Some(SchemaMismatch::of_level(
+                super::shape_level::LevelRefusal::NeedsUpgrade {
+                    level: from,
+                    build: super::shape_level::build_level()?,
+                },
+            )));
+        }
         super::shape_level::Placement::Build(_) | super::shape_level::Placement::Undecided => None,
     };
     let shadow_owners: BTreeSet<String> = expected
@@ -1332,9 +1350,10 @@ pub struct TableShapeMismatch {
 /// table this build's DDL creates, holds one it does not, has a table whose
 /// columns differ, or holds a core type that is not the one this build ships.
 ///
-/// There is no migration path by design (see the module docs). The database
-/// can only be moved aside and replaced with a fresh one, so callers treat
-/// this as a stop condition rather than a transient failure worth retrying.
+/// Only the upgrade runner carries a database forward (see the module docs),
+/// and it runs before this check; a database refused here is the same on every
+/// attempt, so callers treat this as a stop condition rather than a transient
+/// failure worth retrying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaMismatch {
     /// Why the database is refused for its shape level, when it is. The
@@ -1356,7 +1375,7 @@ pub struct SchemaMismatch {
 impl SchemaMismatch {
     /// A refusal for the database's shape level alone: the shape is not
     /// compared.
-    fn of_level(refusal: super::shape_level::LevelRefusal) -> Self {
+    pub(crate) fn of_level(refusal: super::shape_level::LevelRefusal) -> Self {
         SchemaMismatch {
             level: Some(refusal),
             missing_tables: Vec::new(),
@@ -1414,8 +1433,8 @@ impl fmt::Display for SchemaMismatch {
         }
         write!(
             f,
-            ". NodeSpace does not migrate databases between versions: move this database \
-             aside and start with a fresh one"
+            ". NodeSpace upgrades only a database one of its releases made: move this \
+             database aside and start with a fresh one"
         )
     }
 }

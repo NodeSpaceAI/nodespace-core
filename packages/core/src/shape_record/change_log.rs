@@ -228,6 +228,125 @@ pub fn build_level(log: &ChangeLog) -> u32 {
     count(level_raising_releases(log).into_iter())
 }
 
+/// The lowest level a database can be upgraded from: the level of the release
+/// that ships the upgrade runner. The changes that took a database to it were
+/// converted once by script, not by an upgrade step
+/// ([Pending changes convert by script; later ones upgrade automatically]).
+///
+/// [Pending changes convert by script; later ones upgrade automatically]: nodespace://3db4daf9-09b4-4d65-b490-398a240502e1
+pub const FIRST_UPGRADABLE_LEVEL: u32 = 2;
+
+/// The highest level a database that records no level can be at: it was made
+/// by a release before levels were recorded, the last of which is at this
+/// level. Only such a database is placed by its shape hash, so only up to this
+/// level must one hash mean one level; above it, a change that moves data
+/// without changing the shape may keep the hash of the level below.
+pub const HIGHEST_UNRECORDED_LEVEL: u32 = 2;
+
+/// How many shape-changing releases a database stays upgradable across: one
+/// made before the two most recent is refused, with a message to install a
+/// release in between ([Automatic upgrade of a local database]).
+///
+/// [Automatic upgrade of a local database]: nodespace://6e478a5a-8a51-461a-b3f8-6d62a99d1de8
+pub const UPGRADABLE_SHAPE_CHANGES: u32 = 2;
+
+/// The floor of a build at shape level `level`: the lowest level it upgrades a
+/// database from. Never below [`FIRST_UPGRADABLE_LEVEL`], and never above
+/// `level` itself.
+pub fn floor_of_level(level: u32) -> u32 {
+    level
+        .saturating_sub(UPGRADABLE_SHAPE_CHANGES)
+        .max(FIRST_UPGRADABLE_LEVEL)
+        .min(level)
+}
+
+/// An upgrade step as the gate sees it: the level it produces and the
+/// change-log entries it implements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepRef {
+    pub level: u32,
+    pub entries: Vec<String>,
+}
+
+/// Every problem with the upgrade steps of a build whose change log is `log`:
+/// a level between the floor and the build with no step, or with two; a step
+/// at or below the floor, which is deleted in the release that raises it, or
+/// above the build; a step that names an entry the log does not hold at its
+/// level as `migrate` or `rebuild`; and a `migrate` or `rebuild` entry above
+/// the floor that no step implements.
+pub fn step_problems(log: &ChangeLog, steps: &[StepRef]) -> Vec<String> {
+    let build = build_level(log);
+    let floor = floor_of_level(build);
+    let mut problems = Vec::new();
+    for step in steps {
+        if step.level <= floor {
+            problems.push(format!(
+                "upgrade step {} is at or below the floor, level {floor}: delete it",
+                step.level
+            ));
+        } else if step.level > build {
+            problems.push(format!(
+                "upgrade step {} is above the build's shape level {build}",
+                step.level
+            ));
+        }
+        if step.entries.is_empty() {
+            problems.push(format!(
+                "upgrade step {} names no change-log entry",
+                step.level
+            ));
+        }
+        for id in &step.entries {
+            match log.entries.iter().find(|e| e.id == *id) {
+                None => problems.push(format!(
+                    "upgrade step {} implements '{id}', which is not a change-log entry",
+                    step.level
+                )),
+                Some(entry) if !matches!(entry.class, Class::Migrate | Class::Rebuild) => problems
+                    .push(format!(
+                        "upgrade step {} implements '{id}', which is not a migrate or rebuild \
+                         entry",
+                        step.level
+                    )),
+                Some(entry) if entry.level != step.level => problems.push(format!(
+                    "upgrade step {} implements '{id}', which is at shape level {}",
+                    step.level, entry.level
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    for level in floor + 1..=build {
+        match steps.iter().filter(|s| s.level == level).count() {
+            0 => problems.push(format!(
+                "shape level {level} has no upgrade step: add one to the upgrade steps"
+            )),
+            1 => {}
+            n => problems.push(format!("shape level {level} has {n} upgrade steps")),
+        }
+    }
+    for entry in &log.entries {
+        if entry.level > floor
+            && matches!(entry.class, Class::Migrate | Class::Rebuild)
+            && !steps
+                .iter()
+                .any(|s| s.level == entry.level && s.entries.contains(&entry.id))
+        {
+            problems.push(format!(
+                "entry '{}' is a {} change at shape level {}, and no upgrade step implements it",
+                entry.id,
+                if entry.class == Class::Migrate {
+                    "migrate"
+                } else {
+                    "rebuild"
+                },
+                entry.level
+            ));
+        }
+    }
+    problems
+}
+
 fn count<'a>(releases: impl Iterator<Item = &'a str>) -> u32 {
     u32::try_from(releases.count()).unwrap_or(u32::MAX)
 }
@@ -332,7 +451,7 @@ fn reports_at(prefix: &[String]) -> usize {
 
 /// Keys of the snapshot document that follow from the rest, or from the log,
 /// and are not compared.
-const NOT_COMPARED: [&str; 3] = ["hash", "formatVersion", "level"];
+const NOT_COMPARED: [&str; 4] = ["hash", "formatVersion", "level", "floor"];
 
 /// The snapshot paths at which `new` differs from `old`: a table, a field, a
 /// relationship, a schema's other declarations, a seed's aspect, or a whole
@@ -530,6 +649,119 @@ mod tests {
         assert_eq!(level_after(&log, "0.1.1"), 1);
         assert_eq!(level_after(&log, "0.1.10"), 2);
         assert_eq!(build_level(&log), 2);
+    }
+
+    /// The floor stays two shape changes behind the build, never below the
+    /// level the upgrade runner ships at and never above the build.
+    #[test]
+    fn the_floor_follows_the_build_two_changes_behind() {
+        assert_eq!(floor_of_level(0), 0);
+        assert_eq!(floor_of_level(1), 1);
+        assert_eq!(floor_of_level(2), 2);
+        assert_eq!(floor_of_level(3), 2);
+        assert_eq!(floor_of_level(4), 2);
+        assert_eq!(floor_of_level(5), 3);
+    }
+
+    /// A log at shape level 3: 0.3.17 (level 2) is followed by a release with
+    /// one migrate entry and one additive one.
+    fn log_to_level_3() -> ChangeLog {
+        let raising = |after: &str, id: &str, class: Class, level: u32| Entry {
+            id: id.to_string(),
+            after: after.to_string(),
+            level,
+            ..entry(Area::WireTooling, class, &[])
+        };
+        ChangeLog {
+            entries: vec![
+                raising("0.3.11", "first", Class::Rebuild, 1),
+                raising("0.3.15", "second", Class::Migrate, 2),
+                raising("0.3.17", "replies", Class::Migrate, 3),
+                raising("0.3.17", "a-field", Class::Additive, 3),
+            ],
+        }
+    }
+
+    fn step(level: u32, entries: &[&str]) -> StepRef {
+        StepRef {
+            level,
+            entries: entries.iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    /// A migrate entry above the floor needs a step at its level; with that
+    /// step, nothing is reported. The entries at or below the floor, converted
+    /// by script, need none.
+    #[test]
+    fn a_migrate_entry_above_the_floor_needs_its_step() {
+        let log = log_to_level_3();
+        assert_eq!(
+            step_problems(&log, &[step(3, &["replies"])]),
+            Vec::<String>::new()
+        );
+        let missing = step_problems(&log, &[]);
+        assert!(
+            missing
+                .iter()
+                .any(|p| p.contains("shape level 3 has no upgrade step")),
+            "{missing:?}"
+        );
+        assert!(
+            missing.iter().any(|p| p.contains("entry 'replies'")),
+            "{missing:?}"
+        );
+    }
+
+    /// A step must name a migrate or rebuild entry of its own level, and sit
+    /// above the floor and at or below the build.
+    #[test]
+    fn a_step_without_its_entry_is_refused() {
+        let log = log_to_level_3();
+        for (steps, expected) in [
+            (vec![step(3, &["no-such-entry"])], "not a change-log entry"),
+            (
+                vec![step(3, &["a-field"])],
+                "not a migrate or rebuild entry",
+            ),
+            (vec![step(3, &[])], "names no change-log entry"),
+            (
+                vec![step(3, &["replies"]), step(2, &["second"])],
+                "at or below the floor",
+            ),
+            (
+                vec![step(3, &["replies"]), step(4, &["replies"])],
+                "above the build",
+            ),
+            (
+                vec![step(3, &["replies"]), step(3, &["replies"])],
+                "has 2 upgrade steps",
+            ),
+        ] {
+            let problems = step_problems(&log, &steps);
+            assert!(
+                problems.iter().any(|p| p.contains(expected)),
+                "{steps:?}: expected '{expected}' in {problems:?}"
+            );
+        }
+        let wrong_level = ChangeLog {
+            entries: [
+                log.entries.clone(),
+                vec![Entry {
+                    id: "earlier".to_string(),
+                    after: "0.3.15".to_string(),
+                    level: 2,
+                    ..entry(Area::WireTooling, Class::Migrate, &[])
+                }],
+            ]
+            .concat(),
+        };
+        let problems = step_problems(&wrong_level, &[step(3, &["replies", "earlier"])]);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("'earlier', which is at shape level 2")),
+            "{problems:?}"
+        );
     }
 
     /// An entry that records a level other than the one the log gives the

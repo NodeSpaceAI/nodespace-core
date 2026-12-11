@@ -1,0 +1,252 @@
+//! The backup the upgrade runner takes before it changes a database, and how
+//! long backups are kept.
+//!
+//! Each database has its own folder under the backups folder, named by its
+//! file name and a digest of its path, and each backup is a folder in it named
+//! by the time, the level it was taken at and the release that took it. The
+//! names sort by time. Backups never leave the machine.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use chrono::{DateTime, NaiveDateTime, Utc};
+use sha2::{Digest, Sha256};
+
+use crate::db::shape_level::Ladder;
+use crate::shape_record::identify::measure;
+
+/// The format of the time a backup folder's name starts with, in UTC.
+const TIME_FORMAT: &str = "%Y%m%dT%H%M%SZ";
+
+/// How many of a database's backups are always kept, newest first.
+pub const KEEP_LATEST: usize = 3;
+
+/// How long a backup is kept at least, in days.
+pub const KEEP_DAYS: i64 = 30;
+
+/// The sidecar files SQLite keeps beside a database.
+const SIDECARS: [&str; 2] = ["-wal", "-shm"];
+
+/// `path` with `suffix` added to its file name.
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// The size of the database at `db_path` and its sidecar files, in bytes.
+pub(crate) fn database_size(db_path: &Path) -> u64 {
+    std::iter::once(db_path.to_path_buf())
+        .chain(SIDECARS.iter().map(|s| with_suffix(db_path, s)))
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// The free space on the disk that holds `dir`, in bytes: the disk with the
+/// longest mount point `dir` is under. `None` when no disk is found.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter(|d| dir.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| d.available_space())
+}
+
+/// The folder that holds the backups of the database at `db_path`.
+pub(crate) fn folder_of(backups_root: &Path, db_path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(db_path).unwrap_or_else(|_| db_path.to_path_buf());
+    let digest = Sha256::digest(absolute.as_os_str().as_encoded_bytes());
+    let stem = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "database".to_string());
+    backups_root.join(format!("{stem}-{}", &format!("{digest:x}")[..8]))
+}
+
+/// The name of a backup taken `at`, of a database at `level`, by `release`.
+pub(crate) fn name_of(at: DateTime<Utc>, level: u32, release: &str) -> String {
+    format!("{}-level{level}-{release}", at.format(TIME_FORMAT))
+}
+
+/// When the backup named `name` was taken; `None` for a name the runner did
+/// not give.
+fn taken_at(name: &str) -> Option<DateTime<Utc>> {
+    let time = name.get(..16)?;
+    NaiveDateTime::parse_from_str(time, TIME_FORMAT)
+        .ok()
+        .map(|t| t.and_utc())
+}
+
+/// Copy the database at `db_path`, with its sidecar files, into `backup_dir`,
+/// which must not exist yet. The caller has checkpointed the write-ahead log
+/// and holds the only connection. Returns the copy of the database file.
+pub(crate) fn copy(db_path: &Path, backup_dir: &Path) -> Result<PathBuf> {
+    if backup_dir.exists() {
+        bail!("{} already exists", backup_dir.display());
+    }
+    std::fs::create_dir_all(backup_dir)
+        .with_context(|| format!("Failed to create {}", backup_dir.display()))?;
+    let name = db_path
+        .file_name()
+        .with_context(|| format!("{} names no file", db_path.display()))?;
+    let copy = backup_dir.join(name);
+    std::fs::copy(db_path, &copy)
+        .with_context(|| format!("Failed to copy {}", db_path.display()))?;
+    for sidecar in SIDECARS {
+        let from = with_suffix(db_path, sidecar);
+        if from.exists() {
+            std::fs::copy(&from, with_suffix(&copy, sidecar))
+                .with_context(|| format!("Failed to copy {}", from.display()))?;
+        }
+    }
+    Ok(copy)
+}
+
+/// Check that the copy at `copy` opens read-only and holds a shape `ladder`
+/// knows at `level`.
+pub(crate) async fn verify(copy: &Path, level: u32, ladder: &Ladder<'_>) -> Result<()> {
+    let has_wal = with_suffix(copy, "-wal").exists();
+    let uri = crate::db::required_extensions::read_only_uri(
+        copy,
+        if has_wal { "mode=ro" } else { "immutable=1" },
+    )?;
+    let flags = libsql::OpenFlags::from_bits_retain(
+        libsql::ffi::SQLITE_OPEN_READONLY | libsql::ffi::SQLITE_OPEN_URI,
+    );
+    let database = libsql::Builder::new_local(&uri)
+        .flags(flags)
+        .build()
+        .await
+        .with_context(|| format!("Failed to open the backup {} read-only", copy.display()))?;
+    let conn = database
+        .connect()
+        .with_context(|| format!("Failed to open the backup {} read-only", copy.display()))?;
+    let measured = measure(&conn)
+        .await
+        .with_context(|| format!("Failed to read the shape of the backup {}", copy.display()))?;
+    if !ladder.knows_measured(level, &measured) {
+        bail!(
+            "the backup holds shape {}, which is not a shape of level {level}",
+            measured.hash
+        );
+    }
+    Ok(())
+}
+
+/// Delete the backups in `folder` that are past keeping at `now`: those that
+/// are not among the [`KEEP_LATEST`] newest and are more than [`KEEP_DAYS`]
+/// old. The newest backup, the one from before the latest upgrade, and the
+/// only backup of a database are therefore never deleted, and a folder whose
+/// name the runner did not give is left alone. Returns the folders deleted.
+pub(crate) fn prune(folder: &Path, now: DateTime<Utc>) -> Result<Vec<PathBuf>> {
+    let mut backups: Vec<(DateTime<Utc>, PathBuf)> = std::fs::read_dir(folder)
+        .with_context(|| format!("Failed to list {}", folder.display()))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| Some((taken_at(&e.file_name().to_string_lossy())?, e.path())))
+        .collect();
+    backups.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let mut deleted = Vec::new();
+    for (at, path) in backups.into_iter().skip(KEEP_LATEST) {
+        if now.signed_duration_since(at).num_days() > KEEP_DAYS {
+            std::fs::remove_dir_all(&path)
+                .with_context(|| format!("Failed to delete {}", path.display()))?;
+            deleted.push(path);
+        }
+    }
+    Ok(deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    fn backup_at(folder: &Path, at: DateTime<Utc>) -> PathBuf {
+        let dir = folder.join(name_of(at, 2, "0.3.18"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("default.sqlite"), b"x").unwrap();
+        dir
+    }
+
+    fn remaining(folder: &Path) -> usize {
+        std::fs::read_dir(folder).unwrap().count()
+    }
+
+    /// The three newest backups are kept whatever their age, an older one is
+    /// kept until it is more than 30 days old, and a folder the runner did not
+    /// name is never touched.
+    #[test]
+    fn backups_are_kept_three_deep_and_thirty_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let now = Utc.with_ymd_and_hms(2027, 6, 1, 12, 0, 0).unwrap();
+        let ages = [400, 300, 200, 100, 31, 29];
+        let made: Vec<PathBuf> = ages
+            .iter()
+            .map(|days| backup_at(folder, now - Duration::days(*days)))
+            .collect();
+        std::fs::create_dir_all(folder.join("kept by hand")).unwrap();
+
+        let deleted = prune(folder, now).unwrap();
+        // Newest three: 29, 31 and 100 days old. Of the rest, 200, 300 and 400
+        // days old are past 30 days.
+        assert_eq!(deleted.len(), 3, "{deleted:?}");
+        for old in &made[..3] {
+            assert!(!old.exists(), "{} was kept", old.display());
+        }
+        for kept in &made[3..] {
+            assert!(kept.exists(), "{} was deleted", kept.display());
+        }
+        assert!(folder.join("kept by hand").exists());
+
+        // Every remaining backup is among the three newest: nothing more goes.
+        assert!(prune(folder, now + Duration::days(365)).unwrap().is_empty());
+        assert_eq!(remaining(folder), 4);
+    }
+
+    /// A backup beyond the newest three that is not yet 30 days old is kept,
+    /// and the only backup of a database is kept however old it is.
+    #[test]
+    fn a_recent_or_only_backup_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc.with_ymd_and_hms(2027, 6, 1, 12, 0, 0).unwrap();
+        for days in [1, 2, 3, 20] {
+            backup_at(dir.path(), now - Duration::days(days));
+        }
+        assert!(prune(dir.path(), now).unwrap().is_empty());
+        assert_eq!(remaining(dir.path()), 4);
+
+        let only = tempfile::tempdir().unwrap();
+        let backup = backup_at(only.path(), now - Duration::days(3650));
+        assert!(prune(only.path(), now).unwrap().is_empty());
+        assert!(backup.exists());
+    }
+
+    /// Two databases with the same file name in different folders get their
+    /// own backup folders.
+    #[test]
+    fn each_database_has_its_own_folder() {
+        let root = Path::new("/backups");
+        let a = folder_of(root, Path::new("/one/default.sqlite"));
+        let b = folder_of(root, Path::new("/two/default.sqlite"));
+        assert_ne!(a, b);
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("default.sqlite-"));
+        assert_eq!(
+            taken_at(&name_of(
+                Utc.with_ymd_and_hms(2027, 1, 2, 3, 4, 5).unwrap(),
+                2,
+                "0.3.18"
+            )),
+            Some(Utc.with_ymd_and_hms(2027, 1, 2, 3, 4, 5).unwrap())
+        );
+    }
+}

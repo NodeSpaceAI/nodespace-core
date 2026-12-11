@@ -445,7 +445,8 @@ pub fn shape_hash(tables: &Value, schemas: &Value) -> String {
 }
 
 /// Puts the pieces together: the snapshot document, hash included. `level` is
-/// the shape level the change log gives it, which the hash does not cover.
+/// the shape level the change log gives it, and `floor` the lowest level a
+/// build at that level upgrades from; the hash covers neither.
 pub fn assemble(
     level: u32,
     tables: &[TableRow],
@@ -458,6 +459,7 @@ pub fn assemble(
     json!({
         "formatVersion": FORMAT_VERSION,
         "level": level,
+        "floor": super::change_log::floor_of_level(level),
         "hash": shape_hash(&tables, &schemas),
         "tables": tables,
         "schemas": schemas,

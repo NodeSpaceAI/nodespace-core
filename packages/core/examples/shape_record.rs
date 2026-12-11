@@ -15,6 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use nodespace_core::db::upgrade::steps::{step_refs, STEPS};
 use nodespace_core::shape_record::gate::{check, check_release, release_index, Inputs};
 use nodespace_core::shape_record::snapshot::generate;
 
@@ -55,6 +56,7 @@ fn write_index() -> Result<(), String> {
 
 async fn run(args: &[String]) -> Result<(), String> {
     let generated = generate().await.map_err(|e| format!("{e:#}"))?;
+    let steps = step_refs(STEPS);
     match args.first().map(String::as_str) {
         Some("generate") => {
             fs::write(dir().join("current.json"), &generated).map_err(|e| e.to_string())?;
@@ -71,6 +73,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                 generated: &generated,
                 change_log: &change_log,
                 index: &index,
+                steps: &steps,
             });
             if problems.is_empty() {
                 println!("shape-record: the snapshot and the change log are in step");
@@ -99,6 +102,7 @@ async fn run(args: &[String]) -> Result<(), String> {
                     generated: &generated,
                     change_log: &change_log,
                     index: &index,
+                    steps: &steps,
                 },
                 name,
             );

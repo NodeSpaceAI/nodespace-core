@@ -1,8 +1,8 @@
 //! A database the daemon refused because another version of NodeSpace created
 //! it — telling the user, and moving it aside so NodeSpace can start fresh.
 //!
-//! NodeSpace does not migrate databases between versions: when the default
-//! database does not match the current schema, `nodespaced` refuses to
+//! Only the daemon's upgrade runner carries a database to a newer shape: when
+//! the default database is one it cannot open or upgrade, `nodespaced` refuses to
 //! open it, records why in a marker file (`nodespace_proto::socket::
 //! incompatible_database_name`, shape [`IncompatibleDatabase`]) and exits
 //! cleanly so its service manager does not restart it into the same failure.
