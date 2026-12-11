@@ -159,9 +159,74 @@ it under `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`, which a scratch `HOME` moves on
 when those are unset), and the secret store.
 
 On macOS, get the user's go-ahead before launching it, and restore afterwards.
+That one go-ahead covers the launch and the launchd steps below: run them as
+written, without asking the user to approve a plan or each step.
 
-1. Note the user's job: `launchctl print gui/$(id -u)/app.nodespace.daemon.dev`
-   (its `path`, `program` and `pid`).
+### Before and after a launch: the launchd jobs (macOS)
+
+Two per-user jobs exist. `app.nodespace.daemon.dev` is the user's dev job; a
+scratch launch replaces it, and you put it back. `app.nodespace.daemon` is the
+installed app's job (`/Library/LaunchAgents/app.nodespace.daemon.plist`, program
+`/usr/local/bin/nodespaced`, serving the user's live data): **never boot it out,
+bootstrap it, kickstart it or kill its daemon.** Its pid must be the same before
+and after the run.
+
+The app writes its plist to `$HOME/Library/LaunchAgents`, so a scratch `HOME`
+leaves the user's file, `~/Library/LaunchAgents/app.nodespace.daemon.dev.plist`,
+in place; only the loaded job changes. Restoring is booting the scratch job out
+and bootstrapping that file again.
+
+`launchctl print` also shows the pid, run counts and times, which change on any
+restart, so the record and the comparison keep only the job's `path`, `program`,
+`arguments` and `environment`. Keep the record outside the scratch home, which
+cleanup removes; it holds the job's environment, so delete it at the end.
+
+**Before the launch** (in the same shell you will restore from):
+
+```bash
+REC=/tmp/nsh-launchd; mkdir -p "$REC"
+DEV=gui/$(id -u)/app.nodespace.daemon.dev
+LIVE=gui/$(id -u)/app.nodespace.daemon
+DEV_PLIST="$HOME/Library/LaunchAgents/app.nodespace.daemon.dev.plist"
+job() { launchctl print "$1" | awk '/^\t(path|program) = /{print} /^\t(arguments|environment) = \{/{b=1} b{print} b&&/^\t\}/{b=0}'; }
+job "$DEV" > "$REC/dev.before" 2>/dev/null
+[ -s "$REC/dev.before" ] && echo "dev job loaded" || echo "no dev job loaded"
+cp "$DEV_PLIST" "$REC/dev.plist" 2>/dev/null
+launchctl print "$LIVE" | awk '/^\tpid = /{print $3}' > "$REC/live.pid"
+ls -A ~/.nodespace > "$REC/nodespace.before"
+cat "$REC/dev.before" "$REC/live.pid"
+```
+
+The `path` line in `dev.before` must be `$DEV_PLIST`. If it names another file,
+restore from that file instead. If no dev job is loaded, there is nothing to
+bootstrap afterwards: the after steps boot the scratch job out and stop.
+
+**After the launch**, once the dev app has quit:
+
+```bash
+launchctl bootout "$DEV"
+while launchctl print "$DEV" >/dev/null 2>&1; do sleep 1; done
+[ -s "$REC/dev.before" ] && launchctl bootstrap gui/$(id -u) "$DEV_PLIST"
+job "$DEV" > "$REC/dev.after" 2>/dev/null
+diff "$REC/dev.before" "$REC/dev.after" && echo "dev job restored"
+[ "$(launchctl print "$LIVE" | awk '/^\tpid = /{print $3}')" = "$(cat "$REC/live.pid")" ] && echo "live daemon untouched"
+ls -A ~/.nodespace | diff "$REC/nodespace.before" - && echo "~/.nodespace unchanged"
+```
+
+- The wait loop matters: a bootstrap while the old job still shows `SIGTERMed`
+  fails with `5: Input/output error`.
+- If `$DEV_PLIST` is missing, bootstrap `$REC/dev.plist` after copying it back
+  to `$DEV_PLIST`.
+- All three checks must print their line. An empty `diff` with `dev job
+  restored` is the evidence the job is back; a changed live pid or a new name in
+  `~/.nodespace` (such as a `databases.toml`, `database/` or `.model-verify-key`
+  that was not there before) means the run reached the user's state: stop and
+  tell the user.
+- Then `rm -rf "$REC"`.
+
+The steps of a scratch launch:
+
+1. Run the before steps above.
 2. Pick a short scratch home (`/tmp/nsh`) and pre-seed it: copy
    `target/debug/binaries/nodespaced-<triple>` and `nodespace-<triple>` to
    `/tmp/nsh/.nodespace/bin-dev/nodespaced` and `nodespace`.
@@ -174,13 +239,8 @@ On macOS, get the user's go-ahead before launching it, and restore afterwards.
    `NODESPACE_HOME` gives the webview a store of its own (above).
    Do not set `NODESPACED_SOCKET` for the app: the app registers a daemon on its
    home socket, so the two must agree.
-5. Afterwards restore the registration: `launchctl bootout
-   gui/$(id -u)/app.nodespace.daemon.dev`, wait until `launchctl print` on the
-   label fails (a bootstrap while the old job still shows `SIGTERMed` fails with
-   `5: Input/output error`), then `launchctl bootstrap
-   gui/$(id -u) <the plist path noted in step 1>`, and confirm `path` and
-   `program` match step 1 (the `pid` will differ: the job restarts). Stop the
-   scratch daemon and remove `/tmp/nsh`. Delete the scratch webview store,
+5. Afterwards run the after steps above, then stop the scratch daemon and
+   remove `/tmp/nsh`. Delete the scratch webview store,
    `~/Library/WebKit/nodespace-app/WebsiteDataStore/<uuid>/`; the uuid is
    `python3 -c "import uuid; print(uuid.uuid5(uuid.UUID(int=0x6f1c2a5e8d3b4c719e0ab4d257c8e913), '/tmp/nsh'))"`.
    Leave `WebsiteData/` alone: it is the user's own store.
