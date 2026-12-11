@@ -1,9 +1,12 @@
 //! The built-in shape record's tooling (ADR-104).
 //!
-//!   generate        write `shape-record/current.json` from this build
-//!   check           the gate: fail when the snapshot or the change log is out of step
+//!   generate        write `shape-record/current.json` from this build, and
+//!                   `shape-record/releases.json` from the release snapshots
+//!   check           the gate: fail when the snapshot, the change log or the
+//!                   release index is out of step
 //!   release <name>  copy `current.json` to `shape-record/snapshots/<name>.json`
-//!                   (three numbers, like 0.3.10), once `check` passes
+//!                   (three numbers, like 0.3.10), once `check` passes, and
+//!                   rewrite `releases.json` to include it
 //!
 //! Usage: `cargo run -q -p nodespace-core --example shape_record -- <command>`
 //! (`bun run shape:gen`, `shape:check`, `shape:release`).
@@ -12,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use nodespace_core::shape_record::gate::{check, check_release, Inputs};
+use nodespace_core::shape_record::gate::{check, check_release, release_index, Inputs};
 use nodespace_core::shape_record::snapshot::generate;
 
 fn dir() -> PathBuf {
@@ -42,22 +45,32 @@ fn releases() -> Result<Vec<(String, String)>, String> {
     Ok(releases)
 }
 
+/// Write `releases.json`, the release index, from the release snapshots.
+fn write_index() -> Result<(), String> {
+    let index = release_index(&releases()?)?;
+    fs::write(dir().join("releases.json"), index).map_err(|e| e.to_string())?;
+    println!("wrote shape-record/releases.json");
+    Ok(())
+}
+
 async fn run(args: &[String]) -> Result<(), String> {
     let generated = generate().await.map_err(|e| format!("{e:#}"))?;
     match args.first().map(String::as_str) {
         Some("generate") => {
             fs::write(dir().join("current.json"), &generated).map_err(|e| e.to_string())?;
             println!("wrote shape-record/current.json");
-            Ok(())
+            write_index()
         }
         Some("check") => {
             let current = read(dir().join("current.json"))?;
             let change_log = read(dir().join("change-log.json"))?;
+            let index = read(dir().join("releases.json"))?;
             let problems = check(&Inputs {
                 releases: releases()?,
                 current: &current,
                 generated: &generated,
                 change_log: &change_log,
+                index: &index,
             });
             if problems.is_empty() {
                 println!("shape-record: the snapshot and the change log are in step");
@@ -78,12 +91,14 @@ async fn run(args: &[String]) -> Result<(), String> {
             let name = args.get(1).ok_or("release needs a name, e.g. 0.3.10")?;
             let current = read(dir().join("current.json"))?;
             let change_log = read(dir().join("change-log.json"))?;
+            let index = read(dir().join("releases.json"))?;
             let problems = check_release(
                 &Inputs {
                     releases: releases()?,
                     current: &current,
                     generated: &generated,
                     change_log: &change_log,
+                    index: &index,
                 },
                 name,
             );
@@ -103,7 +118,7 @@ async fn run(args: &[String]) -> Result<(), String> {
             }
             fs::write(&target, current).map_err(|e| e.to_string())?;
             println!("wrote {}", target.display());
-            Ok(())
+            write_index()
         }
         _ => Err("usage: shape_record generate | check | release <name>".to_string()),
     }

@@ -1590,9 +1590,16 @@ mod open_default_database_tests {
                 '{\"isCore\":false,\"schemaVersion\":1,\"fields\":[{\"name\":\"success_criteria\",\"friendlyName\":\"Success criteria\",\"type\":\"text\",\"protection\":\"user\",\"indexed\":false}]}',
                 'Spec', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')";
 
+        // An earlier build recorded no shape level, so the database is placed
+        // by its shape and compared core type by core type.
+        const NO_STORED_LEVEL: &str = "DROP TABLE database_shape";
+
         let fixtures: [(&[&str], &str); 2] = [
-            (&[DROP_CORE_SPEC, SPEC_FROM_AN_INSTALLER], "spec"),
-            (&[EARLIER_TASK], "task"),
+            (
+                &[NO_STORED_LEVEL, DROP_CORE_SPEC, SPEC_FROM_AN_INSTALLER],
+                "spec",
+            ),
+            (&[NO_STORED_LEVEL, EARLIER_TASK], "task"),
         ];
         for (changes, type_id) in fixtures {
             let dir = tempfile::tempdir().unwrap();

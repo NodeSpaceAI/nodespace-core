@@ -3,6 +3,7 @@
     {
       "id": "spec-plan-decision-embedded-as-roots",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "registry.decision.participation",
         "registry.plan.participation",
@@ -20,6 +21,7 @@
     {
       "id": "task-level-agent-queries-no-longer-seeded",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "seeded.138b68c6-9a67-4fed-8fa5-993953158f59",
         "seeded.62d6346f-0d71-4f36-bab3-94c2f98ed8ba",
@@ -43,6 +45,7 @@
     {
       "id": "ai-chat-acp-core-subtype",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "registry.ai-chat-acp",
         "schemas.ai-chat-acp"
@@ -55,6 +58,7 @@
     {
       "id": "ai-chat-message-parent-registry-rules",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "registry.ai-chat-message.structure"
       ],
@@ -66,6 +70,7 @@
     {
       "id": "ai-chat-message-parent-schema-node",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "schemas.ai-chat-message.parent"
       ],
@@ -77,6 +82,7 @@
     {
       "id": "remote-tool-types-added",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "registry.tool-cli",
         "schemas.tool-cli",
@@ -93,6 +99,7 @@
     {
       "id": "tool-approved-binding-field",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "schemas.tool.fields.approved_binding"
       ],
@@ -104,6 +111,7 @@
     {
       "id": "tool-enabled-kept-on-device",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "schemas.tool.fields.enabled"
       ],
@@ -119,6 +127,7 @@
     {
       "id": "ai-chat-message-acp-part-fields",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "schemas.ai-chat-message.fields.part_kind",
         "schemas.ai-chat-message.fields.tool_call_id",
@@ -134,6 +143,7 @@
     {
       "id": "ai-chat-message-confirmation-fields",
       "after": "0.3.11",
+      "level": 1,
       "covers": [
         "schemas.ai-chat-message.fields.part_kind",
         "schemas.ai-chat-message.fields.confirmation_id",
@@ -150,6 +160,7 @@
     {
       "id": "ai-chat-message-timestamp-is-core",
       "after": "0.3.12",
+      "level": 1,
       "covers": [
         "schemas.ai-chat-message.fields.timestamp"
       ],
@@ -161,6 +172,7 @@
     {
       "id": "core-schemas-gain-custom-fields",
       "after": "0.3.12",
+      "level": 1,
       "covers": [
         "schemas.agent-guidance.customFields",
         "schemas.ai-chat-acp.customFields",
@@ -204,6 +216,7 @@
     {
       "id": "core-schema-prefixed-field-names-refused",
       "after": "0.3.12",
+      "level": 1,
       "covers": [
         "schemas.agent-guidance.customFields",
         "schemas.ai-chat-acp.customFields",
@@ -248,6 +261,7 @@
     {
       "id": "spec-context-paths-decisions",
       "after": "0.3.13",
+      "level": 1,
       "covers": [
         "schemas.spec.contextPaths"
       ],
@@ -264,6 +278,7 @@
     {
       "id": "decision-status-in-effect",
       "after": "0.3.13",
+      "level": 1,
       "covers": [
         "schemas.decision.fields.decision_status"
       ],
@@ -275,6 +290,7 @@
     {
       "id": "decision-gate-plays-seeded",
       "after": "0.3.13",
+      "level": 1,
       "covers": [
         "seeded.9fa3608f-d872-4dff-b721-0c984c00d29c",
         "seeded.1da5e58f-64e4-414e-ab36-029da3931b09"
@@ -292,6 +308,7 @@
     {
       "id": "criteria-plays-read-the-acceptance-criteria-heading",
       "after": "0.3.14",
+      "level": 1,
       "covers": [
         "seeded.3d139d11-c3b7-42d5-b638-f2a2b41e1674.configVersion",
         "seeded.95796b4d-f078-44f8-807b-8a2e92167a2d.configVersion"
@@ -309,6 +326,7 @@
     {
       "id": "issue-project-play-seeded",
       "after": "0.3.14",
+      "level": 1,
       "covers": [
         "seeded.e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35"
       ],
@@ -325,6 +343,7 @@
     {
       "id": "issue-pull-request-play-seeded",
       "after": "0.3.14",
+      "level": 1,
       "covers": [
         "seeded.68127907-e726-4e81-81bb-446c6565e03c"
       ],
@@ -341,6 +360,7 @@
     {
       "id": "plan-type-removed",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "registry.plan",
         "schemas.plan"
@@ -357,6 +377,7 @@
     {
       "id": "spec-work-is-issues",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.spec.relationships.issues->issue/out",
         "schemas.spec.relationships.tasks->task/out"
@@ -373,6 +394,7 @@
     {
       "id": "spec-status-description",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.spec.fields.spec_status"
       ],
@@ -384,6 +406,7 @@
     {
       "id": "issue-carries-decisions",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.issue.relationships.decisions->decision/out",
         "schemas.task.relationships.decisions->decision/out"
@@ -400,6 +423,7 @@
     {
       "id": "issue-context-paths",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.issue.contextPaths",
         "schemas.task.contextPaths"
@@ -417,6 +441,7 @@
     {
       "id": "plan-plays-removed",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.9390871a-fcf9-49d6-82ac-947696933cb3",
         "seeded.70cfa06c-883d-4a9b-be3f-069d7a1df8f3"
@@ -438,6 +463,7 @@
     {
       "id": "plans-by-status-query-removed",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.ae79002e-913c-448d-8cc1-95912f2ab2f8"
       ],
@@ -458,6 +484,7 @@
     {
       "id": "spec-gate-play-reads-issues",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.c4a8e1b6-2f73-4d95-a0b8-7e5d3c91f2a4.configVersion",
         "seeded.c4a8e1b6-2f73-4d95-a0b8-7e5d3c91f2a4.key"
@@ -475,6 +502,7 @@
     {
       "id": "model-plays-read-issues",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.configVersion",
         "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.key",
@@ -497,6 +525,7 @@
     {
       "id": "comment-and-comment-reply-types",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "registry.comment",
         "registry.comment-reply",
@@ -511,6 +540,7 @@
     {
       "id": "person-task-creator-relationship-removed",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.person.relationships.reported_tasks->task/out"
       ],
@@ -526,6 +556,7 @@
     {
       "id": "finding-decision-play-names-reviewing-an-issue",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
       ],
@@ -542,6 +573,7 @@
     {
       "id": "skill-applies-to-offered-mark",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "schemas.skill.relationships.applies_to->schema/out"
       ],
@@ -553,6 +585,7 @@
     {
       "id": "issue-assignment-play-seeded",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.89fb15bf-3d72-4df6-a718-8f733221c5a5"
       ],
@@ -569,6 +602,7 @@
     {
       "id": "decision-status-checked-on-create",
       "after": "0.3.15",
+      "level": 2,
       "covers": [
         "seeded.1da5e58f-64e4-414e-ab36-029da3931b09.configVersion",
         "seeded.9fa3608f-d872-4dff-b721-0c984c00d29c.configVersion"
@@ -586,6 +620,7 @@
     {
       "id": "findings-under-review-findings-heading",
       "after": "0.3.16",
+      "level": 2,
       "covers": [
         "seeded.b2f6a0d4-7c19-4e8a-95d3-1a4c8e6f7b20.configVersion"
       ],
@@ -602,6 +637,7 @@
     {
       "id": "ready-issues-query-seeded",
       "after": "0.3.17",
+      "level": 2,
       "covers": [
         "seeded.ce2e2707-de43-4ff8-9805-40dbc5035f7b"
       ],

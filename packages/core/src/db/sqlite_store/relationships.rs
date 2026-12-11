@@ -2666,6 +2666,14 @@ impl SqliteStore {
     pub async fn get_all_schema_declarations(
         &self,
     ) -> Result<HashMap<String, Vec<SchemaRelationship>>> {
+        let conn = self.read().await?;
+        Self::schema_declarations_on(conn.connection()).await
+    }
+
+    /// [`Self::get_all_schema_declarations`] on `conn`. Reads only.
+    pub(crate) async fn schema_declarations_on(
+        conn: &libsql::Connection,
+    ) -> Result<HashMap<String, Vec<SchemaRelationship>>> {
         let sql = format!(
             "SELECT r.in_node, r.properties FROM relationship r \
              JOIN node s ON s.id = r.in_node \
@@ -2673,9 +2681,7 @@ impl SqliteStore {
             crate::db::schema::is_exactly_sql("s.node_type", crate::models::CoreNodeType::Schema),
             builtin_exclusion_sql("r.relationship_type")
         );
-        let mut rows = self
-            .read()
-            .await?
+        let mut rows = conn
             .query(&sql, ())
             .await
             .context("Failed to query all schema relationship declarations")?;

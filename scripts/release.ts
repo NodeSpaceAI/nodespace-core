@@ -217,6 +217,8 @@ const VERSION_FILES = [
 /** Directory (relative to the repo root) holding one snapshot per release. */
 const SHAPE_SNAPSHOT_DIR = "packages/core/shape-record/snapshots";
 const SHAPE_CURRENT = "packages/core/shape-record/current.json";
+/** The release index (name, shape level, hash), rewritten by `shape:release` with each snapshot. */
+const SHAPE_INDEX = "packages/core/shape-record/releases.json";
 
 /** The release's snapshot path, relative to the repo root; the name is three numbers, no `v`. */
 function shapeSnapshotPath(version: string): string {
@@ -285,7 +287,7 @@ function recordReleaseShape(version: string, run: CommandRunner, root = process.
  *
  * Throws on the first failing step, so the caller never reaches
  * `gh release create` (which would publish a tag on an unbumped commit and
- * start release.yml). `extraFiles` (the release's shape snapshot) are staged
+ * start release.yml). `extraFiles` (the release's shape snapshot and the release index) are staged
  * with the version files. A bump that is already committed and pushed (clean
  * tree, HEAD equal to origin/main) is accepted.
  */
@@ -414,7 +416,7 @@ const realSteps: ReleaseSteps = {
 
 /**
  * The release sequence: shape check, perf benchmarks, the release's shape
- * snapshot, the version bump (committed and pushed with the snapshot), and only
+ * snapshot and index, the version bump (committed and pushed with them), and only
  * then the release and tag. Every step but perf throws to stop; a failing perf
  * run returns false. Later steps are never called after a failure, so a record
  * that is out of step, or a failed benchmark, leaves nothing to undo.
@@ -432,7 +434,7 @@ async function runReleaseSteps(
   }
   const snapshot = steps.recordShape(config.version);
   steps.updateVersion(config.version);
-  config.target = steps.prepareBump(config.version, snapshot ? [snapshot] : []);
+  config.target = steps.prepareBump(config.version, snapshot ? [snapshot, SHAPE_INDEX] : []);
   await steps.createRelease(config);
   return true;
 }

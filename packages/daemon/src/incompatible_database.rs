@@ -235,6 +235,7 @@ mod tests {
 
     fn mismatch() -> SchemaMismatch {
         SchemaMismatch {
+            level: None,
             missing_tables: vec![],
             unexpected_tables: vec![],
             core_types: vec![],

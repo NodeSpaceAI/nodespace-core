@@ -6,7 +6,11 @@
 //! - a difference between the latest release snapshot and the current one has
 //!   no change-log entry covering it, or an entry names a path that did not
 //!   change;
-//! - the log or a committed snapshot is malformed or was edited by hand.
+//! - the log or a committed snapshot is malformed or was edited by hand;
+//! - a snapshot's shape level is not the one the change log gives it, or two
+//!   releases with the same shape hash are at different levels;
+//! - the committed release index (`releases.json`) is not the one the release
+//!   snapshots give.
 //!
 //! The decision is a pure function of the file contents, so both directions
 //! are tested without a build. `examples/shape_record.rs` reads the files and
@@ -14,7 +18,9 @@
 
 use serde_json::Value;
 
-use super::change_log::{coverage, diff, validate, ChangeLog};
+use super::change_log::{
+    build_level, coverage, diff, level_of_release, release_order, validate, ChangeLog,
+};
 use super::snapshot::{canonical_pretty, shape_hash};
 
 /// The files the gate reads.
@@ -27,20 +33,37 @@ pub struct Inputs<'a> {
     pub generated: &'a str,
     /// The committed change log.
     pub change_log: &'a str,
+    /// The committed release index, `releases.json`.
+    pub index: &'a str,
 }
 
-/// Orders release names oldest first: dotted numbers by value, anything else
-/// (the starting `baseline`) before them.
-fn release_order(name: &str) -> (bool, Vec<u64>) {
-    let parts: Option<Vec<u64>> = name
-        .trim_start_matches('v')
-        .split('.')
-        .map(|p| p.parse().ok())
+/// The name of the snapshot a release history starts from. It is not a
+/// release anyone installed, so the release index leaves it out.
+pub const BASELINE: &str = "baseline";
+
+/// The release index: each release's name, shape level and shape hash, oldest
+/// first, as canonical text. A build reads it to name the release a database
+/// was made by and to place a database that stores no level. Derived from the
+/// release snapshots, never edited by hand.
+pub fn release_index(releases: &[(String, String)]) -> Result<String, String> {
+    let mut sorted: Vec<&(String, String)> = releases
+        .iter()
+        .filter(|(name, _)| name != BASELINE)
         .collect();
-    match parts {
-        Some(parts) => (true, parts),
-        None => (false, Vec::new()),
+    sorted.sort_by_key(|(name, _)| release_order(name));
+    let mut entries = Vec::new();
+    for (name, text) in sorted {
+        let value: Value = serde_json::from_str(text)
+            .map_err(|e| format!("snapshots/{name}.json does not parse: {e}"))?;
+        entries.push(serde_json::json!({
+            "name": name,
+            "level": value["level"],
+            "hash": value["hash"],
+        }));
     }
+    Ok(canonical_pretty(
+        &serde_json::json!({ "releases": entries }),
+    ))
 }
 
 /// Problems with one committed snapshot: not canonical text, or a hash that
@@ -61,6 +84,17 @@ fn snapshot_problems(label: &str, text: &str) -> (Vec<String>, Option<Value>) {
         problems.push(format!("{label}: its hash does not match its content"));
     }
     (problems, Some(value))
+}
+
+/// A problem when a snapshot's `level` is not `expected`.
+fn level_problem(label: &str, snapshot: &Value, expected: u64) -> Option<String> {
+    match snapshot["level"].as_u64() {
+        Some(level) if level == expected => None,
+        Some(level) => Some(format!(
+            "{label} records shape level {level}, but the change log gives it level {expected}"
+        )),
+        None => Some(format!("{label} records no shape level")),
+    }
 }
 
 /// Why `name` cannot name a release snapshot, if it cannot: three numbers
@@ -112,11 +146,46 @@ pub fn check(inputs: &Inputs) -> Vec<String> {
             .push("shape-record/snapshots/ holds no release snapshot to measure from".to_string());
         return problems;
     };
+    let mut level_of_hash: std::collections::BTreeMap<String, (String, u64)> =
+        std::collections::BTreeMap::new();
     for (name, text) in &releases {
-        problems.extend(snapshot_problems(&format!("snapshots/{name}.json"), text).0);
+        let label = format!("snapshots/{name}.json");
+        let (snapshot_problems, value) = snapshot_problems(&label, text);
+        problems.extend(snapshot_problems);
+        let Some(value) = value else { continue };
+        let expected = u64::from(level_of_release(&log, name));
+        problems.extend(level_problem(&label, &value, expected));
+        if let (Some(hash), Some(level)) = (value["hash"].as_str(), value["level"].as_u64()) {
+            match level_of_hash.get(hash) {
+                Some((other, other_level)) if *other_level != level => problems.push(format!(
+                    "{label} has the same shape hash as snapshots/{other}.json but shape level \
+                     {level}, not {other_level}: a database of that shape could not be placed"
+                )),
+                Some(_) => {}
+                None => {
+                    level_of_hash.insert(hash.to_string(), (name.clone(), level));
+                }
+            }
+        }
     }
     let (current_problems, current) = snapshot_problems("current.json", inputs.current);
     problems.extend(current_problems);
+    if let Some(current) = &current {
+        problems.extend(level_problem(
+            "current.json",
+            current,
+            u64::from(build_level(&log)),
+        ));
+    }
+    match release_index(&inputs.releases) {
+        Ok(index) if index == inputs.index => {}
+        Ok(_) => problems.push(
+            "shape-record/releases.json is not the index the release snapshots give. Run \
+             `bun run shape:gen` and commit it"
+                .to_string(),
+        ),
+        Err(e) => problems.push(e),
+    }
     let (Some(current), Ok(baseline)) = (current, serde_json::from_str::<Value>(baseline_text))
     else {
         return problems;
@@ -158,13 +227,14 @@ mod tests {
     use crate::shape_record::snapshot::{assemble, TableRow};
     use serde_json::json;
 
-    fn snapshot(columns: &[&str], seed_version: &str) -> String {
+    fn snapshot_at(level: u32, columns: &[&str], seed_version: &str) -> String {
         let tables: Vec<TableRow> = vec![(
             "node".to_string(),
             columns.iter().map(|c| c.to_string()).collect(),
             false,
         )];
         canonical_pretty(&assemble(
+            level,
             &tables,
             &[],
             json!({ "text": { "contentRole": "body", "participation": { "embedded": true } } }),
@@ -172,7 +242,22 @@ mod tests {
         ))
     }
 
+    fn snapshot(columns: &[&str], seed_version: &str) -> String {
+        snapshot_at(0, columns, seed_version)
+    }
+
+    /// A log of `entries`, all measured from the baseline, each recording the
+    /// level the log gives it.
     fn log(entries: Value) -> String {
+        let mut entries = entries;
+        let raises = entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|e| matches!(e["class"].as_str(), Some("migrate") | Some("rebuild")));
+        for entry in entries.as_array_mut().into_iter().flatten() {
+            entry["level"] = json!(u32::from(raises));
+        }
         json!({ "entries": entries }).to_string()
     }
 
@@ -190,12 +275,32 @@ mod tests {
         e
     }
 
+    /// `text` with its level set to the build level `change_log` gives, so a
+    /// test about another part of the record is not also about levels.
+    fn at_build_level(text: &str, change_log: &str) -> String {
+        let (Ok(mut value), Ok(log)) = (
+            serde_json::from_str::<Value>(text),
+            ChangeLog::parse(change_log),
+        ) else {
+            return text.to_string();
+        };
+        let level = json!(build_level(&log));
+        if value["level"] == level {
+            return text.to_string();
+        }
+        value["level"] = level;
+        canonical_pretty(&value)
+    }
+
     fn run(current: &str, generated: &str, change_log: &str) -> Vec<String> {
+        let releases = vec![("baseline".to_string(), snapshot(&["id"], "1"))];
+        let index = release_index(&releases).unwrap();
         check(&Inputs {
-            releases: vec![("baseline".to_string(), snapshot(&["id"], "1"))],
-            current,
-            generated,
+            releases,
+            current: &at_build_level(current, change_log),
+            generated: &at_build_level(generated, change_log),
             change_log,
+            index: &index,
         })
     }
 
@@ -308,14 +413,17 @@ mod tests {
         let changed = snapshot(&["id", "extra"], "1");
         let mut old = entry("old", "table_shape", "refuse", &["tables.node"]);
         old["after"] = json!("0.1.0");
+        let releases = vec![
+            ("0.1.0".to_string(), snapshot(&["id"], "1")),
+            ("0.2.0".to_string(), changed.clone()),
+        ];
+        let index = release_index(&releases).unwrap();
         let inputs = Inputs {
-            releases: vec![
-                ("0.1.0".to_string(), snapshot(&["id"], "1")),
-                ("0.2.0".to_string(), changed.clone()),
-            ],
+            releases,
             current: &changed,
             generated: &changed,
             change_log: &log(json!([old])),
+            index: &index,
         };
         assert_eq!(check(&inputs), Vec::<String>::new());
     }
@@ -324,15 +432,18 @@ mod tests {
     fn the_latest_release_is_the_highest_version() {
         let early = snapshot(&["id"], "1");
         let late = snapshot(&["id", "extra"], "1");
+        let releases = vec![
+            ("0.10.0".to_string(), late.clone()),
+            ("0.9.0".to_string(), early),
+            ("baseline".to_string(), snapshot(&["x"], "1")),
+        ];
+        let index = release_index(&releases).unwrap();
         let inputs = Inputs {
-            releases: vec![
-                ("0.10.0".to_string(), late.clone()),
-                ("0.9.0".to_string(), early),
-                ("baseline".to_string(), snapshot(&["x"], "1")),
-            ],
+            releases,
             current: &late,
             generated: &late,
             change_log: &log(json!([])),
+            index: &index,
         };
         assert_eq!(check(&inputs), Vec::<String>::new());
     }
@@ -345,6 +456,7 @@ mod tests {
             current: &same,
             generated: &same,
             change_log: &log(json!([])),
+            index: &release_index(&[]).unwrap(),
         });
         assert!(
             problems.iter().any(|p| p.contains("no release snapshot")),
@@ -413,13 +525,16 @@ mod tests {
     #[test]
     fn a_release_is_refused_while_the_record_is_out_of_step() {
         let changed = snapshot(&["id", "extra"], "1");
+        let releases = vec![("baseline".to_string(), snapshot(&["id"], "1"))];
+        let index = release_index(&releases).unwrap();
         let inputs = |log: &str| {
             check_release(
                 &Inputs {
-                    releases: vec![("baseline".to_string(), snapshot(&["id"], "1"))],
+                    releases: releases.clone(),
                     current: &changed,
                     generated: &changed,
                     change_log: log,
+                    index: &index,
                 },
                 "0.4.0",
             )
@@ -449,9 +564,116 @@ mod tests {
                 current: &same,
                 generated: &same,
                 change_log: &log(json!([])),
+                index: &release_index(&[]).unwrap(),
             },
             "../x",
         );
         assert!(!problems.is_empty());
+    }
+
+    /// A release snapshot whose level is not the one the change log gives
+    /// that release fails, and so does `current.json` off the build level.
+    #[test]
+    fn a_snapshot_off_its_level_fails() {
+        let mut migrate = entry("move", "table_shape", "migrate", &["tables.node"]);
+        migrate["after"] = json!("0.1.0");
+        let change_log = log(json!([migrate]));
+        let check_with = |second_level: u32, current_level: u32| {
+            let releases = vec![
+                ("0.1.0".to_string(), snapshot_at(0, &["id"], "1")),
+                (
+                    "0.2.0".to_string(),
+                    snapshot_at(second_level, &["id", "x"], "1"),
+                ),
+            ];
+            let index = release_index(&releases).unwrap();
+            let current = snapshot_at(current_level, &["id", "x"], "1");
+            check(&Inputs {
+                releases,
+                current: &current,
+                generated: &current,
+                change_log: &change_log,
+                index: &index,
+            })
+        };
+        assert_eq!(check_with(1, 1), Vec::<String>::new());
+        let problems = check_with(0, 1);
+        assert!(
+            problems.iter().any(|p| {
+                p
+                == "snapshots/0.2.0.json records shape level 0, but the change log gives it level 1"
+            }),
+            "{problems:?}"
+        );
+        let problems = check_with(1, 2);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p
+                    == "current.json records shape level 2, but the change log gives it level 1"),
+            "{problems:?}"
+        );
+    }
+
+    /// Two releases with the same shape hash at different levels fail: a
+    /// database of that shape could be placed at either.
+    #[test]
+    fn one_hash_at_two_levels_fails() {
+        let mut migrate = entry("move", "wire_tooling", "migrate", &[]);
+        migrate["after"] = json!("0.1.0");
+        let change_log = log(json!([migrate]));
+        let same_shape = snapshot_at(1, &["id"], "1");
+        let releases = vec![
+            ("0.1.0".to_string(), snapshot_at(0, &["id"], "1")),
+            ("0.2.0".to_string(), same_shape.clone()),
+        ];
+        let index = release_index(&releases).unwrap();
+        let problems = check(&Inputs {
+            releases,
+            current: &same_shape,
+            generated: &same_shape,
+            change_log: &change_log,
+            index: &index,
+        });
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("has the same shape hash as snapshots/0.1.0.json")),
+            "{problems:?}"
+        );
+    }
+
+    /// The committed release index must be the one the snapshots give; the
+    /// baseline is not a release and is left out of it.
+    #[test]
+    fn a_stale_release_index_fails() {
+        let releases = vec![
+            ("baseline".to_string(), snapshot(&["id"], "1")),
+            ("0.1.0".to_string(), snapshot(&["id"], "1")),
+        ];
+        let index = release_index(&releases).unwrap();
+        let parsed: Value = serde_json::from_str(&index).unwrap();
+        assert_eq!(parsed["releases"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["releases"][0]["name"], "0.1.0");
+        assert_eq!(parsed["releases"][0]["level"], 0);
+        let current = snapshot(&["id"], "1");
+        let run_with = |index: &str| {
+            check(&Inputs {
+                releases: releases.clone(),
+                current: &current,
+                generated: &current,
+                change_log: &log(json!([])),
+                index,
+            })
+        };
+        assert_eq!(run_with(&index), Vec::<String>::new());
+        let stale = release_index(&releases[..1]).unwrap();
+        let problems = run_with(&stale);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("releases.json is not the index")),
+            "{problems:?}"
+        );
     }
 }
