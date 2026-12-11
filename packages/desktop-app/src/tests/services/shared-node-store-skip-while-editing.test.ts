@@ -8,7 +8,9 @@
  * server-confirmed state.
  *
  * The guard skips the clobber when source.type === 'database' AND the
- * node is actively focused OR has unsaved local changes pending.
+ * node's edit session holds an unsaved draft OR it has a local write pending.
+ * A node in session whose draft still equals its base takes the update, and so
+ * does its session.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -46,6 +48,16 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     reason: 'domain-event'
   };
 
+  const surface = { applySessionPlacement: () => {}, showDraft: () => {} };
+
+  /** Open an edit session on `id` and type into it, so its draft differs from its base. */
+  const editWithDraft = (id: string): void => {
+    focusManager.focusNode(id, 'default');
+    const base = store.getNode(id)?.content ?? '';
+    focusManager.attachSurface(id, 'default', surface, base);
+    focusManager.recordEdit(surface, `${base} typed`, { start: 0, end: 0, direction: 'none' });
+  };
+
   beforeEach(() => {
     SharedNodeStore.resetInstance();
     store = SharedNodeStore.getInstance();
@@ -66,7 +78,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     store.setNode(optimisticNode, viewerSource);
 
     // User focuses the node (actively editing)
-    focusManager.focusNode('n1', 'default');
+    editWithDraft('n1');
 
     // Daemon broadcast lands with the older confirmed content
     const stalerNode = makeNode('n1', 'hell', 2);
@@ -119,7 +131,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
   it('does apply viewer-source updates to a focused node (user actions are authoritative)', () => {
     const initial = makeNode('n4', 'before', 1);
     store.setNode(initial, viewerSource);
-    focusManager.focusNode('n4', 'default');
+    editWithDraft('n4');
 
     // The user themselves is the source — this is their own typed change.
     const userEdit = makeNode('n4', 'after', 1);
@@ -128,10 +140,32 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     expect(store.getNode('n4')?.content).toBe('after');
   });
 
+  it('applies a database event to a node in session with no unsaved draft, and the session takes it', () => {
+    store.setNode(makeNode('in-session', 'before'), databaseSource);
+    focusManager.focusNode('in-session', 'default');
+    focusManager.attachSurface('in-session', 'default', surface, 'before');
+
+    store.setNode(makeNode('in-session', 'theirs', 2), databaseSource);
+
+    expect(store.getNode('in-session')?.content).toBe('theirs');
+    expect(focusManager.session?.draft).toBe('theirs');
+    expect(focusManager.session?.base).toBe('theirs');
+  });
+
+  it('keeps the draft of a node in session with an unsaved draft', () => {
+    store.setNode(makeNode('drafted', 'before'), databaseSource);
+    editWithDraft('drafted');
+
+    store.setNode(makeNode('drafted', 'theirs', 2), databaseSource);
+
+    expect(store.getNode('drafted')?.content).toBe('before');
+    expect(focusManager.session?.draft).toBe('before typed');
+  });
+
   it('does apply database events when the node has never been seen locally', () => {
     // First time the local store sees this node — the guard's "existingNode"
     // check ensures we still accept the new state.
-    focusManager.focusNode('n5', 'default'); // even with focus on the id
+    editWithDraft('n5'); // even with focus on the id
     const incoming = makeNode('n5', 'fresh from daemon', 1);
     store.setNode(incoming, databaseSource);
 
@@ -141,7 +175,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
   it('preserves the optimistic content AND leaves local version untouched (no reactive mutation)', () => {
     const optimistic = makeNode('n6', 'local-newer', 3);
     store.setNode(optimistic, viewerSource);
-    focusManager.focusNode('n6', 'default');
+    editWithDraft('n6');
 
     const broadcast = makeNode('n6', 'daemon-older', 7);
     store.setNode(broadcast, databaseSource);
@@ -165,7 +199,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     // instead of silently overwriting the foreign write.
     const optimistic = makeNode('foreign', 'alice typed this', 3);
     store.setNode(optimistic, viewerSource);
-    focusManager.focusNode('foreign', 'default');
+    editWithDraft('foreign');
 
     const foreignBroadcast = makeNode('foreign', 'bob wrote something else', 9);
     store.setNode(foreignBroadcast, databaseSource);
@@ -210,7 +244,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     store.setNode(makeNode('n7', 'seed', 3), databaseSource);
 
     // Focus the node so the next database event hits the guard.
-    focusManager.focusNode('n7', 'default');
+    editWithDraft('n7');
     store.setNode(makeNode('n7', 'older', 9), databaseSource);
     // Verify the local view didn't change (guard fired).
     expect(store.getNode('n7')?.content).toBe('seed');
@@ -233,7 +267,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     it('skips clobbering a focused node in a database-source batch', () => {
       const optimistic = makeNode('b1', 'hello world', 1);
       store.setNode(optimistic, viewerSource);
-      focusManager.focusNode('b1', 'default');
+      editWithDraft('b1');
 
       // A tree (re)load batch lands with the older confirmed snapshot.
       store.batchSetNodes([makeNode('b1', 'hell', 2)], databaseSource);
@@ -266,7 +300,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     it('guards only the edited node, applying the rest of the batch', () => {
       // b4 is being edited; b5 is untouched. One batch reload touches both.
       store.setNode(makeNode('b4', 'editing-this', 1), viewerSource);
-      focusManager.focusNode('b4', 'default');
+      editWithDraft('b4');
       store.setNode(makeNode('b5', 'old', 1), databaseSource);
 
       store.batchSetNodes(
@@ -293,7 +327,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('raises a version-mismatch notification when a foreign broadcast hits a focused node', () => {
       store.setNode(makeNode('shared', 'hello world', 5), viewerSource);
-      focusManager.focusNode('shared', 'default');
+      editWithDraft('shared');
 
       // Bob's foreign write.
       store.setNode(makeNode('shared', 'totally different text', 7), databaseSource);
@@ -305,7 +339,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('dedupes repeated foreign broadcasts for the same node', () => {
       store.setNode(makeNode('dup', 'hello world', 5), viewerSource);
-      focusManager.focusNode('dup', 'default');
+      editWithDraft('dup');
 
       store.setNode(makeNode('dup', 'foreign one', 7), databaseSource);
       store.setNode(makeNode('dup', 'foreign two', 8), databaseSource);
@@ -324,7 +358,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
     // — the daemon's authoritative signal does not need content at all).
     it('still notifies even when the broadcast content is identical to what was last seen (no content-based echo guessing)', () => {
       store.setNode(makeNode('hydrated', 'hello world', 5), databaseSource);
-      focusManager.focusNode('hydrated', 'default');
+      editWithDraft('hydrated');
 
       store.setNode(makeNode('hydrated', 'hello world', 6), databaseSource);
 
@@ -333,7 +367,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('notifies on a genuine foreign write to a focused node', () => {
       store.setNode(makeNode('hydrated2', 'hello world', 5), databaseSource);
-      focusManager.focusNode('hydrated2', 'default');
+      editWithDraft('hydrated2');
 
       store.setNode(makeNode('hydrated2', 'a foreign edit', 7), databaseSource);
 
@@ -371,7 +405,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
   describe('resyncNodeFromServer guard', () => {
     it("does not clobber a focused node's optimistic content with a stale server snapshot", async () => {
       store.setNode(makeNode('resync-1', 'server-old', 1), databaseSource);
-      focusManager.focusNode('resync-1', 'default');
+      editWithDraft('resync-1');
       // User keeps typing locally (optimistic, not yet confirmed).
       store.updateNode('resync-1', { content: 'user is typing this' }, viewerSource, {
         skipPersistence: true
@@ -390,7 +424,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
       // reload) but is actively focused — the skip must protect content,
       // not silently leave persistedNodeIds out of sync too.
       store.setNode(makeNode('resync-1b', 'server-old', 1), viewerSource, true);
-      focusManager.focusNode('resync-1b', 'default');
+      editWithDraft('resync-1b');
 
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('resync-1b', 'server-old', 1));
 
@@ -462,7 +496,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('applies normally once the user blurs (guard only fires while actively editing)', async () => {
       store.setNode(makeNode('resync-4', 'server-old', 1), databaseSource);
-      focusManager.focusNode('resync-4', 'default');
+      editWithDraft('resync-4');
 
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('resync-4', 'server-fresh', 4));
 
@@ -510,7 +544,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it("does not clobber a focused node's optimistic content when the OCC conflict response embeds current_node", async () => {
       seedPersisted('occ-1', 'server-old', 1);
-      focusManager.focusNode('occ-1', 'default');
+      editWithDraft('occ-1');
 
       const daemonCurrentNode = makeNode('occ-1', 'daemon-conflict-content', 2);
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
@@ -531,7 +565,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('still marks the node as persisted on a guard-skip, mirroring resyncNodeFromServer', async () => {
       seedPersisted('occ-2', 'server-old', 1);
-      focusManager.focusNode('occ-2', 'default');
+      editWithDraft('occ-2');
 
       const daemonCurrentNode = makeNode('occ-2', 'daemon-conflict-content', 2);
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
@@ -571,7 +605,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('raises exactly one version-mismatch conflict notification on a guard-skip', async () => {
       seedPersisted('occ-4', 'server-old', 1);
-      focusManager.focusNode('occ-4', 'default');
+      editWithDraft('occ-4');
 
       const daemonCurrentNode = makeNode('occ-4', 'daemon-conflict-content', 2);
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
@@ -721,7 +755,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it("does not apply the daemon's conflicting current_node onto a focused task node", async () => {
       seedPersistedTask('t-occ-1', 'server-old', 1);
-      focusManager.focusNode('t-occ-1', 'default');
+      editWithDraft('t-occ-1');
 
       const daemonCurrentNode = makeTaskNode('t-occ-1', 'daemon-conflict-content', 2);
       daemonCurrentNode.status = 'done';
@@ -751,7 +785,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('still marks the task node as persisted on a guard-skip, mirroring updateNode', async () => {
       seedPersistedTask('t-occ-2', 'server-old', 1);
-      focusManager.focusNode('t-occ-2', 'default');
+      editWithDraft('t-occ-2');
 
       const daemonCurrentNode = makeTaskNode('t-occ-2', 'daemon-conflict-content', 2);
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
@@ -784,7 +818,7 @@ describe('SharedNodeStore — skip-while-editing guard', () => {
 
     it('raises exactly one version-mismatch conflict notification on a task-node guard-skip', async () => {
       seedPersistedTask('t-occ-4', 'server-old', 1);
-      focusManager.focusNode('t-occ-4', 'default');
+      editWithDraft('t-occ-4');
 
       const daemonCurrentNode = makeTaskNode('t-occ-4', 'daemon-conflict-content', 2);
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(

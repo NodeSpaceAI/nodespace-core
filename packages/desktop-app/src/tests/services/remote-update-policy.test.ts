@@ -29,12 +29,12 @@ function makeNode(overrides: Partial<Node> = {}): Node {
 
 const viewerSource: UpdateSource = { type: 'viewer', viewerId: 'v1' };
 const databaseSource: UpdateSource = { type: 'database', reason: 'domain-event' };
-const notEditing = { isFocused: false, hasPending: false };
+const notEditing = { hasUnsavedDraft: false, hasPending: false };
 
 describe('decideRemoteUpdate', () => {
   it('applies when source is not database', () => {
     const decision = decideRemoteUpdate(makeNode(), makeNode(), viewerSource, {
-      isFocused: true,
+      hasUnsavedDraft: true,
       hasPending: false
     });
     expect(decision.apply).toBe(true);
@@ -42,7 +42,7 @@ describe('decideRemoteUpdate', () => {
 
   it('applies when there is no existing node (first sighting)', () => {
     const decision = decideRemoteUpdate(makeNode(), undefined, databaseSource, {
-      isFocused: true,
+      hasUnsavedDraft: true,
       hasPending: false
     });
     expect(decision.apply).toBe(true);
@@ -58,7 +58,7 @@ describe('decideRemoteUpdate', () => {
       makeNode({ content: 'incoming' }),
       makeNode({ content: 'local' }),
       databaseSource,
-      { isFocused: true, hasPending: false }
+      { hasUnsavedDraft: true, hasPending: false }
     );
     expect(decision.apply).toBe(false);
   });
@@ -68,7 +68,7 @@ describe('decideRemoteUpdate', () => {
       makeNode({ content: 'incoming' }),
       makeNode({ content: 'local' }),
       databaseSource,
-      { isFocused: false, hasPending: true }
+      { hasUnsavedDraft: false, hasPending: true }
     );
     expect(decision.apply).toBe(false);
   });
@@ -83,7 +83,7 @@ describe('decideRemoteUpdate', () => {
       makeNode({ content: 'bob wrote this', version: 9 }),
       makeNode({ content: 'alice typed this', version: 3 }),
       databaseSource,
-      { isFocused: true, hasPending: false }
+      { hasUnsavedDraft: true, hasPending: false }
     );
     expect(decision.apply).toBe(false);
     if (decision.apply) throw new Error('unreachable');
@@ -102,7 +102,7 @@ describe('decideRemoteUpdate', () => {
       makeNode({ content: 'hell', version: 4 }),
       makeNode({ content: 'hello world', version: 5 }),
       databaseSource,
-      { isFocused: true, hasPending: false }
+      { hasUnsavedDraft: true, hasPending: false }
     );
     expect(decision.apply).toBe(false);
     if (decision.apply) throw new Error('unreachable');
@@ -114,7 +114,7 @@ describe('decideRemoteUpdate', () => {
       makeNode({ content: 'hello world', version: undefined as unknown as number }),
       makeNode({ content: 'hello world', version: 3 }),
       databaseSource,
-      { isFocused: true, hasPending: false }
+      { hasUnsavedDraft: true, hasPending: false }
     );
     expect(decision.apply).toBe(false);
     if (decision.apply) throw new Error('unreachable');

@@ -1,193 +1,259 @@
 /**
- * FocusManagerService - Single Source of Truth for Editor Focus
+ * The focus manager owns the edit session: the one node being edited, in one pane, with
+ * its draft and its selection ([An explicit edit session owns a focused node's draft and
+ * caret](nodespace://502f49b8-b2ec-43a5-b939-86051b5ba5bc)).
  *
- * ARCHITECTURAL IMPROVEMENT:
- * Replaces the three-way conflict between autoFocus, focusedNodeId, and pendingCursorPositions
- * with a single reactive state that works naturally with Svelte 5.
+ * While a session is open its textarea is uncontrolled: every input writes the draft and
+ * the selection here, and nothing pushes store content into the element. A database
+ * change to the node reaches the element only through `acceptRemoteContent`, and only
+ * while the draft still equals the base the session opened with; otherwise the store
+ * keeps the draft and raises its conflict notification.
  *
- * ARCHITECTURAL IMPROVEMENT:
- * Consolidates cursor positioning into unified CursorPosition type.
- * Replaces separate state properties with reactive action-based architecture.
+ * A caret request (`CursorPosition`) is part of the session. The textarea that shows the
+ * session applies it once, when it mounts or, for a textarea already mounted, when the
+ * request is made, and turns it into the session's selection. A textarea that mounts
+ * later for the same session (a remount when the row's component changes) restores that
+ * selection. Only the surface attached to the session can close it on blur, so the blur
+ * a textarea fires while it is being removed does not end the session it handed over.
  *
- * Problem Solved:
- * - Multiple conflicting state sources causing race conditions
- * - autoFocus checks blocking new node focus
- * - Manual _updateTrigger++ calls fighting reactivity
- * - Imperative $effect blocks for cursor positioning
- *
- * Solution:
- * - Module-level reactive state (works naturally with Svelte 5 runes)
- * - Unified cursor position tracking (single source of truth)
- * - Declarative action-based cursor positioning (no $effects)
- * - Components derive isEditing and cursorData from this single source
- *
- * FUTURE: Multi-Viewer Support (Multi-Tab/Pane)
- * When implementing multi-viewer support, extend this to per-viewer focus tracking:
- * - Track focus state per viewer: Map<viewerId, FocusState>
- * - Track active viewer for global focus determination
- * - Migration path: Add viewerId context, default to 'default' for backwards compat
- *
- * Usage:
- * ```typescript
- * import { focusManager } from '$lib/services/focus-manager.svelte';
- *
- * // Set editing state with cursor positioning
- * focusManager.focusNode(nodeId, paneId); // Default positioning
- * focusManager.focusNodeAtPosition(nodeId, position, paneId); // Absolute position
- * focusManager.focusNodeAtLine(nodeId, paneId, line); // Line-column positioning
- * focusManager.focusNodeFromArrowNav(nodeId, direction, pixelOffset, paneId); // Arrow navigation
- *
- * // Derive editing state in components
- * const isEditing = $derived(node.id === focusManager.editingNodeId);
- * const cursorData = $derived(
- *   isEditing && focusManager.editingNodeId === node.id
- *     ? focusManager.cursorPosition
- *     : null
- * );
- * ```
+ * Components derive their editing state from `editingNodeId` and `editingPaneId`.
  */
 
-import type { CursorPosition } from '$lib/actions/position-cursor';
+/** Where the caret goes when a session opens or is retargeted. */
+export type CursorPosition =
+  | { type: 'default'; skipSyntax?: boolean }
+  | { type: 'absolute'; position: number }
+  | { type: 'arrow-navigation'; direction: 'up' | 'down'; pixelOffset: number }
+  | { type: 'line-column'; line: number; skipSyntax?: boolean }
+  /** A type conversion: the node becomes the converted type with the caret kept. */
+  | { type: 'node-type-conversion'; position: number }
+  /** A node created by Enter that inherits its parent's type. */
+  | { type: 'inherited-type'; position: number };
 
-export interface FocusState {
-  nodeId: string | null;
-  cursorPosition: CursorPosition | null;
+export interface EditSelection {
+  start: number;
+  end: number;
+  direction: 'forward' | 'backward' | 'none';
 }
 
+/** The element that shows a session: the textarea controller of the edited row. */
+export interface EditSurface {
+  /** Apply the session's caret request, or its selection, to the element and focus it. */
+  applySessionPlacement(): void;
+  /** Write the session's draft into the element (a remote change was accepted). */
+  showDraft(): void;
+}
+
+export class EditSession {
+  readonly nodeId: string;
+  readonly paneId: string;
+  /** The store content when the draft was taken, advanced when a remote change is accepted. */
+  base = $state<string | null>(null);
+  /** The text being edited; null until a textarea shows the session. */
+  draft = $state<string | null>(null);
+  selection = $state<EditSelection | null>(null);
+  /** A caret request not applied yet. */
+  caret = $state<CursorPosition | null>(null);
+  /** The textarea showing the session, or null between a remount's removal and mount. */
+  surface: EditSurface | null = null;
+
+  constructor(nodeId: string, paneId: string, caret: CursorPosition | null) {
+    this.nodeId = nodeId;
+    this.paneId = paneId;
+    this.caret = caret;
+  }
+
+  is(nodeId: string, paneId: string): boolean {
+    return this.nodeId === nodeId && this.paneId === paneId;
+  }
+
+  /** Whether the draft holds text the store's base does not. */
+  get hasUnsavedDraft(): boolean {
+    return this.draft !== null && this.draft !== this.base;
+  }
+}
+
+let _session = $state<EditSession | null>(null);
+
 /**
- * Module-level reactive state for focus management
- * Using functional pattern (not class) to work naturally with Svelte 5 runes
+ * Open a session on (nodeId, paneId) with a caret request, or retarget the open one.
+ * A retarget of a mounted, attached textarea is applied to it at once.
  */
-
-// ARCHITECTURE NOTE: These are currently global (single viewer)
-// For multi-viewer: Convert to Map<viewerId, FocusState> and add activeViewerId tracking
-
-// Single source of truth for which node is being edited
-let _editingNodeId = $state<string | null>(null);
-
-// Track which pane the editing node belongs to (for split-pane support)
-// When the same node is displayed in multiple panes, only one pane can edit at a time
-let _editingPaneId = $state<string>('default');
-
-// Unified cursor position state (replaces multiple separate state variables)
-let _cursorPosition = $state<CursorPosition | null>(null);
+function openSession(nodeId: string, paneId: string, caret: CursorPosition): void {
+  const current = _session;
+  if (current && current.is(nodeId, paneId)) {
+    current.caret = caret;
+    current.surface?.applySessionPlacement();
+    return;
+  }
+  _session = new EditSession(nodeId, paneId, caret);
+}
 
 export const focusManager = {
-  /**
-   * Public reactive getter for editing node ID
-   */
+  /** The open edit session, if any. */
+  get session(): EditSession | null {
+    return _session;
+  },
+
   get editingNodeId(): string | null {
-    return _editingNodeId;
+    return _session?.nodeId ?? null;
   },
 
-  /**
-   * Public reactive getter for editing pane ID
-   */
-  get editingPaneId(): string {
-    return _editingPaneId;
+  get editingPaneId(): string | null {
+    return _session?.paneId ?? null;
   },
 
-  /**
-   * Public reactive getter for unified cursor position
-   */
+  /** The session's caret request not yet applied. */
   get cursorPosition(): CursorPosition | null {
-    return _cursorPosition;
+    return _session?.caret ?? null;
   },
 
-  /**
-   * Focus a node with default cursor positioning (beginning of first line, skip syntax)
-   */
+  /** The session on (nodeId, paneId), if that is the open one. */
+  sessionFor(nodeId: string, paneId: string): EditSession | null {
+    return _session && _session.is(nodeId, paneId) ? _session : null;
+  },
+
+  /** Focus a node at the beginning of its first line, after any syntax. */
   focusNode(nodeId: string, paneId: string): void {
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'default', skipSyntax: true };
+    openSession(nodeId, paneId, { type: 'default', skipSyntax: true });
   },
 
-  /**
-   * Focus a node at a specific absolute cursor position
-   */
+  /** Open a session on a node unless that node is already in session in that pane. */
+  ensureSession(nodeId: string, paneId: string): void {
+    if (!_session || !_session.is(nodeId, paneId)) {
+      openSession(nodeId, paneId, { type: 'default', skipSyntax: true });
+    }
+  },
+
   focusNodeAtPosition(nodeId: string, position: number, paneId: string): void {
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'absolute', position };
+    openSession(nodeId, paneId, { type: 'absolute', position });
   },
 
-  /**
-   * Focus a node at a specific line (beginning, optionally skip syntax)
-   */
   focusNodeAtLine(nodeId: string, paneId: string, line?: number, skipSyntax?: boolean): void {
-    const finalLine = line ?? 0;
-    const finalSkipSyntax = skipSyntax ?? true;
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'line-column', line: finalLine, skipSyntax: finalSkipSyntax };
+    openSession(nodeId, paneId, {
+      type: 'line-column',
+      line: line ?? 0,
+      skipSyntax: skipSyntax ?? true
+    });
   },
 
-  /**
-   * Focus a node from arrow navigation with pixel-accurate horizontal alignment
-   */
+  /** Focus a node from arrow navigation, keeping the caret's horizontal pixel offset. */
   focusNodeFromArrowNav(
     nodeId: string,
     direction: 'up' | 'down',
     pixelOffset: number,
     paneId: string
   ): void {
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'arrow-navigation', direction, pixelOffset };
+    openSession(nodeId, paneId, { type: 'arrow-navigation', direction, pixelOffset });
   },
 
   /**
-   * Focus a node from node type conversion with cursor preservation
-   */
-  focusNodeFromTypeConversion(nodeId: string, position: number, paneId: string): void {
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'node-type-conversion', position };
-  },
-
-  /**
-   * Focus an inherited-type node with cursor preservation.
+   * Keep a node in session across a type conversion, with the caret at `position`.
    *
-   * Called when Enter key creates a new node that inherits its type from the parent.
-   * Unlike focusNodeFromTypeConversion, this sets cursor type to 'inherited-type'
-   * which signals TextareaController to use 'inherited' creation source.
+   * When the conversion replaces the row's component (`surfaceReplaced`, the node type
+   * changes), the old textarea is detached before it is removed, so its blur does not
+   * close the session, and the draft is dropped so the textarea that mounts takes the
+   * converted content from the store. Otherwise the mounted textarea is retargeted.
    */
-  focusNodeFromInheritedType(nodeId: string, cursorPosition: number, paneId: string): void {
-    _editingNodeId = nodeId;
-    _editingPaneId = paneId;
-    _cursorPosition = { type: 'inherited-type', position: cursorPosition };
+  focusNodeFromTypeConversion(
+    nodeId: string,
+    position: number,
+    paneId: string,
+    surfaceReplaced: boolean
+  ): void {
+    const caret: CursorPosition = { type: 'node-type-conversion', position };
+    const current = _session;
+    if (surfaceReplaced && current && current.is(nodeId, paneId)) {
+      current.surface = null;
+      current.draft = null;
+      current.base = null;
+      current.selection = null;
+      current.caret = caret;
+      return;
+    }
+    openSession(nodeId, paneId, caret);
+  },
+
+  /** Focus a node that Enter created with its parent's type, the caret at `position`. */
+  focusNodeFromInheritedType(nodeId: string, position: number, paneId: string): void {
+    openSession(nodeId, paneId, { type: 'inherited-type', position });
   },
 
   /**
-   * Clear cursor position after it's been consumed by the action
+   * Attach the textarea that shows (nodeId, paneId) to its session, taking the store's
+   * `content` as base and draft when the session has no draft yet. Returns the session,
+   * or null when (nodeId, paneId) is not in session.
    */
-  clearCursorPosition(): void {
-    _cursorPosition = null;
+  attachSurface(
+    nodeId: string,
+    paneId: string,
+    surface: EditSurface,
+    content: string
+  ): EditSession | null {
+    const session = _session;
+    if (!session || !session.is(nodeId, paneId)) return null;
+    session.surface = surface;
+    if (session.draft === null) {
+      session.base = content;
+      session.draft = content;
+    }
+    return session;
+  },
+
+  /** Record what the attached textarea holds after an input or a caret move. */
+  recordEdit(surface: EditSurface, draft: string, selection: EditSelection): void {
+    const session = _session;
+    if (!session || session.surface !== surface) return;
+    session.draft = draft;
+    session.selection = selection;
+  },
+
+  /** Record the selection the attached textarea holds after a caret move. */
+  recordSelection(surface: EditSurface, selection: EditSelection): void {
+    const session = _session;
+    if (!session || session.surface !== surface) return;
+    session.selection = selection;
+  },
+
+  /** Close the session when its attached textarea loses focus. */
+  closeFromSurface(surface: EditSurface): void {
+    if (_session && _session.surface === surface) {
+      _session = null;
+    }
+  },
+
+  /** Whether `nodeId` is in session with a draft that differs from its base. */
+  hasUnsavedDraft(nodeId: string): boolean {
+    return _session?.nodeId === nodeId && _session.hasUnsavedDraft;
   },
 
   /**
-   * Clear editing state (no node is being edited)
+   * A database change to `nodeId` was applied to the store. A session on the node
+   * whose draft equals its base takes it: base and draft become `content` in one step,
+   * the selection is clamped, and the attached textarea shows it.
    */
+  acceptRemoteContent(nodeId: string, content: string): void {
+    const session = _session;
+    if (!session || session.nodeId !== nodeId || session.draft === null) return;
+    if (session.hasUnsavedDraft || session.draft === content) return;
+    session.base = content;
+    session.draft = content;
+    if (session.selection) {
+      session.selection = {
+        start: Math.min(session.selection.start, content.length),
+        end: Math.min(session.selection.end, content.length),
+        direction: session.selection.direction
+      };
+    }
+    session.surface?.showDraft();
+  },
+
+  /** Close the session (no node is being edited). */
   clearEditing(): void {
-    _editingNodeId = null;
-    _cursorPosition = null;
+    _session = null;
   },
 
-  /**
-   * Check if a specific node is being edited
-   */
   isNodeEditing(nodeId: string): boolean {
-    return _editingNodeId === nodeId;
-  },
-
-  /**
-   * Get current focus state (for debugging/logging)
-   */
-  getCurrentState(): FocusState {
-    return {
-      nodeId: _editingNodeId,
-      cursorPosition: _cursorPosition
-    };
+    return _session?.nodeId === nodeId;
   }
 };

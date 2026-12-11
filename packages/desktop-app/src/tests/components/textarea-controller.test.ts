@@ -18,7 +18,6 @@ import {
 } from '../../lib/design/components/textarea-controller';
 import { DEFAULT_PANE_ID } from '../../lib/stores/navigation.svelte';
 import { focusManager } from '../../lib/services/focus-manager.svelte';
-import { CursorPositioningService } from '../../lib/services/cursor-positioning-service';
 
 // Type for tracking event calls in tests
 interface EventCallRecord {
@@ -165,28 +164,28 @@ describe('TextareaController', () => {
 
   describe('Initialization', () => {
     it('should initialize with raw markdown content when autoFocus is false', () => {
-      controller.initialize('# Test Header', false);
+      controller.initialize('# Test Header');
 
       // Textarea always shows raw markdown
       expect(element.value).toBe('# Test Header');
     });
 
     it('should initialize with raw markdown when autoFocus is true', () => {
-      controller.initialize('# Test Header', true);
+      controller.initialize('# Test Header');
 
       // Textarea always shows raw markdown
       expect(element.value).toBe('# Test Header');
     });
 
     it('should initialize with inline formatting markers preserved', () => {
-      controller.initialize('This is **bold** text', false);
+      controller.initialize('This is **bold** text');
 
       // Textarea shows raw markdown, not HTML formatting
       expect(element.value).toBe('This is **bold** text');
     });
 
     it('should auto-focus when autoFocus is true', () => {
-      controller.initialize('Test content', true);
+      controller.initialize('Test content');
 
       // Note: In Happy-DOM, focus() might not set activeElement correctly
       // We test that the method was called without throwing
@@ -196,7 +195,7 @@ describe('TextareaController', () => {
 
   describe('Content updates', () => {
     it('should update content without triggering events', () => {
-      controller.initialize('initial', false);
+      controller.initialize('initial');
 
       // Reset event calls
       eventCalls = {};
@@ -212,7 +211,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle external content updates correctly', () => {
-      controller.initialize('**old**', false);
+      controller.initialize('**old**');
       controller.updateContent('**new**');
 
       // Textarea always shows raw markdown
@@ -220,7 +219,7 @@ describe('TextareaController', () => {
     });
 
     it('should skip update if content is identical', () => {
-      controller.initialize('test content', false);
+      controller.initialize('test content');
       const initialValue = element.value;
 
       controller.updateContent('test content');
@@ -231,7 +230,7 @@ describe('TextareaController', () => {
 
   describe('Event handling', () => {
     it('should dispatch content changed events on input', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Simulate input
       element.value = 'updated test';
@@ -243,7 +242,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle Enter key for new node creation', async () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Set cursor position
       element.selectionStart = 4;
@@ -265,7 +264,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle Tab key for indentation', async () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Simulate Tab key
       const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true });
@@ -283,7 +282,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle Shift+Tab for outdentation', async () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Simulate Shift+Tab
       const shiftTabEvent = new KeyboardEvent('keydown', {
@@ -305,7 +304,7 @@ describe('TextareaController', () => {
     });
 
     it('should dispatch focus events', () => {
-      controller.initialize('test', false);
+      controller.initialize('test');
 
       element.dispatchEvent(new FocusEvent('focus'));
 
@@ -313,7 +312,7 @@ describe('TextareaController', () => {
     });
 
     it('should dispatch blur events', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       element.dispatchEvent(new FocusEvent('blur'));
 
@@ -323,7 +322,7 @@ describe('TextareaController', () => {
 
   describe('Pattern detection', () => {
     it('should detect header patterns', async () => {
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type header pattern
       element.value = '# ';
@@ -339,7 +338,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect different header levels', async () => {
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type level 3 header
       element.value = '### ';
@@ -384,7 +383,7 @@ describe('TextareaController', () => {
         // so initialize()'s separate "content already matches own pattern" upgrade path
         // (a legitimate, unrelated way to gain canRevert) never fires here. This isolates
         // the creation-source-via-signal path under test.
-        controller.initialize('', true);
+        controller.initialize('');
 
         // Type non-matching content - if this node had (wrongly) inherited canRevert
         // from the other node's pending signal, this would revert it to text.
@@ -409,7 +408,7 @@ describe('TextareaController', () => {
           DEFAULT_PANE_ID,
           mockEvents
         );
-        controller.initialize('', true);
+        controller.initialize('');
 
         element.value = 'plain text, no header syntax';
         element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -421,78 +420,57 @@ describe('TextareaController', () => {
       });
     });
 
-    describe('initialize() pending-cursor-position check is scoped to the mounting node', () => {
-      // initialize() reads the same module-level focusManager.cursorPosition signal
-      // (see the constructor comment above) to decide whether to skip its own default
-      // cursor positioning - the positionCursor action applies the signal's actual
-      // position instead, so initialize() must defer to it rather than racing it with
-      // setCursorAtBeginningOfLine/setCursorAtPosition. Like the constructor, this read
-      // happens inside a Svelte $effect (base-node.svelte's element-watcher), not a
-      // synchronous DOM event handler, so it's subject to the same reactive-flush
-      // timing hazard: an unrelated node's component - and its own initialize() call -
-      // can run in the same flush before the signal (set for a *different* nodeId) is
-      // cleared. An unscoped read would let that unrelated node wrongly skip its own
-      // default positioning based on a pending position that was never meant for it.
-      let cursorService: CursorPositioningService;
-      let setCursorAtPositionSpy: ReturnType<typeof vi.spyOn>;
-      let setCursorAtBeginningOfLineSpy: ReturnType<typeof vi.spyOn>;
-
-      beforeEach(() => {
-        cursorService = CursorPositioningService.getInstance();
-        setCursorAtPositionSpy = vi.spyOn(cursorService, 'setCursorAtPosition');
-        setCursorAtBeginningOfLineSpy = vi.spyOn(cursorService, 'setCursorAtBeginningOfLine');
-      });
-
+    describe('initialize() attaches the textarea to its own edit session only', () => {
       afterEach(() => {
         focusManager.clearEditing();
-        setCursorAtPositionSpy.mockRestore();
-        setCursorAtBeginningOfLineSpy.mockRestore();
       });
 
-      it('still applies its own default cursor positioning when the pending signal belongs to a different node', () => {
-        // Signal is pending for a DIFFERENT node than the one about to initialize.
+      const remount = (nodeId: string): void => {
+        controller.destroy();
+        controller = new TextareaController(element, nodeId, 'text', DEFAULT_PANE_ID, mockEvents);
+      };
+
+      it("does not take another node's caret request", () => {
         focusManager.focusNodeFromInheritedType('some-other-node-id', 0, DEFAULT_PANE_ID);
+        remount('unrelated-node');
 
-        controller.destroy();
-        controller = new TextareaController(
-          element,
-          'unrelated-node',
-          'text',
-          DEFAULT_PANE_ID,
-          mockEvents
-        );
-        // Non-empty content + autoFocus: the default-positioning branch runs unless
-        // (bugged) hasPendingCursorPosition wrongly reads this unrelated node as having
-        // a pending position and skips it.
-        controller.initialize('Hello', true);
+        controller.initialize('Hello');
 
-        expect(setCursorAtPositionSpy).toHaveBeenCalledWith(
-          element,
-          'Hello'.length,
-          expect.objectContaining({ focus: true })
-        );
+        expect(element.value).toBe('Hello');
+        expect(focusManager.session?.surface).toBeNull();
+        expect(focusManager.session?.caret).toEqual({ type: 'inherited-type', position: 0 });
       });
 
-      it('defers to the positionCursor action (skips its own default positioning) when the signal is actually meant for this node', () => {
-        focusManager.focusNodeFromInheritedType('target-node', 0, DEFAULT_PANE_ID);
+      it('applies its own caret request once and records it as the selection', () => {
+        focusManager.focusNodeAtPosition('target-node', 2, DEFAULT_PANE_ID);
+        remount('target-node');
 
-        controller.destroy();
-        controller = new TextareaController(
-          element,
-          'target-node',
-          'text',
-          DEFAULT_PANE_ID,
-          mockEvents
-        );
-        controller.initialize('Hello', true);
+        controller.initialize('Hello');
 
-        expect(setCursorAtPositionSpy).not.toHaveBeenCalled();
-        expect(setCursorAtBeginningOfLineSpy).not.toHaveBeenCalled();
+        expect(element.selectionStart).toBe(2);
+        expect(focusManager.session?.caret).toBeNull();
+        expect(focusManager.session?.selection).toEqual({ start: 2, end: 2, direction: 'none' });
+      });
+
+      it('shows the draft and restores the selection of a session it is remounted into', () => {
+        focusManager.focusNodeAtPosition('target-node', 0, DEFAULT_PANE_ID);
+        remount('target-node');
+        controller.initialize('Hello');
+        element.value = 'Hello there';
+        element.setSelectionRange(6, 6);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+
+        // The row's component is replaced while the store still lags the draft.
+        remount('target-node');
+        controller.initialize('Hello');
+
+        expect(element.value).toBe('Hello there');
+        expect(element.selectionStart).toBe(6);
       });
     });
 
     it('should detect @mention triggers', () => {
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type @mention
       element.value = 'Hello @test';
@@ -505,7 +483,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect slash command triggers', () => {
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type slash command
       element.value = '/test';
@@ -520,7 +498,7 @@ describe('TextareaController', () => {
 
   describe('Formatting operations', () => {
     it('should toggle bold formatting', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Select "test"
       element.selectionStart = 0;
@@ -533,7 +511,7 @@ describe('TextareaController', () => {
     });
 
     it('should remove bold formatting when already formatted', () => {
-      controller.initialize('**test**', true);
+      controller.initialize('**test**');
 
       // Select "test" (characters 2-6)
       element.selectionStart = 2;
@@ -546,7 +524,7 @@ describe('TextareaController', () => {
     });
 
     it('should toggle italic formatting', () => {
-      controller.initialize('text', true);
+      controller.initialize('text');
 
       element.selectionStart = 0;
       element.selectionEnd = 4;
@@ -557,7 +535,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle formatting with markers in selection', () => {
-      controller.initialize('Some **bold** text', true);
+      controller.initialize('Some **bold** text');
 
       // Select "bold" (characters 7-11, inside markers)
       element.selectionStart = 7;
@@ -572,7 +550,7 @@ describe('TextareaController', () => {
     });
 
     it('should not format when no selection exists', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // No selection (cursor at position 2)
       element.selectionStart = 2;
@@ -587,7 +565,7 @@ describe('TextareaController', () => {
 
   describe('Cursor positioning', () => {
     it('should set cursor position correctly', () => {
-      controller.initialize('Hello World', true);
+      controller.initialize('Hello World');
 
       controller.setCursorPosition(5);
 
@@ -596,7 +574,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect cursor at start', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       element.selectionStart = 0;
       element.selectionEnd = 0;
@@ -606,7 +584,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect cursor at end', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       element.selectionStart = 4;
       element.selectionEnd = 4;
@@ -615,7 +593,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect first line correctly', () => {
-      controller.initialize('Line 1\nLine 2', true);
+      controller.initialize('Line 1\nLine 2');
 
       // Cursor on first line
       element.selectionStart = 3;
@@ -625,7 +603,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect last line correctly', () => {
-      controller.initialize('Line 1\nLine 2', true);
+      controller.initialize('Line 1\nLine 2');
 
       // Cursor on last line
       element.selectionStart = 10;
@@ -635,7 +613,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect middle line correctly', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Cursor on middle line (line 2)
       element.selectionStart = 10;
@@ -677,7 +655,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect cursor on first line correctly', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Position cursor at beginning of first line
       element.selectionStart = 0;
@@ -688,7 +666,7 @@ describe('TextareaController', () => {
     });
 
     it('should detect cursor on last line correctly', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Position cursor on last line
       element.selectionStart = element.value.length;
@@ -701,7 +679,7 @@ describe('TextareaController', () => {
     it('should navigate to previous node from first line', () => {
       // Note: In Happy-DOM, arrow key navigation behavior may be limited
       // This test verifies the controller's line detection logic
-      controller.initialize('Line 1', true);
+      controller.initialize('Line 1');
 
       // Position cursor at beginning (only one line, so it's both first and last)
       element.selectionStart = 0;
@@ -712,7 +690,7 @@ describe('TextareaController', () => {
     });
 
     it('should navigate to next node from last line', () => {
-      controller.initialize('Line 1', true);
+      controller.initialize('Line 1');
 
       // Position cursor at end (only one line, so it's both first and last)
       element.selectionStart = element.value.length;
@@ -723,7 +701,7 @@ describe('TextareaController', () => {
     });
 
     it('should stay within node when cursor on middle line', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Position cursor on line 2 (after "Line 1\n")
       element.selectionStart = 8;
@@ -754,7 +732,7 @@ describe('TextareaController', () => {
     });
 
     it('should allow Shift+Enter to create new lines', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Simulate Shift+Enter
       const shiftEnterEvent = new KeyboardEvent('keydown', {
@@ -769,7 +747,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle multiline content correctly', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', false);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       expect(element.value).toBe('Line 1\nLine 2\nLine 3');
     });
@@ -794,7 +772,7 @@ describe('TextareaController', () => {
     });
 
     it('should not allow multiline in single-line mode', () => {
-      controller.initialize('Task content', true);
+      controller.initialize('Task content');
 
       // Verify multiline is disabled in config
       expect(controller['config'].allowMultiline).toBe(false);
@@ -815,7 +793,7 @@ describe('TextareaController', () => {
 
   describe('Cleanup', () => {
     it('should remove all event listeners on destroy', () => {
-      controller.initialize('test', false);
+      controller.initialize('test');
 
       // Destroy controller
       controller.destroy();
@@ -828,7 +806,7 @@ describe('TextareaController', () => {
     });
 
     it('should clean up controller reference from DOM element', () => {
-      controller.initialize('test', false);
+      controller.initialize('test');
 
       // Verify controller is attached
       expect(
@@ -847,7 +825,7 @@ describe('TextareaController', () => {
 
   describe('Content manipulation', () => {
     it('should insert node reference correctly (UUID-only format)', () => {
-      controller.initialize('Hello @', true);
+      controller.initialize('Hello @');
 
       // Set cursor after @
       element.selectionStart = 7;
@@ -864,7 +842,7 @@ describe('TextareaController', () => {
     });
 
     it('should insert slash command content correctly', () => {
-      controller.initialize('/test', true);
+      controller.initialize('/test');
 
       // Set cursor after /test
       element.selectionStart = 5;
@@ -883,7 +861,7 @@ describe('TextareaController', () => {
 
   describe('Markdown content API', () => {
     it('should return raw markdown content', () => {
-      controller.initialize('**bold** and *italic*', true);
+      controller.initialize('**bold** and *italic*');
 
       const markdown = controller.getMarkdownContent();
 
@@ -892,7 +870,7 @@ describe('TextareaController', () => {
 
     it('should preserve exact content including whitespace', () => {
       const content = '  Leading spaces\n\nBlank line above';
-      controller.initialize(content, false);
+      controller.initialize(content);
 
       const markdown = controller.getMarkdownContent();
 
@@ -902,7 +880,7 @@ describe('TextareaController', () => {
 
   describe('Auto-resize behavior', () => {
     it('should adjust height on initialization', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', false);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Height should be set (not auto)
       expect(element.style.height).not.toBe('auto');
@@ -910,7 +888,7 @@ describe('TextareaController', () => {
     });
 
     it('should call adjustHeight on content change', () => {
-      controller.initialize('Short', true);
+      controller.initialize('Short');
 
       // Spy on adjustHeight method
       const adjustHeightSpy = vi.spyOn(controller, 'adjustHeight');
@@ -926,7 +904,7 @@ describe('TextareaController', () => {
 
   describe('Column and pixel offset calculation', () => {
     it('should calculate current column correctly', () => {
-      controller.initialize('Hello World\nSecond Line', true);
+      controller.initialize('Hello World\nSecond Line');
 
       // Position cursor at "W" in "World"
       element.selectionStart = 6;
@@ -938,7 +916,7 @@ describe('TextareaController', () => {
     });
 
     it('should calculate column on second line correctly', () => {
-      controller.initialize('First Line\nSecond Line', true);
+      controller.initialize('First Line\nSecond Line');
 
       // Position cursor at "S" in "Second"
       element.selectionStart = 11; // After "First Line\n"
@@ -950,7 +928,7 @@ describe('TextareaController', () => {
     });
 
     it('should calculate pixel offset for arrow navigation', () => {
-      controller.initialize('Hello World', true);
+      controller.initialize('Hello World');
 
       element.selectionStart = 6;
       element.selectionEnd = 6;
@@ -965,7 +943,7 @@ describe('TextareaController', () => {
 
   describe('Enter from arrow navigation', () => {
     it('should position cursor at beginning when entering from top', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Enter from top (arrow down from previous node)
       controller.enterFromArrowNavigation('down', 100);
@@ -975,7 +953,7 @@ describe('TextareaController', () => {
     });
 
     it('should position cursor at end when entering from bottom', () => {
-      controller.initialize('Line 1\nLine 2\nLine 3', true);
+      controller.initialize('Line 1\nLine 2\nLine 3');
 
       // Enter from bottom (arrow up from next node)
       controller.enterFromArrowNavigation('up', 100);
@@ -987,7 +965,7 @@ describe('TextareaController', () => {
 
   describe('Backspace behavior', () => {
     it('should detect cursor at start for merge operations', () => {
-      controller.initialize('Content', true);
+      controller.initialize('Content');
 
       // Position cursor at start
       element.selectionStart = 0;
@@ -999,7 +977,7 @@ describe('TextareaController', () => {
     });
 
     it('should not be at start when cursor in middle', () => {
-      controller.initialize('Content', true);
+      controller.initialize('Content');
 
       // Position cursor in middle
       element.selectionStart = 3;
@@ -1012,7 +990,7 @@ describe('TextareaController', () => {
 
   describe('Keyboard command integration', () => {
     it('should handle Cmd+B for bold formatting', async () => {
-      controller.initialize('text', true);
+      controller.initialize('text');
 
       // Select "text"
       element.selectionStart = 0;
@@ -1036,7 +1014,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle Cmd+I for italic formatting', async () => {
-      controller.initialize('text', true);
+      controller.initialize('text');
 
       // Select "text"
       element.selectionStart = 0;
@@ -1060,7 +1038,7 @@ describe('TextareaController', () => {
     });
 
     it('should handle Ctrl+B for bold formatting (cross-platform)', async () => {
-      controller.initialize('text', true);
+      controller.initialize('text');
 
       // Select "text"
       element.selectionStart = 0;
@@ -1086,7 +1064,7 @@ describe('TextareaController', () => {
 
   describe('Dropdown state management', () => {
     it('should track slash command dropdown state', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       expect(controller.slashCommandDropdownActive).toBe(false);
 
@@ -1098,7 +1076,7 @@ describe('TextareaController', () => {
     });
 
     it('should track autocomplete dropdown state', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       expect(controller.autocompleteDropdownActive).toBe(false);
 
@@ -1110,7 +1088,7 @@ describe('TextareaController', () => {
     });
 
     it('should prevent keyboard commands when dropdown is active', () => {
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Activate dropdown
       controller.setSlashCommandDropdownActive(true);
@@ -1144,7 +1122,7 @@ describe('TextareaController', () => {
         getConfig
       );
 
-      controller.initialize('test', true);
+      controller.initialize('test');
 
       // Initially single-line
       expect(controller['config'].allowMultiline).toBe(false);

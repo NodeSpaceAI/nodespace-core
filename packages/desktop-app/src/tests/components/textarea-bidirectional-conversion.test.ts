@@ -62,7 +62,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
     it('should convert to header when typing "## "', async () => {
       // Start with text node
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type "## "
       element.value = '## ';
@@ -79,7 +79,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
 
     it('should update internal nodeType after forward conversion', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type "## "
       element.value = '## ';
@@ -107,7 +107,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
     it('should convert back to text when removing space from "## "', async () => {
       // Start with header node
       controller = new TextareaController(element, 'test-node', 'header', 'default', mockEvents);
-      controller.initialize('## Title', true);
+      controller.initialize('## Title');
 
       // Remove space: "##Title"
       element.value = '##Title';
@@ -123,7 +123,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
 
     it('should convert back to text when removing all hashtags', async () => {
       controller = new TextareaController(element, 'test-node', 'header', 'default', mockEvents);
-      controller.initialize('## Title', true);
+      controller.initialize('## Title');
 
       // Remove all hashtags: "Title"
       element.value = 'Title';
@@ -138,7 +138,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
 
     it('should update internal nodeType after reverse conversion', async () => {
       controller = new TextareaController(element, 'test-node', 'header', 'default', mockEvents);
-      controller.initialize('## Title', true);
+      controller.initialize('## Title');
 
       // Remove space
       element.value = '##Title';
@@ -164,7 +164,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
   describe('Multiple Conversions During Edit', () => {
     it('should handle text → header → text → header sequence', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // 1. Text → Header: Type "## "
       element.value = '## ';
@@ -192,7 +192,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
 
     it('should handle header level changes during edit', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Start with h2
       element.value = '## ';
@@ -218,7 +218,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
   describe('Edge Cases During Edit', () => {
     it('should not convert text node when typing hashtags without space', async () => {
       controller = new TextareaController(element, 'test-node', 'text', 'default', mockEvents);
-      controller.initialize('', true);
+      controller.initialize('');
 
       // Type "##" (no space)
       element.value = '##';
@@ -231,7 +231,7 @@ describe('TextareaController - Bidirectional Conversion', () => {
 
     it('should not trigger conversion when already correct type', async () => {
       controller = new TextareaController(element, 'test-node', 'header', 'default', mockEvents);
-      controller.initialize('## Title', true);
+      controller.initialize('## Title');
 
       // Type more content but keep pattern valid
       element.value = '## Title with more text';

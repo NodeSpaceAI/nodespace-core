@@ -1,218 +1,221 @@
 /**
- * Comprehensive tests for FocusManager service
- * Target: 95%+ coverage
- *
- * This file covers all code paths not covered by focus-manager-cursor-positioning.test.ts
+ * The edit session the focus manager owns: who opens and retargets it, which textarea
+ * may write it or close it, and when a remote change reaches its draft.
  */
-
 import { describe, it, expect, beforeEach } from 'vitest';
-import { focusManager } from '$lib/services/focus-manager.svelte';
+import { focusManager, type EditSurface } from '$lib/services/focus-manager.svelte';
 
-describe('FocusManager - Comprehensive Coverage', () => {
+function surface(): EditSurface & { placements: number; shown: number } {
+  return {
+    placements: 0,
+    shown: 0,
+    applySessionPlacement() {
+      this.placements++;
+    },
+    showDraft() {
+      this.shown++;
+    }
+  };
+}
+
+const sel = (start: number, end = start) => ({ start, end, direction: 'none' as const });
+
+describe('focusManager edit session', () => {
   beforeEach(() => {
-    // Clear state before each test
     focusManager.clearEditing();
   });
 
-  describe('Pane ID tracking', () => {
-    it('should track editing pane ID when focusing a node', () => {
-      focusManager.focusNode('test-node', 'pane-1');
+  describe('opening and retargeting', () => {
+    it('opens a session naming the node and the pane, with the caret request', () => {
+      focusManager.focusNodeAtPosition('a', 4, 'pane-1');
 
-      expect(focusManager.editingNodeId).toBe('test-node');
+      expect(focusManager.editingNodeId).toBe('a');
       expect(focusManager.editingPaneId).toBe('pane-1');
+      expect(focusManager.cursorPosition).toEqual({ type: 'absolute', position: 4 });
+      expect(focusManager.sessionFor('a', 'pane-1')).not.toBeNull();
+      expect(focusManager.sessionFor('a', 'pane-2')).toBeNull();
     });
 
-    it('should update pane ID when focusing in different pane', () => {
-      focusManager.focusNode('test-node', 'pane-1');
-      expect(focusManager.editingPaneId).toBe('pane-1');
+    it('opens a new session when the same node is focused in another pane', () => {
+      focusManager.focusNode('a', 'pane-1');
+      const first = focusManager.session;
+      focusManager.focusNode('a', 'pane-2');
 
-      focusManager.focusNode('test-node', 'pane-2');
+      expect(focusManager.session).not.toBe(first);
       expect(focusManager.editingPaneId).toBe('pane-2');
     });
 
-    it('should track pane ID for focusNodeAtPosition', () => {
-      focusManager.focusNodeAtPosition('test-node', 10, 'custom-pane');
-      expect(focusManager.editingPaneId).toBe('custom-pane');
-    });
-
-    it('should track pane ID for focusNodeAtLine', () => {
-      focusManager.focusNodeAtLine('test-node', 'sidebar-pane', 2);
-      expect(focusManager.editingPaneId).toBe('sidebar-pane');
-    });
-
-    it('should track pane ID for focusNodeFromArrowNav', () => {
-      focusManager.focusNodeFromArrowNav('test-node', 'down', 100, 'main-pane');
-      expect(focusManager.editingPaneId).toBe('main-pane');
-    });
-  });
-
-  describe('Node type conversion', () => {
-    it('focusNodeFromTypeConversion should set node-type-conversion cursor position', () => {
-      focusManager.focusNodeFromTypeConversion('converted-node', 25, 'default');
-
-      expect(focusManager.editingNodeId).toBe('converted-node');
-      expect(focusManager.editingPaneId).toBe('default');
+    it('records each caret request kind', () => {
+      focusManager.focusNodeAtLine('a', 'p', 2, false);
+      expect(focusManager.cursorPosition).toEqual({ type: 'line-column', line: 2, skipSyntax: false });
+      focusManager.focusNodeFromArrowNav('b', 'down', 120, 'p');
       expect(focusManager.cursorPosition).toEqual({
-        type: 'node-type-conversion',
-        position: 25
-      });
-    });
-
-    it('focusNodeFromTypeConversion should clear previous cursor state', () => {
-      // Set arrow navigation first
-      focusManager.focusNodeFromArrowNav('node-1', 'up', 50, 'default');
-      expect(focusManager.cursorPosition?.type).toBe('arrow-navigation');
-
-      // Convert node type - should replace arrow nav cursor
-      focusManager.focusNodeFromTypeConversion('node-2', 30, 'default');
-
-      expect(focusManager.cursorPosition).toEqual({
-        type: 'node-type-conversion',
-        position: 30
-      });
-    });
-  });
-
-  describe('Inherited type node', () => {
-    it('focusNodeFromInheritedType should set inherited-type cursor position', () => {
-      focusManager.focusNodeFromInheritedType('inherited-node', 15, 'default');
-
-      expect(focusManager.editingNodeId).toBe('inherited-node');
-      expect(focusManager.editingPaneId).toBe('default');
-      expect(focusManager.cursorPosition).toEqual({
-        type: 'inherited-type',
-        position: 15
-      });
-    });
-
-    it('focusNodeFromInheritedType should replace previous cursor state', () => {
-      focusManager.focusNodeFromArrowNav('node-1', 'down', 100, 'default');
-      focusManager.focusNodeFromTypeConversion('node-2', 30, 'default');
-
-      focusManager.focusNodeFromInheritedType('inherited', 20, 'pane-1');
-
-      expect(focusManager.cursorPosition).toEqual({
-        type: 'inherited-type',
-        position: 20
-      });
-    });
-
-    it('focusNodeFromInheritedType should track pane ID', () => {
-      focusManager.focusNodeFromInheritedType('node', 10, 'custom-pane');
-      expect(focusManager.editingPaneId).toBe('custom-pane');
-    });
-  });
-
-  describe('isNodeEditing', () => {
-    it('should return true when the node is being edited', () => {
-      focusManager.focusNode('test-node', 'default');
-      expect(focusManager.isNodeEditing('test-node')).toBe(true);
-    });
-
-    it('should return false when a different node is being edited', () => {
-      focusManager.focusNode('node-1', 'default');
-      expect(focusManager.isNodeEditing('node-2')).toBe(false);
-    });
-
-    it('should return false when no node is being edited', () => {
-      focusManager.clearEditing();
-      expect(focusManager.isNodeEditing('any-node')).toBe(false);
-    });
-
-    it('should update when editing state changes', () => {
-      focusManager.focusNode('node-1', 'default');
-      expect(focusManager.isNodeEditing('node-1')).toBe(true);
-
-      focusManager.focusNode('node-2', 'default');
-      expect(focusManager.isNodeEditing('node-1')).toBe(false);
-      expect(focusManager.isNodeEditing('node-2')).toBe(true);
-    });
-  });
-
-  describe('getCurrentState', () => {
-    it('should include cursor position in state', () => {
-      focusManager.focusNodeFromArrowNav('node', 'down', 75, 'default');
-
-      const state = focusManager.getCurrentState();
-
-      expect(state.nodeId).toBe('node');
-      expect(state.cursorPosition).toEqual({
         type: 'arrow-navigation',
         direction: 'down',
-        pixelOffset: 75
+        pixelOffset: 120
       });
+      focusManager.focusNodeFromInheritedType('c', 3, 'p');
+      expect(focusManager.cursorPosition).toEqual({ type: 'inherited-type', position: 3 });
     });
 
-    it('should return null cursorPosition when not set', () => {
-      focusManager.clearEditing();
+    it('retargets an open session and applies the request to its attached textarea at once', () => {
+      focusManager.focusNode('a', 'p');
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, 'hello');
+      const session = focusManager.session;
 
-      const state = focusManager.getCurrentState();
+      focusManager.focusNodeAtPosition('a', 2, 'p');
 
-      expect(state.cursorPosition).toBeNull();
+      expect(focusManager.session).toBe(session);
+      expect(focusManager.session?.draft).toBe('hello');
+      expect(s.placements).toBe(1);
+    });
+
+    it('ensureSession keeps an open session on the same node and pane', () => {
+      focusManager.focusNodeAtPosition('a', 3, 'p');
+      const session = focusManager.session;
+      focusManager.ensureSession('a', 'p');
+
+      expect(focusManager.session).toBe(session);
+      expect(focusManager.cursorPosition).toEqual({ type: 'absolute', position: 3 });
+
+      focusManager.ensureSession('b', 'p');
+      expect(focusManager.editingNodeId).toBe('b');
+      expect(focusManager.cursorPosition).toEqual({ type: 'default', skipSyntax: true });
     });
   });
 
-  describe('Edge cases and state transitions', () => {
-    it('should handle rapid state changes without conflicts', () => {
-      focusManager.focusNode('node-1', 'default');
-      focusManager.focusNodeAtPosition('node-2', 10, 'default');
-      focusManager.focusNodeFromArrowNav('node-3', 'up', 50, 'default');
-      focusManager.focusNodeFromTypeConversion('node-4', 20, 'default');
-      focusManager.focusNodeFromInheritedType('node-5', 15, 'default');
+  describe('a type conversion', () => {
+    it('that replaces the row component detaches the textarea and drops the draft', () => {
+      focusManager.focusNode('a', 'p');
+      const old = surface();
+      focusManager.attachSurface('a', 'p', old, '# hi');
+      focusManager.recordEdit(old, '# hi', sel(4));
 
-      expect(focusManager.editingNodeId).toBe('node-5');
-      expect(focusManager.cursorPosition).toEqual({
-        type: 'inherited-type',
-        position: 15
-      });
+      focusManager.focusNodeFromTypeConversion('a', 4, 'p', true);
+
+      const session = focusManager.session;
+      expect(session?.surface).toBeNull();
+      expect(session?.draft).toBeNull();
+      expect(session?.caret).toEqual({ type: 'node-type-conversion', position: 4 });
+      expect(old.placements).toBe(0);
+
+      // The detached textarea's blur, fired as it is removed, does not end the session.
+      focusManager.closeFromSurface(old);
+      expect(focusManager.session).toBe(session);
+
+      // The replacement takes the converted content from the store.
+      const replacement = surface();
+      focusManager.attachSurface('a', 'p', replacement, 'hi');
+      expect(session?.draft).toBe('hi');
+      expect(session?.base).toBe('hi');
     });
 
-    it('should handle clearing state multiple times', () => {
-      focusManager.focusNode('node', 'default');
-      focusManager.clearEditing();
-      focusManager.clearEditing();
+    it('that keeps the row component retargets the mounted textarea', () => {
+      focusManager.focusNode('a', 'p');
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, 'text');
 
-      expect(focusManager.editingNodeId).toBeNull();
-      expect(focusManager.cursorPosition).toBeNull();
-    });
+      focusManager.focusNodeFromTypeConversion('a', 2, 'p', false);
 
-    it('should handle clearing cursor position when no cursor is set', () => {
-      focusManager.clearCursorPosition();
-      expect(focusManager.cursorPosition).toBeNull();
-    });
-
-    it('should maintain pane ID through cursor position changes', () => {
-      focusManager.focusNode('node', 'pane-1');
-      expect(focusManager.editingPaneId).toBe('pane-1');
-
-      focusManager.focusNodeAtPosition('node', 20, 'pane-2');
-      expect(focusManager.editingPaneId).toBe('pane-2');
-
-      focusManager.clearCursorPosition();
-      // Pane ID should remain after cursor clear (editing still active)
-      expect(focusManager.editingPaneId).toBe('pane-2');
+      expect(focusManager.session?.surface).toBe(s);
+      expect(focusManager.session?.draft).toBe('text');
+      expect(s.placements).toBe(1);
     });
   });
 
-  describe('Multiple pane scenarios', () => {
-    it('should switch editing between panes correctly', () => {
-      focusManager.focusNode('node-1', 'left-pane');
-      expect(focusManager.editingPaneId).toBe('left-pane');
+  describe('the attached textarea', () => {
+    it('takes the store content as base and draft only when the session has no draft', () => {
+      focusManager.focusNode('a', 'p');
+      const first = surface();
+      focusManager.attachSurface('a', 'p', first, 'stored');
+      focusManager.recordEdit(first, 'stored and typed', sel(16));
 
-      focusManager.focusNode('node-2', 'right-pane');
-      expect(focusManager.editingPaneId).toBe('right-pane');
-      expect(focusManager.editingNodeId).toBe('node-2');
+      const second = surface();
+      const session = focusManager.attachSurface('a', 'p', second, 'stored');
+
+      expect(session?.draft).toBe('stored and typed');
+      expect(session?.base).toBe('stored');
+      expect(session?.surface).toBe(second);
     });
 
-    it('should track pane through type conversion', () => {
-      focusManager.focusNode('node', 'pane-1');
-      focusManager.focusNodeFromTypeConversion('node', 10, 'pane-2');
-      expect(focusManager.editingPaneId).toBe('pane-2');
+    it('is not attached when its node is not in session in its pane', () => {
+      focusManager.focusNode('a', 'p');
+      expect(focusManager.attachSurface('a', 'other', surface(), 'x')).toBeNull();
+      expect(focusManager.attachSurface('b', 'p', surface(), 'x')).toBeNull();
     });
 
-    it('should track pane through inherited type', () => {
-      focusManager.focusNodeFromInheritedType('node', 5, 'special-pane');
-      expect(focusManager.editingPaneId).toBe('special-pane');
+    it('is the only one that records edits and selections', () => {
+      focusManager.focusNode('a', 'p');
+      const attached = surface();
+      const stale = surface();
+      focusManager.attachSurface('a', 'p', attached, 'one');
+
+      focusManager.recordEdit(stale, 'stale', sel(5));
+      focusManager.recordSelection(stale, sel(1));
+      expect(focusManager.session?.draft).toBe('one');
+      expect(focusManager.session?.selection).toBeNull();
+
+      focusManager.recordEdit(attached, 'one two', sel(7));
+      focusManager.recordSelection(attached, sel(2, 5));
+      expect(focusManager.session?.draft).toBe('one two');
+      expect(focusManager.session?.selection).toEqual(sel(2, 5));
+    });
+
+    it('is the only one whose blur closes the session', () => {
+      focusManager.focusNode('a', 'p');
+      const attached = surface();
+      focusManager.attachSurface('a', 'p', attached, 'x');
+
+      focusManager.closeFromSurface(surface());
+      expect(focusManager.session).not.toBeNull();
+
+      focusManager.closeFromSurface(attached);
+      expect(focusManager.session).toBeNull();
+    });
+  });
+
+  describe('a remote change', () => {
+    it('reaches a session whose draft equals its base, with the selection clamped', () => {
+      focusManager.focusNode('a', 'p');
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, 'a long line');
+      focusManager.recordSelection(s, sel(9, 11));
+
+      expect(focusManager.hasUnsavedDraft('a')).toBe(false);
+      focusManager.acceptRemoteContent('a', 'short');
+
+      const session = focusManager.session;
+      expect(session?.draft).toBe('short');
+      expect(session?.base).toBe('short');
+      expect(session?.selection).toEqual(sel(5, 5));
+      expect(s.shown).toBe(1);
+    });
+
+    it('does not reach a session with an unsaved draft', () => {
+      focusManager.focusNode('a', 'p');
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, 'base');
+      focusManager.recordEdit(s, 'base typed', sel(10));
+
+      expect(focusManager.hasUnsavedDraft('a')).toBe(true);
+      focusManager.acceptRemoteContent('a', 'theirs');
+
+      expect(focusManager.session?.draft).toBe('base typed');
+      expect(focusManager.session?.base).toBe('base');
+      expect(s.shown).toBe(0);
+    });
+
+    it('does not reach a session on another node or one with no textarea yet', () => {
+      focusManager.focusNode('a', 'p');
+      focusManager.acceptRemoteContent('a', 'theirs');
+      expect(focusManager.session?.draft).toBeNull();
+
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, 'mine');
+      focusManager.acceptRemoteContent('b', 'theirs');
+      expect(focusManager.session?.draft).toBe('mine');
+      expect(focusManager.hasUnsavedDraft('b')).toBe(false);
     });
   });
 });
