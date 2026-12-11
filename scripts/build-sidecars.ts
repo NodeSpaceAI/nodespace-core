@@ -27,6 +27,21 @@ export function cargoProfileFlags(isDebug: boolean): string[] {
   return isDebug ? [] : ['--release'];
 }
 
+/**
+ * What the script prints once the binaries are copied. It names no daemon to
+ * restart: the copies in `binDir` are not what any running daemon executes.
+ * The debug app copies a changed sidecar into `~/.nodespace/bin-dev` when it
+ * launches (`app-lib/src/daemon_setup.rs`), and `app.nodespace.daemon` is the
+ * installed app's job, running its own binary against the user's live data.
+ */
+export function completionMessage(binDir: string): string[] {
+  return [
+    `Done. The sidecars are in ${binDir}.`,
+    'The dev app (bun run dev:tauri) copies them into ~/.nodespace/bin-dev on its next launch;',
+    'no daemon needs restarting now.',
+  ];
+}
+
 if (import.meta.main) {
   const isDebug = process.argv.includes('--debug');
   const profile = isDebug ? 'debug' : 'release';
@@ -56,6 +71,7 @@ if (import.meta.main) {
     console.log(`  ✓ ${dest} (${size})`);
   }
 
-  console.log('Done. Restart nodespaced to pick up the new binary:');
-  console.log('  launchctl kickstart -k gui/$(id -u)/app.nodespace.daemon');
+  for (const line of completionMessage(BIN_DIR)) {
+    console.log(line);
+  }
 }
