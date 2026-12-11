@@ -299,7 +299,11 @@ pub(crate) async fn upgrade_with(
                     backup_path: backup.clone().or(f.backup_path.clone()),
                     ..f
                 };
-                (carried, false)
+                // A first interruption whose restore failed still has its one
+                // retry, taken now that the backup is back.
+                let retry =
+                    reason == UpgradeFailureReason::Interrupted && carried.interruptions == 1;
+                (carried, retry)
             }
             _ => (
                 attempt.failure(
@@ -1173,6 +1177,51 @@ mod tests {
             "restored, and not upgraded"
         );
         assert_eq!(read_failure(&db).unwrap(), Some(failure));
+    }
+
+    /// A first interruption whose restore failed is retried on its own once
+    /// the backup is back, in the same open, rather than refused and then
+    /// retried by the start after it. A second interruption waits.
+    #[tokio::test]
+    async fn a_first_interruption_whose_restore_failed_is_retried_once_restored() {
+        for (interruptions, retried) in [(1, true), (2, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = seeded_database(&dir).await;
+            let hash = hash_of(&db).await;
+            let settings = settings(&dir);
+            run_killed(&db, &settings, &hash).await;
+            write_whole(
+                &failure_path(&db),
+                &serde_json::to_string(&UpgradeFailure {
+                    reason: UpgradeFailureReason::RestoreFailed,
+                    from_level: 2,
+                    to_level: 4,
+                    step: None,
+                    hash_before: Some(hash.clone()),
+                    hash_target: hash.clone(),
+                    error: "the upgrade stopped; then the backup could not be put back".to_string(),
+                    backup_path: None,
+                    interruptions,
+                    failed_at: Utc::now().to_rfc3339(),
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+            let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+            let ladder = ladder_to_four(&hash, &releases, STEPS_TO_FOUR);
+            let result = upgrade_with(&db, &settings, &ladder).await;
+
+            assert!(!upgrade_in_progress(&db));
+            if retried {
+                assert!(result.unwrap().is_some(), "retried in the same open");
+                assert_eq!(read_failure(&db).unwrap(), None);
+            } else {
+                let failure = failure_of(&result.unwrap_err());
+                assert_eq!(failure.reason, UpgradeFailureReason::Interrupted);
+                assert_eq!(failure.interruptions, 2);
+            }
+        }
     }
 
     /// The failure report holds the levels, the hashes, the step and the
