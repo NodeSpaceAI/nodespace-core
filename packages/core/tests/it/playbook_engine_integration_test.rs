@@ -300,6 +300,7 @@ fn skipping_rules(service: &NodeService) -> NodeService {
             skip_playbook_triggers: true,
             skip_invariant_rules: true,
             skip_author_links: false,
+            skip_date_stamps: false,
         })
 }
 
@@ -311,6 +312,7 @@ fn skipping_triggers_only(service: &NodeService) -> NodeService {
             skip_playbook_triggers: true,
             skip_invariant_rules: false,
             skip_author_links: false,
+            skip_date_stamps: false,
         })
 }
 

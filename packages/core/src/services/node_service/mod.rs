@@ -3135,6 +3135,7 @@ impl NodeService {
     ///     skip_playbook_triggers: true,
     ///     skip_invariant_rules: true,
     ///     skip_author_links: true,
+    ///     skip_date_stamps: true,
     /// });
     /// # Ok(())
     /// # }

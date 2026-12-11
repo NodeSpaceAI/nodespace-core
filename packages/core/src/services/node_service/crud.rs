@@ -3233,7 +3233,9 @@ impl NodeService {
     /// `changes_requested` has started as one moved to `in_progress` has.
     ///
     /// A batch create handed properties outside their buckets stores them as
-    /// given, and such a node has no status here to read.
+    /// given, and such a node has no status here to read. A write made with
+    /// `WriteContext::skip_date_stamps` (a change from another device) stamps
+    /// nothing.
     pub(crate) async fn stamp_task_dates(
         &self,
         existing: Option<&Node>,
@@ -3244,6 +3246,11 @@ impl NodeService {
         const STARTED_AT: &str = "started_at";
         const COMPLETED_AT: &str = "completed_at";
 
+        // A change applied from another device keeps the dates it was sent
+        // with.
+        if self.write_context.skip_date_stamps {
+            return Ok(());
+        }
         if !self
             .type_is_a(&updated.node_type, CoreNodeType::Task)
             .await?
