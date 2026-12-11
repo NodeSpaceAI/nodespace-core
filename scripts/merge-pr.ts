@@ -144,6 +144,17 @@ export function parseArgs(argv: string[]): MergeArgs {
   return { pr, dryRun };
 }
 
+/**
+ * The cleanup after a PR lands. `bun run worktree` names a worktree after the
+ * PR's remote branch, so the branch name is the name to remove.
+ */
+export function mergedNextSteps(prBranch: string): string {
+  return (
+    "  Next: leave the worktree, then from the primary checkout run\n" +
+    `  \`bun run worktree remove ${prBranch}\`, then \`git pull origin main\`, then mark the task done in NodeSpace.\n`
+  );
+}
+
 /** Whether a local branch is the checkout of the PR's remote branch. */
 export function isPrBranch(localBranch: string, prBranch: string): boolean {
   return localBranch === prBranch || localBranch === `worktree-${prBranch}`;
@@ -816,17 +827,13 @@ async function main(): Promise<void> {
     try {
       if ((await viewPr(pr))?.state === "MERGED") {
         settled = true;
-        console.log(
-          `\n✓ PR #${pr} merged.\n` +
-            "  Next: ExitWorktree({action: \"remove\", discard_changes: true}), then from the primary checkout\n" +
-            "  `git pull origin main`, then mark the task done in NodeSpace.\n"
-        );
+        console.log(`\n✓ PR #${pr} merged.\n${mergedNextSteps(info.headRefName)}`);
         return;
       }
       if (!(await queue.isQueued(pr))) {
         settled = true;
         if (await hasMerged(pr)) {
-          console.log(`\n✓ PR #${pr} merged.\n`);
+          console.log(`\n✓ PR #${pr} merged.\n${mergedNextSteps(info.headRefName)}`);
           return;
         }
         fail(`PR #${pr} left the queue without landing — the reason is in a comment on the PR.`);
