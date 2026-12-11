@@ -2,20 +2,29 @@
   Incompatible database banner.
 
   Shown instead of the generic "background service is not running" banner when
-  the daemon stopped because it could not open or upgrade its database. The
-  daemon's upgrade runner already ran, so Retry cannot help: the way forward is
-  to move that database aside and start fresh. This banner says
-  so and offers exactly that, behind a confirm step that states where the old
-  file goes. Nothing is deleted.
+  the daemon stopped because it could not open or upgrade its database.
+
+  - An upgrade that did not finish (the record carries `upgradeFailure`): the
+    database is as it was before the upgrade, so this says why in plain words
+    and where the backup is, and offers to try the upgrade again or to copy a
+    report for getting help. Moving the database aside is not offered.
+  - Any other refusal: the upgrade runner already ran, so a retry cannot help,
+    and the way forward is to move that database aside and start fresh,
+    behind a confirm step that states where the old file goes. Nothing is
+    deleted.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
     getIncompatibleDatabase,
+    getUpgradeFailureReport,
     resetIncompatibleDatabase,
+    retryDatabaseUpgrade,
     retryDaemonStart,
     type IncompatibleDatabase
   } from '$lib/services/daemon-status';
+  import { upgradeFailureDetail, upgradeFailureHeadline } from '$lib/services/database-upgrade';
+  import type { UpgradeFailure } from '$lib/types/generated';
   import { createLogger } from '$lib/utils/logger';
 
   const log = createLogger('IncompatibleDatabaseBanner');
@@ -34,7 +43,35 @@
   });
 
   const unusableRegistry = $derived(record?.kind === 'registry');
+  const failure = $derived<UpgradeFailure | null>(record?.upgradeFailure ?? null);
   let retrying = $state(false);
+  let copied = $state(false);
+
+  async function retryUpgrade() {
+    retrying = true;
+    error = null;
+    try {
+      await retryDatabaseUpgrade();
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+      log.error('Failed to retry the database upgrade', err);
+    } finally {
+      retrying = false;
+    }
+  }
+
+  async function copyReport() {
+    error = null;
+    try {
+      const report = await getUpgradeFailureReport();
+      if (!report) throw new Error('there is no report of a failed upgrade');
+      await window.navigator.clipboard.writeText(report);
+      copied = true;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+      log.error('Failed to copy the upgrade report', err);
+    }
+  }
 
   async function retry() {
     retrying = true;
@@ -73,7 +110,10 @@
 
 <div class="incompatible-database-banner" role="alert">
   <div class="message">
-    {#if unusableRegistry}
+    {#if failure}
+      <strong>{upgradeFailureHeadline(failure)}</strong>
+      <span>{upgradeFailureDetail(failure)}</span>
+    {:else if unusableRegistry}
       <strong>NodeSpace can&apos;t read its list of databases.</strong>
       <span>
         The registry file is empty or damaged. Restore it from a backup, or delete it to start
@@ -82,8 +122,8 @@
     {:else}
       <strong>This database was created by a different version of NodeSpace and can&apos;t be opened.</strong>
       <span>
-        NodeSpace doesn't convert databases between versions. Move it aside to start with a fresh
-        one — the old file is kept as a backup next to it, not deleted.
+        NodeSpace can&apos;t update it to this version. Move it aside to start with a fresh one — the
+        old file is kept as a backup next to it, not deleted.
       </span>
     {/if}
     {#if record}
@@ -91,12 +131,21 @@
     {/if}
     {#if error}
       <span class="error">
-        {unusableRegistry ? "Couldn't restart NodeSpace" : "Couldn't move the database aside"}: {error}
+        {failure
+          ? "Couldn't do that"
+          : unusableRegistry
+            ? "Couldn't restart NodeSpace"
+            : "Couldn't move the database aside"}: {error}
       </span>
     {/if}
   </div>
   <div class="actions">
-    {#if unusableRegistry}
+    {#if failure}
+      <button class="primary" disabled={retrying} onclick={retryUpgrade}>
+        {retrying ? 'Trying again…' : 'Try again'}
+      </button>
+      <button onclick={copyReport}>{copied ? 'Report copied' : 'Copy report'}</button>
+    {:else if unusableRegistry}
       <button class="primary" disabled={retrying} onclick={retry}>
         {retrying ? 'Retrying…' : 'Retry'}
       </button>

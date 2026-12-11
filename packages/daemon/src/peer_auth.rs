@@ -452,6 +452,25 @@ mod tests {
         ) -> Result<Response<DatabaseInfo>, Status> {
             Err(Status::unimplemented("test stub"))
         }
+        async fn take_upgrade_notice(
+            &self,
+            _: Request<nodespace_proto::nodespace::TakeUpgradeNoticeRequest>,
+        ) -> Result<Response<nodespace_proto::nodespace::TakeUpgradeNoticeResponse>, Status>
+        {
+            Err(Status::unimplemented("test stub"))
+        }
+        async fn list_backups(
+            &self,
+            _: Request<nodespace_proto::nodespace::ListBackupsRequest>,
+        ) -> Result<Response<nodespace_proto::nodespace::ListBackupsResponse>, Status> {
+            Err(Status::unimplemented("test stub"))
+        }
+        async fn delete_backup(
+            &self,
+            _: Request<nodespace_proto::nodespace::DeleteBackupRequest>,
+        ) -> Result<Response<nodespace_proto::nodespace::DeleteBackupResponse>, Status> {
+            Err(Status::unimplemented("test stub"))
+        }
     }
 
     async fn dial(sock: std::path::PathBuf) -> Result<Channel, tonic::transport::Error> {

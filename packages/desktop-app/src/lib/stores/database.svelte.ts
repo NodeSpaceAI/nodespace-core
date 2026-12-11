@@ -25,6 +25,11 @@ import { isTabResolvable } from '$lib/services/tab-restore-validation';
 import { formatDateISO } from '$lib/utils/date-formatting';
 import { toError } from '$lib/types/errors';
 import { isRequiresExtension, type RequiresExtensionPayload } from '$lib/types/requires-extension';
+import {
+  getDatabaseUpgradeFailure,
+  retryDatabaseUpgradeOf,
+  type DatabaseUpgradeFailure
+} from '$lib/services/database-upgrade';
 
 const log = createLogger('DatabaseStore');
 
@@ -124,6 +129,37 @@ class DatabaseStore {
   refusal = $state<DatabaseRefusal | null>(null);
 
   /**
+   * The upgrade of the selected database that did not finish when it was
+   * opened while the daemon serves (any database but the default at startup,
+   * whose failure stops the daemon instead). Read when the first read after a
+   * selection commits fails, and replaced by the next committed selection.
+   * Read it through `activeUpgradeFailure`.
+   */
+  upgradeFailure = $state<{ databaseId: string; failed: DatabaseUpgradeFailure } | null>(null);
+
+  /**
+   * The database being selected from the moment routing points at it until
+   * the first read after the selection commits answers: its first read, which
+   * may be the restore of its saved tabs, opens it, and the open may be
+   * upgrading it.
+   */
+  openingDatabaseId = $state<string | null>(null);
+
+  /** The database whose post-commit check (`checkSelectedDatabase`) is running. */
+  private checkingDatabaseId: string | null = null;
+
+  /**
+   * Clear the opening mark of `id` set when routing pointed at it, unless its
+   * post-commit check now owns it: a selection that was refused, superseded
+   * or failed leaves no check to clear it.
+   */
+  private endOpening(id: string | null): void {
+    if (id !== null && this.openingDatabaseId === id && this.checkingDatabaseId !== id) {
+      this.openingDatabaseId = null;
+    }
+  }
+
+  /**
    * Monotonic token bumped on every `switchTo`. A switch awaits (flush, then the
    * `set_active_database` command), so a second switch fired before the first
    * finishes would otherwise race — leaving `activeDatabaseId` and the routed
@@ -157,6 +193,15 @@ class DatabaseStore {
       : null;
   }
 
+  /**
+   * The failed upgrade the app shows instead of the workspace, or `null`
+   * while the active database opens normally.
+   */
+  get activeUpgradeFailure(): DatabaseUpgradeFailure | null {
+    const failure = this.upgradeFailure;
+    return failure !== null && failure.databaseId === this.activeDatabaseId ? failure.failed : null;
+  }
+
   /** Whether the latest listing marks `id` as a database the daemon refuses to open. */
   private isListedRefused(id: string): boolean {
     return this.databases.some((db) => db.id === id && db.status === 'requires_extension');
@@ -170,6 +215,7 @@ class DatabaseStore {
   async load(): Promise<void> {
     this.loading = true;
     this.error = null;
+    let routed: string | null = null;
 
     try {
       const listing = await invoke<DatabaseListing>('list_databases');
@@ -213,6 +259,8 @@ class DatabaseStore {
         // below leaves its selection alone.
         await invoke('set_active_database', { id: resolved });
         if (superseded()) return;
+        routed = resolved;
+        this.openingDatabaseId = resolved;
 
         // Restore this database's saved tabs, dropping any that no longer resolve,
         // before the workspace mounts (it waits on `activeDatabaseId`).
@@ -234,6 +282,7 @@ class DatabaseStore {
           resolved !== null && refusal !== null
             ? { databaseId: resolved, requiresExtension: refusal }
             : null;
+        this.upgradeFailure = null;
         if (resolved !== null) this.pinWindowDatabase(resolved);
 
         if (resolved !== null && resolved !== this.defaultDatabaseId) {
@@ -264,6 +313,7 @@ class DatabaseStore {
       this.error = toError(err).message;
       log.error('Failed to load databases', err);
     } finally {
+      this.endOpening(routed);
       this.loading = false;
     }
   }
@@ -281,11 +331,23 @@ class DatabaseStore {
    * send it while routing points at the database it should read.
    */
   private async readRefusal(): Promise<RequiresExtensionPayload | null> {
+    return (await this.readOnce()).refusal;
+  }
+
+  /**
+   * Read the routed database once: its REQUIRES_EXTENSION refusal, as
+   * `readRefusal` describes, and whether the read failed for any other
+   * reason.
+   */
+  private async readOnce(): Promise<{
+    refusal: RequiresExtensionPayload | null;
+    failed: boolean;
+  }> {
     try {
       await invoke('list_conflicts', { input: { status: null, kind: null, limit: 1 } });
-      return null;
+      return { refusal: null, failed: false };
     } catch (err) {
-      if (isRequiresExtension(err)) return err.requiresExtension;
+      if (isRequiresExtension(err)) return { refusal: err.requiresExtension, failed: false };
       if (
         typeof err === 'object' &&
         err !== null &&
@@ -296,7 +358,7 @@ class DatabaseStore {
         // cannot render, so the workspace shows and every read in it fails.
         log.warn('Ignoring a REQUIRES_EXTENSION error with a malformed payload', err);
       }
-      return null;
+      return { refusal: null, failed: true };
     }
   }
 
@@ -311,9 +373,48 @@ class DatabaseStore {
    * it goes through `switchTo`, which evicts.
    */
   private async checkSelectedDatabase(id: string): Promise<void> {
-    const refusal = await this.readRefusal();
-    if (refusal === null || this.activeDatabaseId !== id) return;
-    this.refusal = { databaseId: id, requiresExtension: refusal };
+    // The read opens the database, which may upgrade it first: the app shows
+    // a progress line while it is pending.
+    this.openingDatabaseId = id;
+    this.checkingDatabaseId = id;
+    let result: { refusal: RequiresExtensionPayload | null; failed: boolean };
+    try {
+      result = await this.readOnce();
+    } finally {
+      if (this.checkingDatabaseId === id) this.checkingDatabaseId = null;
+      if (this.openingDatabaseId === id) this.openingDatabaseId = null;
+    }
+    if (this.activeDatabaseId !== id) return;
+    if (result.refusal !== null) {
+      this.refusal = { databaseId: id, requiresExtension: result.refusal };
+      return;
+    }
+    // A failed read may be an upgrade that did not finish, which the upgrade
+    // runner records beside the database.
+    if (!result.failed) return;
+    try {
+      const failed = await getDatabaseUpgradeFailure(id);
+      if (failed !== null && this.activeDatabaseId === id) {
+        this.upgradeFailure = { databaseId: id, failed };
+      }
+    } catch (err) {
+      log.debug('Could not read the upgrade failure of the selected database', err);
+    }
+  }
+
+  /**
+   * Try the failed upgrade of the active database again: its failure record
+   * goes, and the database is read again, which opens it and runs the
+   * upgrade, and its stores reload.
+   */
+  async retryUpgrade(): Promise<void> {
+    const id = this.activeDatabaseId;
+    if (id === null || this.activeUpgradeFailure === null) return;
+    await retryDatabaseUpgradeOf(id);
+    if (this.activeDatabaseId !== id) return;
+    this.upgradeFailure = null;
+    this.reloadDatabaseStores();
+    void this.checkSelectedDatabase(id);
   }
 
   /**
@@ -457,6 +558,7 @@ class DatabaseStore {
 
       await invoke('set_active_database', { id });
       if (seq !== this.switchSeq) return;
+      this.openingDatabaseId = id;
       // As in `load()`: read a database the listing marks refused before
       // committing, and check any other after.
       const refusal = this.isListedRefused(id) ? await this.readRefusal() : null;
@@ -466,6 +568,7 @@ class DatabaseStore {
       suspendTabsForDatabaseSwitch();
       this.activeDatabaseId = id;
       this.refusal = refusal === null ? null : { databaseId: id, requiresExtension: refusal };
+      this.upgradeFailure = null;
       // Remember the selection so a webview reload / app restart restores it
       // instead of snapping back to the daemon's registry default.
       rememberActiveDatabaseId(id);
@@ -514,6 +617,7 @@ class DatabaseStore {
       this.error = toError(err).message;
       log.error('Failed to switch database', { id, error: err });
     } finally {
+      this.endOpening(id);
       this.switchesInFlight--;
     }
   }

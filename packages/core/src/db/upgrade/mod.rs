@@ -55,9 +55,12 @@ use crate::db::shape_level::{
     place_with, record_level, record_upgrade, Ladder, LastUpgrade, LevelRefusal, Placement,
 };
 use crate::shape_record::identify::measure;
-use nodespace_types::{UpgradeFailure, UpgradeFailureReason, UPGRADE_FAILURE_SUFFIX};
+use nodespace_types::{
+    DatabaseUpgrading, UpgradeFailure, UpgradeFailureReason, UPGRADE_FAILURE_SUFFIX,
+    UPGRADE_IN_PROGRESS_SUFFIX,
+};
 
-pub use backup::free_space;
+pub use backup::{free_space, Backup, KEEP_DAYS};
 pub use steps::{Step, StepFuture, STEPS};
 
 /// Where the runner keeps backups and what it names them by.
@@ -70,6 +73,11 @@ pub struct UpgradeSettings {
     /// The free space on the disk that holds a folder, in bytes; `None` when
     /// it cannot be found, which allows the upgrade.
     pub free_space: fn(&Path) -> Option<u64>,
+    /// The folder where the runner records each upgrade while it runs, a
+    /// [`DatabaseUpgrading`] in a file of its own per database
+    /// ([`progress_record_path`]), so the app can say that one is running;
+    /// `None` records nothing.
+    pub progress_dir: Option<PathBuf>,
 }
 
 impl UpgradeSettings {
@@ -78,14 +86,70 @@ impl UpgradeSettings {
             backups_dir,
             release: release.into(),
             free_space: rehearsal::free_space(free_space),
+            progress_dir: None,
         }
     }
+
+    /// These settings, recording each running upgrade in the folder `dir`.
+    pub fn recording_progress_in(mut self, dir: PathBuf) -> Self {
+        self.progress_dir = Some(dir);
+        self
+    }
+}
+
+/// The file in the folder `progress_dir` where the runner records a running
+/// upgrade of the database at `db_path`: one per database, named like its
+/// backups folder, so upgrades of two databases never share one.
+pub fn progress_record_path(progress_dir: &Path, db_path: &Path) -> PathBuf {
+    backup::with_suffix(&backup::folder_of(progress_dir, db_path), ".json")
+}
+
+/// The record of a running upgrade, removed when the upgrade ends, whatever
+/// its outcome.
+struct ProgressRecord(PathBuf);
+
+impl ProgressRecord {
+    fn write(path: &Path, upgrading: &DatabaseUpgrading) -> Option<Self> {
+        let written = serde_json::to_string_pretty(upgrading)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)
+                        .with_context(|| format!("Failed to create {}", dir.display()))?;
+                }
+                write_whole(path, &text)
+            });
+        match written {
+            Ok(()) => Some(ProgressRecord(path.to_path_buf())),
+            Err(e) => {
+                // Only the app's progress line is lost.
+                tracing::warn!(
+                    error = format!("{e:#}"),
+                    "could not record the running upgrade"
+                );
+                None
+            }
+        }
+    }
+}
+
+impl Drop for ProgressRecord {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Remove a record of a running upgrade of the database at `db_path` that a
+/// killed process left behind. Opens of one database are serialized, so no
+/// other run is recording it now.
+fn clear_stale_progress(progress_dir: &Path, db_path: &Path) {
+    let _ = std::fs::remove_file(progress_record_path(progress_dir, db_path));
 }
 
 /// The marker the runner writes beside a database before it changes it, and
 /// removes when the upgrade is done.
 pub fn marker_path(db_path: &Path) -> PathBuf {
-    backup::with_suffix(db_path, ".upgrade-in-progress.json")
+    backup::with_suffix(db_path, UPGRADE_IN_PROGRESS_SUFFIX)
 }
 
 /// The notice the runner writes beside a database after an upgrade, for the
@@ -128,6 +192,45 @@ pub fn read_notice(db_path: &Path) -> Result<Option<LastUpgrade>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("Failed to read {}", path.display())),
     }
+}
+
+/// The upgrade notice beside the database at `db_path`, removed as it is read,
+/// so the person is told once.
+pub fn take_notice(db_path: &Path) -> Result<Option<LastUpgrade>> {
+    let notice = read_notice(db_path)?;
+    if notice.is_some() {
+        let path = notice_path(db_path);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("Failed to remove {}", path.display()))
+            }
+        }
+    }
+    Ok(notice)
+}
+
+/// The folder that holds the backups of the database at `db_path`, under the
+/// backups folder `backups_dir`.
+pub fn backups_folder(backups_dir: &Path, db_path: &Path) -> PathBuf {
+    backup::folder_of(backups_dir, db_path)
+}
+
+/// The backups of the database at `db_path`, newest first.
+pub fn list_backups(backups_dir: &Path, db_path: &Path) -> Result<Vec<Backup>> {
+    backup::list(&backup::folder_of(backups_dir, db_path))
+}
+
+/// Delete the backup named `name` of the database at `db_path`. The newest
+/// backup, the copy from before the latest upgrade, is never deleted, and no
+/// backup is while an upgrade of the database is running or did not finish.
+/// Returns the folder deleted.
+pub fn delete_backup(backups_dir: &Path, db_path: &Path, name: &str) -> Result<PathBuf> {
+    if upgrade_in_progress(db_path) {
+        anyhow::bail!("an upgrade of the database is running or did not finish");
+    }
+    backup::delete(&backup::folder_of(backups_dir, db_path), name)
 }
 
 /// The record beside a database of an upgrade that did not finish.
@@ -258,6 +361,9 @@ pub(crate) async fn upgrade_with(
 ) -> Result<Option<LastUpgrade>> {
     if !db_path.exists() {
         return Ok(None);
+    }
+    if let Some(progress_dir) = &settings.progress_dir {
+        clear_stale_progress(progress_dir, db_path);
     }
     let previous = read_failure(db_path)?;
     let marker = marker_path(db_path);
@@ -416,6 +522,17 @@ pub(crate) async fn upgrade_with(
         hash_before,
         backup_verified: false,
     };
+    let _progress = settings.progress_dir.as_deref().and_then(|dir| {
+        ProgressRecord::write(
+            &progress_record_path(dir, db_path),
+            &DatabaseUpgrading {
+                database_path: db_path.display().to_string(),
+                from_level: from,
+                to_level: to,
+                started_at: started_at.to_rfc3339(),
+            },
+        )
+    });
     write_marker(&marker, &marker_content)?;
 
     if let Err(e) = take_backup(&conn, db_path, &backup_dir, from, ladder).await {
@@ -672,6 +789,25 @@ mod tests {
 
     fn failing_step(_conn: &libsql::Connection) -> StepFuture<'_> {
         Box::pin(async move { anyhow::bail!("this step fails on purpose") })
+    }
+
+    /// Where [`progress_watching_step`] looks for the record of a running
+    /// upgrade, and what it found there.
+    static PROGRESS_WATCH: std::sync::Mutex<(Option<PathBuf>, Option<DatabaseUpgrading>)> =
+        std::sync::Mutex::new((None, None));
+
+    /// A step to level 4 that reads the record of the running upgrade while
+    /// it runs, and changes nothing.
+    fn progress_watching_step(_conn: &libsql::Connection) -> StepFuture<'_> {
+        Box::pin(async move {
+            let mut watch = PROGRESS_WATCH.lock().unwrap();
+            watch.1 = watch
+                .0
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|text| serde_json::from_str(&text).ok());
+            Ok(0)
+        })
     }
 
     /// A step that changes the shape into one no release made.
@@ -1359,6 +1495,167 @@ mod tests {
             message.contains("open it with the NodeSpace app"),
             "{message}"
         );
+    }
+
+    /// While an upgrade runs, the record of it names the database and its
+    /// levels; when it ends, whether it worked or failed, the record is gone.
+    #[tokio::test]
+    async fn a_running_upgrade_is_recorded_until_it_ends() {
+        for (run, works) in [
+            (
+                progress_watching_step as for<'c> fn(&'c libsql::Connection) -> StepFuture<'c>,
+                true,
+            ),
+            (failing_step, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = seeded_database(&dir).await;
+            let hash = hash_of(&db).await;
+            let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+            let steps = [
+                STEPS_TO_FOUR[0],
+                Step {
+                    level: 4,
+                    entries: &["test-four"],
+                    run,
+                },
+            ];
+            let progress_dir = dir.path().join("upgrading-databases");
+            let progress = progress_record_path(&progress_dir, &db);
+            *PROGRESS_WATCH.lock().unwrap() = (Some(progress.clone()), None);
+            let settings = settings(&dir).recording_progress_in(progress_dir);
+
+            let result =
+                upgrade_with(&db, &settings, &ladder_to_four(&hash, &releases, &steps)).await;
+
+            assert_eq!(result.is_ok(), works);
+            assert!(!progress.exists(), "the record goes when the upgrade ends");
+            if works {
+                let seen = PROGRESS_WATCH
+                    .lock()
+                    .unwrap()
+                    .1
+                    .clone()
+                    .expect("recorded while running");
+                assert_eq!(seen.database_path, db.display().to_string());
+                assert_eq!((seen.from_level, seen.to_level), (2, 4));
+            }
+        }
+    }
+
+    /// A record of a running upgrade of this database that a killed process
+    /// left is removed at the next open; one naming another database stays.
+    #[tokio::test]
+    async fn a_stale_record_of_a_running_upgrade_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let progress_dir = dir.path().join("upgrading-databases");
+        let progress = progress_record_path(&progress_dir, &db);
+        let other = progress_record_path(&progress_dir, Path::new("/elsewhere/default.sqlite"));
+        assert_ne!(progress, other, "each database has its own record");
+        let settings = settings(&dir).recording_progress_in(progress_dir);
+        // Upgraded first, so the opens below have no upgrade to make.
+        upgrade_with(
+            &db,
+            &settings,
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap()
+        .expect("an upgrade");
+        let record = |path: &str| {
+            serde_json::to_string(&DatabaseUpgrading {
+                database_path: path.to_string(),
+                from_level: 2,
+                to_level: 4,
+                started_at: "2027-01-01T00:00:00Z".to_string(),
+            })
+            .unwrap()
+        };
+
+        std::fs::write(&other, record("/elsewhere/default.sqlite")).unwrap();
+        assert_eq!(
+            upgrade_with(
+                &db,
+                &settings,
+                &ladder_to_four(&hash, &releases, STEPS_TO_FOUR)
+            )
+            .await
+            .unwrap(),
+            None
+        );
+        assert!(other.exists(), "another database's upgrade is left alone");
+
+        std::fs::write(&progress, record(&db.display().to_string())).unwrap();
+        upgrade_with(
+            &db,
+            &settings,
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap();
+        assert!(!progress.exists());
+    }
+
+    /// The notice of an upgrade is read once: taking it removes it.
+    #[tokio::test]
+    async fn the_upgrade_notice_is_taken_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let upgrade = upgrade_with(
+            &db,
+            &settings(&dir),
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap()
+        .expect("an upgrade");
+
+        assert_eq!(take_notice(&db).unwrap(), Some(upgrade));
+        assert_eq!(take_notice(&db).unwrap(), None);
+        assert!(!notice_path(&db).exists());
+    }
+
+    /// The backups of a database are listed through its path, the newest
+    /// cannot be deleted, and none can while an upgrade of it is unfinished.
+    #[tokio::test]
+    async fn backups_are_listed_and_deleted_by_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = seeded_database(&dir).await;
+        let hash = hash_of(&db).await;
+        let releases = [release("0.3.17", 2, &hash), release("0.3.18", 3, &hash)];
+        let settings = settings(&dir);
+        let upgrade = upgrade_with(
+            &db,
+            &settings,
+            &ladder_to_four(&hash, &releases, STEPS_TO_FOUR),
+        )
+        .await
+        .unwrap()
+        .expect("an upgrade");
+
+        let listed = list_backups(&settings.backups_dir, &db).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path.display().to_string(), upgrade.backup_path);
+        assert_eq!(listed[0].level, Some(2));
+        assert!(listed[0].latest);
+        assert!(delete_backup(&settings.backups_dir, &db, &listed[0].name).is_err());
+
+        let older =
+            backups_folder(&settings.backups_dir, &db).join("20200101T000000Z-level1-0.3.0");
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::write(marker_path(&db), "{}").unwrap();
+        assert!(
+            delete_backup(&settings.backups_dir, &db, "20200101T000000Z-level1-0.3.0").is_err()
+        );
+        std::fs::remove_file(marker_path(&db)).unwrap();
+        delete_backup(&settings.backups_dir, &db, "20200101T000000Z-level1-0.3.0").unwrap();
+        assert!(!older.exists());
+        assert!(Path::new(&upgrade.backup_path).exists());
     }
 
     /// This build's step to level 3 on a database as level 2 left it: the

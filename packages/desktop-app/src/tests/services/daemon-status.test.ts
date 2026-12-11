@@ -142,7 +142,8 @@ describe('daemon-status service', () => {
       connecting: false,
       unreachable: false,
       incompatibleDatabase: true,
-      otherDaemon: false
+      otherDaemon: false,
+      upgradingDatabase: false
     });
 
     emitDaemonStatus('not_running');
@@ -195,7 +196,8 @@ describe('daemon-status service', () => {
       connecting: false,
       unreachable: false,
       incompatibleDatabase: false,
-      otherDaemon: false
+      otherDaemon: false,
+      upgradingDatabase: false
     });
   });
 
@@ -232,7 +234,8 @@ describe('daemon-status service', () => {
       connecting: false,
       unreachable: false,
       incompatibleDatabase: false,
-      otherDaemon: true
+      otherDaemon: true,
+      upgradingDatabase: false
     });
     expect(callback).not.toHaveBeenCalled();
 
@@ -505,6 +508,43 @@ describe('daemon-status service', () => {
     const { refreshDaemonStatus } = await import('$lib/services/daemon-status');
     await expect(refreshDaemonStatus()).resolves.toBeUndefined();
     expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('marks an upgrade in progress, and polls fast until it ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const statuses = ['upgrading_database', 'upgrading_database', 'healthy'];
+      mockInvoke.mockImplementation(async (cmd: string) =>
+        cmd === 'check_daemon_status' ? (statuses.shift() ?? 'healthy') : false
+      );
+      const { daemonStatus, startDaemonStatusListener, onDaemonReconnect } = await import(
+        '$lib/services/daemon-status'
+      );
+      const reconnected = vi.fn();
+      onDaemonReconnect(reconnected);
+      startDaemonStatusListener();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(get(daemonStatus)).toEqual({
+        connecting: false,
+        unreachable: false,
+        incompatibleDatabase: false,
+        otherDaemon: false,
+        upgradingDatabase: true
+      });
+      expect(reconnected).not.toHaveBeenCalled();
+
+      // Well before the 15 s steady poll, the fast poll sees the upgrade end.
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(get(daemonStatus).upgradingDatabase).toBe(false);
+      expect(reconnected).toHaveBeenCalledTimes(1);
+
+      const calls = mockInvoke.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(mockInvoke.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('re-probes daemon health on a steady-state interval after start', async () => {

@@ -36,6 +36,7 @@ export type { CreateSchemaParams } from './create-schema-params';
 export type { DatabaseSettingsFields } from './database-settings-fields';
 export type { DatabaseSettingsNode } from './database-settings-node';
 export type { DatabaseSettingsNodeUpdate } from './database-settings-node-update';
+export type { DatabaseUpgrading } from './database-upgrading';
 export type { DecisionNode } from './decision-node';
 export type { DecisionNodeUpdate } from './decision-node-update';
 export type { DecisionStatus } from './decision-status';

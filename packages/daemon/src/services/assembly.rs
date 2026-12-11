@@ -424,6 +424,27 @@ async fn prepare_database_parent(parent: &Path, state_dir: Option<&Path>) -> Res
     }
 }
 
+/// The upgrade runner's settings for the database at `db_path`: the backups
+/// folder in the state directory, this build's release, and the folder of
+/// records of running upgrades the app reads
+/// (`nodespace_proto::socket::upgrading_databases_dir_name`). The database service
+/// lists and deletes backups in the same folder.
+pub fn upgrade_settings(db_path: &Path) -> nodespace_core::db::upgrade::UpgradeSettings {
+    let state_dir = crate::nodespace_dir().ok();
+    let backups_dir = state_dir
+        .as_ref()
+        .map(|dir| dir.join("backups"))
+        .unwrap_or_else(|| db_path.with_file_name("backups"));
+    let settings =
+        nodespace_core::db::upgrade::UpgradeSettings::new(backups_dir, env!("CARGO_PKG_VERSION"));
+    match state_dir {
+        Some(dir) => settings.recording_progress_in(dir.join(
+            nodespace_proto::socket::upgrading_databases_dir_name(cfg!(debug_assertions)),
+        )),
+        None => settings,
+    }
+}
+
 /// Open one database and assemble its gRPC service implementations, sharing the
 /// process-global services from `shared` (ADR-053).
 ///
@@ -476,14 +497,7 @@ pub async fn build_database_services(
     // below this build's shape level and at or above its floor is backed up
     // into the state directory and upgraded here, and only here. Its refusals
     // are `SchemaMismatch` errors, recorded like any incompatible database.
-    let backups_dir = crate::nodespace_dir()
-        .map(|dir| dir.join("backups"))
-        .unwrap_or_else(|_| db_path.with_file_name("backups"));
-    nodespace_core::db::upgrade::upgrade_if_needed(
-        db_path,
-        &nodespace_core::db::upgrade::UpgradeSettings::new(backups_dir, env!("CARGO_PKG_VERSION")),
-    )
-    .await?;
+    nodespace_core::db::upgrade::upgrade_if_needed(db_path, &upgrade_settings(db_path)).await?;
 
     let mut store = Arc::new(
         SqliteStore::new(db_path.to_path_buf())

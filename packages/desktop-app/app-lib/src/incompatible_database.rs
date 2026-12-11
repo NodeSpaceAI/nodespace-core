@@ -14,11 +14,17 @@
 //! - [`reset_incompatible_database`] moves the refused file aside — renamed
 //!   next to itself with a timestamp, never deleted — and starts the daemon
 //!   again, which creates a fresh database at the original path.
+//! - [`daemon_down_status`] also reports `upgrading_database` while the
+//!   daemon's upgrade runner is upgrading a database ([`DatabaseUpgrading`]),
+//!   since the daemon serves nothing until the upgrade ends.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use nodespace_types::{IncompatibleDatabase, IncompatibleDatabaseKind, UPGRADE_FAILURE_SUFFIX};
+use nodespace_types::{
+    DatabaseUpgrading, IncompatibleDatabase, IncompatibleDatabaseKind, UPGRADE_FAILURE_SUFFIX,
+    UPGRADE_IN_PROGRESS_SUFFIX,
+};
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -26,6 +32,9 @@ use crate::daemon_setup::{self, DaemonStatus};
 
 /// Status string [`daemon_down_status`] reports when the marker is present.
 pub const INCOMPATIBLE_DATABASE_STATUS: &str = "incompatible_database";
+
+/// Status string [`daemon_down_status`] reports while an upgrade runs.
+pub const UPGRADING_DATABASE_STATUS: &str = "upgrading_database";
 
 /// This build flavour's marker path, in the `.nodespace/` state directory
 /// under `home`. The daemon derives the same path from its own build flavour.
@@ -56,6 +65,42 @@ fn state_home(redirect: Option<std::ffi::OsString>, user_home: Option<PathBuf>) 
 fn marker_path() -> Option<PathBuf> {
     state_home(std::env::var_os("NODESPACE_HOME"), dirs::home_dir())
         .map(|home| marker_path_in(&home))
+}
+
+/// This build flavour's folder of records of running upgrades, in the
+/// `.nodespace/` state directory under `home`.
+fn upgrading_dir_in(home: &Path) -> PathBuf {
+    home.join(nodespace_proto::socket::STATE_DIR).join(
+        nodespace_proto::socket::upgrading_databases_dir_name(cfg!(debug_assertions)),
+    )
+}
+
+/// An upgrade recorded in the folder `dir` that is running: its record is
+/// there and so is the runner's marker beside the database it names. A record
+/// a killed daemon left, with no marker, is no running upgrade. With several
+/// running, the earliest started.
+fn read_upgrading(dir: &Path) -> Option<DatabaseUpgrading> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|entry| {
+            serde_json::from_slice::<DatabaseUpgrading>(&std::fs::read(entry.path()).ok()?).ok()
+        })
+        .filter(|upgrading| {
+            sidecar(
+                Path::new(&upgrading.database_path),
+                UPGRADE_IN_PROGRESS_SUFFIX,
+            )
+            .exists()
+        })
+        .min_by(|a, b| a.started_at.cmp(&b.started_at))
+}
+
+/// An upgrade of a database the daemon is running now, if any.
+pub fn upgrading() -> Option<DatabaseUpgrading> {
+    state_home(std::env::var_os("NODESPACE_HOME"), dirs::home_dir())
+        .and_then(|home| read_upgrading(&upgrading_dir_in(&home)))
 }
 
 /// The refusal recorded at `marker`, if any. A marker that cannot be parsed
@@ -93,6 +138,8 @@ pub fn daemon_down_status() -> &'static str {
         crate::coexistence::OTHER_DAEMON_STATUS
     } else if current().is_some() {
         INCOMPATIBLE_DATABASE_STATUS
+    } else if upgrading().is_some() {
+        UPGRADING_DATABASE_STATUS
     } else {
         "not_running"
     }
@@ -322,6 +369,21 @@ async fn reset(app: &AppHandle) -> Result<ResetIncompatibleDatabaseResult> {
     })
 }
 
+/// The upgrade of a database the daemon is running now, for the frontend's
+/// progress line. `None` when none is running.
+#[tauri::command]
+pub async fn get_database_upgrade() -> Option<DatabaseUpgrading> {
+    upgrading()
+}
+
+/// The report of the failed upgrade the daemon recorded, for the person to
+/// copy when asking for help: levels, hashes, the step and the error text,
+/// and no content. `None` when the standing refusal is no failed upgrade.
+#[tauri::command]
+pub async fn get_upgrade_failure_report() -> Option<String> {
+    current().and_then(|record| record.upgrade_failure.map(|failure| failure.report()))
+}
+
 /// Ask the daemon to try a database upgrade that did not finish again, and
 /// start it. The database is as it was before the upgrade, so it is kept where
 /// it is: only the runner's record of the failure, beside it, and the marker
@@ -347,9 +409,16 @@ fn retryable(record: &IncompatibleDatabase) -> Result<&Path> {
     Ok(Path::new(&record.database_path))
 }
 
+/// The runner's record of a failed upgrade beside `database`, if there is one
+/// that can be read.
+pub(crate) fn read_upgrade_failure(database: &Path) -> Option<nodespace_types::UpgradeFailure> {
+    let record = sidecar(database, UPGRADE_FAILURE_SUFFIX);
+    serde_json::from_slice(&std::fs::read(record).ok()?).ok()
+}
+
 /// Remove the runner's record of a failed upgrade beside `database`, which is
 /// the request to try it again.
-fn clear_upgrade_failure(database: &Path) -> Result<()> {
+pub(crate) fn clear_upgrade_failure(database: &Path) -> Result<()> {
     let record = sidecar(database, UPGRADE_FAILURE_SUFFIX);
     match std::fs::remove_file(&record) {
         Ok(()) => Ok(()),
@@ -415,13 +484,66 @@ mod tests {
             failed_at: "2027-01-01T00:00:00Z".to_string(),
         });
         let path = retryable(&record).unwrap();
+        write(
+            &failure_record,
+            &serde_json::to_string(record.upgrade_failure.as_ref().unwrap()).unwrap(),
+        );
+        assert_eq!(
+            read_upgrade_failure(path).as_ref(),
+            record.upgrade_failure.as_ref()
+        );
         clear_upgrade_failure(path).unwrap();
+        assert_eq!(read_upgrade_failure(path), None);
         assert!(!failure_record.exists());
         assert_eq!(std::fs::read_to_string(&database).unwrap(), "db");
         clear_upgrade_failure(path).expect("an absent record is nothing to clear");
 
         record.kind = IncompatibleDatabaseKind::Registry;
         assert!(retryable(&record).is_err());
+    }
+
+    /// A record of a running upgrade counts only while the runner's marker is
+    /// beside the database it names, so a record a killed daemon left is not
+    /// shown as an upgrade that runs forever.
+    #[test]
+    fn a_running_upgrade_is_read_only_while_its_marker_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("default.sqlite");
+        let folder = upgrading_dir_in(dir.path());
+        assert_eq!(read_upgrading(&folder), None, "no folder: no upgrade");
+        std::fs::create_dir_all(&folder).unwrap();
+        let record = folder.join("default.sqlite-1a2b3c4d.json");
+        let upgrading = DatabaseUpgrading {
+            database_path: database.display().to_string(),
+            from_level: 2,
+            to_level: 3,
+            started_at: "2027-01-01T00:00:00Z".to_string(),
+        };
+        write(&record, &serde_json::to_string(&upgrading).unwrap());
+        assert_eq!(read_upgrading(&folder), None, "no marker: a stale record");
+
+        write(&sidecar(&database, UPGRADE_IN_PROGRESS_SUFFIX), "{}");
+        assert_eq!(read_upgrading(&folder), Some(upgrading.clone()));
+
+        // A second database's upgrade, started later, has its own record.
+        let second = dir.path().join("work.sqlite");
+        write(&sidecar(&second, UPGRADE_IN_PROGRESS_SUFFIX), "{}");
+        write(
+            &folder.join("work.sqlite-5e6f7a8b.json"),
+            &serde_json::to_string(&DatabaseUpgrading {
+                database_path: second.display().to_string(),
+                started_at: "2027-01-01T00:01:00Z".to_string(),
+                ..upgrading.clone()
+            })
+            .unwrap(),
+        );
+        assert_eq!(read_upgrading(&folder), Some(upgrading), "the earliest");
+        assert_eq!(
+            folder.file_name().and_then(|n| n.to_str()),
+            Some(nodespace_proto::socket::upgrading_databases_dir_name(cfg!(
+                debug_assertions
+            )))
+        );
     }
 
     #[test]

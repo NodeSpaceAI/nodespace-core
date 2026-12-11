@@ -10,6 +10,8 @@
  *   - an `incompatibleDatabase` flag for the case the daemon is down on
  *     purpose: it refused a database another version of NodeSpace created,
  *     which only moving that database aside can fix
+ *   - an `upgradingDatabase` flag while the daemon upgrades a database before
+ *     it serves, so the wait reads as an upgrade and not a hang
  *   - an `otherDaemon` flag for another NodeSpace daemon, outside this app's
  *     service registration, holding the socket, which the user stops before
  *     choosing Retry (ADR-084 §4.3)
@@ -36,7 +38,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createLogger } from '$lib/utils/logger';
-import type { IncompatibleDatabase } from '$lib/types/generated';
+import type { DatabaseUpgrading, IncompatibleDatabase } from '$lib/types/generated';
 
 const log = createLogger('DaemonStatus');
 
@@ -70,6 +72,13 @@ const CONNECTING_GRACE_PERIOD_MS = 1500;
  */
 const STEADY_STATE_POLL_MS = 15000;
 
+/**
+ * How often to re-probe while the daemon upgrades a database. The daemon
+ * pushes nothing when the upgrade ends, and the person is waiting on it, so
+ * the end is noticed within a second instead of at the next steady poll.
+ */
+const UPGRADE_POLL_MS = 1000;
+
 export interface DaemonStatusState {
   /** True until the first status is known or the grace period elapses. */
   connecting: boolean;
@@ -89,9 +98,14 @@ export interface DaemonStatusState {
    * the start finds the socket free of it; see {@link retryDaemonStart}.
    */
   otherDaemon: boolean;
+  /**
+   * True while an `upgrading_database` status is current: the daemon is
+   * upgrading a database to this version's shape before it serves anything.
+   */
+  upgradingDatabase: boolean;
 }
 
-export type { IncompatibleDatabase };
+export type { DatabaseUpgrading, IncompatibleDatabase };
 
 export interface ResetIncompatibleDatabaseResult {
   /** Where the refused database was moved to; `null` if it was already gone. */
@@ -129,7 +143,8 @@ const _status = writable<DaemonStatusState>({
   connecting: true,
   unreachable: false,
   incompatibleDatabase: false,
-  otherDaemon: false
+  otherDaemon: false,
+  upgradingDatabase: false
 });
 
 const reconnectListeners = new Set<() => void>();
@@ -138,6 +153,7 @@ let started = false;
 let lastHealthy = false;
 let activeSource: DaemonStatusSource | null = null;
 let steadyStatePoll: ReturnType<typeof setInterval> | null = null;
+let upgradePoll: ReturnType<typeof setInterval> | null = null;
 /** Guards against overlapping polls if a `getCurrent` probe runs long. */
 let pollInFlight = false;
 /**
@@ -184,8 +200,10 @@ function applyStatus(payload: string): void {
     connecting: false,
     unreachable: payload === 'not_running',
     incompatibleDatabase: payload === 'incompatible_database',
-    otherDaemon: payload === 'other_daemon'
+    otherDaemon: payload === 'other_daemon',
+    upgradingDatabase: payload === 'upgrading_database'
   });
+  followUpgrade(payload === 'upgrading_database');
 
   if (healthy && !lastHealthy) {
     lastHealthy = true;
@@ -193,6 +211,30 @@ function applyStatus(payload: string): void {
   } else if (!healthy) {
     lastHealthy = false;
   }
+}
+
+/** Poll fast while an upgrade runs, and stop once it has ended. */
+function followUpgrade(upgrading: boolean): void {
+  if (!upgrading) {
+    if (upgradePoll) {
+      clearInterval(upgradePoll);
+      upgradePoll = null;
+    }
+    return;
+  }
+  if (upgradePoll || !activeSource) return;
+  upgradePoll = setInterval(() => {
+    if (pollInFlight || !activeSource) return;
+    pollInFlight = true;
+    activeSource
+      .getCurrent()
+      .then(applyStatus)
+      .catch((err) => log.warn('Daemon status poll during an upgrade failed', err))
+      .finally(() => {
+        pollInFlight = false;
+      });
+  }, UPGRADE_POLL_MS);
+  (upgradePoll as unknown as { unref?: () => void })?.unref?.();
 }
 
 /** Tauri-backed source: pulls via the `check_daemon_status` command, pushes via the `daemon-status` event. */
@@ -304,6 +346,10 @@ export function stopDaemonStatusListener(): void {
     clearInterval(steadyStatePoll);
     steadyStatePoll = null;
   }
+  if (upgradePoll) {
+    clearInterval(upgradePoll);
+    upgradePoll = null;
+  }
   pollInFlight = false;
   restartInFlight = false;
   started = false;
@@ -331,6 +377,42 @@ export async function refreshDaemonStatus(): Promise<void> {
 export async function getIncompatibleDatabase(): Promise<IncompatibleDatabase | null> {
   if (!isTauri()) return null;
   return (await invoke<IncompatibleDatabase | null>('get_incompatible_database')) ?? null;
+}
+
+/**
+ * The upgrade the daemon is running now, or `null` when none is (or outside
+ * Tauri).
+ */
+export async function getDatabaseUpgrade(): Promise<DatabaseUpgrading | null> {
+  if (!isTauri()) return null;
+  return (await invoke<DatabaseUpgrading | null>('get_database_upgrade')) ?? null;
+}
+
+/**
+ * The report of the failed upgrade the daemon recorded, for the person to copy
+ * when asking for help, or `null` when the refusal is no failed upgrade.
+ */
+export async function getUpgradeFailureReport(): Promise<string | null> {
+  if (!isTauri()) return null;
+  return (await invoke<string | null>('get_upgrade_failure_report')) ?? null;
+}
+
+/**
+ * Try a database upgrade that did not finish again: the daemon's record of the
+ * failure is cleared and the daemon started, which runs the upgrade. The
+ * database stays where it is. Applies the resulting status through the shared
+ * contract and returns it.
+ */
+export async function retryDatabaseUpgrade(): Promise<string> {
+  restartInFlight = true;
+  let status: string;
+  try {
+    status = await invoke<string>('retry_database_upgrade');
+  } finally {
+    restartInFlight = false;
+  }
+  applyStatus(status);
+  return status;
 }
 
 /**

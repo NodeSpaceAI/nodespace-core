@@ -5,6 +5,7 @@
   import { Button } from '$lib/components/ui/button';
   import DatabaseNameDialog from '$lib/components/layout/database-name-dialog.svelte';
   import IdentityCard from './identity-card.svelte';
+  import DatabaseBackups from './database-backups.svelte';
   import { databaseStore, type DatabaseInfo } from '$lib/stores/database.svelte';
   import ExtensionOutlet from '$lib/plugins/extension-outlet.svelte';
   import { getActiveSettingsSlot } from '$lib/plugins/ui-extensions.svelte';
@@ -173,6 +174,12 @@
       <div class="text-muted-foreground text-sm">No databases registered.</div>
     {/if}
   </div>
+
+  {#if activeDatabaseId !== null}
+    {#key activeDatabaseId}
+      <DatabaseBackups databaseId={activeDatabaseId} />
+    {/key}
+  {/if}
 </div>
 
 <DatabaseNameDialog

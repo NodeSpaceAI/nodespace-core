@@ -101,9 +101,9 @@ pub fn stop_cleanly_on_incompatible_database(result: Result<()>) -> Result<()> {
         Err(e) if is_incompatible_database(&e) => {
             tracing::error!(
                 error = format!("{e:#}"),
-                "the daemon cannot open its database: it was created by a different \
-                 version of NodeSpace. Stopping without a restart; the NodeSpace app \
-                 offers to move the database aside and start fresh."
+                "the daemon cannot open or upgrade its database. Stopping without a \
+                 restart; the NodeSpace app says why, and offers to try a failed upgrade \
+                 again or to move the database aside and start fresh."
             );
             Ok(())
         }

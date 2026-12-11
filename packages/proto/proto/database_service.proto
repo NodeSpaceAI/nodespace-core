@@ -37,6 +37,18 @@ service DatabaseService {
   // Rename the human-facing label of a registered database. Does not move or
   // rename the underlying file.
   rpc Rename(RenameDatabaseRequest) returns (DatabaseInfo);
+
+  // Take the notice of the last upgrade of a database, if the upgrade runner
+  // left one: it is removed as it is returned, so the person is told once.
+  rpc TakeUpgradeNotice(TakeUpgradeNoticeRequest) returns (TakeUpgradeNoticeResponse);
+
+  // List the backups the upgrade runner keeps of a database, newest first,
+  // and the folder that holds them.
+  rpc ListBackups(ListBackupsRequest) returns (ListBackupsResponse);
+
+  // Delete one backup of a database. The newest backup, the copy from before
+  // its latest upgrade, is never deleted.
+  rpc DeleteBackup(DeleteBackupRequest) returns (DeleteBackupResponse);
 }
 
 // Runtime status of a registered database.
@@ -119,4 +131,69 @@ message RenameDatabaseRequest {
   string id = 1;
   // New human-facing label.
   string name = 2;
+}
+
+message TakeUpgradeNoticeRequest {
+  // Identifier of the database; empty for the default database.
+  string id = 1;
+}
+
+// An upgrade the runner made to a database.
+message UpgradeNotice {
+  // The shape level the database was at.
+  uint32 from_level = 1;
+  // The shape level the upgrade brought it to.
+  uint32 to_level = 2;
+  // RFC 3339 timestamp of the upgrade.
+  string upgraded_at = 3;
+  // Absolute path of the backup of the database from before the upgrade.
+  string backup_path = 4;
+  // How many days that backup is kept at least.
+  uint32 keep_days = 5;
+}
+
+message TakeUpgradeNoticeResponse {
+  // The notice; absent when there is none to tell.
+  optional UpgradeNotice notice = 1;
+}
+
+message ListBackupsRequest {
+  // Identifier of the database; empty for the default database.
+  string id = 1;
+}
+
+// A backup the upgrade runner took of a database before an upgrade.
+message DatabaseBackup {
+  // The backup's name, which DeleteBackup takes.
+  string name = 1;
+  // Absolute path of the backup's folder.
+  string path = 2;
+  // RFC 3339 timestamp of when it was taken.
+  string taken_at = 3;
+  // The shape level the database was at when it was taken, when known.
+  optional uint32 level = 4;
+  // The size of the copy, in bytes.
+  uint64 size_bytes = 5;
+  // Whether it is the newest backup, the copy from before the latest upgrade,
+  // which cannot be deleted.
+  bool latest = 6;
+}
+
+message ListBackupsResponse {
+  // Absolute path of the folder that holds the database's backups.
+  string folder = 1;
+  // The backups, newest first.
+  repeated DatabaseBackup backups = 2;
+}
+
+message DeleteBackupRequest {
+  // Identifier of the database; empty for the default database.
+  string id = 1;
+  // The name of the backup to delete, as ListBackups gives it.
+  string name = 2;
+}
+
+message DeleteBackupResponse {
+  // Absolute path of the folder deleted.
+  string path = 1;
 }
