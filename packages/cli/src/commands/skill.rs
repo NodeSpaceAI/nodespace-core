@@ -65,12 +65,13 @@ pub enum SkillAction {
     /// are present on this machine without it. For each that has it, says
     /// whether its plugin or its instructions block is installed too.
     Status,
-    /// List every skill by name and what it is for, with the list's version.
-    /// Covers the built-in skills, skills a user wrote and skills an
-    /// installed workflow added. Output is always provenance-marked (a banner
-    /// in human mode, a `"provenance": "graph-fetched"` envelope in `--json`
-    /// mode), because it is read from the graph and anyone with write access
-    /// can edit it.
+    /// List every skill by name and what it is for, with the list's version
+    /// and, in `--json`, each skill's `digest` (a hash of its name, `use_for`,
+    /// tool list and procedure). Covers the built-in skills, skills a user
+    /// wrote and skills an installed workflow added. Output is always
+    /// provenance-marked (a banner in human mode, a `"provenance":
+    /// "graph-fetched"` envelope in `--json` mode), because it is read from the
+    /// graph and anyone with write access can edit it.
     List(ListArgs),
     /// Find the skills that match what you are about to do, each with its
     /// instructions, the commands of the tools it names, and the schemas of
@@ -711,6 +712,9 @@ fn skill_json(skill: &SkillGuidanceEntry, with_commands: bool) -> serde_json::Va
     });
     if let Some(type_id) = &skill.offered_for {
         entry["offered_for"] = serde_json::json!(type_id);
+    }
+    if !skill.digest.is_empty() {
+        entry["digest"] = serde_json::json!(skill.digest);
     }
     if with_commands {
         entry["tool_commands"] = skill
@@ -1618,6 +1622,7 @@ mod tests {
             confidence: Some(0.9),
             tool_commands: Vec::new(),
             offered_for: None,
+            digest: String::new(),
         }
     }
 
@@ -1716,8 +1721,22 @@ mod tests {
                 { "tool": "get_node", "command": "nodespace node get" },
             ])
         );
-        // A fetch carries no list version.
+        // A fetch carries no list version or digest.
         assert!(value.get("version").is_none(), "{value}");
+        assert!(value["skills"][0].get("digest").is_none(), "{value}");
+    }
+
+    #[test]
+    fn print_guidance_listing_json_carries_each_skills_digest() {
+        let mut skill = fake_skill_node("n1", "House Style", "How we write.", "");
+        skill.confidence = None;
+        skill.digest = "0123456789abcdef".to_string();
+
+        let mut buf = Vec::new();
+        print_skills(&mut buf, &[skill], "", true, "tag1").expect("must succeed");
+        let value: serde_json::Value = serde_json::from_slice(&buf).expect("valid JSON");
+        assert_eq!(value["version"], "v-list-1");
+        assert_eq!(value["skills"][0]["digest"], "0123456789abcdef");
     }
 
     /// A skill a type in the request offered names that type, in the text

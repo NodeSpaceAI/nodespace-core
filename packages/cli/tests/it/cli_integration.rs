@@ -858,6 +858,180 @@ async fn skill_listing_carries_a_version_that_changes_with_the_skills() {
     let _ = shutdown.send(());
 }
 
+/// Each skill in `nodespace skill list --json` carries a `digest` of its name,
+/// `use_for`, tool list and procedure. Editing a step leaves the root node's
+/// `modified_at` alone while changing that skill's digest and leaving every
+/// other skill's digest as it was.
+#[tokio::test]
+async fn skill_list_json_carries_a_digest_that_changes_with_steps_name_use_for_and_tools() {
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
+
+    let run_json = |args: Vec<String>| {
+        let sock = sock.clone();
+        async move {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = run_nodespace_binary(&sock, &refs).await;
+            assert!(
+                output.status.success(),
+                "nodespace {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                .expect("valid JSON from nodespace")
+        }
+    };
+
+    let created_skill = run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "create".into(),
+        "--type".into(),
+        "skill".into(),
+        "--content".into(),
+        "House Style".into(),
+        "--properties".into(),
+        serde_json::json!({
+            "use_for": "How we write.",
+            "tool_whitelist": ["get_node"],
+            "max_iterations": 3
+        })
+        .to_string(),
+    ])
+    .await;
+    let skill_id = created_skill["id"].as_str().expect("skill id").to_string();
+
+    let created_step = run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "create".into(),
+        "--type".into(),
+        "text".into(),
+        "--parent".into(),
+        skill_id.clone(),
+        "--content".into(),
+        "Write short sentences.".into(),
+    ])
+    .await;
+    let step_id = created_step["id"].as_str().expect("step id").to_string();
+
+    let list_skills = || async {
+        let parsed = run_json(vec!["--json".into(), "skill".into(), "list".into()]).await;
+        parsed["skills"].as_array().expect("skills array").clone()
+    };
+    fn entry_of<'a>(skills: &'a [serde_json::Value], id: &str) -> &'a serde_json::Value {
+        skills
+            .iter()
+            .find(|s| s["node_id"].as_str() == Some(id))
+            .unwrap_or_else(|| panic!("skill {id} missing from listing"))
+    }
+    let digest_of = |skills: &[serde_json::Value], id: &str| -> String {
+        entry_of(skills, id)
+            .get("digest")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| panic!("skill {id} missing non-empty digest"))
+            .to_string()
+    };
+
+    let initial = list_skills().await;
+    let initial_digest = digest_of(&initial, &skill_id);
+    let initial_modified_at = entry_of(&initial, &skill_id)["modified_at"]
+        .as_str()
+        .expect("modified_at")
+        .to_string();
+    let other_id = initial
+        .iter()
+        .find(|s| s["node_id"].as_str() != Some(skill_id.as_str()))
+        .expect("at least one seeded skill")
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .expect("other node_id")
+        .to_string();
+    let other_initial = digest_of(&initial, &other_id);
+
+    // Editing a step leaves the root's `modified_at` alone while changing that
+    // skill's digest and leaving every other skill's digest unchanged.
+    run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "update".into(),
+        step_id,
+        "--content".into(),
+        "Write clear, short sentences.".into(),
+    ])
+    .await;
+    let after_step = list_skills().await;
+    let step_digest = digest_of(&after_step, &skill_id);
+    assert_eq!(
+        entry_of(&after_step, &skill_id)["modified_at"].as_str(),
+        Some(initial_modified_at.as_str()),
+        "editing a step leaves the root node's modified_at unchanged"
+    );
+    assert_ne!(
+        step_digest, initial_digest,
+        "editing a step must change digest"
+    );
+    assert_eq!(
+        digest_of(&after_step, &other_id),
+        other_initial,
+        "an untouched skill's digest must not change"
+    );
+
+    // Renaming the skill changes its digest.
+    run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "update".into(),
+        skill_id.clone(),
+        "--content".into(),
+        "Writing Style".into(),
+    ])
+    .await;
+    let after_name = list_skills().await;
+    let name_digest = digest_of(&after_name, &skill_id);
+    assert_ne!(
+        name_digest, step_digest,
+        "renaming a skill must change digest"
+    );
+
+    // Changing `use_for` changes its digest.
+    run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "update".into(),
+        skill_id.clone(),
+        "--property".into(),
+        "use_for=How we write docs.".into(),
+    ])
+    .await;
+    let after_use_for = list_skills().await;
+    let use_for_digest = digest_of(&after_use_for, &skill_id);
+    assert_ne!(
+        use_for_digest, name_digest,
+        "changing use_for must change digest"
+    );
+
+    // Changing `tool_whitelist` changes its digest.
+    run_json(vec![
+        "--json".into(),
+        "node".into(),
+        "update".into(),
+        skill_id.clone(),
+        "--property".into(),
+        r#"tool_whitelist=["get_node","update_node"]"#.into(),
+    ])
+    .await;
+    let after_tools = list_skills().await;
+    let tools_digest = digest_of(&after_tools, &skill_id);
+    assert_ne!(
+        tools_digest, use_for_digest,
+        "changing tool_whitelist must change digest"
+    );
+
+    let _ = shutdown.send(());
+}
+
 /// A domain of the workspace's own, built from the primitives a user has: a
 /// `ticket` type that extends `task`, a `sprint` type, and a skill for each
 /// linked to the types it is about.

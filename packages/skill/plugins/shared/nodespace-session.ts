@@ -43,8 +43,8 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
 /** Every version each node was written at by the session's own commands. */
 type Journal = ReadonlyMap<string, ReadonlySet<number>>
 
-/** One skill as the list names it: `useFor` says when it applies, `modifiedAt` tells an edit apart. */
-type Skill = { id: string; title: string; useFor: string; modifiedAt: string }
+/** One skill as the list names it: `useFor` says when it applies, `digest` tells any edit apart. */
+type Skill = { id: string; title: string; useFor: string; digest: string }
 
 /** One thing a context read returned beside the item, and what marks its state. */
 type ContextPart = { key: string; label: string; stamp: string }
@@ -318,7 +318,7 @@ function skillsOf(listing: unknown): Skill[] {
       id: text(entry.node_id),
       title: text(entry.title),
       useFor: text(entry.use_for),
-      modifiedAt: text(entry.modified_at),
+      digest: text(entry.digest),
     }))
     .filter(skill => skill.id !== '')
 }
@@ -392,12 +392,15 @@ function quoted(skill: Skill): string {
   return `"${clean(skill.title, MAX_VALUE_CHARS)}"`
 }
 
-/** What changed between two reads of the skill list, as a note for the model. */
+/**
+ * What changed between two reads of the skill list, as a note for the model;
+ * `null` when nothing in the list tells them apart.
+ */
 export function listNote(
   before: readonly Skill[],
   after: readonly Skill[],
   fetchedIds: readonly string[],
-): string {
+): string | null {
   const was = new Map(before.map(skill => [skill.id, skill]))
   const now = new Map(after.map(skill => [skill.id, skill]))
   const lines: string[] = []
@@ -408,7 +411,7 @@ export function listNote(
     if (!old) {
       lines.push(`- Added: ${quoted(skill)}: ${clean(skill.useFor, MAX_LISTED_CHARS)}`)
     } else if (
-      old.modifiedAt !== skill.modifiedAt ||
+      old.digest !== skill.digest ||
       old.title !== skill.title ||
       old.useFor !== skill.useFor
     ) {
@@ -440,7 +443,7 @@ export function listNote(
   }
 
   if (shown.length === 0) {
-    shown.push('- A skill changed in a way its name and listed text do not show.')
+    return null
   }
 
   return [

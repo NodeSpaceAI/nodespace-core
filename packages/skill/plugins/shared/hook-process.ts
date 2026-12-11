@@ -103,7 +103,14 @@ function isState(value: unknown): value is SessionState {
     (value.project === null || (isRecord(value.project) && typeof value.project.id === 'string')) &&
     isNullable(value.section, 'string') &&
     Array.isArray(value.skills) &&
-    value.skills.every(skill => isRecord(skill) && typeof skill.id === 'string') &&
+    value.skills.every(
+      skill =>
+        isRecord(skill) &&
+        typeof skill.id === 'string' &&
+        typeof skill.title === 'string' &&
+        typeof skill.useFor === 'string' &&
+        typeof skill.digest === 'string',
+    ) &&
     typeof value.listVersion === 'string' &&
     Array.isArray(value.fetched) &&
     (value.item === null ||

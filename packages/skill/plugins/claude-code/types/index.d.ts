@@ -1,12 +1,13 @@
 /**
  * One skill as the list names it: its title and when to use it (`use_for` in
- * the CLI's listing). `modifiedAt` is what tells an edit apart.
+ * the CLI's listing). `digest` hashes its name, `use_for`, tools and
+ * procedure, so any edit to the skill changes it.
  */
 export type NodespaceSkill = {
   id: string
   title: string
   useFor: string
-  modifiedAt: string
+  digest: string
 }
 
 /**

@@ -3933,6 +3933,7 @@ fn skill_guidance_entry(skill: GuidanceSkill) -> SkillGuidanceEntry {
         confidence: skill.confidence.map(wire_confidence),
         offered_for: skill.offered_for,
         tool_commands,
+        digest: skill.digest,
     }
 }
 
@@ -9770,6 +9771,7 @@ mod tests {
             offered_for: None,
             instructions: instructions.to_string(),
             tool_commands: Vec::new(),
+            digest: String::new(),
         }
     }
 

@@ -1131,6 +1131,9 @@ pub struct GuidanceSkill {
     /// The CLI command of each registry tool the skill lists in its
     /// `tool_whitelist` or names in its procedure. Empty in a listing.
     pub tool_commands: Vec<GuidanceToolCommand>,
+    /// Digest of what the skill holds: its name, `use_for`, tool list and
+    /// procedure. Set in a listing; empty in a fetch.
+    pub digest: String,
 }
 
 /// A registry tool a fetched skill names, with the `nodespace` command that
@@ -1197,6 +1200,7 @@ fn guidance_skill(node: &Node, fields: &SkillFields, confidence: Option<f64>) ->
         offered_for: None,
         instructions: String::new(),
         tool_commands: Vec::new(),
+        digest: String::new(),
     }
 }
 
@@ -1309,6 +1313,36 @@ async fn registry_tool_commands(node_service: &NodeService) -> Vec<GuidanceToolC
     commands
 }
 
+/// Length-prefix `text` into `hasher` so moving text across fields changes the
+/// byte stream.
+fn hash_part(hasher: &mut Sha256, text: &str) {
+    hasher.update((text.len() as u64).to_le_bytes());
+    hasher.update(text.as_bytes());
+}
+
+/// Feed what a single skill holds into `hasher`: its name, `use_for`, tool list
+/// and procedure. Shared by [`skill_digest`] and [`skill_list_version`] so any
+/// change to a skill's contents moves both together.
+fn hash_skill_contents(hasher: &mut Sha256, node: &Node, fields: &SkillFields, body: &str) {
+    hash_part(hasher, &node.content);
+    hash_part(hasher, &fields.use_for);
+    hash_part(hasher, &fields.tool_whitelist.len().to_string());
+    for tool in &fields.tool_whitelist {
+        hash_part(hasher, tool);
+    }
+    hash_part(hasher, body);
+}
+
+/// Digest of what one skill holds: its name, `use_for`, tool list and
+/// procedure. Derived from what is stored so a step edit changes it even when
+/// the skill's root node is untouched.
+fn skill_digest(node: &Node, fields: &SkillFields, body: &str) -> String {
+    let mut hasher = Sha256::new();
+    hash_skill_contents(&mut hasher, node, fields, body);
+    let digest = format!("{:x}", hasher.finalize());
+    digest[..16].to_string()
+}
+
 /// The version of a skill list: a digest of every skill's id, name,
 /// `use_for`, tool list and procedure. Derived from what is stored, so
 /// nothing is written when a skill changes, and a change to any other node
@@ -1318,21 +1352,9 @@ fn skill_list_version(skills: &[(&Node, SkillFields, String)]) -> String {
     ordered.sort_by(|a, b| a.0.id.cmp(&b.0.id));
 
     let mut hasher = Sha256::new();
-    // Each part is length-prefixed, so no two different lists share a byte
-    // stream.
-    let mut part = |text: &str| {
-        hasher.update((text.len() as u64).to_le_bytes());
-        hasher.update(text.as_bytes());
-    };
     for (node, fields, body) in ordered {
-        part(&node.id);
-        part(&node.content);
-        part(&fields.use_for);
-        part(&fields.tool_whitelist.len().to_string());
-        for tool in &fields.tool_whitelist {
-            part(tool);
-        }
-        part(body);
+        hash_part(&mut hasher, &node.id);
+        hash_skill_contents(&mut hasher, node, fields, body);
     }
     let digest = format!("{:x}", hasher.finalize());
     digest[..16].to_string()
@@ -1371,7 +1393,10 @@ pub async fn list_skill_guidance(node_service: &NodeService) -> Result<SkillList
 
     let mut skills: Vec<GuidanceSkill> = read
         .iter()
-        .map(|(node, fields, _)| guidance_skill(node, fields, None))
+        .map(|(node, fields, body)| GuidanceSkill {
+            digest: skill_digest(node, fields, body),
+            ..guidance_skill(node, fields, None)
+        })
         .collect();
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(SkillListing { skills, version })
@@ -2368,6 +2393,38 @@ mod tests {
     }
 
     #[test]
+    fn skill_digest_follows_what_a_skill_holds() {
+        let (a, a_fields) = versioned_skill("a", "Alpha", "First", &["get_node"]);
+        let base = skill_digest(&a, &a_fields, "Body A");
+        assert_eq!(base.len(), 16);
+        assert_eq!(base, skill_digest(&a, &a_fields, "Body A"));
+
+        let (renamed, _) = versioned_skill("a", "Alpha Two", "First", &["get_node"]);
+        let (_, redescribed) = versioned_skill("a", "Alpha", "First, reworded", &["get_node"]);
+        let (_, relisted) = versioned_skill("a", "Alpha", "First", &["get_node", "update_node"]);
+        let changes = [
+            skill_digest(&renamed, &a_fields, "Body A"),
+            skill_digest(&a, &redescribed, "Body A"),
+            skill_digest(&a, &relisted, "Body A"),
+            skill_digest(&a, &a_fields, "Body A."),
+        ];
+        for (i, changed) in changes.iter().enumerate() {
+            assert_ne!(changed, &base, "change {i} left the digest as it was");
+            assert!(
+                !changes[..i].contains(changed),
+                "change {i} collides with an earlier one"
+            );
+        }
+
+        let (_, split_one) = versioned_skill("a", "Alpha", "ab", &[]);
+        let (_, split_two) = versioned_skill("a", "Alpha", "a", &[]);
+        assert_ne!(
+            skill_digest(&a, &split_one, "c"),
+            skill_digest(&a, &split_two, "bc")
+        );
+    }
+
+    #[test]
     fn mentions_phrase_matches_a_single_word_type_id_at_word_boundaries() {
         assert!(mentions_phrase("create a ticket for the bug", "ticket"));
         assert!(!mentions_phrase("update the address field", "adr"));
@@ -3267,6 +3324,14 @@ mod tests {
             per_skill.push((node, fields, body));
         }
         assert_eq!(listing.version, skill_list_version(&per_skill));
+        for (node, fields, body) in &per_skill {
+            let listed = listing
+                .skills
+                .iter()
+                .find(|s| s.id == node.id)
+                .expect("every skill is in the listing");
+            assert_eq!(listed.digest, skill_digest(node, fields, body));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
