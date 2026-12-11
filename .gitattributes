@@ -3,3 +3,6 @@
 # `bun run skill:gen`) byte-matches its own freshness check on every OS,
 # including Windows CI runners where core.autocrlf defaults to true.
 * text=auto eol=lf
+
+# The upgrade fixture databases (`bun run upgrade:fixtures`) are bytes.
+*.sqlite.gz binary

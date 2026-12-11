@@ -41,6 +41,7 @@
 //! [Automatic upgrade of a local database]: nodespace://6e478a5a-8a51-461a-b3f8-6d62a99d1de8
 
 pub(crate) mod backup;
+pub mod rehearsal;
 pub mod steps;
 
 use std::path::{Path, PathBuf};
@@ -76,7 +77,7 @@ impl UpgradeSettings {
         UpgradeSettings {
             backups_dir,
             release: release.into(),
-            free_space,
+            free_space: rehearsal::free_space(free_space),
         }
     }
 }

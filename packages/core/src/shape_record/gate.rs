@@ -10,7 +10,10 @@
 //! - a snapshot's shape level is not the one the change log gives it, or two
 //!   releases with the same shape hash are at different levels;
 //! - the committed release index (`releases.json`) is not the one the release
-//!   snapshots give.
+//!   snapshots give;
+//! - an upgrade step has not run against a fixture database of the newest
+//!   release below its level, or a fixture is of a release below the floor
+//!   ([`fixture_problems`]).
 //!
 //! The decision is a pure function of the file contents, so both directions
 //! are tested without a build. `examples/shape_record.rs` reads the files and
@@ -38,6 +41,9 @@ pub struct Inputs<'a> {
     pub index: &'a str,
     /// The upgrade steps this build carries.
     pub steps: &'a [StepRef],
+    /// The releases with a fixture database in `shape-record/fixtures/`, as
+    /// `fixtures/manifest.json` names them.
+    pub fixtures: &'a [String],
 }
 
 /// The name of the snapshot a release history starts from. It is not a
@@ -127,6 +133,60 @@ pub fn release_name_problem(name: &str) -> Option<String> {
 /// Every problem that stops `name` from being recorded as a release: its own,
 /// and any the record has now. A release keeps the current snapshot as the
 /// next baseline, so it must not keep one with a change nobody classified.
+/// The problems with the fixture databases the upgrade tests run: an upgrade
+/// step N that has not run against a database made by the newest release
+/// below level N, the release before it, because that release has no
+/// fixture; and a fixture
+/// of a release the index does not hold, or of one below `floor`, which this
+/// build no longer upgrades. The tests run every step against every fixture,
+/// so a fixture of the release before a step is what makes the step tested.
+pub fn fixture_problems(
+    index: &str,
+    floor: u32,
+    steps: &[StepRef],
+    fixtures: &[String],
+) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Index {
+        releases: Vec<super::Release>,
+    }
+    let Ok(Index { releases }) = serde_json::from_str::<Index>(index) else {
+        // The index check reports an unreadable index.
+        return Vec::new();
+    };
+    let mut problems = Vec::new();
+    for step in steps {
+        // Steps that ship together all run from the release before them.
+        match releases.iter().rev().find(|r| r.level < step.level) {
+            Some(release) if !fixtures.contains(&release.name) => problems.push(format!(
+                "upgrade step {} has not run against a database made by {}, the newest release \
+                 below level {}: run `bun run upgrade:fixtures {}` and commit the fixture",
+                step.level, release.name, step.level, release.name
+            )),
+            Some(_) => {}
+            None => problems.push(format!(
+                "upgrade step {} has no release below level {} to make a fixture database with",
+                step.level, step.level
+            )),
+        }
+    }
+    for name in fixtures {
+        match releases.iter().find(|r| r.name == *name) {
+            None => problems.push(format!(
+                "shape-record/fixtures holds a fixture of {name}, which is not a release in \
+                 releases.json"
+            )),
+            Some(release) if release.level < floor => problems.push(format!(
+                "shape-record/fixtures holds a fixture of {name}, at level {}, below the floor, \
+                 level {floor}: run `bun run upgrade:fixtures` to delete it",
+                release.level
+            )),
+            Some(_) => {}
+        }
+    }
+    problems
+}
+
 pub fn check_release(inputs: &Inputs, name: &str) -> Vec<String> {
     let mut problems: Vec<String> = release_name_problem(name).into_iter().collect();
     problems.extend(check(inputs));
@@ -195,6 +255,12 @@ pub fn check(inputs: &Inputs) -> Vec<String> {
         problems.extend(level_problem("current.json", current, build_level(&log)));
     }
     problems.extend(step_problems(&log, inputs.steps));
+    problems.extend(fixture_problems(
+        inputs.index,
+        floor_of_level(build_level(&log)),
+        inputs.steps,
+        inputs.fixtures,
+    ));
     match release_index(&inputs.releases) {
         Ok(index) if index == inputs.index => {}
         Ok(_) => problems.push(
@@ -321,6 +387,7 @@ mod tests {
             change_log,
             index: &index,
             steps: &[],
+            fixtures: &[],
         })
     }
 
@@ -445,6 +512,7 @@ mod tests {
             change_log: &log(json!([old])),
             index: &index,
             steps: &[],
+            fixtures: &[],
         };
         assert_eq!(check(&inputs), Vec::<String>::new());
     }
@@ -466,6 +534,7 @@ mod tests {
             change_log: &log(json!([])),
             index: &index,
             steps: &[],
+            fixtures: &[],
         };
         assert_eq!(check(&inputs), Vec::<String>::new());
     }
@@ -480,6 +549,7 @@ mod tests {
             change_log: &log(json!([])),
             index: &release_index(&[]).unwrap(),
             steps: &[],
+            fixtures: &[],
         });
         assert!(
             problems.iter().any(|p| p.contains("no release snapshot")),
@@ -559,6 +629,7 @@ mod tests {
                     change_log: log,
                     index: &index,
                     steps: &[],
+                    fixtures: &[],
                 },
                 "0.4.0",
             )
@@ -590,6 +661,7 @@ mod tests {
                 change_log: &log(json!([])),
                 index: &release_index(&[]).unwrap(),
                 steps: &[],
+                fixtures: &[],
             },
             "../x",
         );
@@ -620,6 +692,7 @@ mod tests {
                 change_log: &change_log,
                 index: &index,
                 steps: &[],
+                fixtures: &[],
             });
             (problems, index)
         };
@@ -649,11 +722,119 @@ mod tests {
                 level: 1,
                 entries: vec!["nothing".to_string()],
             }],
+            fixtures: &[],
         });
         assert!(
             problems
                 .iter()
                 .any(|p| p == "upgrade step 1 is above the build's shape level 0"),
+            "{problems:?}"
+        );
+    }
+
+    fn index_of(releases: &[(&str, u32)]) -> String {
+        json!({
+            "releases": releases
+                .iter()
+                .map(|(name, level)| json!({"name": name, "level": level, "floor": 0, "hash": "h"}))
+                .collect::<Vec<_>>()
+        })
+        .to_string()
+    }
+
+    fn step(level: u32) -> StepRef {
+        StepRef {
+            level,
+            entries: vec!["e".to_string()],
+        }
+    }
+
+    /// A step fails the gate until a fixture of the newest release at the
+    /// level below it is checked in, and only that release's fixture will do.
+    #[test]
+    fn a_step_needs_a_fixture_of_the_release_before_it() {
+        let index = index_of(&[("0.3.16", 2), ("0.3.17", 2), ("0.3.18", 3)]);
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        let problems = fixture_problems(&index, 2, &[step(3)], &names(&["0.3.16"]));
+        assert_eq!(
+            problems,
+            vec![
+                "upgrade step 3 has not run against a database made by 0.3.17, the newest \
+                 release below level 3: run `bun run upgrade:fixtures 0.3.17` and commit the \
+                 fixture"
+                    .to_string()
+            ]
+        );
+        assert!(fixture_problems(&index, 2, &[step(3)], &names(&["0.3.16", "0.3.17"])).is_empty());
+        assert!(
+            fixture_problems(&index, 2, &[], &[]).is_empty(),
+            "no step, no fixture needed"
+        );
+
+        let problems = fixture_problems(&index, 2, &[step(3), step(4)], &names(&["0.3.17"]));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("made by 0.3.18"), "{problems:?}");
+    }
+
+    /// Steps that ship together, with no release between them, all run from
+    /// the release before the first.
+    #[test]
+    fn steps_shipped_together_run_from_the_release_before_them() {
+        let index = index_of(&[("0.3.16", 2), ("0.3.17", 2)]);
+        assert!(
+            fixture_problems(&index, 2, &[step(3), step(4)], &["0.3.17".to_string()]).is_empty()
+        );
+        let problems = fixture_problems(&index, 2, &[step(3), step(4)], &[]);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems.iter().all(|p| p.contains("made by 0.3.17")),
+            "{problems:?}"
+        );
+    }
+
+    /// A fixture below the floor, or of no release, fails the gate.
+    #[test]
+    fn a_fixture_below_the_floor_or_of_no_release_fails() {
+        let index = index_of(&[("0.3.15", 1), ("0.3.17", 2)]);
+        let problems = fixture_problems(
+            &index,
+            2,
+            &[],
+            &[
+                "0.3.15".to_string(),
+                "0.9.9".to_string(),
+                "0.3.17".to_string(),
+            ],
+        );
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems[0].contains("0.3.15, at level 1, below the floor"),
+            "{problems:?}"
+        );
+        assert!(
+            problems[1].contains("0.9.9, which is not a release"),
+            "{problems:?}"
+        );
+    }
+
+    /// The gate itself runs the fixture rule.
+    #[test]
+    fn the_gate_checks_the_fixtures() {
+        let releases = vec![("baseline".to_string(), snapshot(&["id"], "1"))];
+        let problems = check(&Inputs {
+            index: &release_index(&releases).unwrap(),
+            releases,
+            current: &snapshot(&["id"], "1"),
+            generated: &snapshot(&["id"], "1"),
+            change_log: &log(json!([])),
+            steps: &[],
+            fixtures: &["0.0.1".to_string()],
+        });
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("fixture of 0.0.1, which is not a release")),
             "{problems:?}"
         );
     }
@@ -682,6 +863,7 @@ mod tests {
                 change_log: &change_log,
                 index: &index,
                 steps: &[],
+                fixtures: &[],
             })
         };
         assert_eq!(check_with(1, 1), Vec::<String>::new());
@@ -733,6 +915,7 @@ mod tests {
             change_log: &change_log,
             index: &index,
             steps: &[],
+            fixtures: &[],
         });
         assert!(
             !problems.iter().any(|p| p.contains("same shape hash")),
@@ -761,6 +944,7 @@ mod tests {
             change_log: &change_log,
             index: &index,
             steps: &[],
+            fixtures: &[],
         });
         assert!(
             problems
@@ -792,6 +976,7 @@ mod tests {
                 change_log: &log(json!([])),
                 index,
                 steps: &[],
+                fixtures: &[],
             })
         };
         assert_eq!(run_with(&index), Vec::<String>::new());

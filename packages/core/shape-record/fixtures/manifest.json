@@ -1,0 +1,70 @@
+{
+  "fixtures": [
+    {
+      "release": "0.3.16",
+      "level": 2,
+      "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
+      "file": "0.3.16.sqlite.gz",
+      "nodes": [
+        {
+          "id": "74a2c8be-aff5-4926-87b6-c66bc5b52968",
+          "nodeType": "text",
+          "content": "Upgrade fixture page"
+        },
+        {
+          "id": "db40a381-48da-49a8-b265-658a200c4f9a",
+          "nodeType": "text",
+          "content": "A first child of the page"
+        },
+        {
+          "id": "51f4398a-cc38-43af-92d9-74a3029a8063",
+          "nodeType": "text",
+          "content": "A second child, with a [link](https://example.com)"
+        },
+        {
+          "id": "21497c7d-d61c-4b84-bc16-dc1dc854c922",
+          "nodeType": "task",
+          "content": "An upgrade fixture task"
+        }
+      ],
+      "editedSeed": {
+        "id": "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c01",
+        "nodeType": "skill",
+        "content": "A built-in skill the person rewrote"
+      }
+    },
+    {
+      "release": "0.3.17",
+      "level": 2,
+      "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
+      "file": "0.3.17.sqlite.gz",
+      "nodes": [
+        {
+          "id": "c38f3f74-d853-40b9-b624-c2f9a132dc9f",
+          "nodeType": "text",
+          "content": "Upgrade fixture page"
+        },
+        {
+          "id": "f6add0d7-db91-4a99-ad4f-c621b98ab071",
+          "nodeType": "text",
+          "content": "A first child of the page"
+        },
+        {
+          "id": "0e0c8529-dbf3-4c61-8391-0b7f330afe06",
+          "nodeType": "text",
+          "content": "A second child, with a [link](https://example.com)"
+        },
+        {
+          "id": "c98a253c-a742-4827-9080-ce87287ab8ec",
+          "nodeType": "task",
+          "content": "An upgrade fixture task"
+        }
+      ],
+      "editedSeed": {
+        "id": "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a",
+        "nodeType": "skill",
+        "content": "A built-in skill the person rewrote"
+      }
+    }
+  ]
+}
