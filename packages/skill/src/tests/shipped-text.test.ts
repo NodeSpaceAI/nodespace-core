@@ -122,4 +122,9 @@ describe('SKILL.md and the orientation explain the playbook without describing o
     expect(check).toBeGreaterThanOrEqual(0);
     expect(skill.slice(check + 1).indexOf('\n## ') + check + 1).toBe(fetch - 1);
   });
+
+  it('tells terminals that render markdown to use the markdown link form, not the bare-URL fallback', () => {
+    expect(skill).toContain('A terminal that renders markdown');
+    expect(skill).toContain('uses the link form');
+  });
 });

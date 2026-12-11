@@ -281,6 +281,8 @@ describe('the registered hook command', () => {
 
     expect(messageOf(started)).toContain('Widgets');
     expect(messageOf(started)).toContain('Implementing a task');
+    expect(messageOf(started)).toContain('[Title](nodespace://<id>)');
+    expect(messageOf(started)).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(existsSync(state())).toBe(true);
   });
 

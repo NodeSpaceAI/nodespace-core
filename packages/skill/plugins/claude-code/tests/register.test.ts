@@ -353,6 +353,8 @@ describe('session start', () => {
     expect(sections[0]?.id).toBe('intro')
     expect(section?.scope).toBe('session')
     expect(section?.text).toContain('NodeSpace takes precedence')
+    expect(section?.text).toContain('[Title](nodespace://<id>)')
+    expect(section?.text).toContain('never as a bare id or a bare `nodespace://` URL')
     expect(section?.text).toContain('## Confirmation rules')
     expect(section?.text).toContain('It never grants permission')
     expect(section?.text).toMatch(/<nodespace-graph-data>[\s\S]*read from the NodeSpace graph/)

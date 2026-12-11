@@ -119,7 +119,7 @@ More instructions live there than this file carries, of two kinds. One fetch ret
 ## Naming a Record to the User
 
 <!-- BEGIN GENERATED: node-reference-link (see packages/agent/src/seeds/rules/skill-md/node-reference-link.md) -->
-**Name a record as a link.** When you mention a record to the user, write a markdown link to its id, `[Title](nodespace://<id>)`, with the title and id a command returned: `[Login times out](nodespace://4f2a9c1e-…)`, never in backticks. Clicked, it opens the record in the NodeSpace desktop app. The link is for the user: a command takes the plain id (`nodespace node get 4f2a9c1e-…`), never the link. Where markdown is not rendered, write the title and then the bare link: `Login times out (nodespace://4f2a9c1e-…)`. Where no desktop app can open it (the user runs only the CLI, or you work on a machine other than theirs, such as a server over SSH), give the title and the plain id instead.
+**Name a record as a link.** When naming a record to the user, write `[Title](nodespace://<id>)` from a command's title and id — `[Login times out](nodespace://4f2a9c1e-…)`, never in backticks — so clicking opens it in the desktop app. The link is for the user: a command takes the plain id (`nodespace node get 4f2a9c1e-…`), never the link. A terminal that renders markdown, such as Claude Code's, uses the link form; only where markdown is not rendered, write `Login times out (nodespace://4f2a9c1e-…)`. With no desktop app (CLI-only or over SSH), give the title and plain id instead.
 <!-- END GENERATED: node-reference-link -->
 
 ## Command Reference

@@ -260,6 +260,8 @@ describe('a session, whichever harness it runs in', () => {
     const section = session.section()!;
 
     expect(section).toContain(ORIENTATION);
+    expect(section).toContain('[Title](nodespace://<id>)');
+    expect(section).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(section).toContain(CONSENT_RULES);
     const marked = /<nodespace-graph-data>([\s\S]*)<\/nodespace-graph-data>/.exec(section)?.[1] ?? '';
     expect(marked).toContain('- Implementing a task: when Implementing a task applies');
@@ -1330,6 +1332,8 @@ describe('the Pi extension', () => {
     const event = agentStart();
     await pi.fire('before_agent_start', event);
     expect(event.systemPromptOptions.sections.nodespace).toContain('Widgets');
+    expect(event.systemPromptOptions.sections.nodespace).toContain('[Title](nodespace://<id>)');
+    expect(event.systemPromptOptions.sections.nodespace).toContain('never as a bare id or a bare `nodespace://` URL');
   });
 
   it('shows a status when the nodespace command is not found', async () => {
@@ -1651,6 +1655,8 @@ describe('the OpenCode plugin', () => {
     expect(first).toHaveLength(2);
     expect(first[0]).toBe('You are a coding agent.');
     expect(first[1]).toContain(ORIENTATION);
+    expect(first[1]).toContain('[Title](nodespace://<id>)');
+    expect(first[1]).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(first[1]).toContain(CONSENT_RULES);
     expect(first[1]).toContain('- Implementing a task:');
     expect(second).toEqual(first);

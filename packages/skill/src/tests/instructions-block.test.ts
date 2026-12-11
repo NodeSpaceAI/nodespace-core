@@ -15,6 +15,8 @@ describe('the instructions block', () => {
     expect(block.startsWith(BLOCK_BEGIN)).toBe(true);
     expect(block.endsWith(BLOCK_END)).toBe(true);
     expect(block).toContain(ORIENTATION);
+    expect(block).toContain('[Title](nodespace://<id>)');
+    expect(block).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(block).toContain(CONSENT_RULES);
     expect(block).toContain(LIST_SKILLS_FIRST);
     expect(block).toContain('`nodespace skill list`');
