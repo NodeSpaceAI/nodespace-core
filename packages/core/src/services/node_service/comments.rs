@@ -155,6 +155,102 @@ impl NodeService {
         Ok(comment_id)
     }
 
+    /// Create a comment made on another copy of this database, with its
+    /// `comment_on` edge to `target_id` carrying `link`, the edge's fields as
+    /// that copy stored them: none for a comment on the whole node, or its
+    /// `start`, `end` and `quote`. For a writer that replicates a database
+    /// between devices, which receives a comment whole and cannot make it
+    /// again through [`Self::create_comment`]: `comment` keeps the id,
+    /// content, properties and version it was made with (its times are this
+    /// copy's, as for any create), and a range
+    /// is stored as it was drawn on the other copy, not drawn again on this
+    /// copy's text (a range whose text differs here shows as a lost
+    /// highlight, as it would after an edit). The comment and its edge are
+    /// written in one transaction, so a comment is never stored without the
+    /// node it is on. Returns the comment's id.
+    ///
+    /// Every check of a new comment holds, but the one that only the comment
+    /// operations create a comment: refused when `comment` is not a comment
+    /// or a node with its id exists, when the target does not exist or takes
+    /// no comments, when `link` is not a range (a start, an end and a quote,
+    /// the start not after the end) or names a field `comment_on` does not
+    /// declare, and wherever a create of the comment's type is refused.
+    pub async fn create_replicated_comment(
+        &self,
+        comment: Node,
+        target_id: &str,
+        link: serde_json::Value,
+    ) -> Result<String, NodeServiceError> {
+        if !self
+            .type_is_a(&comment.node_type, CoreNodeType::Comment)
+            .await?
+        {
+            return Err(NodeServiceError::invalid_update(format!(
+                "Node '{}' is a '{}' node, not a comment",
+                comment.id, comment.node_type
+            )));
+        }
+        if let Some(range) = comment_range(&comment.id, link.clone())
+            .map_err(|e| NodeServiceError::invalid_update(e.to_string()))?
+        {
+            if range.start > range.end {
+                return Err(NodeServiceError::invalid_update(format!(
+                    "The range of comment '{}' starts at {} after it ends at {}",
+                    comment.id, range.start, range.end
+                )));
+            }
+        }
+        let content = comment.content.clone();
+        let service = self.clone();
+        let target_id = target_id.to_string();
+        let comment_id = self
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    if crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &comment.id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .is_some()
+                    {
+                        return Err(NodeServiceError::invalid_update(format!(
+                            "Node '{}' exists already: a replicated comment is created once",
+                            comment.id
+                        )));
+                    }
+                    service.ensure_date_exists_in_tx(tx, &target_id).await?;
+                    let target = crate::db::SqliteStore::get_node_in_tx(tx.store_tx(), &target_id)
+                        .await
+                        .map_err(NodeServiceError::from_store)?
+                        .ok_or_else(|| NodeServiceError::node_not_found(&target_id))?;
+                    let accepts = crate::db::SqliteStore::accepts_comments_in_tx(
+                        tx.store_tx(),
+                        &target.node_type,
+                    )
+                    .await
+                    .map_err(NodeServiceError::from_store)?;
+                    if !accepts {
+                        return Err(NodeServiceError::invalid_update(format!(
+                            "Node '{target_id}' is a '{}' node, which takes no comments: a \
+                             chat, a chat message, a comment and a reply cannot be commented on",
+                            target.node_type
+                        )));
+                    }
+                    let created = service
+                        .insert_node_in_tx(tx, comment, true, CreateAs::Comment)
+                        .await?;
+                    service
+                        .create_comment_on_in_tx(tx, &created.id, &target_id, link)
+                        .await?;
+                    service
+                        .dispatch_creation_rules_after_edges_in_tx(tx, &created)
+                        .await?;
+                    Ok(created.id)
+                })
+            })
+            .await?;
+        self.sync_created_mentions(&comment_id, &content).await;
+        Ok(comment_id)
+    }
+
     /// Add a reply with `content` to the comment `comment_id`, after its
     /// other replies. Returns the reply's id. Refused when `comment_id` is
     /// not a comment.
@@ -2150,5 +2246,151 @@ mod tests {
             json!({"start": 4, "end": 9, "quote": "quick"}),
             "the stored range is the one the comment was made with"
         );
+    }
+
+    /// A comment as another copy of the database made it: its own id, text
+    /// and version.
+    fn replicated(content: &str) -> Node {
+        let mut comment = Node::new("comment".to_string(), content.to_string(), json!({}));
+        comment.version = 3;
+        comment
+    }
+
+    #[tokio::test]
+    async fn a_replicated_comment_is_created_with_its_link_as_it_was_made() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "The quick brown fox", None).await;
+        let comment = replicated("made elsewhere");
+        let id = svc
+            .create_replicated_comment(comment.clone(), &target, json!({}))
+            .await
+            .unwrap();
+        assert_eq!(id, comment.id);
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(comment_ids(&threads), vec![comment.id.clone()]);
+        assert_eq!(threads[0].range, None);
+        let stored = svc.get_node(&comment.id).await.unwrap().unwrap();
+        assert_eq!(stored.content, "made elsewhere");
+        assert_eq!(stored.version, 3, "the version it was made with is kept");
+        // A reply to it is made through the ordinary reply.
+        let reply = svc.reply_to_comment(&id, "a reply").await.unwrap();
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(threads[0].replies[0].id, reply);
+    }
+
+    #[tokio::test]
+    async fn a_replicated_range_comment_keeps_the_range_it_was_drawn_with() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "The quick brown fox", None).await;
+        let range = json!({"start": 4, "end": 9, "quote": "quick"});
+        let id = svc
+            .create_replicated_comment(replicated("on quick"), &target, range.clone())
+            .await
+            .unwrap();
+        let threads = svc.get_comments(&target).await.unwrap();
+        assert_eq!(
+            threads[0].range,
+            Some(CommentRange {
+                start: 4,
+                end: 9,
+                quote: "quick".to_string()
+            })
+        );
+        assert!(!threads[0].highlight_lost);
+        // Stored as drawn on the other copy, even where this copy's text
+        // differs: the highlight is lost, as after an edit.
+        let elsewhere = svc
+            .create_replicated_comment(
+                replicated("on slow"),
+                &target,
+                json!({"start": 0, "end": 4, "quote": "slow"}),
+            )
+            .await
+            .unwrap();
+        let threads = svc.get_comments(&target).await.unwrap();
+        let lost = threads.iter().find(|t| t.comment.id == elsewhere).unwrap();
+        assert!(lost.highlight_lost);
+        assert_eq!(svc.get_comment_target(&id).await.unwrap().target_id, target);
+    }
+
+    #[tokio::test]
+    async fn a_replicated_comment_is_refused_where_a_comment_would_be() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "The quick brown fox", None).await;
+        let comment = svc.create_comment(&target, "comment", None).await.unwrap();
+        let reply = svc.reply_to_comment(&comment, "reply").await.unwrap();
+        let before = all_comments(&svc).await;
+
+        // A missing target, a comment and a reply as the target.
+        for refused in ["no-such-node", comment.as_str(), reply.as_str()] {
+            assert!(
+                svc.create_replicated_comment(replicated("x"), refused, json!({}))
+                    .await
+                    .is_err(),
+                "a replicated comment on {refused} was accepted"
+            );
+        }
+        // A missing target is reported as a missing node.
+        let missing = svc
+            .create_replicated_comment(replicated("x"), "no-such-node", json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(missing, NodeServiceError::NodeNotFound { .. }),
+            "{missing:?}"
+        );
+        // A link that is not a range, a range backwards, a field comment_on
+        // does not declare.
+        for link in [
+            json!({"start": 4}),
+            json!({"start": 9, "end": 4, "quote": "quick"}),
+            json!({"start": 4, "end": 9, "quote": "quick", "colour": "red"}),
+        ] {
+            assert!(
+                svc.create_replicated_comment(replicated("x"), &target, link.clone())
+                    .await
+                    .is_err(),
+                "a replicated comment with the link {link} was accepted"
+            );
+        }
+        // A node that is not a comment, and a comment that exists already.
+        // Both are refused as what they are, before anything is written: a
+        // replicating writer reads an invalid update as an answer about the
+        // row, not as a store failure to try again.
+        let not_a_comment = Node::new("text".to_string(), "x".to_string(), json!({}));
+        let refused = svc
+            .create_replicated_comment(not_a_comment, &target, json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&refused, NodeServiceError::InvalidUpdate(m) if m.contains("not a comment")),
+            "{refused:?}"
+        );
+        let existing = svc.get_node(&comment).await.unwrap().unwrap();
+        let refused = svc
+            .create_replicated_comment(existing, &target, json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&refused, NodeServiceError::InvalidUpdate(m) if m.contains("exists already")),
+            "{refused:?}"
+        );
+        assert_eq!(all_comments(&svc).await, before, "nothing was left behind");
+        // The ordinary create still refuses a comment without its link.
+        assert!(svc.create_node(replicated("orphan")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_replicated_comment_follows_its_node_when_the_node_is_deleted() {
+        let (svc, _tmp) = service().await;
+        let target = text(&svc, "target", None).await;
+        let id = svc
+            .create_replicated_comment(replicated("made elsewhere"), &target, json!({}))
+            .await
+            .unwrap();
+        svc.delete_node(&target, version(&svc, &target).await)
+            .await
+            .unwrap();
+        assert!(svc.get_node(&id).await.unwrap().is_none());
     }
 }
