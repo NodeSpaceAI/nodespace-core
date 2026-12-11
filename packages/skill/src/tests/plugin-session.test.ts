@@ -9,7 +9,7 @@ import { createSession, httpsRemote, nodespaceInvocations } from '../../plugins/
 import type { Host } from '../../plugins/shared/nodespace-session';
 import { CONSENT_RULES, ORIENTATION } from '../shipped-text.js';
 
-type Skill = { node_id: string; title: string; use_for: string; modified_at: string };
+type Skill = { node_id: string; title: string; use_for: string; modified_at: string; digest: string };
 type Node = Record<string, unknown> & { id: string; version: number };
 
 /** The graph a fake `nodespace` answers from; a test edits it between calls. */
@@ -54,11 +54,12 @@ function moveItem(w: World, version: number, status = 'in_progress'): void {
   w.contextVersion = `c${version}`;
 }
 
-const skill = (id: string, title: string, use_for = `when ${title} applies`): Skill => ({
+const skill = (id: string, title: string, use_for = `when ${title} applies`, digest = `d-${id}`): Skill => ({
   node_id: id,
   title,
   use_for,
   modified_at: '2026-01-01T00:00:00Z',
+  digest,
 });
 
 function world(over: Partial<World> = {}): World {
@@ -467,10 +468,36 @@ describe('a session, whichever harness it runs in', () => {
     await session.start('/work/widgets', { sessionId: 'ses_1' });
     await session.afterTool('nodespace skill get "Implementing a task"', '--- skill/s1 ---\nthe procedure');
 
-    w.skills = [{ ...w.skills[0], modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]];
+    w.skills = [{ ...w.skills[0], digest: 'd-s1-v2' }, w.skills[1]];
     w.listVersion = 'v2';
 
-    expect(await session.prompt()).toContain('You fetched this skill earlier in this session');
+    const note = await session.prompt();
+    expect(note).toContain('- Changed: "Implementing a task"');
+    expect(note).toContain('You fetched this skill earlier in this session');
+  });
+
+  it('names a skill whose steps changed even when its title, use_for and modified_at did not', async () => {
+    const w = world();
+    const session = createSession(hostOf(w));
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+    w.skills = [{ ...w.skills[0], digest: 'd-s1-v2' }, w.skills[1]];
+    w.listVersion = 'v2';
+
+    const note = await session.prompt();
+    expect(note).toContain('- Changed: "Implementing a task": when Implementing a task applies');
+    expect(note).not.toContain('Reviewing a change');
+    expect(note).not.toContain('A skill changed in a way its name and listed text do not show');
+  });
+
+  it('says nothing when listVersion moves without any per-skill change', async () => {
+    const w = world();
+    const session = createSession(hostOf(w));
+    await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+    w.listVersion = 'v2';
+
+    expect(await session.prompt()).toBeNull();
   });
 
   it('does not count a listing of the skills as having fetched them', async () => {
@@ -479,10 +506,12 @@ describe('a session, whichever harness it runs in', () => {
     await session.start('/work/widgets', { sessionId: 'ses_1' });
     await session.afterTool('nodespace skill list', JSON.stringify({ skills: w.skills }));
 
-    w.skills = [{ ...w.skills[0], modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]];
+    w.skills = [{ ...w.skills[0], digest: 'd-s1-v2' }, w.skills[1]];
     w.listVersion = 'v2';
 
-    expect(await session.prompt()).not.toContain('You fetched this skill earlier');
+    const note = await session.prompt();
+    expect(note).toContain('- Changed: "Implementing a task"');
+    expect(note).not.toContain('You fetched this skill earlier');
   });
 
   it('watches the task a context read names, and checks it at most once in the interval', async () => {

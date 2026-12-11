@@ -893,6 +893,9 @@ message SkillGuidanceEntry {
   // did not match the request. Unset for a matched skill, in a listing and
   // in a fetch by name.
   optional string offered_for = 8;
+  // A digest of what this skill holds: its name, `use_for`, tool list and
+  // procedure. Set in a listing; empty in a fetch.
+  string digest = 9;
 }
 
 message ToolCommandEntry {

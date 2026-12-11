@@ -822,7 +822,7 @@ A fetch (`find "<intent>"` or `get`) returns each skill's instructions, its tool
 - `skill get` takes the exact name the list shows, or the node id. A name no skill has is an error (exit 1) naming it; a name two skills share is an error listing their ids. `confidence` is `null`: nothing was ranked.
 - `confidence` is between 0.0 and 1.0. Skills arrive best match first, so read the order to rank them: several strong matches can all show 1.0.
 
-A listing (`list`) returns each skill's name and `use_for` only, plus the list's `version` (top level in `--json`, in the first line of human output). The version changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes. Two listings with no such change between them print the same version, so comparing it is enough to know whether a list read earlier is still current.
+A listing (`list`) returns each skill's name and `use_for` only, plus the list's `version` (top level in `--json`, in the first line of human output) and, in `--json`, each skill's `digest`. The list `version` changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes; each skill's `digest` hashes those same parts of that skill, so comparing digests identifies which skill changed even when only its steps were edited. Two listings with no such change between them print the same version and digests, so comparing them is enough to know whether a list read earlier is still current and which skills changed.
 
 ### Schema inspection and management
 
@@ -1614,7 +1614,7 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 **`nodespace skill status`** — Report which harnesses currently have the skill installed, and which are present on this machine without it. For each that has it, says whether its plugin or its instructions block is installed too
 
-**`nodespace skill list`** — List every skill by name and what it is for, with the list's version. Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
+**`nodespace skill list`** — List every skill by name and what it is for, with the list's version and, in `--json`, each skill's `digest` (a hash of its name, `use_for`, tool list and procedure). Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
 
 - `--scope <SCOPE>` — The id of a node, such as a software project, to list skills within: a skill replaced there is left out, and the skill that replaces it stays
 

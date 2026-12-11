@@ -265,7 +265,7 @@ function skillsOf(listing: unknown): NodespaceSkill[] {
       id: text(entry.node_id),
       title: text(entry.title),
       useFor: text(entry.use_for),
-      modifiedAt: text(entry.modified_at),
+      digest: text(entry.digest),
     }))
     .filter(skill => skill.id !== '')
 }
@@ -603,13 +603,13 @@ function quoted(skill: NodespaceSkill): string {
 
 /**
  * What changed between two reads of the skill list, as a note for the model;
- * `undefined` when nothing in the list tells them apart.
+ * `null` when nothing in the list tells them apart.
  */
 function listNote(
   before: readonly NodespaceSkill[],
   after: readonly NodespaceSkill[],
   fetchedIds: readonly string[],
-): string {
+): string | null {
   const was = new Map(before.map(skill => [skill.id, skill]))
   const now = new Map(after.map(skill => [skill.id, skill]))
   const lines: string[] = []
@@ -620,7 +620,7 @@ function listNote(
     if (!old) {
       lines.push(`- Added: ${quoted(skill)}: ${clean(skill.useFor, MAX_LISTED_CHARS)}`)
     } else if (
-      old.modifiedAt !== skill.modifiedAt ||
+      old.digest !== skill.digest ||
       old.title !== skill.title ||
       old.useFor !== skill.useFor
     ) {
@@ -652,7 +652,7 @@ function listNote(
   }
 
   if (shown.length === 0) {
-    shown.push('- A skill changed in a way its name and listed text do not show.')
+    return null
   }
 
   return [

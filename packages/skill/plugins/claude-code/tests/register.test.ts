@@ -8,7 +8,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { httpsRemote, nodespaceInvocations, remoteSpellings } from '../hooks/register'
 
-type Skill = { node_id: string; title: string; use_for: string; modified_at: string }
+type Skill = { node_id: string; title: string; use_for: string; modified_at: string; digest: string }
 type Node = Record<string, unknown> & { id: string; version: number }
 
 /** The graph a fake `nodespace` answers from; a test edits it between calls. */
@@ -41,11 +41,12 @@ type World = {
   journalEnds: string[]
 }
 
-const skill = (id: string, title: string, useFor = `when ${title} applies`): Skill => ({
+const skill = (id: string, title: string, useFor = `when ${title} applies`, digest = `d-${id}`): Skill => ({
   node_id: id,
   title,
   use_for: useFor,
   modified_at: '2026-01-01T00:00:00Z',
+  digest,
 })
 
 function world(over: Partial<World> = {}): World {
@@ -733,18 +734,50 @@ describe('the skill list on each prompt', () => {
     expect(seen.context[0]?.[0]).not.toContain('Reviewing a change')
   })
 
-  test('a skill the session fetched and that changed is named as out of date', async ($, on) => {
+  test('a skill whose steps changed is named as changed even when its root modified_at did not', async ($, on) => {
+    const w = world()
+    const { seen } = host(on, w)
+
+    await $.session.start(START)
+
+    w.skills = [{ ...w.skills[0]!, digest: 'd-s1-v2' }, w.skills[1]!]
+    w.listVersion = 'v2'
+    await $.prompt.submit(prompt('hello'))
+
+    const note = seen.context[0]?.[0] ?? ''
+
+    expect(note).toContain('- Changed: "Implementing a task": when Implementing a task applies')
+    expect(note).not.toContain('Reviewing a change')
+    expect(note).not.toContain('A skill changed in a way its name and listed text do not show')
+  })
+
+  test('a version change with no per-skill difference adds no empty note', async ($, on) => {
+    const w = world()
+    const { seen } = host(on, w)
+
+    await $.session.start(START)
+
+    w.listVersion = 'v2'
+    await $.prompt.submit(prompt('hello'))
+
+    expect(seen.context).toEqual([undefined])
+  })
+
+  test('a skill the session fetched and whose steps changed is named as out of date', async ($, on) => {
     const w = world()
     const { seen } = host(on, w, {}, 'node:        skill/s1\ntitle: Implementing a task')
 
     await $.session.start(START)
     await $.tool.call(bash('nodespace skill get "Implementing a task"'))
 
-    w.skills = [{ ...skill('s1', 'Implementing a task'), modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]!]
+    w.skills = [{ ...w.skills[0]!, digest: 'd-s1-v2' }, w.skills[1]!]
     w.listVersion = 'v2'
     await $.prompt.submit(prompt('hello'))
 
-    expect(seen.context[0]?.[0]).toContain('You fetched this skill earlier in this session')
+    const note = seen.context[0]?.[0] ?? ''
+
+    expect(note).toContain('- Changed: "Implementing a task"')
+    expect(note).toContain('You fetched this skill earlier in this session')
   })
 
   test('a module reload keeps what the session read', async ($, on) => {
@@ -812,7 +845,7 @@ describe('the skill list on each prompt', () => {
     await $.session.start(START)
     await $.tool.call(bash('nodespace --json skill list'))
 
-    w.skills = [{ ...skill('s1', 'Implementing a task'), modified_at: '2026-02-02T00:00:00Z' }, w.skills[1]!]
+    w.skills = [{ ...w.skills[0]!, digest: 'd-s1-v2' }, w.skills[1]!]
     w.listVersion = 'v2'
     await $.prompt.submit(prompt('hello'))
 
@@ -839,7 +872,7 @@ describe('the skill list on each prompt', () => {
     await $.prompt.submit(prompt('hello'))
     expect(seen.context).toEqual([undefined])
 
-    w.skills = [{ ...skill('s1', 'Implementing a task'), modified_at: '2026-03-03T00:00:00Z' }]
+    w.skills = [{ ...skill('s1', 'Implementing a task'), digest: 'd-s1-v3' }]
     w.listVersion = 'v3'
     await $.prompt.submit(prompt('again'))
     expect(seen.context[1]?.[0]).toContain('- Changed: "Implementing a task"')

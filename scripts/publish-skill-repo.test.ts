@@ -280,9 +280,11 @@ describe("renderPluginFiles", () => {
     const reader = /\nfunction skillsOf\([\s\S]*?\n}\n/.exec(module)?.[0] ?? "";
     const read = [...reader.matchAll(/entry\.(\w+)/g)].map((m) => m[1]);
 
-    expect(read.sort()).toEqual(["modified_at", "node_id", "title", "use_for"]);
+    expect(read.sort()).toEqual(["digest", "node_id", "title", "use_for"]);
     for (const field of read) {
-      expect(listing, `skill_json does not print "${field}"`).toContain(`"${field}":`);
+      expect(listing, `skill_json does not print "${field}"`).toMatch(
+        new RegExp(`"${field}":|\\["${field}"\\]`),
+      );
     }
   });
 

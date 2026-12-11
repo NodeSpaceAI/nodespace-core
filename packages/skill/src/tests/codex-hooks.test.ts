@@ -126,10 +126,10 @@ describe('the registered hook command', () => {
     });
   }
 
-  function skills(version: string, title: string): string {
+  function skills(version: string, title: string, digest = 'd-s1'): string {
     return JSON.stringify({
       version,
-      skills: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z' }],
+      skills: [{ node_id: 's1', title, use_for: `when ${title} applies`, modified_at: '2026-01-01T00:00:00Z', digest }],
     });
   }
 
@@ -378,6 +378,33 @@ describe('the registered hook command', () => {
 
     expect(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({});
     expect(JSON.parse(readFileSync(state, 'utf8')).session.item).toBeNull();
+  });
+
+  it('starts again from a state file whose skills lack digest', () => {
+    fire({ hook_event_name: 'SessionStart', source: 'startup' });
+    const state = join(TMP, '.nodespace', 'codex-sessions', 'abc-123.json');
+    const saved = JSON.parse(readFileSync(state, 'utf8'));
+
+    // Pre-upgrade state shape: skills carried `modifiedAt` and no `digest`.
+    saved.session.skills = [
+      { id: 's1', title: 'Implementing a task', useFor: 'when Implementing a task applies', modifiedAt: '2026-01-01T00:00:00Z' },
+    ];
+    writeFileSync(state, JSON.stringify(saved));
+
+    // Another skill changes the list version while `s1` itself has not changed.
+    set(
+      'skills',
+      JSON.stringify({
+        version: 'v2',
+        skills: [
+          { node_id: 's1', title: 'Implementing a task', use_for: 'when Implementing a task applies', digest: 'd-s1' },
+          { node_id: 's2', title: 'Reviewing a change', use_for: 'when Reviewing a change applies', digest: 'd-s2' },
+        ],
+      })
+    );
+
+    expect(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({});
+    expect(JSON.parse(readFileSync(state, 'utf8')).session.skills[0].digest).toBe('d-s1');
   });
 
   it('starts again from a state file it cannot use', () => {
