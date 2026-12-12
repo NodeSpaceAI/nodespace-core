@@ -137,7 +137,7 @@ impl AcpAgentDescriptor {
                 self.name, self.binary
             ));
         }
-        if self.keychain_login && login_keychain(Path::new("")).is_none() {
+        if self.keychain_login && !cfg!(target_os = "macos") {
             return Some(format!(
                 "{}'s login is kept in the system keychain, which NodeSpace gives a session only on macOS, so it cannot be started here",
                 self.name

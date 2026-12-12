@@ -309,13 +309,19 @@ impl AcpSessions {
         person_home: &Path,
         resume: Option<String>,
     ) -> Result<(AcpSession, mpsc::Receiver<AcpEvent>, AgentHome, bool), Status> {
-        let home = AgentHome::prepare(
-            &self.homes,
-            &start.node_id,
-            person_home,
-            &agent.login,
-            agent.keychain_login,
-        )
+        // Off the executor: it touches the file system and, for a keychain
+        // login, runs `/usr/bin/security`.
+        let (homes, key, person) = (
+            self.homes.clone(),
+            start.node_id.clone(),
+            person_home.to_path_buf(),
+        );
+        let (login, keychain_login) = (agent.login.clone(), agent.keychain_login);
+        let home = tokio::task::spawn_blocking(move || {
+            AgentHome::prepare(&homes, &key, &person, &login, keychain_login)
+        })
+        .await
+        .map_err(|e| Status::internal(format!("preparing the agent's home panicked: {e}")))?
         .map_err(|e| Status::internal(e.to_string()))?;
         let mcp = nodespace_mcp(&start.search_path, &start.launch_env);
         let mcp_listed = mcp.is_some();
