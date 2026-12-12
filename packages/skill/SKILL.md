@@ -14,7 +14,7 @@ Compare the version it prints. If the version is older than {{MIN_CLI_VERSION}}:
 
 ## Then: List the Skills and Fetch the One for Each Step
 
-**Next, at the start of a session, run `nodespace skill list`: it prints every skill in the graph and what each is for. Before each step a skill covers, run `nodespace skill get <id>` (the id the list or a link gives; an exact title works without one) (or `nodespace skill find "<what you are about to do>"`) and follow what it says; fetch again when the step changes.** In a project's checkout, add `--scope <project id>` to `skill list` and `skill find`. Read a type's schema (`nodespace schema get <type>`) before you write a node of that type. A write that NodeSpace refuses names the rule that refused it: fix the cause, and never route around it. *The Instructions Live in NodeSpace* below says more.
+**Next, at the start of a session, run `nodespace skill list`: it prints every skill in the graph and what each is for. Before each step a skill covers, run `nodespace skill get <id>` (the id the list or a link gives; an exact title works without one), or `nodespace skill find "<what you are about to do>"`, and follow what it says; fetch again when the step changes.** In a project's checkout, add `--scope <project id>` to `skill list` and `skill find`. Read a type's schema (`nodespace schema get <type>`) before you write a node of that type. A write that NodeSpace refuses names the rule that refused it: fix the cause, and never route around it. *The Instructions Live in NodeSpace* below says more.
 
 NodeSpace is context infrastructure for AI-native development — a local-first knowledge graph running on this machine.
 
@@ -89,7 +89,7 @@ This file says what NodeSpace is and how to reach it. **How to do things in it i
 
 ```bash
 nodespace skill find "<what you are about to do>"        # the skills for it, and the schemas it touches
-nodespace skill list                                      # every skill, by name and what it is for
+nodespace skill list                                      # every skill, with its id and what it is for
 nodespace skill get <skill id>                              # one known skill, by id (or exact name)
 ```
 
