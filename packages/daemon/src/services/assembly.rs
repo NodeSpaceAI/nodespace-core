@@ -307,6 +307,7 @@ pub async fn build_shared_services(
 
     let pty_manager = Arc::new(PtySessionManager::new());
     let acp_sessions = Arc::new(crate::services::acp_sessions::AcpSessions::for_daemon());
+    acp_sessions.remove_leftover_logins();
 
     // One embedding model backs every database. Determine the path now (cheap);
     // if absent, no task spawns and the channel stays closed so per-database

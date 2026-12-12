@@ -79,6 +79,48 @@ describe('AcpLiveSession', () => {
     expect(session.pendingPermission).toBeNull();
   });
 
+  it('a turn the stream reports ended before the prompt call returns is not left running', async () => {
+    const d = daemon();
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    d.channel().onmessage({
+      kind: 'state',
+      state: { ...RUNNING, turnRunning: false, pendingPermission: null }
+    });
+    const answer = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      if (command === 'send_acp_prompt') {
+        // The turn starts and ends before the daemon's answer reaches the app.
+        d.channel().onmessage({ kind: 'state', state: { ...RUNNING, pendingPermission: null } });
+        d.channel().onmessage({
+          kind: 'state',
+          state: { ...RUNNING, turnRunning: false, pendingPermission: null }
+        });
+        return undefined;
+      }
+      return answer(command, args);
+    });
+    await session.sendPrompt('hi');
+    expect(session.turnRunning).toBe(false);
+  });
+
+  it('a refused prompt does not leave the turn running', async () => {
+    const d = daemon();
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    d.channel().onmessage({
+      kind: 'state',
+      state: { ...RUNNING, turnRunning: false, pendingPermission: null }
+    });
+    const answer = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      if (command === 'send_acp_prompt') throw new Error('the session has ended');
+      return answer(command, args);
+    });
+    await expect(session.sendPrompt('hi')).rejects.toThrow();
+    expect(session.turnRunning).toBe(false);
+  });
+
   it('leaves why a session ended to the stored message, so it is shown once', async () => {
     const d = daemon();
     const session = new AcpLiveSession('chat-1', () => false);

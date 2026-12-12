@@ -130,8 +130,15 @@ export class AcpLiveSession implements AcpSessionSource {
   async sendPrompt(text: string): Promise<void> {
     if (!this.running) await this.open(this.hasStoredSession());
     this.error = null;
-    await tauriCommands.acpSendPrompt(this.nodeId, text);
+    // Raised before the call: the state stream may report the turn ended
+    // before the call returns, and from here on the stream drives it.
     this.turnRunning = true;
+    try {
+      await tauriCommands.acpSendPrompt(this.nodeId, text);
+    } catch (err) {
+      this.turnRunning = false;
+      throw err;
+    }
   }
 
   async cancelTurn(): Promise<void> {

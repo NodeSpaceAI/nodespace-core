@@ -111,20 +111,21 @@ pub struct AcpSessions {
 
 impl AcpSessions {
     /// The session set, with each chat's agent home kept under `homes`.
-    /// The login links a session left when its daemon stopped are removed.
+    /// Building one touches no home: a database opening builds a handler,
+    /// and with it a set, while the daemon's own set runs sessions.
     pub fn new(homes: PathBuf, person_home: Option<PathBuf>) -> Self {
-        let sessions = Self {
+        Self {
             running: Mutex::new(HashMap::new()),
             homes,
             person_home,
             agents: nodespace_agent::acp::acp_agents(),
             limits: AcpLimits::default(),
-        };
-        sessions.remove_leftover_logins();
-        sessions
+        }
     }
 
-    fn remove_leftover_logins(&self) {
+    /// Removes the login links sessions left in the homes when their daemon
+    /// stopped. The daemon runs it once, when it starts, before any session.
+    pub fn remove_leftover_logins(&self) {
         let login: Vec<String> = self
             .agents
             .iter()
@@ -139,14 +140,19 @@ impl AcpSessions {
         let homes = crate::nodespace_dir()
             .map(|dir| dir.join("acp-homes"))
             .unwrap_or_else(|_| std::env::temp_dir().join("nodespace-acp-homes"));
-        Self::new(homes, std::env::var_os("HOME").map(PathBuf::from))
+        // The platform's home: Windows sets no `HOME`.
+        Self::new(homes, dirs::home_dir())
+    }
+
+    /// The person's home, where the agents' login files are.
+    pub fn person_home(&self) -> Option<PathBuf> {
+        self.person_home.clone()
     }
 
     /// Serves `agents` in place of the shipped ones: another agent is
     /// another descriptor.
     pub fn with_agents(mut self, agents: Vec<AcpAgentDescriptor>) -> Self {
         self.agents = agents;
-        self.remove_leftover_logins();
         self
     }
 
@@ -341,11 +347,19 @@ impl AcpSessions {
         let session = guard
             .as_ref()
             .ok_or_else(|| Status::failed_precondition("the session is ending"))?;
-        session.prompt(text).await.map_err(engine_refusal)?;
+        // Raised before the prompt goes out: the writer lowers it when the
+        // turn ends, which can be before `prompt` returns.
+        let was_running = running.state.borrow().turn_running;
         running.state.send_modify(|state| {
             state.turn_running = true;
             state.error = None;
         });
+        if let Err(e) = session.prompt(text).await {
+            running
+                .state
+                .send_modify(|state| state.turn_running = was_running);
+            return Err(engine_refusal(e));
+        }
         Ok(())
     }
 
@@ -1185,6 +1199,8 @@ for line in sys.stdin:
             chunk("after"); reply(i, {"stopReason": "end_turn"})
         elif mode == "hold":
             upd({"sessionUpdate": "tool_call", "toolCallId": "t9", "title": "Long", "kind": "execute", "status": "in_progress"})
+        elif mode == "instant":
+            reply(i, {"stopReason": "end_turn"})
         elif mode == "maxtokens":
             chunk("partial"); reply(i, {"stopReason": "max_tokens"})
     elif method == "session/cancel":
@@ -1622,6 +1638,69 @@ for line in sys.stdin:
             methods.contains(&"session/resume".to_string()),
             "{methods:?}"
         );
+        f.sessions.end(&chat).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn another_session_set_leaves_a_running_sessions_login_link() {
+        let f = fixture("hold").await;
+        let chat = f.chat().await;
+        f.start(&chat, false).await.unwrap();
+        let link = f
+            .dir
+            .path()
+            .join("homes")
+            .join(&chat)
+            .join(".fake/login.json");
+        assert!(std::fs::symlink_metadata(&link).is_ok());
+        // A database opening builds a handler, and so a session set, while
+        // this session runs.
+        let _other = AcpSessions::new(
+            f.dir.path().join("homes"),
+            Some(f.dir.path().join("person")),
+        )
+        .with_agents(vec![descriptor(
+            &f.script,
+            "hold",
+            &f.dir.path().join("log"),
+        )]);
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "a running session keeps its login link"
+        );
+        f.sessions.end(&chat).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_startup_cleanup_removes_links_a_stopped_daemon_left() {
+        let f = fixture("ok").await;
+        let left = f.dir.path().join("homes/old-chat/.fake");
+        std::fs::create_dir_all(&left).unwrap();
+        std::os::unix::fs::symlink(
+            f.dir.path().join("person/.fake/login.json"),
+            left.join("login.json"),
+        )
+        .unwrap();
+        f.sessions.remove_leftover_logins();
+        assert!(std::fs::symlink_metadata(left.join("login.json")).is_err());
+        assert!(f.dir.path().join("homes/old-chat").exists());
+        assert!(f.dir.path().join("person/.fake/login.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_ends_at_once_does_not_leave_the_turn_running() {
+        let f = fixture("instant").await;
+        let chat = f.chat().await;
+        f.start(&chat, false).await.unwrap();
+        for _ in 0..40 {
+            f.sessions.prompt(&chat, "hi").await.unwrap();
+            f.until(&chat, turn_done).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            assert!(
+                !f.sessions.watch(&chat).await.unwrap().borrow().turn_running,
+                "the turn ended, so no turn runs"
+            );
+        }
         f.sessions.end(&chat).await.unwrap();
     }
 

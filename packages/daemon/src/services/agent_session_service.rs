@@ -700,9 +700,7 @@ impl AgentSessionService for AgentSessionHandler {
         let search_path = tokio::task::spawn_blocking(move || manager.agent_search_path())
             .await
             .map_err(|e| Status::internal(format!("agent detection task panicked: {e}")))?;
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let home = self.acp.person_home().unwrap_or_default();
         let agents = self
             .acp
             .agents()
