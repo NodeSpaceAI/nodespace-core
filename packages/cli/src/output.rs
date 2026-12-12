@@ -497,13 +497,16 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
 /// The default number of results a query returns when `--limit` is 0.
 pub const DEFAULT_QUERY_LIMIT: u32 = 50;
 
+/// The most rows the daemon returns for one query, whatever `--limit` asks.
+pub const MAX_QUERY_LIMIT: u32 = 500;
+
 /// The note for a query whose result filled its limit, so more rows may
 /// exist. `limit` is the `--limit` given, 0 meaning the default.
 pub fn query_limit_note(returned: usize, limit: u32) -> Option<String> {
     let effective = if limit == 0 {
         DEFAULT_QUERY_LIMIT
     } else {
-        limit
+        limit.min(MAX_QUERY_LIMIT)
     };
     (returned == effective as usize).then(|| {
         format!(
@@ -1948,6 +1951,7 @@ mod tests {
         assert!(super::query_limit_note(49, 0).is_none());
         assert!(super::query_limit_note(10, 10).is_some_and(|n| n.contains("(10)")));
         assert!(super::query_limit_note(3, 10).is_none());
+        assert!(super::query_limit_note(500, 1000).is_some_and(|n| n.contains("(500)")));
     }
 
     use super::*;

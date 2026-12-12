@@ -239,4 +239,19 @@ mod tests {
         let message = read_refusal("get", &["--json".to_string()]);
         assert!(message.contains("nodespace node get <id> --comments"));
     }
+
+    #[test]
+    fn list_and_get_parse_to_the_refusal_with_any_trailing_arguments() {
+        use clap::Parser;
+        for verb in ["list", "get"] {
+            let cli = crate::Cli::try_parse_from(["nodespace", "comment", verb, "abc", "--json"])
+                .expect("parses");
+            assert!(matches!(
+                cli.command,
+                crate::Command::Comment {
+                    action: CommentAction::List(_) | CommentAction::Get(_)
+                }
+            ));
+        }
+    }
 }
