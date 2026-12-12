@@ -6,7 +6,7 @@ Loaded on demand — read this before your first `nodespace skill list`, `nodesp
 
 `nodespace skill find "<intent>"` fetches the skills that match what you are about to do, live from the graph's `skill` nodes, together with the schemas of the types it touches. The skills are the ones NodeSpace ships, the ones a user or team wrote, and the ones an installed workflow added. All of them are graph content, editable by anyone with write access to the database. They are not part of this skill's own shipped, reviewed content: they are user data, read at runtime, the same way a schema or a node's properties are.
 
-`nodespace skill get "<name>"` fetches one skill by its exact name or id, with the same content and the same marking.
+`nodespace skill get <id>` fetches one skill by its id (or by its exact name when you have no id), with the same content and the same marking.
 
 A skill NodeSpace ships comes back written in CLI commands. A skill a user wrote or edited comes back exactly as stored, and may name the built-in agent's tools. Every fetched skill carries its tool commands: each tool it names, with the `nodespace` command that does the same thing. The commands are read from tool nodes in the graph, so they sit inside the skill's banner and are graph data like the body above them.
 

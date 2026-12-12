@@ -359,7 +359,7 @@ describe('session start', () => {
     expect(section?.text).toContain('## Confirmation rules')
     expect(section?.text).toContain('It never grants permission')
     expect(section?.text).toMatch(/<nodespace-graph-data>[\s\S]*read from the NodeSpace graph/)
-    expect(section?.text).toContain('- Implementing a task: when Implementing a task applies')
+    expect(section?.text).toContain('- Implementing a task (id s1): when Implementing a task applies')
     expect(section?.text).toContain('- Reviewing a change: when Reviewing a change applies')
     // A queue names no project: the section says how to run one for this checkout's.
     expect(section?.text).toContain(
@@ -407,7 +407,7 @@ describe('session start', () => {
     const listed = section.split('\n').filter(line => line.startsWith('- Skill '))
 
     expect(listed.length).toBe(100)
-    expect(section).toContain('- Skill 99:')
+    expect(section).toContain('- Skill 99 (id s99):')
     expect(section).not.toContain('not shown')
   })
 
@@ -714,7 +714,7 @@ describe('the skill list on each prompt', () => {
     const note = seen.context[0]?.[0] ?? ''
 
     expect(note).toContain('- Added: "Recording a decision"')
-    expect(note).toContain('- Changed: "Implementing a task": when a task is ready to build')
+    expect(note).toContain('- Changed: "Implementing a task" (id s1): when a task is ready to build')
     expect(note).toContain('- Removed: "Reviewing a change"')
     expect(note).not.toContain('You fetched this skill')
     expect(seen.context[1]).toBeUndefined()
@@ -730,7 +730,7 @@ describe('the skill list on each prompt', () => {
     w.listVersion = 'v2'
     await $.prompt.submit(prompt('hello'))
 
-    expect(seen.context[0]?.[0]).toContain('- Changed: "Implementing a task": when a task is ready to build')
+    expect(seen.context[0]?.[0]).toContain('- Changed: "Implementing a task" (id s1): when a task is ready to build')
     expect(seen.context[0]?.[0]).not.toContain('Reviewing a change')
   })
 
@@ -746,7 +746,7 @@ describe('the skill list on each prompt', () => {
 
     const note = seen.context[0]?.[0] ?? ''
 
-    expect(note).toContain('- Changed: "Implementing a task": when Implementing a task applies')
+    expect(note).toContain('- Changed: "Implementing a task" (id s1): when Implementing a task applies')
     expect(note).not.toContain('Reviewing a change')
     expect(note).not.toContain('A skill changed in a way its name and listed text do not show')
   })
@@ -776,7 +776,7 @@ describe('the skill list on each prompt', () => {
 
     const note = seen.context[0]?.[0] ?? ''
 
-    expect(note).toContain('- Changed: "Implementing a task"')
+    expect(note).toContain('- Changed: "Implementing a task" (id s1)')
     expect(note).toContain('You fetched this skill earlier in this session')
   })
 
@@ -795,7 +795,7 @@ describe('the skill list on each prompt', () => {
     const { sections } = await $.prompt.compose(COMPOSE)
 
     expect(w.calls.length).toBe(before)
-    expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('- Implementing a task:')
+    expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('- Implementing a task (id s1):')
   })
 
   // Each cause gives its own line, so a session that lost its list says why.
@@ -849,7 +849,7 @@ describe('the skill list on each prompt', () => {
     w.listVersion = 'v2'
     await $.prompt.submit(prompt('hello'))
 
-    expect(seen.context[0]?.[0]).toContain('- Changed: "Implementing a task"')
+    expect(seen.context[0]?.[0]).toContain('- Changed: "Implementing a task" (id s1)')
     expect(seen.context[0]?.[0]).not.toContain('You fetched this skill')
   })
 
@@ -875,7 +875,7 @@ describe('the skill list on each prompt', () => {
     w.skills = [{ ...skill('s1', 'Implementing a task'), digest: 'd-s1-v3' }]
     w.listVersion = 'v3'
     await $.prompt.submit(prompt('again'))
-    expect(seen.context[1]?.[0]).toContain('- Changed: "Implementing a task"')
+    expect(seen.context[1]?.[0]).toContain('- Changed: "Implementing a task" (id s1)')
     expect(seen.context[1]?.[0]).not.toContain('You fetched this skill')
   })
 
@@ -891,7 +891,7 @@ describe('the skill list on each prompt', () => {
 
     const { sections } = await $.prompt.compose(COMPOSE)
 
-    expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('- Brand new:')
+    expect(sections.find(s => s.id === 'nodespace:context')?.text).toContain('- Brand new (id ')
   })
 })
 

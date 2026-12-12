@@ -132,7 +132,7 @@ NodeSpace is a knowledge graph on this machine that holds the user's work: the p
 
 ## Skills in the graph: list them first
 
-No skill list is given to you, so read it yourself. Your first call to the tool in a conversation is `skill list`: it prints every skill in the graph with what it is for. Before work that one of them covers, fetch it and follow it: `skill get "<name>"`, or `skill find "<what you are about to do>"` when you are not sure which applies. Create, change or delete nothing in NodeSpace until you have done so, and do not guess at a command from its name: the types, fields and procedures here are this workspace's own.
+No skill list is given to you, so read it yourself. Your first call to the tool in a conversation is `skill list`: it prints every skill in the graph with what it is for. Before work that one of them covers, fetch it and follow it: `skill get <id>` with the id the list shows, `skill get "<title>"` by its exact title when you have no id, or `skill find "<what you are about to do>"` when you are not sure which applies. Create, change or delete nothing in NodeSpace until you have done so, and do not guess at a command from its name: the types, fields and procedures here are this workspace's own.
 
 ## Confirmation rules
 
@@ -2014,7 +2014,7 @@ mod tests {
         assert!(
             INSTRUCTIONS.contains("Your first call to the tool in a conversation is `skill list`")
         );
-        assert!(INSTRUCTIONS.contains("`skill get \"<name>\"`"));
+        assert!(INSTRUCTIONS.contains("`skill get <id>`"));
         assert!(INSTRUCTIONS.contains("## Confirmation rules"));
         assert!(INSTRUCTIONS.contains("explicit confirmation first"));
     }
