@@ -567,7 +567,11 @@ async fn title_match_nodes(
     // the same way. A root keeps the best score among its own and its children's.
     let mut best: HashMap<String, (Node, f64)> = HashMap::new();
     let mut root_of: HashMap<String, Option<Node>> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for node in candidates {
+        if !seen.insert(node.id.clone()) {
+            continue;
+        }
         let title_score = node
             .title
             .as_deref()
