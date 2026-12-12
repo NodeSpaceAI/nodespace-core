@@ -72,8 +72,7 @@ export default [
   {
     ignores: [
       'scripts/pkg-resources/',
-      'scripts/results-e4b.json',
-      'scripts/results-e4b.trace.jsonl',
+      'scripts/eval/baselines/',
       'node_modules/'
     ]
   }

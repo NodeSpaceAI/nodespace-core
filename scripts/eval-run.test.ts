@@ -41,6 +41,12 @@ describe("parseArgs", () => {
     expect(parseArgs(["routing", "--runs", "5"])).toContain("fixed by this command");
     expect(parseArgs(["routing", "--only", "a", "--baseline", "b.json"])).toContain("not comparable");
   });
+
+  test("--record-baseline takes a full run only", () => {
+    expect(parseArgs(["routing", "--record-baseline"])).toMatchObject({ suite: "routing", recordBaseline: true });
+    expect(parseArgs(["routing", "--record-baseline", "--only", "a"])).toContain("drop --only and --baseline");
+    expect(parseArgs(["routing", "--record-baseline", "--baseline", "b.json"])).toContain("drop --only and --baseline");
+  });
 });
 
 describe("modelRefusal", () => {
@@ -182,6 +188,11 @@ describe("suiteCommand", () => {
     expect(cmd[cmd.indexOf("--runs") + 1]).toBe(String(EVAL_RUNS));
     expect(cmd[cmd.indexOf("--between-runs") + 1]).toContain("--restart /tmp/h");
     expect(cmd.slice(cmd.indexOf("--only"))).toEqual(["--only", "a"]);
+  });
+
+  test("passes --record-baseline through to the suite", () => {
+    const plan: Plan = { args: { suite: "routing", label: "l", recordBaseline: true }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+    expect(suiteCommand(plan, "/tmp/h")).toContain("--record-baseline");
   });
 });
 

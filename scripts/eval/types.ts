@@ -538,7 +538,7 @@ export interface Provenance {
    * exact build behind this number is unconfirmed.
    */
   modelMatchedByPath?: boolean;
-  /** Commit of the repo the eval ran from. */
+  /** Full commit hash of the repo the eval ran from. */
   evalCommit: string;
   /** True when the working tree had uncommitted changes at run time. */
   dirty: boolean;
@@ -593,6 +593,8 @@ export interface RepResult {
    */
   provenance: Provenance;
   summary: RepSummary;
+  /** Wall-clock milliseconds the rep took. */
+  durationMs?: number;
   results: ScenarioResult[];
 }
 
@@ -764,6 +766,11 @@ export interface EvalResults {
    * authoritative — a rep that drifted is only visible there.
    */
   provenance: Provenance;
+  /**
+   * The committed baseline this run was compared with: the full commit it was
+   * measured at and when. Null when there was none to compare with.
+   */
+  comparedAgainst?: { evalCommit: string; recordedAt: string } | null;
   /** Aggregate across every rep: pass^k, pass^1, and per-scenario flips. */
   aggregate: RunAggregate;
   reps: RepResult[];
