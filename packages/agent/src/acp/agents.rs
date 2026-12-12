@@ -11,6 +11,14 @@
 //! names and nothing else, so it does not load the person's plugins, hooks
 //! or settings for that agent. The links are removed when the session ends.
 //! NodeSpace never opens a login file: the check is whether the path exists.
+//!
+//! An agent whose login is kept in the macOS login keychain finds it through
+//! the keychain search list, which `/usr/bin/security` reads from the home's
+//! `Library/Preferences/com.apple.security.plist`. Its home gets that
+//! preference, naming the person's login keychain by its absolute path, and
+//! nothing else of the person's: no keychain file and no state folder is
+//! linked, and NodeSpace reads no keychain item; the agent reads its own
+//! ([A keychain login is reached through the home's search list](nodespace://6afc1f03-f305-431b-88ef-40ba3e71b3c4)).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -35,9 +43,14 @@ pub struct AcpAgentDescriptor {
     /// each is linked into the session's home, and the agent is logged in
     /// when every one exists. Never a folder of the agent's own state, so
     /// the agent cannot write its sessions, history or settings into the
-    /// person's. Empty for an agent whose login is not kept in a file: its
-    /// login is reported as not found.
+    /// person's.
     pub login: Vec<String>,
+    /// Whether the agent's login is kept in the person's macOS login
+    /// keychain. The session's home then names that keychain in its search
+    /// list, and the agent is taken as logged in when the keychain exists;
+    /// whether it holds the agent's item is known only when a session
+    /// starts, from the agent's answer.
+    pub keychain_login: bool,
     /// The command that logs the agent in, run in a terminal by the person.
     pub login_command: String,
     /// Where under `_meta` the agent takes a system prompt append, or `None`
@@ -58,11 +71,12 @@ pub fn acp_agents() -> Vec<AcpAgentDescriptor> {
             binary: "agy".into(),
             args: strings(&["acp"]),
             env: Vec::new(),
-            // Antigravity keeps no login in a file: none of the files in its
-            // folders is a login, and its state folder (conversations,
-            // history, settings) is never linked. With no login file the
-            // availability check reports no login.
+            // Antigravity keeps its login in the keychain, through
+            // `/usr/bin/security`; none of the files in its folders is a
+            // login, and its state folder (conversations, history,
+            // settings) is never linked.
             login: Vec::new(),
+            keychain_login: true,
             login_command: "agy".into(),
             system_prompt_meta: Some(strings(&["antigravity", "systemPrompt", "append"])),
         },
@@ -73,6 +87,7 @@ pub fn acp_agents() -> Vec<AcpAgentDescriptor> {
             args: strings(&["acp"]),
             env: Vec::new(),
             login: strings(&[".local/share/opencode/auth.json"]),
+            keychain_login: false,
             login_command: "opencode auth login".into(),
             system_prompt_meta: None,
         },
@@ -95,11 +110,15 @@ pub struct AcpAvailability {
 
 impl AcpAgentDescriptor {
     /// The availability check: the program on `search_path`, and each login
-    /// path under `home` (only whether it exists; nothing is read).
+    /// path under `home`, and the login keychain when the login is kept
+    /// there (only whether each exists; nothing is read).
     pub fn availability(&self, search_path: &OsString, home: &Path) -> AcpAvailability {
         let program = crate::pty::detection::resolve_binary(&self.binary, search_path)
             .and_then(|path| path.canonicalize().ok());
-        let login_found = !self.login.is_empty()
+        let keychain_found =
+            !self.keychain_login || login_keychain(home).is_some_and(|keychain| keychain.exists());
+        let login_found = (self.keychain_login || !self.login.is_empty())
+            && keychain_found
             && self
                 .login
                 .iter()
@@ -118,9 +137,15 @@ impl AcpAgentDescriptor {
                 self.name, self.binary
             ));
         }
-        if self.login.is_empty() {
+        if self.keychain_login && !cfg!(target_os = "macos") {
             return Some(format!(
-                "{}'s login is not kept in a file NodeSpace can give the session, so it cannot be started here",
+                "{}'s login is kept in the system keychain, which NodeSpace gives a session only on macOS, so it cannot be started here",
+                self.name
+            ));
+        }
+        if self.login.is_empty() && !self.keychain_login {
+            return Some(format!(
+                "{}'s login is not kept anywhere NodeSpace can give the session, so it cannot be started here",
                 self.name
             ));
         }
@@ -163,12 +188,15 @@ impl AgentHome {
     /// links each of `login` (relative to `person_home`) into it at the same
     /// relative path. Whatever stands at a login path already (a link a
     /// session left when its daemon stopped) is removed first; a login file
-    /// that does not exist is not linked.
+    /// that does not exist is not linked. With `keychain_login`, the home's
+    /// keychain search list and default keychain name the person's login
+    /// keychain.
     pub fn prepare(
         root: &Path,
         key: &str,
         person_home: &Path,
         login: &[String],
+        keychain_login: bool,
     ) -> Result<Self, AcpError> {
         let fail = |what: &str, e: std::io::Error| {
             AcpError::Launch(format!(
@@ -208,6 +236,17 @@ impl AgentHome {
             }
             symlink(&target, &link).map_err(|e| fail("linked to its login", e))?;
             home.links.push(link);
+        }
+        if keychain_login {
+            let keychain = login_keychain(person_home).ok_or_else(|| {
+                AcpError::Launch("the system keychain is given to a session only on macOS".into())
+            })?;
+            // Named by its real path: the system tells keychains apart by
+            // path, so one reached through a link is another keychain to it.
+            let keychain = keychain
+                .canonicalize()
+                .map_err(|e| fail("given the login keychain", e))?;
+            name_login_keychain(&home.path, &keychain)?;
         }
         Ok(home)
     }
@@ -252,6 +291,42 @@ impl AgentHome {
             }
         }
     }
+}
+
+/// The person's login keychain under `person_home`, on macOS.
+fn login_keychain(person_home: &Path) -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| person_home.join("Library/Keychains/login.keychain-db"))
+}
+
+/// Names `keychain` as the keychain search list and the default keychain of
+/// `home`, as `/usr/bin/security` records them in the home's preferences, so
+/// an agent that reads its login through `security` (and writes a refreshed
+/// one to the default keychain) finds the person's. The preference holds the
+/// keychain's path only; it stays with the home, since it grants nothing the
+/// person's own programs do not have.
+fn name_login_keychain(home: &Path, keychain: &Path) -> Result<(), AcpError> {
+    let fail = |what: String| {
+        AcpError::Launch(format!(
+            "the agent's home could not be given the login keychain: {what}"
+        ))
+    };
+    std::fs::create_dir_all(home.join("Library/Preferences"))
+        .map_err(|e| fail(e.kind().to_string()))?;
+    for setting in ["list-keychains", "default-keychain"] {
+        let status = std::process::Command::new("/usr/bin/security")
+            .args([setting, "-d", "user", "-s"])
+            .arg(keychain)
+            .env("HOME", home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| fail(e.kind().to_string()))?;
+        if !status.success() {
+            return Err(fail(format!("`security {setting}` failed ({status})")));
+        }
+    }
+    Ok(())
 }
 
 /// `relative` when it stays under the directory it is joined to.
@@ -328,7 +403,8 @@ mod tests {
         let person = person_home();
         let root = tempfile::tempdir().unwrap();
         let agent = acp_agent("opencode").unwrap();
-        let home = AgentHome::prepare(root.path(), "s1", person.path(), &agent.login).unwrap();
+        let home =
+            AgentHome::prepare(root.path(), "s1", person.path(), &agent.login, false).unwrap();
         let link = home.path().join(".local/share/opencode/auth.json");
         assert!(std::fs::symlink_metadata(&link)
             .unwrap()
@@ -349,7 +425,8 @@ mod tests {
             path.join(".local/share/opencode/session.json").exists(),
             "what the agent stored is kept for the next session"
         );
-        let again = AgentHome::prepare(root.path(), "s1", person.path(), &agent.login).unwrap();
+        let again =
+            AgentHome::prepare(root.path(), "s1", person.path(), &agent.login, false).unwrap();
         assert_eq!(again.path(), path);
         assert!(std::fs::symlink_metadata(&link)
             .unwrap()
@@ -378,6 +455,7 @@ mod tests {
             "s2",
             person.path(),
             &[".fake/login.json".to_string()],
+            false,
         )
         .unwrap();
         assert!(!home.path().join(".fake").exists());
@@ -388,7 +466,8 @@ mod tests {
         let person = person_home();
         let root = tempfile::tempdir().unwrap();
         let agent = acp_agent("opencode").unwrap();
-        let home = AgentHome::prepare(root.path(), "s4", person.path(), &agent.login).unwrap();
+        let home =
+            AgentHome::prepare(root.path(), "s4", person.path(), &agent.login, false).unwrap();
         let link = home.path().join(".local/share/opencode/auth.json");
         // An agent that refreshes its token by writing a new file and
         // renaming it over the old one replaces the link with a copy.
@@ -407,7 +486,8 @@ mod tests {
         let person = person_home();
         let root = tempfile::tempdir().unwrap();
         let agent = acp_agent("opencode").unwrap();
-        let home = AgentHome::prepare(root.path(), "s5", person.path(), &agent.login).unwrap();
+        let home =
+            AgentHome::prepare(root.path(), "s5", person.path(), &agent.login, false).unwrap();
         let path = home.path().to_path_buf();
         // The daemon stopped with the session running: nothing released it.
         std::mem::forget(home);
@@ -428,7 +508,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for bad in ["../x", "/etc/passwd", "a/../../b"] {
             assert!(
-                AgentHome::prepare(root.path(), "s3", person.path(), &[bad.to_string()]).is_err(),
+                AgentHome::prepare(root.path(), "s3", person.path(), &[bad.to_string()], false)
+                    .is_err(),
                 "{bad}"
             );
             let _ = std::fs::remove_dir_all(root.path().join("s3"));
@@ -468,15 +549,163 @@ mod tests {
         );
         let antigravity = acp_agent("antigravity").unwrap();
         assert!(antigravity.login.is_empty(), "no state folder is linked");
+        assert!(antigravity.keychain_login);
+        assert!(!acp_agent("opencode").unwrap().keychain_login);
+    }
+
+    /// A person's home with a login keychain file (never opened).
+    fn person_home_with_keychain() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
-        let availability = antigravity.availability(&OsString::new(), home.path());
-        assert!(!availability.login_found);
+        std::fs::create_dir_all(home.path().join("Library/Keychains")).unwrap();
+        std::fs::write(home.path().join("Library/Keychains/login.keychain-db"), "").unwrap();
+        std::fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).unwrap();
+        home
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_keychain_login_is_found_when_the_login_keychain_exists() {
+        let antigravity = acp_agent("antigravity").unwrap();
+        let path = OsString::new();
+        let person = person_home_with_keychain();
+        assert!(antigravity.availability(&path, person.path()).login_found);
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!antigravity.availability(&path, empty.path()).login_found);
+        let ready = AcpAvailability {
+            program: Some("/bin/agy".into()),
+            login_found: true,
+        };
+        assert_eq!(antigravity.not_ready(&ready), None);
+        let why = antigravity
+            .not_ready(&AcpAvailability {
+                login_found: false,
+                ..ready
+            })
+            .unwrap();
+        assert!(why.contains("run `agy`"), "{why}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_keychain_login_is_refused_off_macos() {
+        let antigravity = acp_agent("antigravity").unwrap();
+        let person = person_home_with_keychain();
+        assert!(
+            !antigravity
+                .availability(&OsString::new(), person.path())
+                .login_found
+        );
         let why = antigravity
             .not_ready(&AcpAvailability {
                 program: Some("/bin/agy".into()),
-                login_found: false,
+                login_found: true,
             })
             .unwrap();
-        assert!(why.contains("not kept in a file"), "{why}");
+        assert!(why.contains("only on macOS"), "{why}");
+    }
+
+    /// The keychains `security` finds for a process whose home is `home`.
+    #[cfg(target_os = "macos")]
+    fn keychains_seen_from(home: &Path, setting: &str) -> String {
+        let out = std::process::Command::new("/usr/bin/security")
+            .args([setting, "-d", "user"])
+            .env("HOME", home)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_keychain_home_names_the_persons_login_keychain_and_links_nothing() {
+        let person = person_home_with_keychain();
+        let root = tempfile::tempdir().unwrap();
+        let antigravity = acp_agent("antigravity").unwrap();
+        let home = AgentHome::prepare(
+            root.path(),
+            "k1",
+            person.path(),
+            &antigravity.login,
+            antigravity.keychain_login,
+        )
+        .unwrap();
+        let keychain = person
+            .path()
+            .join("Library/Keychains/login.keychain-db")
+            .canonicalize()
+            .unwrap();
+        let keychain = keychain.to_string_lossy();
+        for setting in ["list-keychains", "default-keychain"] {
+            let seen = keychains_seen_from(home.path(), setting);
+            assert!(seen.contains(keychain.as_ref()), "{setting}: {seen}");
+        }
+        let mut entries: Vec<String> = walk(home.path());
+        entries.sort();
+        assert_eq!(
+            entries,
+            [
+                "Library",
+                "Library/Preferences",
+                "Library/Preferences/com.apple.security.plist"
+            ],
+            "only the search-list preference: no keychain file, no state folder"
+        );
+        let path = home.path().to_path_buf();
+        home.release();
+        // Preparing it again for the next session keeps it naming the same
+        // keychain.
+        let again = AgentHome::prepare(root.path(), "k1", person.path(), &[], true).unwrap();
+        assert_eq!(again.path(), path);
+        assert!(keychains_seen_from(again.path(), "list-keychains").contains(keychain.as_ref()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_login_keychain_reached_through_a_link_is_named_by_its_real_path() {
+        let real = person_home_with_keychain();
+        let person = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(person.path().join("Library/Keychains")).unwrap();
+        symlink(
+            &real.path().join("Library/Keychains/login.keychain-db"),
+            &person.path().join("Library/Keychains/login.keychain-db"),
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let home = AgentHome::prepare(root.path(), "k2", person.path(), &[], true).unwrap();
+        let real_path = real
+            .path()
+            .join("Library/Keychains/login.keychain-db")
+            .canonicalize()
+            .unwrap();
+        let seen = keychains_seen_from(home.path(), "list-keychains");
+        assert!(
+            seen.contains(real_path.to_string_lossy().as_ref()),
+            "{seen}"
+        );
+        assert!(
+            !seen.contains(person.path().to_string_lossy().as_ref()),
+            "{seen}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn walk(dir: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(next) = stack.pop() {
+            for entry in std::fs::read_dir(&next).unwrap().flatten() {
+                let path = entry.path();
+                found.push(
+                    path.strip_prefix(dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(path);
+                }
+            }
+        }
+        found
     }
 }
