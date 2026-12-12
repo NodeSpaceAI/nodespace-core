@@ -7,7 +7,7 @@
 // bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { describe, expect, test } from "bun:test";
 import { $ } from "bun";
-import { AGENT_CRATES, classify, describeScope, isSeedSkillTextOnly, parseBase } from "./gate-scope";
+import { AGENT_CRATES, classify, describeScope, isSeedSkillTextOnly, parseBase, parsePrs } from "./gate-scope";
 
 const NONE = { frontend: false, rust: false, skill: false, scripts: false, rustCrates: null };
 
@@ -188,4 +188,12 @@ describe("parseBase", () => {
       expect(parseBase(argv)).toBeNull();
     }
   );
+});
+
+describe("parsePrs", () => {
+  test("reads the PR numbers of a merge gate and ignores anything else", () => {
+    expect(parsePrs(["--mode=merge", "--prs=12,13"])).toEqual([12, 13]);
+    expect(parsePrs(["--prs=7,x,-3,0"])).toEqual([7]);
+    expect(parsePrs(["--mode=merge"])).toEqual([]);
+  });
 });

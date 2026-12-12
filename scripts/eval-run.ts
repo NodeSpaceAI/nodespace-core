@@ -32,6 +32,8 @@ import { REPO_ROOT, providerOf } from "./eval/env.ts";
 import { freeGiB, freeSpaceRefusal } from "./gate-disk.ts";
 import {
   acquireGateLock,
+  describeHolder,
+  formatBusyRefusal,
   DISABLE_ENV_VAR,
   isForeignHost,
   isPidAlive,
@@ -203,7 +205,7 @@ export function machineSlotRefusal(
   const r = read(MACHINE_LOCK_PATH);
   const busy = r.state === "forbidden" || (r.state === "held" && (isForeignHost(r.holder) || alive(r.holder.pid)));
   if (!busy) return null;
-  const who = r.state === "held" ? ` by pid ${r.holder.pid}` : "";
+  const who = r.state === "held" ? ` by ${describeHolder(r.holder, Date.now())}` : "";
   return `\n✗ The machine slot is held${who}: a merge gate or test:changed is running. An eval never runs beside a gate's build; run it again when that finishes.\n`;
 }
 
@@ -396,7 +398,8 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
   }
   const slot = await deps.acquire();
   if (!slot.held && !process.env[DISABLE_ENV_VAR]) {
-    deps.log("\n✗ The model lock stayed busy (see above) — run the eval again when it is free.\n");
+    const holder = slot.lastHolder;
+    deps.log(formatBusyRefusal("model lock", holder, "run the eval again", Date.now(), holder !== null && !isPidAlive(holder.pid)));
     return 2;
   }
   let home: string | null = null;
@@ -472,7 +475,7 @@ async function main(): Promise<number> {
     machineHeld: () => machineSlotRefusal(),
     reapStale: () => reapStale(),
     acquire: async () => {
-      const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS, quietTimeout: true });
+      const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, kind: `eval ${plan.args.suite}`, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS, quietTimeout: true });
       registerLockRelease(slot);
       return slot;
     },

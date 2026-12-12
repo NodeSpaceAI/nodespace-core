@@ -25,6 +25,8 @@ import {
   MERGE_LOCK_PATH,
   errorCode,
   formatDuration,
+  describeHolder,
+  formatBusyRefusal,
   formatTimeoutWarning,
   formatWaitingLine,
   statusLogger,
@@ -208,8 +210,56 @@ describe("waiting output", () => {
     expect(warning).toMatch(/running anyway/i);
   });
 
+  test.each([
+    ["a merge gate", "merge gate #12", "merge gate #12, pid 4242 (other-account) in other-worktree on branch issue-7-x, holding 4m12s"],
+    ["test:changed", "test:changed", "test:changed, pid 4242 (other-account) in other-worktree on branch issue-7-x, holding 4m12s"],
+    ["an eval", "eval decisions", "eval decisions, pid 4242 (other-account) in other-worktree on branch issue-7-x, holding 4m12s"],
+  ])("every line names the kind, branch and time held of %s", (_label, kind, expected) => {
+    const holder = holderFile({ pid: 4242, startedAt: 1_000_000, kind, branch: "issue-7-x" });
+    expect(describeHolder(holder, 1_252_000)).toBe(expected);
+    expect(formatWaitingLine(holder, 1_252_000, 30_000)).toContain(expected);
+    expect(formatTimeoutWarning(holder, 1_800_000, 1_252_000)).toContain(expected);
+    expect(formatBusyRefusal("machine slot", holder, "re-run", 1_252_000)).toContain(expected);
+  });
+
+  test("a lock written without a kind or branch still names the holder", () => {
+    const holder = holderFile({ pid: 4242, startedAt: 1_000_000 });
+    expect(describeHolder(holder, 1_252_000)).toBe("pid 4242 (other-account) in other-worktree, holding 4m12s");
+  });
+
+  test("the refusal says to wait and re-run, or that a gone holder's stale lock is cleared", () => {
+    const holder = holderFile({ kind: "test:changed" });
+    expect(formatBusyRefusal("machine slot", holder, "re-run the Rust tier", 2000)).toContain("Wait for it to finish, then re-run the Rust tier.");
+    const gone = formatBusyRefusal("machine slot", holder, "re-run the Rust tier", 2000, true);
+    expect(gone).toContain("stale lock is cleared on the next try");
+    expect(gone).toContain("re-run the Rust tier now");
+    expect(formatBusyRefusal("model lock", null, "run the eval again")).toContain("run the eval again when it is free");
+  });
+
   test("the timeout warning degrades gracefully when the holder was never readable", () => {
     expect(formatTimeoutWarning(null, 60_000)).toContain("the holder");
+  });
+});
+
+describe("kind and branch in the lock", () => {
+  test("a lock records the kind and branch it was taken with, and reads back", async () => {
+    const lock = await acquireGateLock(harness({ kind: "test:changed", branch: "issue-9-y" }).options);
+    expect(parseHolder(readFileSync(lockPath, "utf8"))).toMatchObject({ kind: "test:changed", branch: "issue-9-y" });
+    lock.release();
+  });
+
+  test("a lock written without them is a live claim a waiter reports as such", () => {
+    const raw = JSON.stringify({ pid: 5, startedAt: 1, host: HOST, user: "u", cwd: "/x/wt" });
+    const parsed = parseHolder(raw);
+    expect(parsed).toEqual({ pid: 5, startedAt: 1, host: HOST, user: "u", cwd: "/x/wt" });
+  });
+
+  test("a waiter that gives up hands back the holder it saw", async () => {
+    plantLock({ kind: "eval agent", branch: "b" });
+    let t = 0;
+    const lock = await acquireGateLock(harness({ isAlive: () => true, maxWaitMs: 10, now: () => (t += 20), quietTimeout: true }).options);
+    expect(lock.held).toBe(false);
+    expect(lock.lastHolder).toMatchObject({ kind: "eval agent", branch: "b" });
   });
 });
 
@@ -523,7 +573,7 @@ describe("acquireGateLock", () => {
 describe("registerLockRelease", () => {
   test("releases on process exit, and only once", () => {
     let releases = 0;
-    registerLockRelease({ held: true, release: () => (releases += 1) });
+    registerLockRelease({ held: true, lastHolder: null, release: () => (releases += 1) });
 
     // Invoke the handler the way the runtime would, without exiting the test run.
     process.emit("exit", 0);
@@ -533,7 +583,7 @@ describe("registerLockRelease", () => {
 
   test("registers nothing when the lock is not held", () => {
     const before = process.listenerCount("exit");
-    registerLockRelease({ held: false, release: () => {} });
+    registerLockRelease({ held: false, lastHolder: null, release: () => {} });
     expect(process.listenerCount("exit")).toBe(before);
   });
 });

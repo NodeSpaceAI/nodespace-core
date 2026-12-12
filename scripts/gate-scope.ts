@@ -146,6 +146,15 @@ function isInert(file: string): boolean {
   return file.endsWith(".md") || file.startsWith(".claude/") || file === ".gitignore";
 }
 
+/** The PR numbers a merge gate was started for (`--prs=12,13`), empty when none were given. */
+export function parsePrs(argv: string[]): number[] {
+  const raw = argv.find((a) => a.startsWith("--prs="))?.slice("--prs=".length) ?? "";
+  return raw
+    .split(",")
+    .map((n) => Number(n))
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
+
 /**
  * The merge gate's `--base=<commit>`: the commit its stack sits on, which it
  * diffs against for isSeedSkillTextOnly. Null when absent or not a commit id,

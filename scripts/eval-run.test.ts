@@ -207,7 +207,7 @@ describe("runEvalCommand", () => {
       reapStale: () => events.push("reap"),
       acquire: async () => {
         events.push("acquire");
-        return { held: true, release: () => events.push("release") };
+        return { held: true, lastHolder: null, release: () => events.push("release") };
       },
       makeHome: () => "/tmp/h",
       start: () => {
@@ -252,7 +252,7 @@ describe("runEvalCommand", () => {
   });
 
   test("a model lock that stays busy refuses instead of running", async () => {
-    const code = await runEvalCommand(plan, deps({ acquire: async () => ({ held: false, release: () => events.push("release") }) }));
+    const code = await runEvalCommand(plan, deps({ acquire: async () => ({ held: false, lastHolder: null, release: () => events.push("release") }) }));
     expect(code).toBe(2);
     expect(events).toEqual([]);
   });
