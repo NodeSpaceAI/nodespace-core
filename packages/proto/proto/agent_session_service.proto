@@ -45,9 +45,15 @@ message StartAcpSessionRequest {
   // the new start.
   bool resume = 2;
   // The software project the session runs in, as LaunchSessionRequest's.
+  // It is stored as the chat's `project` link, which every later start of
+  // the chat uses when it names none. A resume runs in the chat's stored
+  // project and refuses a different one.
   optional string project_id = 3;
   // The item the session works on, as LaunchSessionRequest's.
   optional string task_id = 4;
+  // The project's folder on this machine, as LaunchSessionRequest's
+  // `project_folder`.
+  optional string project_folder = 5;
 }
 
 message StartAcpSessionResponse {

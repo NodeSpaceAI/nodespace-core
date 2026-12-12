@@ -12,6 +12,9 @@
   running, context usage and the controls (send, stop, end, resume). Without a
   source the viewer is a read-only view of the stored conversation.
 
+  A chat with no project and no session yet asks which software project its
+  first session runs in (AcpLaunchProject); the first message starts it there.
+
   The AI chat Labs flag gates the viewer, as it gates the sidebar's AI Chats
   section.
 -->
@@ -36,6 +39,7 @@
   import { toError } from '$lib/types/errors';
   import AiChatHeader from './ai-chat-header.svelte';
   import AcpSessionBar from './acp-session-bar.svelte';
+  import AcpLaunchProject from './acp-launch-project.svelte';
 
   const log = createLogger('AiChatAcpNodeViewer');
   const VIEWER_ID = 'ai-chat-viewer';
@@ -80,7 +84,19 @@
     };
   }
 
+  /**
+   * The chat has no project and no session yet, so its first start chooses one,
+   * whether that start is the first message or New session on an ended chat.
+   */
+  const choosingProject = $derived(
+    !!session?.chooseLaunch &&
+      session.project === null &&
+      !node?.sessionId &&
+      session.running === false
+  );
   const canPrompt = $derived(sessionStatus === 'active' && !!session?.sendPrompt);
+  /** A project is chosen for the first start and its folder is not named yet. */
+  const awaitingFolder = $derived(choosingProject && session?.launch?.ready === false);
   const turnRunning = $derived(session?.turnRunning ?? false);
   const errorText = $derived(sendError ?? session?.error ?? null);
 
@@ -161,7 +177,15 @@
       {agent}
       {session}
       hasStoredSession={!!node?.sessionId}
+      project={session?.project ?? null}
     />
+
+    {#if choosingProject && session?.chooseLaunch}
+      <AcpLaunchProject
+        onchoose={(choice) => session.chooseLaunch?.(choice)}
+        disabled={isSending}
+      />
+    {/if}
 
     <div
       class="chat-viewer-messages"
@@ -221,7 +245,7 @@
     {#if canPrompt}
       <ChatInput
         onSend={handleSend}
-        disabled={turnRunning || isSending}
+        disabled={turnRunning || isSending || awaitingFolder}
         placeholder={turnRunning ? 'The agent is responding...' : 'Type a message...'}
       />
     {:else if sessionStatus === 'ended'}

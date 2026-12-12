@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "0522011738ecd4b97062cbcbdced4528bce7ba0501515bf13f4dfe289351018f",
+  "hash": "bee04757218d283c6270cc7b5a8ff787c5c42544fd3b0229748fa93b09dc295c",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -940,7 +940,17 @@
       },
       "isCore": true,
       "name": "AI Chat (ACP)",
-      "relationships": {},
+      "relationships": {
+        "project->software-project/out": {
+          "cardinality": "one",
+          "description": "The software project whose checkout this chat's sessions run in",
+          "direction": "out",
+          "name": "project",
+          "reverseCardinality": "many",
+          "reverseName": "acp_chats",
+          "targetType": "software-project"
+        }
+      },
       "schemaVersion": 1
     },
     "ai-chat-message": {

@@ -17,9 +17,9 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open as openDialog } from '@tauri-apps/plugin-dialog';
   import PtyTerminal from '$lib/components/agent/pty-terminal.svelte';
-  import { backendAdapter } from '$lib/services/backend-adapter';
+  import ProjectFolderFields from '$lib/components/agent/project-folder-fields.svelte';
+  import { loadSoftwareProjects } from '$lib/services/software-projects';
   import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
   import type { AiChatPtyNode } from '$lib/types/ai-chat-node';
   import type { SoftwareProjectNode } from '$lib/types/software-project-node';
@@ -141,34 +141,9 @@
 
   async function loadProjects(): Promise<void> {
     try {
-      const nodes = await backendAdapter.queryNodes({ nodeType: 'software-project' });
-      // The daemon returns software projects and the types that extend
-      // them, each of which a launch accepts.
-      projects = Array.isArray(nodes) ? (nodes as unknown as SoftwareProjectNode[]) : [];
+      projects = await loadSoftwareProjects();
     } catch (e) {
       log.warn('Failed to load projects', e);
-    }
-  }
-
-  function selectProject(id: string): void {
-    selectedProjectId = id;
-    projectFolder = projects.find((project) => project.id === id)?.checkoutPath ?? '';
-    error = null;
-  }
-
-  async function browseForFolder(): Promise<void> {
-    try {
-      const picked = await openDialog({
-        directory: true,
-        multiple: false,
-        title: 'Choose the project folder',
-        defaultPath: projectFolder.trim() || undefined,
-      });
-      if (typeof picked === 'string') {
-        projectFolder = picked;
-      }
-    } catch (e) {
-      log.warn('Failed to choose a project folder', e);
     }
   }
 
@@ -397,56 +372,14 @@
         {/if}
       {/if}
 
-      <div class="field">
-        <label class="field-label" for="project-select">Project</label>
-        <select
-          id="project-select"
-          class="field-select"
-          value={selectedProjectId}
-          onchange={(event) => selectProject(event.currentTarget.value)}
-          disabled={launching}
-        >
-          <option value="">No project</option>
-          {#each projects as project (project.id)}
-            <option value={project.id}>{project.title ?? project.content}</option>
-          {/each}
-        </select>
-        <p class="field-hint">
-          {#if selectedProject}
-            The session runs in the project's folder on this machine.
-          {:else}
-            Without a project the session runs in a private folder of its own.
-          {/if}
-        </p>
-      </div>
-
-      {#if selectedProject}
-        <div class="field">
-          <label class="field-label" for="project-folder">Folder on this machine</label>
-          <div class="folder-row">
-            <input
-              id="project-folder"
-              class="field-select folder-input"
-              type="text"
-              placeholder="/path/to/checkout"
-              autocomplete="off"
-              spellcheck="false"
-              bind:value={projectFolder}
-              disabled={launching}
-            />
-            <button class="browse-button" type="button" onclick={browseForFolder} disabled={launching}>
-              Browse…
-            </button>
-          </div>
-          <p class="field-hint">
-            {#if storedFolder}
-              Remembered for this machine only. Change it here or in the project's properties.
-            {:else}
-              Where this project's checkout is. It is remembered for this machine only.
-            {/if}
-          </p>
-        </div>
-      {/if}
+      <ProjectFolderFields
+        {projects}
+        bind:projectId={selectedProjectId}
+        bind:folder={projectFolder}
+        disabled={launching}
+        idPrefix="pty"
+        onchange={() => (error = null)}
+      />
 
       <details class="capture-section">
         <summary class="capture-summary">Session capture</summary>
@@ -664,44 +597,6 @@
   }
 
   .field-select:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .field-hint {
-    margin: 0;
-    font-size: 0.75rem;
-    color: hsl(var(--muted-foreground));
-  }
-
-  .folder-row {
-    display: flex;
-    gap: 0.5rem;
-  }
-
-  .folder-input {
-    flex: 1;
-    min-width: 0;
-    font-family: ui-monospace, monospace;
-  }
-
-  .browse-button {
-    flex-shrink: 0;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid hsl(var(--border));
-    border-radius: 0.375rem;
-    background: hsl(var(--background));
-    color: hsl(var(--foreground));
-    font-size: 0.8125rem;
-    font-family: inherit;
-    cursor: pointer;
-  }
-
-  .browse-button:hover:not(:disabled) {
-    background: hsl(var(--muted) / 0.5);
-  }
-
-  .browse-button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
   }

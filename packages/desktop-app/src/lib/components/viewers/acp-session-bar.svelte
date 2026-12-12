@@ -8,19 +8,22 @@
 
 <script lang="ts">
   import type { AiChatSessionStatus } from '$lib/types/ai-chat-node';
-  import type { AcpSessionSource } from '$lib/types/acp-session';
+  import type { AcpChatProject, AcpSessionSource } from '$lib/types/acp-session';
 
   let {
     status,
     agent,
     session,
-    hasStoredSession = false
+    hasStoredSession = false,
+    project = null
   }: {
     status: AiChatSessionStatus;
     agent: string;
     session?: AcpSessionSource;
     /** The chat holds a session id its agent can reopen. */
     hasStoredSession?: boolean;
+    /** The software project whose checkout the chat's sessions run in. */
+    project?: AcpChatProject | null;
   } = $props();
 
   const numbers = new Intl.NumberFormat('en-US');
@@ -33,6 +36,9 @@
   </span>
   {#if agent}
     <span class="acp-session-agent">{agent}</span>
+  {/if}
+  {#if project}
+    <span class="acp-session-project">{project.title}</span>
   {/if}
   {#if session?.usage}
     <span class="acp-session-usage">

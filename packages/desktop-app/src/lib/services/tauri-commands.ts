@@ -245,8 +245,15 @@ export interface AcpStartInput {
   nodeId: string;
   /** Reopen the session the node's `sessionId` names; false starts a new one. */
   resume: boolean;
+  /**
+   * The software project the session runs in, stored as the chat's project.
+   * Omit to use the chat's stored project, or its private folder when it has
+   * none. A resume refuses a project other than the stored one.
+   */
   projectId?: string | null;
   taskId?: string | null;
+  /** The project's folder on this machine, when it is being set or changed. */
+  projectFolder?: string | null;
 }
 
 export interface AcpStartResult {
