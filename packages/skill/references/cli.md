@@ -306,7 +306,7 @@ It searches one node's own content: not its properties (use `node update --prope
 
 ### Comments on a node
 
-A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count on the node itself, never the text; fetch them when what people said matters. `--comments` reads the comments on the node and on every node under it, such as the evidence on an issue's checkboxes, each one on a node under it naming that node. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
+A comment is a note on a node, kept apart from its content, and a reply answers one comment. `node get` prints a `comments:` line with the count on the node itself, never the text; fetch them when what people said matters; there is no `comment list` or `comment get`. `--comments` reads the comments on the node and on every node under it, such as the evidence on an issue's checkboxes, each one on a node under it naming that node. Commenting never changes the node, but changes a `node get` read's version. A `--quote` is text as it reads, without markdown, found exactly once; when the text loses it, `node get` shows `highlights lost:` and `--comments` marks it.
 
 ```bash
 nodespace node get <id> --comments                   # every comment on it and under it, with authors and replies
@@ -415,6 +415,8 @@ nodespace node query --content-contains "authentication" --with-root
 **Output:** JSON array of matching nodes
 
 ### Structured property query
+
+A query stops at 50 rows unless `--limit` says otherwise. A result that fills its limit says that more may exist (`limit_reached` in `--json`): raise `--limit` before concluding that nothing matches.
 
 ```bash
 nodespace query --type task --filters '[{"type":"property","operator":"equals","property":"status","value":"open"}]'
@@ -1434,7 +1436,7 @@ Manage typed relationship edges between nodes (distinct from mentions)
 
 ### `nodespace comment`
 
-Add, reply to, edit and delete the comments on a node. Read them with `node get <id> --comments`
+Add, reply to, edit and delete the comments on a node. Comments are read through the node they are on, with `node get <id> --comments`; there is no `comment list`
 
 **`nodespace comment add`** — Add a comment on the whole of a node, or with --quote on the part of its text the quote covers. The node itself is not changed
 

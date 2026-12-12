@@ -188,8 +188,9 @@ pub enum Command {
         #[command(subcommand)]
         action: commands::relationship::RelationshipAction,
     },
-    /// Add, reply to, edit and delete the comments on a node. Read them with
-    /// `node get <id> --comments`.
+    /// Add, reply to, edit and delete the comments on a node. Comments are
+    /// read through the node they are on, with `node get <id> --comments`;
+    /// there is no `comment list`.
     Comment {
         #[command(subcommand)]
         action: commands::comment::CommentAction,

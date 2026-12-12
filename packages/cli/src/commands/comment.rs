@@ -25,6 +25,32 @@ pub enum CommentAction {
     Edit(EditArgs),
     /// Delete a comment with its replies, or one reply.
     Delete(DeleteArgs),
+    /// Not a command: comments are read through their node.
+    #[command(hide = true, disable_help_flag = true)]
+    List(ReadRefusedArgs),
+    /// Not a command: comments are read through their node.
+    #[command(hide = true, disable_help_flag = true)]
+    Get(ReadRefusedArgs),
+}
+
+/// Whatever follows `comment list` or `comment get`: accepted so that the
+/// refusal, not a parse error, is what the user reads.
+#[derive(Args, Debug)]
+pub struct ReadRefusedArgs {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+    pub rest: Vec<String>,
+}
+
+/// The refusal for a read of comments that goes through no `comment` command.
+pub fn read_refusal(verb: &str, rest: &[String]) -> String {
+    let id = rest
+        .iter()
+        .find(|arg| !arg.starts_with('-'))
+        .map_or("<id>", String::as_str);
+    format!(
+        "`nodespace comment {verb}` does not exist: comments are read through the node they \
+         are on, with `nodespace node get {id} --comments`"
+    )
 }
 
 #[derive(Args, Debug)]
@@ -85,6 +111,8 @@ fn parse_quote(s: &str) -> Result<String, String> {
 
 pub async fn run(client: &mut NodeClient, action: CommentAction, json: bool) -> Result<()> {
     match action {
+        CommentAction::List(args) => anyhow::bail!(read_refusal("list", &args.rest)),
+        CommentAction::Get(args) => anyhow::bail!(read_refusal("get", &args.rest)),
         CommentAction::Add(args) => {
             let target = args.node_id.clone();
             let response = client
@@ -192,5 +220,23 @@ fn rule_error(status: tonic::Status, rpc: &str) -> anyhow::Error {
         | tonic::Code::FailedPrecondition
         | tonic::Code::Aborted => anyhow::anyhow!("{}", status.message()),
         _ => anyhow::Error::new(status).context(format!("{rpc} RPC failed")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusal_names_the_node_read_with_the_given_id() {
+        let message = read_refusal("list", &["abc-123".to_string()]);
+        assert!(message.contains("nodespace node get abc-123 --comments"));
+        assert!(message.contains("comment list"));
+    }
+
+    #[test]
+    fn refusal_without_an_id_uses_a_placeholder() {
+        let message = read_refusal("get", &["--json".to_string()]);
+        assert!(message.contains("nodespace node get <id> --comments"));
     }
 }

@@ -110,7 +110,7 @@ pub struct RunArgs {
 }
 
 pub async fn run(client: &mut NodeClient, args: QueryArgs, json: bool) -> Result<()> {
-    let response = match args.command {
+    match args.command {
         Some(QueryCommand::Run(run)) => {
             if !run.with_context && run.read.is_set() {
                 anyhow::bail!(
@@ -152,22 +152,28 @@ pub async fn run(client: &mut NodeClient, args: QueryArgs, json: bool) -> Result
                     run.read.export.as_deref(),
                 );
             }
-            return output::print_saved_query_run(&response, json);
+            output::print_saved_query_run(&response, json)
         }
-        None => client
-            .execute_query(ExecuteQueryRequest {
-                own_scope: false,
-                target_type: args
-                    .target_type
-                    .context("--type is required: the node type to query, or \"*\"")?,
-                filters_json: args.filters,
-                sorting_json: args.sorting,
-                limit: args.limit,
-            })
-            .await
-            .context("ExecuteQuery RPC failed")?
-            .into_inner(),
-    };
-
-    output::print_node_list(&response, json)
+        None => {
+            let limit = args.limit;
+            let response = client
+                .execute_query(ExecuteQueryRequest {
+                    own_scope: false,
+                    target_type: args
+                        .target_type
+                        .context("--type is required: the node type to query, or \"*\"")?,
+                    filters_json: args.filters,
+                    sorting_json: args.sorting,
+                    limit: args.limit,
+                })
+                .await
+                .context("ExecuteQuery RPC failed")?
+                .into_inner();
+            output::print_node_list_limited(
+                &response,
+                json,
+                output::query_limit_note(response.nodes.len(), limit),
+            )
+        }
+    }
 }
