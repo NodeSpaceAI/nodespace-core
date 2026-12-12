@@ -453,6 +453,49 @@ async fn search_nodes_wildcard_query_enumerates_out_of_band_node() {
     let _ = shutdown.send(());
 }
 
+/// A free-text search finds an issue, a task and a spec by the words of their
+/// titles, with and without a `node_types` filter. These types have no
+/// embeddings, so only the keyword half of the search can reach them.
+#[tokio::test]
+async fn search_nodes_free_text_finds_unembedded_types_by_title() {
+    let (mut client, node_service, shutdown, _tempdir) = spawn_test_daemon_with_embeddings().await;
+
+    let mut ids = Vec::new();
+    for node_type in ["issue", "task", "spec"] {
+        let node = nodespace_core::models::Node::new(
+            node_type.to_string(),
+            format!("Zebra routing scenarios fail on main ({node_type})"),
+            serde_json::json!({}),
+        );
+        ids.push((node_type, node.id.clone()));
+        node_service
+            .create_node(node)
+            .await
+            .expect("create_node failed");
+    }
+
+    for (node_type, id) in &ids {
+        for node_types in [vec![], vec![(*node_type).to_string()]] {
+            let response = client
+                .search_nodes(SearchRequest {
+                    query: "Zebra routing scenarios fail on main".into(),
+                    node_types: node_types.clone(),
+                    semantic: true,
+                    ..SearchRequest::default()
+                })
+                .await
+                .expect("search_nodes failed")
+                .into_inner();
+            assert!(
+                response.nodes.iter().any(|n| &n.id == id),
+                "{node_type} not found with node_types {node_types:?}"
+            );
+        }
+    }
+
+    let _ = shutdown.send(());
+}
+
 /// Empty query must behave identically to "*" on the CLI/gRPC path — no
 /// `InvalidArgument`, and both enumerate the same result set.
 #[tokio::test]

@@ -1623,7 +1623,10 @@ impl GrpcNodeService for NodeServiceImpl {
             property_filters,
             include_edges: None,
             graph_boost: None,
-            include_title_matches: None,
+            // Embeddings cover only some types, so a free-text search by the
+            // words of an issue, task or spec title would otherwise return
+            // nothing for it. The keyword half finds those by title and body.
+            include_title_matches: Some(true),
         };
 
         let output = search_ops::search_semantic(&this.node_service, &embedding_service, input)

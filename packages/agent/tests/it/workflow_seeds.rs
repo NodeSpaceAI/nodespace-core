@@ -1993,11 +1993,12 @@ fn a_question_with_no_named_owner_goes_to_created_by_or_the_user() {
     assert!(!skill.contains("creator"), "{skill}");
 }
 
-/// `nodespace search` with a query ranks by meaning, so it never returns a
-/// node of a type that is not embedded. No built-in skill sends an agent
-/// outside the app to look for one that way.
+/// `nodespace search` with a query also matches titles and bodies by their
+/// words, so it reaches a node of a type that is not embedded. Every type a
+/// built-in skill names in a search command is a real type, so the search is
+/// not left empty by a misspelt one.
 #[test]
-fn no_skill_searches_by_meaning_for_a_type_that_is_not_embedded() {
+fn every_type_a_skill_searches_for_exists() {
     let behaviors = NodeBehaviorRegistry::new();
     let mut searched = 0;
     for seed in skill_seeds() {
@@ -2015,13 +2016,9 @@ fn no_skill_searches_by_meaning_for_a_type_that_is_not_embedded() {
                 .filter(|t| !t.starts_with('<'))
             {
                 searched += 1;
-                let node = Node::new(node_type.to_string(), "Title".to_string(), json!({}));
-                let behavior = behaviors
-                    .get(node_type)
-                    .unwrap_or_else(|| panic!("{}: no type {node_type}", seed.title));
                 assert!(
-                    behavior.get_embeddable_content(&node).is_some(),
-                    "{}: `nodespace search` never returns a {node_type}",
+                    behaviors.get(node_type).is_some(),
+                    "{}: no type {node_type}",
                     seed.title
                 );
             }

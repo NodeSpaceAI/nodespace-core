@@ -593,10 +593,9 @@ pub const FIND_THEN_ACT: InteractionRule = InteractionRule {
 /// The two surfaces get the lookup from different places. The local agent is
 /// handed it: the entity tier resolves names into MENTIONED ENTITIES before
 /// the turn starts. An external agent has to run it, and the command matters:
-/// `nodespace search` ranks by meaning, so it returns records that are only
-/// similar and cannot show that a record is absent, and a task has no
-/// embedding to be found by. `node query --title-contains` is the lexical
-/// title lookup.
+/// `nodespace search` ranks by meaning beside its keyword hits, so it returns
+/// records that are only similar and cannot show that a record is absent.
+/// `node query --title-contains` is the lexical title lookup.
 ///
 /// What both surfaces share is the judgment on the result — same name, same
 /// type. The judgment is on sameness rather than emptiness because both
