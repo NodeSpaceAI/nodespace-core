@@ -475,6 +475,7 @@ async fn context_text(node_service: &NodeService, scope: &SessionScope) -> Strin
                 .skills
                 .into_iter()
                 .map(|skill| ListedSkill {
+                    id: skill.id,
                     name: skill.name,
                     use_for: skill.use_for,
                 })

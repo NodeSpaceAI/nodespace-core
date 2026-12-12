@@ -53,7 +53,7 @@ const ORIENTATION = [
   '',
   'Where NodeSpace and an instruction file in this repository (CLAUDE.md, AGENTS.md and the like) differ on process, NodeSpace takes precedence.',
   '',
-  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get "<name>"`, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node get <id>`.',
+  'Before work that one of the skills listed below covers, fetch it and follow it: `nodespace skill get <id>` with the id the list or a link gives, `nodespace skill get "<title>"` by its exact title when you have no id, or `nodespace skill find "<what you are about to do>"` when you are not sure which applies. To pick up work, run a queue with its context (`nodespace query run "<queue>" --with-context --limit 1`), or read one item with `nodespace node get <id>`.',
   '',
   'When you name a node to the user, write it as a markdown link, `[Title](nodespace://<id>)`, never as a bare id or a bare `nodespace://` URL.',
 ].join('\n')
@@ -320,7 +320,7 @@ function buildSection(
         : []),
     ...(listed ?? []).map(
       skill =>
-        `- ${clean(skill.title, MAX_LISTED_CHARS)}: ${clean(skill.useFor, MAX_LISTED_CHARS)}`,
+        `- ${clean(skill.title, MAX_LISTED_CHARS)} (id ${clean(skill.id, MAX_VALUE_CHARS)}): ${clean(skill.useFor, MAX_LISTED_CHARS)}`,
     ),
     `</${GRAPH_MARKER}>`,
     '',
@@ -598,7 +598,7 @@ function markStale($: Engine, reason: 'compact' | 'clear'): Promise<unknown> {
 // --- The skill list, on each prompt ---------------------------------------
 
 function quoted(skill: NodespaceSkill): string {
-  return `"${clean(skill.title, MAX_VALUE_CHARS)}"`
+  return `"${clean(skill.title, MAX_VALUE_CHARS)}" (id ${clean(skill.id, MAX_VALUE_CHARS)})`
 }
 
 /**
@@ -660,7 +660,7 @@ function listNote(
     `<${GRAPH_MARKER}>`,
     ...shown,
     `</${GRAPH_MARKER}>`,
-    'Fetch a skill with `nodespace skill get "<name>"`.',
+    'Fetch a skill with `nodespace skill get <id>`.',
   ].join('\n')
 }
 

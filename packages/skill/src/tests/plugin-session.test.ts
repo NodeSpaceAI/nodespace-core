@@ -268,7 +268,7 @@ describe('a session, whichever harness it runs in', () => {
     expect(section).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(section).toContain(CONSENT_RULES);
     const marked = /<nodespace-graph-data>([\s\S]*)<\/nodespace-graph-data>/.exec(section)?.[1] ?? '';
-    expect(marked).toContain('- Implementing a task: when Implementing a task applies');
+    expect(marked).toContain('- Implementing a task (id s1): when Implementing a task applies');
     expect(marked).toContain('Project for this checkout: Widgets');
     // The shipped text stands outside the marker: it is not graph data.
     expect(marked).not.toContain('Confirmation rules');
@@ -332,7 +332,7 @@ describe('a session, whichever harness it runs in', () => {
     const section = session.section()!;
 
     expect(section.split('\n').filter(line => line.startsWith('- Skill '))).toHaveLength(100);
-    expect(section).toContain('- Skill 99: when Skill 99 applies');
+    expect(section).toContain('- Skill 99 (id s99): when Skill 99 applies');
     expect(section).not.toContain('not shown');
   });
 
@@ -453,10 +453,10 @@ describe('a session, whichever harness it runs in', () => {
     w.listVersion = 'v2';
     const note = await session.prompt();
 
-    expect(note).toContain('- Changed: "Implementing a task": now with a checklist');
+    expect(note).toContain('- Changed: "Implementing a task" (id s1): now with a checklist');
     expect(note).toContain('- Added: "Writing a spec"');
     expect(note).toContain('- Removed: "Reviewing a change"');
-    expect(session.section()).toContain('- Writing a spec:');
+    expect(session.section()).toContain('- Writing a spec (id s3):');
     expect(session.section()).not.toContain('Reviewing a change');
     // Told once: the next prompt has nothing new to say.
     expect(await session.prompt()).toBeNull();
@@ -472,7 +472,7 @@ describe('a session, whichever harness it runs in', () => {
     w.listVersion = 'v2';
 
     const note = await session.prompt();
-    expect(note).toContain('- Changed: "Implementing a task"');
+    expect(note).toContain('- Changed: "Implementing a task" (id s1)');
     expect(note).toContain('You fetched this skill earlier in this session');
   });
 
@@ -485,7 +485,7 @@ describe('a session, whichever harness it runs in', () => {
     w.listVersion = 'v2';
 
     const note = await session.prompt();
-    expect(note).toContain('- Changed: "Implementing a task": when Implementing a task applies');
+    expect(note).toContain('- Changed: "Implementing a task" (id s1): when Implementing a task applies');
     expect(note).not.toContain('Reviewing a change');
     expect(note).not.toContain('A skill changed in a way its name and listed text do not show');
   });
@@ -510,7 +510,7 @@ describe('a session, whichever harness it runs in', () => {
     w.listVersion = 'v2';
 
     const note = await session.prompt();
-    expect(note).toContain('- Changed: "Implementing a task"');
+    expect(note).toContain('- Changed: "Implementing a task" (id s1)');
     expect(note).not.toContain('You fetched this skill earlier');
   });
 
@@ -1426,7 +1426,7 @@ describe('the Pi extension', () => {
     expect(first.systemPromptOptions.sections.nodespace).toContain(ORIENTATION);
     expect(first.systemPromptOptions.sections.nodespace).toContain(CONSENT_RULES);
     expect(first.systemPromptOptions.sections.nodespace).not.toContain('Writing a spec');
-    expect(second.systemPromptOptions.sections.nodespace).toContain('- Writing a spec:');
+    expect(second.systemPromptOptions.sections.nodespace).toContain('- Writing a spec (id s3):');
     // And the change is named in the conversation, before the agent acts.
     expect(answered).toMatchObject({
       message: { customType: 'nodespace', display: true, content: expect.stringContaining('- Added: "Writing a spec"') },
@@ -1694,7 +1694,7 @@ describe('the OpenCode plugin', () => {
     expect(first[1]).toContain('[Title](nodespace://<id>)');
     expect(first[1]).toContain('never as a bare id or a bare `nodespace://` URL');
     expect(first[1]).toContain(CONSENT_RULES);
-    expect(first[1]).toContain('- Implementing a task:');
+    expect(first[1]).toContain('- Implementing a task (id s1):');
     expect(second).toEqual(first);
   });
 
@@ -1729,7 +1729,7 @@ describe('the OpenCode plugin', () => {
       text: expect.stringContaining('- Added: "Writing a spec"'),
     });
     expect(String(parts[1].id)).toMatch(/^prt/);
-    expect((await opencode.system('ses_1'))[1]).toContain('- Writing a spec:');
+    expect((await opencode.system('ses_1'))[1]).toContain('- Writing a spec (id s3):');
   });
 
   it('with the daemon unreachable says so once and adds nothing', async () => {

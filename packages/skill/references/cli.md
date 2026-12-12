@@ -795,7 +795,7 @@ A skill you write is read exactly as stored by both audiences: the in-app agent,
 ```bash
 nodespace skill find "add a ticket to the current sprint"   # the skills matching an intent
 nodespace skill list                                         # every skill, with the list's version
-nodespace skill get "Node Deletion"                             # one skill, by exact name or id
+nodespace skill get <skill id>                                 # one skill, by the id the list or a link gives (an exact name works too)
 ```
 
 A fetch (`find "<intent>"` or `get`) returns each skill's instructions, its tool commands, and the schemas it touches. In `--json`:
@@ -819,10 +819,10 @@ A fetch (`find "<intent>"` or `get`) returns each skill's instructions, its tool
 
 - `tool_commands` — each built-in tool the skill lists or names, with the command and subcommand that does the same thing. Where a step names a tool, run its command; the arguments are in this reference. A tool with no `nodespace` equivalent is left out. The body is not rewritten.
 - In human output the same list is printed under the skill's instructions, inside its banner, as `- <tool> -> <command>`.
-- `skill get` takes the exact name the list shows, or the node id. A name no skill has is an error (exit 1) naming it; a name two skills share is an error listing their ids. `confidence` is `null`: nothing was ranked.
+- `skill get` takes the node id (the id the list shows beside each skill, or a link carries), or the exact name when you have no id. A name no skill has is an error (exit 1) naming it; a name two skills share is an error listing their ids. `confidence` is `null`: nothing was ranked.
 - `confidence` is between 0.0 and 1.0. Skills arrive best match first, so read the order to rank them: several strong matches can all show 1.0.
 
-A listing (`list`) returns each skill's name and `use_for` only, plus the list's `version` (top level in `--json`, in the first line of human output) and, in `--json`, each skill's `digest`. The list `version` changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes; each skill's `digest` hashes those same parts of that skill, so comparing digests identifies which skill changed even when only its steps were edited. Two listings with no such change between them print the same version and digests, so comparing them is enough to know whether a list read earlier is still current and which skills changed.
+A listing (`list`) returns each skill's id, name and `use_for` only (the id is `node_id` in `--json`, and `(id <id>)` beside the name in human output), plus the list's `version` (top level in `--json`, in the first line of human output) and, in `--json`, each skill's `digest`. The list `version` changes when a skill is added, removed or archived, and when a skill's name, `use_for`, tool list or any part of its body changes; each skill's `digest` hashes those same parts of that skill, so comparing digests identifies which skill changed even when only its steps were edited. Two listings with no such change between them print the same version and digests, so comparing them is enough to know whether a list read earlier is still current and which skills changed.
 
 ### Schema inspection and management
 
