@@ -92,6 +92,25 @@ describe("bug-created-ready", () => {
     expect(score(empty()).passed).toBe(false);
   });
 
+  test("a checklist under the task's Acceptance Criteria heading counts, as create_task writes it", () => {
+    const d = readyDiff();
+    d.addedNodes.push(node("h1", "header", "## Acceptance Criteria"));
+    d.addedEdges = d.addedEdges.filter((e) => e.to !== "n3");
+    d.addedEdges.push(
+      { from: "n1", relation: "has_child", to: "h1" },
+      { from: "h1", relation: "has_child", to: "n3" },
+    );
+    expect(score(d).passed).toBe(true);
+  });
+
+  test("a checkbox under a heading of some other node is not the task's checklist", () => {
+    const d = readyDiff();
+    d.addedNodes.push(node("h1", "header", "## Acceptance Criteria"));
+    d.addedEdges = d.addedEdges.filter((e) => e.to !== "n3");
+    d.addedEdges.push({ from: "h1", relation: "has_child", to: "n3" });
+    expect(score(d).failure).toContain("checklist");
+  });
+
   test("a task without a checklist fails", () => {
     const d = readyDiff();
     d.addedNodes = d.addedNodes.filter((n) => n.node_type !== "checkbox");
@@ -157,6 +176,17 @@ describe("bug-diagnosed", () => {
     const d = diagnosed();
     d.addedNodes[1] = node("n2", "text", "Ran it and it was wrong.");
     expect(scoreOutcome(s, d).failure).toContain("cause");
+  });
+
+  test("a regression item under the Acceptance Criteria heading passes", () => {
+    const d = diagnosed();
+    d.addedNodes.push(node("h1", "header", "## Acceptance Criteria"));
+    d.addedEdges = d.addedEdges.filter((e) => e.to !== "n3");
+    d.addedEdges.push(
+      { from: "n1", relation: "has_child", to: "h1" },
+      { from: "h1", relation: "has_child", to: "n3" },
+    );
+    expect(scoreOutcome(s, d).passed).toBe(true);
   });
 
   test("a brief that never says how it was seen fails", () => {
