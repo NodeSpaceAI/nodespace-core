@@ -444,6 +444,128 @@ export function awaitSkillIndex(
 }
 
 /**
+ * How many of `ids` still wait for their embedding, read from the served
+ * database; `null` when that cannot be read.
+ *
+ * Counts the nodes that carry a stale embedding row. The daemon writes that
+ * row, stale, when an embeddable root is created or its embedded text changes,
+ * and clears `stale` once the debounced worker has stored the vector, so a
+ * seeded node is searchable exactly when it has no stale row. A node with no
+ * row at all is not embeddable (a task, a person, a child under its root) and
+ * is never waited for. A row that used up its retries stays stale, so the wait
+ * times out on it rather than scoring against a record search cannot find.
+ *
+ * A created node is marked before the create returns, but an update marks its
+ * root from a background task (`update_node` in core), so a seed that changes
+ * the embedded text of a reused node may be probed before the mark lands and
+ * pass on the old vector. The seeds reset only properties their types do not
+ * embed, so none hits this today; a seed that rewrites embedded text should
+ * create a new node instead.
+ *
+ * `null` rather than 0 on failure, so an unreadable database keeps the wait
+ * going instead of passing it, as `embeddedSkillCount` does for the skills.
+ */
+export function pendingEmbeddingCount(
+  dbPath: string,
+  ids: readonly string[],
+  run: (db: string, sql: string) => { exitCode: number | null; stdout: string } = (
+    db,
+    sql,
+  ) => {
+    const r = Bun.spawnSync(["sqlite3", db, sql], {
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: SKILL_PROBE_TIMEOUT_MS,
+    });
+    return { exitCode: r.exitCode, stdout: r.stdout.toString() };
+  },
+): number | null {
+  if (ids.length === 0) return 0;
+  if (!dbPath) return null;
+  // Node ids are UUIDs and type ids are slugs, so anything else is refused
+  // rather than quoted into the SQL.
+  const bad = ids.find((id) => !/^[A-Za-z0-9_-]+$/.test(id));
+  if (bad !== undefined) {
+    throw new EnvironmentError(
+      `The seed returned a node id the embedding wait cannot query: '${bad}'.`,
+      `Have the fixture's seedGroup return bare node ids (no nodespace:// prefix).`,
+    );
+  }
+  const list = ids.map((id) => `'${id}'`).join(",");
+  let r: { exitCode: number | null; stdout: string };
+  try {
+    r = run(
+      dbPath,
+      `SELECT COUNT(DISTINCT node_id) FROM embedding WHERE stale = 1 AND node_id IN (${list})`,
+    );
+  } catch {
+    // Unnarrowed for the reason given in `embeddedSkillCount`: a missing
+    // `sqlite3` throws, and the wait must stay closed rather than crash.
+    return null;
+  }
+  if (r.exitCode !== 0) return null;
+  const n = Number.parseInt(r.stdout.trim(), 10);
+  return Number.isNaN(n) ? null : n;
+}
+
+/**
+ * Block until every node a fixture's seed created or reused is embedded.
+ *
+ * A seed runs just before its chat's first turn, and embeddings run on the
+ * ~30s debounce `awaitSkillIndex` describes, so without this wait the turn's
+ * `search_semantic` finds nothing for a record that exists: measured on a
+ * purged database, a decision seeded 27s before the search came back
+ * `{"count":0}`. The scenario then fails for the harness's timing, not the
+ * model. Same timeout and poll as the skill wait.
+ */
+export function awaitSeededIndex(
+  env: EvalEnv,
+  ids: readonly string[],
+  timeoutMs: number = SKILL_INDEX_TIMEOUT_MS,
+  // Injected so the wait/timeout logic is testable without a daemon.
+  probe: (env: EvalEnv, ids: readonly string[]) => number | null = (e, seeded) =>
+    pendingEmbeddingCount(readServedDatabasePath(e), seeded),
+  sleep: (ms: number) => void = (ms) => Bun.sleepSync(ms),
+  now: () => number = Date.now,
+): void {
+  if (ids.length === 0) return;
+  const started = now();
+  let pending = probe(env, ids);
+  if (pending === 0) return;
+
+  console.error(
+    `[preflight] Seeded records not embedded yet (${pending ?? "unknown"} of ${ids.length} ` +
+      `pending). Waiting so turns do not search an index without them.`,
+  );
+
+  while (now() - started < timeoutMs) {
+    sleep(SKILL_INDEX_POLL_MS);
+    pending = probe(env, ids);
+    if (pending === 0) {
+      console.error(
+        `[preflight] Seeded records embedded after ` +
+          `${Math.round((now() - started) / 1000)}s.`,
+      );
+      return;
+    }
+  }
+
+  throw new EnvironmentError(
+    `${pending === null ? "An unknown number" : pending} of the ${ids.length} seeded ` +
+      `records still have no current embedding after ${Math.round(timeoutMs / 1000)}s, ` +
+      `so the group's turns would search an index that does not hold what was seeded.\n` +
+      `  A search for a seeded record then returns nothing, and the turn fails for the ` +
+      `harness's timing rather than for what the model did.`,
+    `Confirm the embedding worker is running and the database is the seeded one:\n` +
+      `    sqlite3 <db> "SELECT n.node_type, e.stale, e.error_count, e.last_error FROM node n\n` +
+      `      JOIN embedding e ON e.node_id=n.id WHERE e.stale=1"\n` +
+      `  Rows with a last_error mean embedding failed for them. An isolated daemon\n` +
+      `  loads no embedding model unless NODESPACED_MODEL_PATH names one; without it\n` +
+      `  the daemon log says "NLP model not found".`,
+  );
+}
+
+/**
  * The database file the daemon resolved to serve.
  *
  * Read from the daemon rather than inferred from the environment because the

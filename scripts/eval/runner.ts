@@ -27,6 +27,7 @@ import {
 import {
   abortOnEnvironment,
   assertNoModelContention,
+  awaitSeededIndex,
   awaitSkillIndex,
   formatSeedEntry,
   preflight,
@@ -1256,9 +1257,10 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
     // rethrown as one: a seed that did not run leaves every scenario in the
     // group referring to something absent, which would score as a string of
     // model failures rather than the setup fault it is.
+    let seededIds: string[] = [];
     if (fixture.seedGroup) {
       try {
-        fixture.seedGroup(env, group);
+        seededIds = fixture.seedGroup(env, group);
       } catch (e) {
         throw new EnvironmentError(
           `Group seeding failed for: ${group.map((s) => s.id).join(", ")}\n  ` +
@@ -1269,6 +1271,9 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
         );
       }
     }
+    // Outside the seed's catch: a timeout here is the embedding worker's
+    // fault, not the seed's, and keeps its own message.
+    awaitSeededIndex(env, seededIds);
 
     /**
      * Nodes this group has created so far — the only nodes whose edges are

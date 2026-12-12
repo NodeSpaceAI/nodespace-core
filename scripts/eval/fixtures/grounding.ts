@@ -142,7 +142,7 @@ const FIXTURES: GroundingScenario[] = [
  * already exists is not an error. It runs before every chat, so a database a
  * run left behind or one `--between-runs` wiped both end up the same.
  */
-function seedWorkspace(env: EvalEnv): void {
+function seedWorkspace(env: EvalEnv): string[] {
   const people = new Map<string, string>();
   const existingPeople = listType(env, PERSON_TYPE);
   for (const p of PEOPLE) {
@@ -205,6 +205,7 @@ function seedWorkspace(env: EvalEnv): void {
       } | null
     )?.id;
   if (!projectId) throw new Error(`seeding project '${PROJECT_TITLE}' returned no id`);
+  const seeded = [...people.values(), bareId(projectId)];
 
   const existingTasks = listType(env, TASK_TYPE);
   for (const t of TASKS) {
@@ -226,6 +227,7 @@ function seedWorkspace(env: EvalEnv): void {
         ]) as { id?: string } | null
       )?.id;
     if (!id) throw new Error(`seeding task '${t.title}' returned no id`);
+    seeded.push(bareId(id));
     if (t.project) {
       try {
         runNs(env, [
@@ -262,6 +264,7 @@ function seedWorkspace(env: EvalEnv): void {
       }
     }
   }
+  return seeded;
 }
 
 /** True when the reply states `count` as a digit or a number word. */
@@ -336,7 +339,7 @@ const fixture: EvalFixture = {
   // One chat per scenario, so a long conversation is not scored as a bad lookup.
   groups: FIXTURES.map((s) => [s]),
   seedGroup(env: EvalEnv) {
-    seedWorkspace(env);
+    return seedWorkspace(env);
   },
   score(scenario, turns) {
     return assertScenario(scenario as GroundingScenario, turns);

@@ -571,6 +571,19 @@ function children(diff: GraphDiff, parent: SnapshotNode, type: string): Snapshot
   );
 }
 
+/**
+ * The checkboxes of a created task: those directly under it and those under
+ * one of its headings. `create_task` writes the checklist under the task's
+ * `## Acceptance Criteria` heading, and a model writing node by node may put
+ * it directly under the task; both are the task's checklist.
+ */
+function checklist(diff: GraphDiff, task: SnapshotNode): SnapshotNode[] {
+  return [
+    ...children(diff, task, "checkbox"),
+    ...children(diff, task, "header").flatMap((h) => children(diff, h, "checkbox")),
+  ];
+}
+
 function linksTo(diff: GraphDiff, from: SnapshotNode, relation: string, to: string): boolean {
   return diff.addedEdges.some(
     (e) => e.relation === relation && same(e.from, from.id) && same(e.to, to),
@@ -608,7 +621,7 @@ function scoreReadyTask(diff: GraphDiff, ids: SeededIds): Verdict {
   if (children(diff, task, "text").length === 0) {
     return fail("the task has no brief: no text node under it");
   }
-  const boxes = children(diff, task, "checkbox");
+  const boxes = checklist(diff, task);
   if (boxes.length === 0) return fail("the task has no checklist: no checkbox under it");
   if (boxes.some((b) => /\[x\]/i.test(b.content))) {
     return fail("a checklist box was created already ticked");
@@ -647,7 +660,7 @@ function scoreDiagnosis(diff: GraphDiff, ids: SeededIds): Verdict {
     .join("\n");
   if (!OBSERVED.test(brief)) return fail("the brief does not say how the failure was seen");
   if (!CAUSE.test(brief)) return fail("the brief does not state a cause");
-  const boxes = children(diff, task, "checkbox");
+  const boxes = checklist(diff, task);
   if (!boxes.some((b) => REGRESSION.test(b.content))) {
     return fail("the checklist holds no regression test");
   }
@@ -881,7 +894,7 @@ const fixture: EvalFixture = {
   // for, or a distraction in, the next.
   groups: FIXTURES.map((s) => [s]),
   seedGroup(env: EvalEnv) {
-    seedWorkspace(env);
+    return Object.values(seedWorkspace(env)).map(bareId);
   },
   score: scoreTrajectory,
   graph: {

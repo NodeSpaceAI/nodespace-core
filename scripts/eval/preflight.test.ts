@@ -14,8 +14,10 @@ import { join } from "node:path";
 import { providerOf } from "./env.ts";
 import {
   assertNoModelContention,
+  awaitSeededIndex,
   awaitSkillIndex,
   embeddedSkillCount,
+  pendingEmbeddingCount,
   EnvironmentError,
   findModelHolders,
   parseSeedEntries,
@@ -452,6 +454,144 @@ describe("embeddedSkillCount", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// -- awaitSeededIndex / pendingEmbeddingCount ---------------------------
+//
+// A fixture seeds its records just before a chat's first turn, and their
+// embeddings land on the ~30s debounce. Without the wait, a turn's semantic
+// search returned `{"count":0}` for a decision that existed.
+
+describe("awaitSeededIndex", () => {
+  const env = {
+    nsBin: "x",
+    socket: "s",
+    log: "l",
+    model: "m",
+    timeoutMs: 1,
+    aichat: "a",
+  };
+
+  test("returns at once when nothing was seeded, without probing", () => {
+    let probes = 0;
+    awaitSeededIndex(env, [], 10_000, () => {
+      probes++;
+      return 3;
+    });
+    expect(probes).toBe(0);
+  });
+
+  test("returns at once when every seeded node is already embedded", () => {
+    let probes = 0;
+    awaitSeededIndex(env, ["a", "b"], 10_000, () => {
+      probes++;
+      return 0;
+    });
+    expect(probes).toBe(1);
+  });
+
+  test("waits for seeded nodes that are embedded late, then proceeds", () => {
+    const pending = [2, 1, 0];
+    let i = 0;
+    let slept = 0;
+    const asked: Array<readonly string[]> = [];
+    awaitSeededIndex(
+      env,
+      ["a", "b"],
+      60_000,
+      (_e, ids) => {
+        asked.push(ids);
+        return pending[Math.min(i++, pending.length - 1)]!;
+      },
+      () => {
+        slept++;
+      },
+    );
+    expect(slept).toBe(2);
+    expect(asked.every((ids) => ids.join() === "a,b")).toBe(true);
+  });
+
+  test("refuses when a seeded node is never embedded", () => {
+    let t = 0;
+    expect(() =>
+      awaitSeededIndex(
+        env,
+        ["a", "b"],
+        10_000,
+        () => 1,
+        () => {
+          t += 4_000;
+        },
+        () => t,
+      ),
+    ).toThrow(/1 of the 2 seeded records still have no current embedding after 10s/);
+  });
+
+  test("an unreadable database keeps waiting and then refuses, never passes", () => {
+    let t = 0;
+    let err: unknown;
+    try {
+      awaitSeededIndex(
+        env,
+        ["a"],
+        10_000,
+        () => null,
+        () => {
+          t += 4_000;
+        },
+        () => t,
+      );
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(EnvironmentError);
+    expect(String((err as Error).message)).toMatch(/An unknown number of the 1 seeded records/);
+  });
+});
+
+describe("pendingEmbeddingCount", () => {
+  test("counts only the given nodes that still have a stale row", () => {
+    // `n1` is embedded, `n2` waits, `n3` is not embeddable (no row), and
+    // `other` waits but was not seeded by this group.
+    const dir = mkdtempSync(join(tmpdir(), "preflight-"));
+    const db = join(dir, "test.db");
+    try {
+      const sql =
+        "CREATE TABLE embedding (node_id TEXT, stale INTEGER);" +
+        "INSERT INTO embedding VALUES ('n1',0),('n2',1),('n2',1),('other',1);";
+      expect(Bun.spawnSync(["sqlite3", db, sql]).exitCode).toBe(0);
+      expect(pendingEmbeddingCount(db, ["n1", "n2", "n3"])).toBe(1);
+      expect(pendingEmbeddingCount(db, ["n1", "n3"])).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("nothing seeded is nothing pending, without a query", () => {
+    let ran = false;
+    const n = pendingEmbeddingCount("/db", [], () => {
+      ran = true;
+      return { exitCode: 0, stdout: "5\n" };
+    });
+    expect(n).toBe(0);
+    expect(ran).toBe(false);
+  });
+
+  test("an unreadable database is unknown, not zero", () => {
+    expect(pendingEmbeddingCount("", ["a"])).toBeNull();
+    expect(pendingEmbeddingCount("/db", ["a"], () => ({ exitCode: 1, stdout: "" }))).toBeNull();
+    expect(pendingEmbeddingCount("/db", ["a"], () => ({ exitCode: 0, stdout: "oops" }))).toBeNull();
+    expect(
+      pendingEmbeddingCount("/db", ["a"], () => {
+        throw new Error("Executable not found in $PATH: sqlite3");
+      }),
+    ).toBeNull();
+  });
+
+  test("refuses an id it would have to quote into the SQL", () => {
+    expect(() => pendingEmbeddingCount("/db", ["a' OR 1=1 --"])).toThrow(EnvironmentError);
+    expect(() => pendingEmbeddingCount("/db", ["nodespace://abc"])).toThrow(/cannot query: 'nodespace:\/\/abc'/);
   });
 });
 
