@@ -34,26 +34,53 @@ function mockTauriEnvironment(isTauri: boolean) {
 }
 
 describe('Tauri System Commands - API Surface', () => {
-  describe('ACP stubs (transport removed ahead of PTY rewrite)', () => {
-    it('acpListAgents resolves to an empty array', async () => {
-      await expect(tauriCommands.acpListAgents()).resolves.toEqual([]);
+  describe('ACP session commands', () => {
+    beforeEach(() => {
+      mockInvoke.mockReset();
+      mockInvoke.mockResolvedValue(undefined);
     });
 
-    it('acpStartSession resolves to a pending pty-session placeholder id', async () => {
-      const result = await tauriCommands.acpStartSession('claude');
-      expect(result).toMatch(/^pty-session-pending-\d+$/);
+    it('acpStartSession invokes start_acp_session with its input', async () => {
+      const input = { nodeId: 'chat-1', resume: true };
+      await tauriCommands.acpStartSession(input);
+      expect(mockInvoke).toHaveBeenCalledWith('start_acp_session', { input });
     });
 
-    it('acpSendMessage resolves to undefined', async () => {
-      await expect(tauriCommands.acpSendMessage('session-1', 'hi')).resolves.toBeUndefined();
+    it('the controls name the chat', async () => {
+      await tauriCommands.acpSendPrompt('chat-1', 'hi');
+      await tauriCommands.acpCancelTurn('chat-1');
+      await tauriCommands.acpEndSession('chat-1');
+      expect(mockInvoke).toHaveBeenCalledWith('send_acp_prompt', { nodeId: 'chat-1', text: 'hi' });
+      expect(mockInvoke).toHaveBeenCalledWith('cancel_acp_turn', { nodeId: 'chat-1' });
+      expect(mockInvoke).toHaveBeenCalledWith('end_acp_session', { nodeId: 'chat-1' });
     });
 
-    it('acpEndSession resolves to undefined', async () => {
-      await expect(tauriCommands.acpEndSession('session-1')).resolves.toBeUndefined();
+    it('acpAnswerPermission sends the request id as text and a null option to cancel', async () => {
+      await tauriCommands.acpAnswerPermission('chat-1', '18446744073709551615', null);
+      expect(mockInvoke).toHaveBeenCalledWith('answer_acp_permission', {
+        nodeId: 'chat-1',
+        requestId: '18446744073709551615',
+        optionId: null
+      });
     });
 
-    it('acpRefreshAgents resolves to an empty array', async () => {
-      await expect(tauriCommands.acpRefreshAgents()).resolves.toEqual([]);
+    it('acpStreamSession and acpStopStateStream pass the channel and the stream id', async () => {
+      const channel = new MockChannel<tauriCommands.AcpStateMessage>();
+      await tauriCommands.acpStreamSession(
+        'chat-1',
+        channel as unknown as Parameters<typeof tauriCommands.acpStreamSession>[1]
+      );
+      await tauriCommands.acpStopStateStream('stream-1');
+      expect(mockInvoke).toHaveBeenCalledWith('stream_acp_session', {
+        nodeId: 'chat-1',
+        onState: channel
+      });
+      expect(mockInvoke).toHaveBeenCalledWith('stop_acp_state_stream', { streamId: 'stream-1' });
+    });
+
+    it('acpCheckAgents invokes check_acp_agents', async () => {
+      await tauriCommands.acpCheckAgents();
+      expect(mockInvoke).toHaveBeenCalledWith('check_acp_agents');
     });
   });
 

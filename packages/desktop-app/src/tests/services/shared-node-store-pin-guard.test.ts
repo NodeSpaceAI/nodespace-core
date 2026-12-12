@@ -91,6 +91,8 @@ const REACHABLE_WITHOUT_PIN: Record<string, string> = {
     "Reads the viewer's own nodeId — the open tab root.",
   'lib/components/viewers/ai-chat-acp-node-viewer.svelte':
     "Reads the viewer's own nodeId — the open tab root, same as ai-chat-native-node-viewer.svelte.",
+  'lib/components/viewers/ai-chat-acp-live-viewer.svelte':
+    "Reads the session id of its own nodeId — the open tab root it wraps ai-chat-acp-node-viewer.svelte for.",
   'lib/components/viewers/ai-chat-header.svelte':
     "Reads the title of its viewer's own nodeId, same as the chat viewers that host it.",
   'lib/components/viewers/ai-chat-pty-session.svelte':

@@ -43,7 +43,7 @@ def readmsg():
     l = sys.stdin.readline()
     if not l: sys.exit(0)
     m = json.loads(l); note("recv", m); return m
-note("boot", {"pid": os.getpid(), "cwd": os.getcwd(), "cwdmode": os.stat(".").st_mode & 0o777,
+note("boot", {"pid": os.getpid(), "cwd": os.getcwd(), "cwdmode": os.stat(".").st_mode & 0o777, "home": os.environ.get("HOME"),
     "env": sorted(k for k in os.environ if k in ("ACP_TOKEN", "NS_ACP_INHERITED", "DECLARED", "PATH", "HOME"))})
 if mode == "stderrflood": sys.stderr.write("x" * 5000000); sys.stderr.flush()
 prompt_id = None
@@ -140,12 +140,20 @@ for line in sys.stdin:
         if mode == "initwrongid": reply(99, {"protocolVersion": 1})
         if mode == "initrequests":
             out({"jsonrpc": "2.0", "id": 300, "method": "fs/read_text_file", "params": {}}); readmsg()
-        reply(i, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}},
+        caps = {"loadSession": mode != "noload", "_meta": {"fake": {"systemPrompt": {"append": True}}}}
+        if mode not in ("loadonly", "noload"): caps["sessionCapabilities"] = {"resume": {}}
+        reply(i, {"protocolVersion": 1, "agentCapabilities": caps,
                   "authMethods": [{"id": "login", "name": "Login"}], "agentInfo": {"name": "fake", "version": "1.2"}})
     elif method == "session/new":
         if mode == "needauth": error(i, -32000, "Authentication required"); continue
         if mode == "nosid": reply(i, {}); continue
         reply(i, {"sessionId": SID})
+    elif method == "session/resume":
+        if mode == "otherresume": reply(i, {"sessionId": "someone-else"}); continue
+        reply(i, {})
+    elif method == "session/load":
+        for n in range(5): chunk("old %d" % n, m["params"]["sessionId"])
+        reply(i, {})
     elif method == "session/prompt":
         turn(i)
     elif method == "session/cancel":
@@ -342,7 +350,14 @@ impl Fixture {
         mode: &str,
         limits: AcpLimits,
     ) -> Result<(AcpSession, Receiver<AcpEvent>), AcpError> {
-        AcpSession::start(&self.launch(mode), &store(), daemon_env, limits).await
+        AcpSession::start(
+            &self.launch(mode),
+            &SessionSetup::default(),
+            &store(),
+            daemon_env,
+            limits,
+        )
+        .await
     }
 
     fn log(&self) -> Vec<(String, Value)> {
@@ -536,18 +551,39 @@ async fn a_launch_that_repeats_or_misnames_an_environment_entry_is_refused() {
     let f = fixture();
     let mut launch = f.launch("ok");
     launch.daemon_env = vec!["DECLARED".into()];
-    let e = AcpSession::start(&launch, &store(), daemon_env, limits()).await;
+    let e = AcpSession::start(
+        &launch,
+        &SessionSetup::default(),
+        &store(),
+        daemon_env,
+        limits(),
+    )
+    .await;
     assert!(matches!(e, Err(AcpError::Launch(_))));
     let mut launch = f.launch("ok");
     launch.literal_env.push(("PATH".into(), "/".into()));
     assert!(matches!(
-        AcpSession::start(&launch, &store(), daemon_env, limits()).await,
+        AcpSession::start(
+            &launch,
+            &SessionSetup::default(),
+            &store(),
+            daemon_env,
+            limits()
+        )
+        .await,
         Err(AcpError::Launch(_))
     ));
     let mut launch = f.launch("ok");
     launch.literal_env.push(("BAD NAME".into(), "x".into()));
     assert!(matches!(
-        AcpSession::start(&launch, &store(), daemon_env, limits()).await,
+        AcpSession::start(
+            &launch,
+            &SessionSetup::default(),
+            &store(),
+            daemon_env,
+            limits()
+        )
+        .await,
         Err(AcpError::Launch(_))
     ));
     assert!(!f.log.exists(), "nothing was started");
@@ -923,7 +959,7 @@ async fn an_agent_that_ignores_cancel_is_stopped_after_the_grace_period() {
     assert!(matches!(next(&mut rx).await, AcpEvent::Update(_)));
     session.cancel().await.unwrap();
     let events = until_end(&mut rx).await;
-    assert!(fault_text(&events).contains("after it was cancelled"));
+    assert!(fault_text(&events).contains("of the cancel, so it was stopped; resume the session"));
     assert!(gone(f.pid()).await);
     assert_eq!(session.prompt("x").await, Err(AcpError::Closed));
 }
@@ -1243,7 +1279,14 @@ async fn a_reader_that_stops_reading_events_ends_the_session() {
 /// that says `says`, before any credential was read and before anything ran.
 async fn refused_before_any_read(f: &Fixture, launch: &AcpLaunch, says: &str) {
     let (secrets, reads) = counted();
-    let result = AcpSession::start(launch, &secrets, daemon_env, limits()).await;
+    let result = AcpSession::start(
+        launch,
+        &SessionSetup::default(),
+        &secrets,
+        daemon_env,
+        limits(),
+    )
+    .await;
     let Err(AcpError::NotApproved(why)) = result else {
         panic!("not refused: {:?}", result.err());
     };
@@ -1329,7 +1372,14 @@ async fn a_program_whose_content_changed_since_the_confirmation_gets_no_credenti
         "#!/bin/sh\necho changed >/dev/null\nexec python3 \"$@\"\n",
     )
     .unwrap();
-    let result = AcpSession::start(&launch, &secrets, daemon_env, limits()).await;
+    let result = AcpSession::start(
+        &launch,
+        &SessionSetup::default(),
+        &secrets,
+        daemon_env,
+        limits(),
+    )
+    .await;
     let Err(AcpError::NotApproved(why)) = result else {
         panic!("not refused: {:?}", result.err());
     };
@@ -1342,9 +1392,15 @@ async fn a_confirmed_program_gets_the_credential() {
     let (f, g) = (fixture(), gate().await);
     let (secrets, reads) = counted();
     let launch = f.approved(&g, "ok", acp_token()).await;
-    let (session, _rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
-        .await
-        .unwrap();
+    let (session, _rx) = AcpSession::start(
+        &launch,
+        &SessionSetup::default(),
+        &secrets,
+        daemon_env,
+        limits(),
+    )
+    .await
+    .unwrap();
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(f.boot()["env"]
         .as_array()
@@ -1361,9 +1417,15 @@ async fn a_credential_is_removed_from_the_raw_bytes_before_anything_is_parsed() 
     secrets.set("tok", "TOKENVALUE-123").unwrap();
     let g = gate().await;
     let launch = f.approved(&g, "echosecret", acp_token()).await;
-    let (session, mut rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
-        .await
-        .unwrap();
+    let (session, mut rx) = AcpSession::start(
+        &launch,
+        &SessionSetup::default(),
+        &secrets,
+        daemon_env,
+        limits(),
+    )
+    .await
+    .unwrap();
     assert!(f.boot()["env"]
         .as_array()
         .unwrap()
@@ -1391,6 +1453,7 @@ async fn a_hung_credential_store_ends_startup_at_the_limit_before_anything_runs(
     let launch = f.approved(&g, "ok", acp_token()).await;
     let result = AcpSession::start(
         &launch,
+        &SessionSetup::default(),
         &secrets,
         daemon_env,
         AcpLimits {
@@ -1418,9 +1481,15 @@ async fn a_credential_sent_as_json_escapes_is_removed_from_every_surfaced_string
     secrets.set("tok", token).unwrap();
     let g = gate().await;
     let launch = f.approved(&g, "escaped", acp_token()).await;
-    let (session, mut rx) = AcpSession::start(&launch, &secrets, daemon_env, limits())
-        .await
-        .unwrap();
+    let (session, mut rx) = AcpSession::start(
+        &launch,
+        &SessionSetup::default(),
+        &secrets,
+        daemon_env,
+        limits(),
+    )
+    .await
+    .unwrap();
     session.prompt("hi").await.unwrap();
     let mut events = Vec::new();
     loop {
@@ -1500,4 +1569,211 @@ async fn the_idle_clock_does_not_run_while_a_permission_waits_and_restarts_when_
         })
     );
     session.close().await;
+}
+
+// -- descriptors, the agent's home, context and resume ---------------------
+
+/// A descriptor for the fake agent: a third agent is this and no new code.
+fn fake_descriptor(f: &Fixture, mode: &str) -> AcpAgentDescriptor {
+    AcpAgentDescriptor {
+        id: "fake".into(),
+        name: "Fake".into(),
+        binary: "python3".into(),
+        args: vec![
+            f.script.display().to_string(),
+            mode.into(),
+            f.log.display().to_string(),
+        ],
+        env: vec![("DECLARED".into(), "yes".into())],
+        login: vec![".fake/login.json".into()],
+        login_command: "fake login".into(),
+        system_prompt_meta: Some(vec!["fake".into(), "systemPrompt".into(), "append".into()]),
+    }
+}
+
+fn nodespace_mcp() -> McpServer {
+    McpServer {
+        name: "nodespace".into(),
+        command: "/usr/local/bin/nodespace".into(),
+        args: vec!["mcp".into()],
+        env: vec![("NODESPACE_DATABASE".into(), "db-1".into())],
+    }
+}
+
+/// The session request the fake received (`session/new`, `session/resume`
+/// or `session/load`).
+fn opened_with(f: &Fixture) -> Value {
+    f.received()
+        .into_iter()
+        .find(|m| {
+            m["method"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("session/") && m != "session/prompt")
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_third_agent_needs_only_a_descriptor_and_runs_in_its_own_home_and_folder() {
+    let f = fixture();
+    let person = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(person.path().join(".fake")).unwrap();
+    std::fs::write(person.path().join(".fake/login.json"), "{}").unwrap();
+    std::fs::create_dir_all(person.path().join(".config/fake")).unwrap();
+    let homes = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let folder_path = folder.path().canonicalize().unwrap();
+
+    let agent = fake_descriptor(&f, "ok");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let availability = agent.availability(&path, person.path());
+    assert!(availability.login_found);
+    let program = availability
+        .program
+        .clone()
+        .expect("python3 is on the PATH");
+    assert!(program.is_absolute(), "the program is pinned to its path");
+    let home = AgentHome::prepare(homes.path(), "s1", person.path(), &agent.login).unwrap();
+    let home_path = home.path().to_path_buf();
+    let launch = agent.launch(&program, folder_path.clone(), &home);
+    let setup = SessionSetup {
+        mcp_servers: vec![nodespace_mcp()],
+        system_prompt: Some(SystemPromptAppend {
+            text: "# NodeSpace".into(),
+            meta_path: agent.system_prompt_meta.clone().unwrap(),
+        }),
+        resume: None,
+    };
+    let (session, mut rx) = AcpSession::start(&launch, &setup, &store(), daemon_env, limits())
+        .await
+        .unwrap();
+    assert_eq!(session.info().opened, Opened::New);
+    assert!(session.info().system_prompt_taken);
+    session.prompt("hi").await.unwrap();
+    until_end(&mut rx).await;
+
+    let boot = f.boot();
+    assert_eq!(boot["cwd"].as_str().unwrap(), folder_path.to_str().unwrap());
+    assert_eq!(boot["home"].as_str().unwrap(), home_path.to_str().unwrap());
+    let opened = opened_with(&f);
+    assert_eq!(opened["method"], "session/new");
+    assert_eq!(
+        opened["params"]["_meta"]["fake"]["systemPrompt"]["append"],
+        "# NodeSpace"
+    );
+    assert_eq!(
+        opened["params"]["mcpServers"],
+        json!([{"name": "nodespace", "command": "/usr/local/bin/nodespace", "args": ["mcp"],
+                "env": [{"name": "NODESPACE_DATABASE", "value": "db-1"}]}])
+    );
+    assert!(
+        !home_path.join(".config").exists(),
+        "only the login is linked"
+    );
+    session.close().await;
+    home.release();
+    assert!(std::fs::symlink_metadata(home_path.join(".fake/login.json")).is_err());
+    assert!(person.path().join(".fake/login.json").exists());
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_advertise_the_append_is_not_sent_one() {
+    let f = fixture();
+    let setup = SessionSetup {
+        system_prompt: Some(SystemPromptAppend {
+            text: "# NodeSpace".into(),
+            meta_path: vec!["other".into(), "append".into()],
+        }),
+        ..SessionSetup::default()
+    };
+    let (session, _rx) = AcpSession::start(&f.launch("ok"), &setup, &store(), daemon_env, limits())
+        .await
+        .unwrap();
+    assert!(!session.info().system_prompt_taken);
+    assert!(opened_with(&f)["params"].get("_meta").is_none());
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_resume_reopens_the_stored_session_by_id_without_replay() {
+    let f = fixture();
+    let setup = SessionSetup {
+        resume: Some("sess-1".into()),
+        ..SessionSetup::default()
+    };
+    let (session, mut rx) =
+        AcpSession::start(&f.launch("ok"), &setup, &store(), daemon_env, limits())
+            .await
+            .unwrap();
+    assert_eq!(session.info().opened, Opened::Resumed);
+    assert_eq!(session.info().session_id, "sess-1");
+    let opened = opened_with(&f);
+    assert_eq!(opened["method"], "session/resume");
+    assert_eq!(opened["params"]["sessionId"], "sess-1");
+    session.prompt("again").await.unwrap();
+    let events = until_end(&mut rx).await;
+    assert!(matches!(
+        events.last(),
+        Some(AcpEvent::TurnEnded {
+            stop_reason: StopReason::EndTurn
+        })
+    ));
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_load_discards_the_replayed_history() {
+    let f = fixture();
+    let setup = SessionSetup {
+        resume: Some("sess-1".into()),
+        ..SessionSetup::default()
+    };
+    let (session, mut rx) = AcpSession::start(
+        &f.launch("loadonly"),
+        &setup,
+        &store(),
+        daemon_env,
+        limits(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(session.info().opened, Opened::Loaded);
+    assert_eq!(opened_with(&f)["method"], "session/load");
+    session.close().await;
+    while let Some(event) = rx.recv().await {
+        assert!(
+            !matches!(event, AcpEvent::Update(_)),
+            "a replayed update was reported: {event:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_reopen_or_reopens_another_session_is_refused() {
+    let f = fixture();
+    let setup = SessionSetup {
+        resume: Some("sess-1".into()),
+        ..SessionSetup::default()
+    };
+    let refused =
+        AcpSession::start(&f.launch("noload"), &setup, &store(), daemon_env, limits()).await;
+    assert!(
+        matches!(refused, Err(AcpError::NotResumable)),
+        "{:?}",
+        refused.err()
+    );
+    let f = fixture();
+    let other = AcpSession::start(
+        &f.launch("otherresume"),
+        &setup,
+        &store(),
+        daemon_env,
+        limits(),
+    )
+    .await;
+    assert!(
+        matches!(other, Err(AcpError::Protocol(_))),
+        "{:?}",
+        other.err()
+    );
 }

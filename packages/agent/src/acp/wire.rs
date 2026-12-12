@@ -93,10 +93,15 @@ pub enum AcpError {
     Timeout(&'static str, u64),
     #[error("the agent broke the protocol: {0}")]
     Protocol(String),
+    /// The agent answered a call of the handshake with an error.
+    #[error("the agent could not do {0} ({1}): {2}")]
+    Refused(&'static str, i64, String),
     #[error("the agent needs a sign-in: {0}")]
     AuthRequired(String),
     #[error("the agent exited")]
     AgentExited,
+    #[error("the agent cannot reopen a stored session")]
+    NotResumable,
     #[error("the agent went over a limit: {0}")]
     Limit(String),
     #[error("the session has ended")]

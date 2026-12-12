@@ -1,7 +1,9 @@
 <!--
   AcpSessionBar - the state of an ACP chat's session: active or ended, the
   agent, context usage, and the controls the session supports (stop the turn,
-  end, resume). The state is text; a live region announces a change.
+  end, resume, start a new session). Resume is offered only for a chat that
+  holds a session to reopen. The state is text; a live region announces a
+  change.
 -->
 
 <script lang="ts">
@@ -11,11 +13,14 @@
   let {
     status,
     agent,
-    session
+    session,
+    hasStoredSession = false
   }: {
     status: AiChatSessionStatus;
     agent: string;
     session?: AcpSessionSource;
+    /** The chat holds a session id its agent can reopen. */
+    hasStoredSession?: boolean;
   } = $props();
 
   const numbers = new Intl.NumberFormat('en-US');
@@ -40,14 +45,27 @@
       Stop
     </button>
   {/if}
-  {#if active && session?.endSession}
+  {#if active && session?.endSession && session.running !== false}
     <button type="button" class="acp-session-button" onclick={() => void session.endSession?.()}>
       End session
     </button>
   {/if}
-  {#if !active && session?.resumeSession}
-    <button type="button" class="acp-session-button" onclick={() => void session.resumeSession?.()}>
+  {#if !active && hasStoredSession && session?.resumeSession}
+    <button
+      type="button"
+      class="acp-session-button"
+      onclick={() => void session.resumeSession?.().catch(() => {})}
+    >
       Resume session
+    </button>
+  {/if}
+  {#if !active && session?.startSession}
+    <button
+      type="button"
+      class="acp-session-button"
+      onclick={() => void session.startSession?.().catch(() => {})}
+    >
+      New session
     </button>
   {/if}
 </div>

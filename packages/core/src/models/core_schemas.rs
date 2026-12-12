@@ -1496,7 +1496,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     friendly_name: "Session id".to_string(),
                     field_type: crate::models::SchemaFieldType::Text,
                     local_only: true,
-                    // System field: written only by the ACP chat engine; no writer exists yet, so no node holds a value.
+                    // System field: written only by the ACP session writer in the daemon.
                     protection: SchemaProtectionLevel::System,
                     core_values: None,
                     user_values: None,
@@ -1656,7 +1656,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     friendly_name: "Tool call id".to_string(),
                     field_type: crate::models::SchemaFieldType::Text,
                     local_only: false,
-                    // System field: written only by the ACP chat engine; no writer exists yet, so no node holds a value.
+                    // System field: written only by the ACP session writer in the daemon.
                     protection: SchemaProtectionLevel::System,
                     core_values: None,
                     user_values: None,
@@ -1676,7 +1676,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     friendly_name: "Tool title".to_string(),
                     field_type: crate::models::SchemaFieldType::Text,
                     local_only: false,
-                    // System field: written only by the ACP chat engine; no writer exists yet, so no node holds a value.
+                    // System field: written only by the ACP session writer in the daemon.
                     protection: SchemaProtectionLevel::System,
                     core_values: None,
                     user_values: None,
@@ -1696,7 +1696,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     friendly_name: "Tool kind".to_string(),
                     field_type: crate::models::SchemaFieldType::Enum,
                     local_only: false,
-                    // System field: written only by the ACP chat engine; no writer exists yet, so no node holds a value.
+                    // System field: written only by the ACP session writer in the daemon.
                     protection: SchemaProtectionLevel::System,
                     core_values: Some(enum_values(&AiChatToolKind::ALL, AiChatToolKind::as_str)),
                     user_values: Some(vec![]),
@@ -1716,7 +1716,7 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     friendly_name: "Tool status".to_string(),
                     field_type: crate::models::SchemaFieldType::Enum,
                     local_only: false,
-                    // System field: written only by the ACP chat engine; no writer exists yet, so no node holds a value.
+                    // System field: written only by the ACP session writer in the daemon.
                     protection: SchemaProtectionLevel::System,
                     core_values: Some(enum_values(&AiChatToolStatus::ALL, AiChatToolStatus::as_str)),
                     user_values: Some(vec![]),

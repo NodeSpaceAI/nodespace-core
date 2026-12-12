@@ -14,12 +14,18 @@
 //! events. Writing them to the graph, the gRPC surface and the viewer are other
 //! layers.
 
+mod agents;
+pub mod context;
 mod engine;
 mod events;
 mod launch;
 mod wire;
 
-pub use engine::{AcpSession, PermissionChoice, SessionInfo};
+pub use agents::{acp_agent, acp_agents, AcpAgentDescriptor, AcpAvailability, AgentHome};
+pub use engine::{
+    AcpSession, McpServer, Opened, PermissionChoice, Redactor, SessionInfo, SessionSetup,
+    SystemPromptAppend,
+};
 pub use events::{
     AcpEvent, AcpUpdate, EndReason, PermissionOption, PermissionOptionKind, PermissionRequest,
     PermissionResolution, StopReason, ToolKind, ToolStatus,

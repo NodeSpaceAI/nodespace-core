@@ -234,6 +234,7 @@ impl RemoteToolRunner for CliRunner {
             &self.daemon_env,
             &credentials,
             Stdio::null(),
+            super::process::Place::default(),
         )?;
         drop(credentials);
         let Isolated { guard, child, .. } = &mut process;

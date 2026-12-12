@@ -556,9 +556,412 @@ pub async fn check_agent_availability(
     Ok(CheckAvailabilityResult { agents })
 }
 
+// ---------------------------------------------------------------------------
+// ACP sessions
+// ---------------------------------------------------------------------------
+
+/// Bound on `StartAcpSession`: the daemon starts the agent and waits for its
+/// handshake, which its own startup limit (60 seconds) bounds.
+const ACP_START_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// Bound on `EndAcpSession`: the daemon waits up to ten seconds for the agent
+/// to stop.
+const ACP_END_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Bound on the other unary ACP calls, which hand a command to the session
+/// and return.
+const ACP_RPC_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAcpSessionInput {
+    /// The `ai-chat-acp` node the session is for.
+    pub node_id: String,
+    /// Reopen the session the node's `session_id` names; false starts a new one.
+    pub resume: bool,
+    pub project_id: Option<String>,
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAcpSessionResult {
+    pub session_id: String,
+    pub working_dir: String,
+    pub resumed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpPermissionOptionFrame {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// A pending permission request. `request_id` is the daemon's `u64` as a
+/// decimal string, so it survives a JavaScript number.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpPermissionRequestFrame {
+    pub request_id: String,
+    pub tool_call_id: String,
+    pub tool_title: String,
+    pub tool_kind: String,
+    pub options: Vec<AcpPermissionOptionFrame>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpUsageFrame {
+    pub used: u64,
+    pub size: u64,
+}
+
+/// One snapshot of a session's live state, as the daemon streams it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpSessionStateFrame {
+    pub running: bool,
+    pub turn_running: bool,
+    pub pending_permission: Option<AcpPermissionRequestFrame>,
+    pub usage: Option<AcpUsageFrame>,
+    pub error: Option<String>,
+}
+
+impl From<nodespace_proto::nodespace::AcpSessionState> for AcpSessionStateFrame {
+    fn from(state: nodespace_proto::nodespace::AcpSessionState) -> Self {
+        Self {
+            running: state.running,
+            turn_running: state.turn_running,
+            pending_permission: state.pending_permission.map(|p| AcpPermissionRequestFrame {
+                request_id: p.request_id.to_string(),
+                tool_call_id: p.tool_call_id,
+                tool_title: p.tool_title,
+                tool_kind: p.tool_kind,
+                options: p
+                    .options
+                    .into_iter()
+                    .map(|o| AcpPermissionOptionFrame {
+                        option_id: o.option_id,
+                        name: o.name,
+                        kind: o.kind,
+                    })
+                    .collect(),
+            }),
+            usage: match (state.usage_used, state.usage_size) {
+                (Some(used), Some(size)) => Some(AcpUsageFrame { used, size }),
+                _ => None,
+            },
+            error: state.error,
+        }
+    }
+}
+
+/// A frame on a session's state channel: a snapshot, or the end of the stream.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AcpStateFrame {
+    State { state: AcpSessionStateFrame },
+    Closed,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpAgentAvailabilityInfo {
+    pub agent: String,
+    pub name: String,
+    pub program_found: bool,
+    pub login_found: bool,
+    pub not_ready: Option<String>,
+}
+
+/// Start (or reopen) the ACP session of an `ai-chat-acp` node.
+#[tauri::command]
+pub async fn start_acp_session(
+    client: State<'_, GrpcClient>,
+    input: StartAcpSessionInput,
+) -> Result<StartAcpSessionResult, CommandError> {
+    let mut c = client.agent_session_client().await;
+    let inner = with_timeout(
+        ACP_START_TIMEOUT,
+        "StartAcpSession",
+        c.start_acp_session(Request::new(
+            nodespace_proto::nodespace::StartAcpSessionRequest {
+                node_id: input.node_id,
+                resume: input.resume,
+                project_id: input.project_id,
+                task_id: input.task_id,
+            },
+        )),
+    )
+    .await?;
+    Ok(StartAcpSessionResult {
+        session_id: inner.session_id,
+        working_dir: inner.working_dir,
+        resumed: inner.resumed,
+    })
+}
+
+/// Send the person's message, already stored under the chat, as a prompt.
+#[tauri::command]
+pub async fn send_acp_prompt(
+    client: State<'_, GrpcClient>,
+    node_id: String,
+    text: String,
+) -> Result<(), CommandError> {
+    let mut c = client.agent_session_client().await;
+    with_timeout(
+        ACP_RPC_TIMEOUT,
+        "SendAcpPrompt",
+        c.send_acp_prompt(Request::new(
+            nodespace_proto::nodespace::SendAcpPromptRequest { node_id, text },
+        )),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Cancel the running turn of a chat's session.
+#[tauri::command]
+pub async fn cancel_acp_turn(
+    client: State<'_, GrpcClient>,
+    node_id: String,
+) -> Result<(), CommandError> {
+    let mut c = client.agent_session_client().await;
+    with_timeout(
+        ACP_RPC_TIMEOUT,
+        "CancelAcpTurn",
+        c.cancel_acp_turn(Request::new(nodespace_proto::nodespace::AcpSessionRef {
+            node_id,
+        })),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Answer a permission request with a once-only option, or as cancelled when
+/// `option_id` is absent.
+#[tauri::command]
+pub async fn answer_acp_permission(
+    client: State<'_, GrpcClient>,
+    node_id: String,
+    request_id: String,
+    option_id: Option<String>,
+) -> Result<(), CommandError> {
+    let request_id = parse_request_id(&request_id)?;
+    let mut c = client.agent_session_client().await;
+    with_timeout(
+        ACP_RPC_TIMEOUT,
+        "AnswerAcpPermission",
+        c.answer_acp_permission(Request::new(
+            nodespace_proto::nodespace::AnswerAcpPermissionRequest {
+                node_id,
+                request_id,
+                option_id,
+            },
+        )),
+    )
+    .await?;
+    Ok(())
+}
+
+fn parse_request_id(raw: &str) -> Result<u64, CommandError> {
+    raw.parse::<u64>().map_err(|_| CommandError {
+        message: format!("not a permission request id: {raw}"),
+        code: "INVALID_ARGUMENT".to_string(),
+        details: None,
+        conflict_data: None,
+        requires_extension: None,
+    })
+}
+
+/// End a chat's session. Its state streams end on their own once the daemon
+/// reports it stopped.
+#[tauri::command]
+pub async fn end_acp_session(
+    client: State<'_, GrpcClient>,
+    node_id: String,
+) -> Result<(), CommandError> {
+    let mut c = client.agent_session_client().await;
+    with_timeout(
+        ACP_END_TIMEOUT,
+        "EndAcpSession",
+        c.end_acp_session(Request::new(nodespace_proto::nodespace::AcpSessionRef {
+            node_id,
+        })),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Open a `StreamAcpSession` subscription for the chat `node_id` and forward
+/// each state snapshot over `on_state`, then [`AcpStateFrame::Closed`].
+///
+/// Returns a `stream_id` the caller passes to [`stop_acp_state_stream`] when
+/// the viewer unmounts while the session keeps running.
+#[tauri::command]
+pub async fn stream_acp_session(
+    client: State<'_, GrpcClient>,
+    registry: State<'_, StreamingTaskRegistry>,
+    node_id: String,
+    on_state: Channel<AcpStateFrame>,
+) -> Result<String, CommandError> {
+    let mut stream_client = client.agent_session_client().await;
+    let stream = with_timeout(
+        ACP_RPC_TIMEOUT,
+        "StreamAcpSession",
+        stream_client.stream_acp_session(Request::new(nodespace_proto::nodespace::AcpSessionRef {
+            node_id: node_id.clone(),
+        })),
+    )
+    .await?;
+
+    let stream_id = Uuid::new_v4().to_string();
+    let cancel_token = CancellationToken::new();
+    registry.insert(&stream_id, &node_id, cancel_token.clone());
+
+    let registry_for_task = registry.inner().clone();
+    let stream_id_for_task = stream_id.clone();
+    tauri::async_runtime::spawn(async move {
+        forward_acp_states(
+            stream,
+            |frame| on_state.send(frame).is_ok(),
+            &node_id,
+            cancel_token,
+        )
+        .await;
+        registry_for_task.remove(&stream_id_for_task);
+    });
+
+    Ok(stream_id)
+}
+
+/// Stop one viewer's state stream without ending the session.
+#[tauri::command]
+pub fn stop_acp_state_stream(registry: State<'_, StreamingTaskRegistry>, stream_id: String) {
+    registry.cancel_stream(&stream_id);
+}
+
+/// Forward every state from `stream` through `send` until the stream ends,
+/// `cancel_token` fires or a send fails, then send [`AcpStateFrame::Closed`].
+async fn forward_acp_states<S>(
+    mut stream: S,
+    send: impl Fn(AcpStateFrame) -> bool,
+    node_id: &str,
+    cancel_token: CancellationToken,
+) where
+    S: Stream<Item = Result<nodespace_proto::nodespace::AcpSessionState, tonic::Status>> + Unpin,
+{
+    loop {
+        tokio::select! {
+            _ = cancel_token.cancelled() => break,
+            next = stream.next() => match next {
+                Some(Ok(state)) => {
+                    if !send(AcpStateFrame::State { state: state.into() }) {
+                        break;
+                    }
+                }
+                Some(Err(e)) => {
+                    tracing::debug!(node_id = %node_id, error = %e, "StreamAcpSession ended");
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
+    let _ = send(AcpStateFrame::Closed);
+}
+
+/// Which ACP agents can be started on this machine.
+#[tauri::command]
+pub async fn check_acp_agents(
+    client: State<'_, GrpcClient>,
+) -> Result<Vec<AcpAgentAvailabilityInfo>, CommandError> {
+    let mut c = client.agent_session_client().await;
+    let inner = with_timeout(
+        PTY_RPC_TIMEOUT,
+        "CheckAcpAgents",
+        c.check_acp_agents(Request::new(
+            nodespace_proto::nodespace::CheckAcpAgentsRequest {},
+        )),
+    )
+    .await?;
+    Ok(inner
+        .agents
+        .into_iter()
+        .map(|a| AcpAgentAvailabilityInfo {
+            agent: a.agent,
+            name: a.name,
+            program_found: a.program_found,
+            login_found: a.login_found,
+            not_ready: a.not_ready,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_carries_the_request_id_as_text_and_usage_only_when_whole() {
+        let state = nodespace_proto::nodespace::AcpSessionState {
+            running: true,
+            turn_running: true,
+            pending_permission: Some(nodespace_proto::nodespace::AcpPermissionRequest {
+                request_id: u64::MAX,
+                tool_call_id: "t1".into(),
+                tool_title: "Run ls".into(),
+                tool_kind: "execute".into(),
+                options: vec![nodespace_proto::nodespace::AcpPermissionOption {
+                    option_id: "once".into(),
+                    name: "Allow once".into(),
+                    kind: "allow_once".into(),
+                }],
+            }),
+            usage_used: Some(3),
+            usage_size: None,
+            error: None,
+        };
+        let frame = AcpSessionStateFrame::from(state);
+        let pending = frame.pending_permission.unwrap();
+        assert_eq!(pending.request_id, u64::MAX.to_string());
+        assert_eq!(parse_request_id(&pending.request_id).unwrap(), u64::MAX);
+        assert!(frame.usage.is_none());
+        assert!(parse_request_id("-1").is_err());
+        let json = serde_json::to_value(AcpStateFrame::Closed).unwrap();
+        assert_eq!(json, serde_json::json!({"kind": "closed"}));
+    }
+
+    #[tokio::test]
+    async fn the_state_stream_forwards_each_state_then_closes() {
+        let states = vec![
+            Ok(nodespace_proto::nodespace::AcpSessionState {
+                running: true,
+                ..Default::default()
+            }),
+            Ok(nodespace_proto::nodespace::AcpSessionState::default()),
+        ];
+        let sent = std::sync::Mutex::new(Vec::new());
+        forward_acp_states(
+            futures::stream::iter(states),
+            |frame| {
+                sent.lock()
+                    .unwrap()
+                    .push(serde_json::to_value(frame).unwrap());
+                true
+            },
+            "n1",
+            CancellationToken::new(),
+        )
+        .await;
+        let sent = sent.into_inner().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0]["state"]["running"], true);
+        assert_eq!(sent[1]["state"]["running"], false);
+        assert_eq!(sent[2], serde_json::json!({"kind": "closed"}));
+    }
 
     /// A request routed to a refused database reports the refusal, not an
     /// agent that is not ready, although both are FAILED_PRECONDITION.

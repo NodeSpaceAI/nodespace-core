@@ -14,12 +14,14 @@ export class FixtureAcpSession implements AcpSessionSource {
   turnRunning = $state(false);
   usage = $state<AcpSessionUsage | null>(null);
   error = $state<string | null>(null);
+  running = $state<boolean | undefined>(undefined);
 
   prompts: string[] = [];
   answers: Array<{ requestId: string; outcome: AcpPermissionOutcome }> = [];
   cancelled = 0;
   ended = 0;
   resumed = 0;
+  started = 0;
 
   async sendPrompt(text: string): Promise<void> {
     this.prompts.push(text);
@@ -35,6 +37,9 @@ export class FixtureAcpSession implements AcpSessionSource {
   }
   async resumeSession(): Promise<void> {
     this.resumed += 1;
+  }
+  async startSession(): Promise<void> {
+    this.started += 1;
   }
 }
 

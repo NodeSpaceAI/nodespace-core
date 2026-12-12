@@ -1441,6 +1441,9 @@ mod open_default_database_tests {
         let (_tx, model) = watch::channel::<Option<Arc<EmbeddingService>>>(None);
         SharedContext {
             pty_manager: Arc::new(nodespace_agent::pty::PtySessionManager::new()),
+            acp_sessions: Arc::new(
+                nodespace_daemon::services::acp_sessions::AcpSessions::for_daemon(),
+            ),
             model,
             has_model: false,
             scheduler: Arc::new(nodespace_core::services::EmbeddingScheduler::new()),

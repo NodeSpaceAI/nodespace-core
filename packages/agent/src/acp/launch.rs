@@ -1,5 +1,6 @@
 //! What it takes to start an ACP agent: a descriptor with no shell syntax in it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use nodespace_core::secrets::ApprovalKey;
@@ -38,6 +39,12 @@ pub struct AcpLaunch {
     /// program file's content pinned. Required when `secrets` or `daemon_env`
     /// names any.
     pub approval: Option<AcpApproval>,
+    /// The directory the agent runs in: an absolute path to an existing
+    /// directory. A fresh private one, removed afterwards, when `None`.
+    pub working_dir: Option<PathBuf>,
+    /// The agent's `HOME`, in place of the daemon's: an absolute path to an
+    /// existing directory. The daemon's `HOME` when `None`.
+    pub home: Option<PathBuf>,
 }
 
 /// The confirmation a launch that is given anything of the daemon's (a
@@ -233,6 +240,19 @@ impl AcpLaunch {
             .any(|(_, v)| v.contains('\0') || v.len() > MAX_FIELD_BYTES)
         {
             return bad("an environment value is too long or has a NUL byte");
+        }
+        for (what, dir) in [
+            ("working directory", &self.working_dir),
+            ("home", &self.home),
+        ] {
+            if let Some(dir) = dir {
+                if !dir.is_absolute() || !dir.is_dir() {
+                    return Err(AcpError::Launch(format!(
+                        "the {what} `{}` is not an absolute path to a directory",
+                        dir.display()
+                    )));
+                }
+            }
         }
         Ok(())
     }

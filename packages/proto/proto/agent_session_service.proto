@@ -17,6 +17,114 @@ service AgentSessionService {
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
   rpc CheckAgentAvailability(CheckAvailabilityRequest) returns (CheckAvailabilityResponse);
   rpc ReportHarnessSession(ReportHarnessSessionRequest) returns (ReportHarnessSessionResponse);
+
+  // ACP sessions: an agent driven over the Agent Client Protocol for an
+  // `ai-chat-acp` node. One session runs per node at a time; every call after
+  // the start names the node.
+  rpc StartAcpSession(StartAcpSessionRequest) returns (StartAcpSessionResponse);
+  rpc SendAcpPrompt(SendAcpPromptRequest) returns (AcpSessionAck);
+  rpc CancelAcpTurn(AcpSessionRef) returns (AcpSessionAck);
+  rpc AnswerAcpPermission(AnswerAcpPermissionRequest) returns (AcpSessionAck);
+  rpc EndAcpSession(AcpSessionRef) returns (AcpSessionAck);
+  rpc StreamAcpSession(AcpSessionRef) returns (stream AcpSessionState);
+  rpc CheckAcpAgents(CheckAcpAgentsRequest) returns (CheckAcpAgentsResponse);
+}
+
+// ---------------------------------------------------------------------------
+// ACP sessions
+// ---------------------------------------------------------------------------
+
+message StartAcpSessionRequest {
+  // The `ai-chat-acp` node the session is for. Its `agent` field names the
+  // agent ("antigravity" or "opencode"); the session's messages are written
+  // under it.
+  string node_id = 1;
+  // Reopen the session the node's `session_id` names, by the agent's resume
+  // call, with no history replayed. False starts a new session; on a node
+  // that held one, its `session_id` is replaced and a system message marks
+  // the new start.
+  bool resume = 2;
+  // The software project the session runs in, as LaunchSessionRequest's.
+  optional string project_id = 3;
+  // The item the session works on, as LaunchSessionRequest's.
+  optional string task_id = 4;
+}
+
+message StartAcpSessionResponse {
+  // The agent's id for the session, also stored as the node's `session_id`.
+  string session_id = 1;
+  // The directory the session runs in.
+  string working_dir = 2;
+  // True when the session was reopened rather than started.
+  bool resumed = 3;
+}
+
+message AcpSessionRef {
+  string node_id = 1;
+}
+
+message SendAcpPromptRequest {
+  string node_id = 1;
+  // The person's message, already stored under the chat by the client.
+  string text = 2;
+}
+
+message AnswerAcpPermissionRequest {
+  string node_id = 1;
+  // The request's id, from AcpSessionState.pending_permission.
+  uint64 request_id = 2;
+  // The chosen option; absent answers the request as cancelled. Only a
+  // once-only option is accepted.
+  optional string option_id = 3;
+}
+
+message AcpSessionAck {}
+
+message AcpPermissionOption {
+  string option_id = 1;
+  string name = 2;
+  // "allow_once" or "reject_once": an "always" option is never offered.
+  string kind = 3;
+}
+
+message AcpPermissionRequest {
+  uint64 request_id = 1;
+  string tool_call_id = 2;
+  string tool_title = 3;
+  // The tool kind, as the message's `tool_kind`.
+  string tool_kind = 4;
+  repeated AcpPermissionOption options = 5;
+}
+
+// What exists only while a session runs. A stream sends the state when it
+// opens and again on every change, and ends after a state with `running`
+// false.
+message AcpSessionState {
+  bool running = 1;
+  bool turn_running = 2;
+  optional AcpPermissionRequest pending_permission = 3;
+  // Tokens in the context window and its size, when the agent reports them.
+  optional uint64 usage_used = 4;
+  optional uint64 usage_size = 5;
+  // A problem the session reports, in words for the person.
+  optional string error = 6;
+}
+
+message CheckAcpAgentsRequest {}
+
+message AcpAgentAvailability {
+  // The agent's id, as the chat's `agent` field stores it.
+  string agent = 1;
+  string name = 2;
+  bool program_found = 3;
+  // Only whether a login was found; nothing of it is read.
+  bool login_found = 4;
+  // Why the agent cannot start, when it cannot.
+  optional string not_ready = 5;
+}
+
+message CheckAcpAgentsResponse {
+  repeated AcpAgentAvailability agents = 1;
 }
 
 // ---------------------------------------------------------------------------

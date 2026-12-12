@@ -24,7 +24,7 @@ use super::launch::AcpLaunch;
 use super::wire::{write_message, AcpError, AcpLimits, Frame, LineReader};
 use crate::local_agent::process::{
     check_program_file, credentials_within, reap, resolve_env_credentials, spawn_isolated, stop,
-    EnvLookup, Isolated,
+    EnvLookup, Isolated, Place,
 };
 use crate::local_agent::redaction::{sanitize, MIN_REDACTABLE_BYTES};
 
@@ -40,6 +40,17 @@ const READ_CHUNK: usize = 8192;
 /// The agent's JSON-RPC code for "sign in first".
 const AUTH_REQUIRED: i64 = -32000;
 
+/// Removes the credentials a session's agent was given from text: the same
+/// pass as [`AcpSession::redact`], held apart from the handle.
+#[derive(Clone)]
+pub struct Redactor(Needles);
+
+impl Redactor {
+    pub fn redact(&self, text: &str) -> String {
+        redact(&self.0, text)
+    }
+}
+
 /// What the agent reported when the session was set up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
@@ -52,6 +63,55 @@ pub struct SessionInfo {
     pub resume: bool,
     /// The ids of the sign-in methods the agent lists (none is run).
     pub auth_methods: Vec<String>,
+    /// How the session was opened.
+    pub opened: Opened,
+    /// Whether the agent took the system prompt append the setup offered:
+    /// `false` when none was offered or the agent does not advertise taking one.
+    pub system_prompt_taken: bool,
+}
+
+/// How a session was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    /// `session/new`: a new session.
+    New,
+    /// `session/resume`: the stored session, with no history replayed.
+    Resumed,
+    /// `session/load`: the stored session; the history the agent replayed
+    /// while loading was read and discarded, never reported.
+    Loaded,
+}
+
+/// An MCP server listed for the session, which the agent starts itself over
+/// standard input and output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServer {
+    pub name: String,
+    /// An absolute path to the program.
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Text for the agent's system prompt, and where the agent takes it: a path
+/// of keys under `_meta`. The agent takes it when its `initialize` answer
+/// carries `true` at that path under `agentCapabilities._meta`; the text is
+/// then sent at that path under the session request's `_meta`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemPromptAppend {
+    pub text: String,
+    pub meta_path: Vec<String>,
+}
+
+/// What a session is opened with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionSetup {
+    pub mcp_servers: Vec<McpServer>,
+    /// Offered only to an agent that advertises taking it.
+    pub system_prompt: Option<SystemPromptAppend>,
+    /// Reopen this stored session (`session/resume`, else `session/load`)
+    /// instead of starting a new one.
+    pub resume: Option<String>,
 }
 
 /// The user's answer to a permission request.
@@ -262,20 +322,56 @@ impl Conn {
     }
 }
 
-fn rpc_failure(what: &str, error: RpcError) -> AcpError {
-    if error.code == AUTH_REQUIRED {
-        AcpError::AuthRequired(error.message)
-    } else {
-        AcpError::Protocol(format!(
-            "{what} was answered with an error ({}): {}",
-            error.code, error.message
-        ))
+impl Conn {
+    /// [`Conn::await_response`] for `session/load`: the history the agent
+    /// replays as `session/update` notifications before it answers is read
+    /// and dropped (the graph already holds it), bounded by the per-turn
+    /// update limit.
+    async fn await_response_discarding_replay(
+        &mut self,
+        id: u64,
+    ) -> Result<Result<Value, RpcError>, AcpError> {
+        let mut replayed: u32 = 0;
+        loop {
+            match self.next_message().await? {
+                None => return Err(AcpError::AgentExited),
+                Some(Inbound::Request { id: rid, .. }) => self.refuse_method(&rid).await?,
+                Some(Inbound::Notification { method, .. }) if method == "session/update" => {
+                    replayed += 1;
+                    if replayed > self.limits.turn_events {
+                        return Err(AcpError::Limit(
+                            "the agent replayed more history than the limit".into(),
+                        ));
+                    }
+                }
+                Some(Inbound::Notification { .. }) => self.note_unrelated()?,
+                Some(Inbound::Response { id: rid, result }) => {
+                    if rid == json!(id) {
+                        return Ok(result);
+                    }
+                    self.note_unrelated()?;
+                }
+            }
+        }
     }
 }
 
-/// `initialize`, then `session/new`. No client capabilities are offered: the
-/// agent uses its own file and shell tools.
-async fn handshake(conn: &mut Conn, cwd: &str) -> Result<SessionInfo, AcpError> {
+fn rpc_failure(what: &'static str, error: RpcError) -> AcpError {
+    if error.code == AUTH_REQUIRED {
+        AcpError::AuthRequired(error.message)
+    } else {
+        AcpError::Refused(what, error.code, error.message)
+    }
+}
+
+/// `initialize`, then `session/new`, `session/resume` or `session/load`. No
+/// client capabilities are offered: the agent uses its own file and shell
+/// tools.
+async fn handshake(
+    conn: &mut Conn,
+    cwd: &str,
+    setup: &SessionSetup,
+) -> Result<SessionInfo, AcpError> {
     conn.send(&request(
         1,
         "initialize",
@@ -333,22 +429,71 @@ async fn handshake(conn: &mut Conn, cwd: &str) -> Result<SessionInfo, AcpError> 
         &conn.needles,
     );
 
-    conn.send(&request(
-        2,
-        "session/new",
-        json!({"cwd": cwd, "mcpServers": []}),
-    ))
-    .await?;
-    let created = conn
-        .await_response(2)
-        .await?
-        .map_err(|e| rpc_failure("session/new", e))?;
-    let session_id = created
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty() && s.len() <= MAX_SESSION_ID && !s.chars().any(char::is_control))
-        .ok_or_else(|| AcpError::Protocol("the agent returned no usable session id".into()))?
-        .to_string();
+    let mut params = json!({
+        "cwd": cwd,
+        "mcpServers": setup.mcp_servers.iter().map(|server| json!({
+            "name": server.name,
+            "command": server.command,
+            "args": server.args,
+            "env": server.env.iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    });
+    let system_prompt = setup.system_prompt.as_ref().filter(|append| {
+        let advertised = append
+            .meta_path
+            .iter()
+            .try_fold(caps.and_then(|c| c.get("_meta")), |at, key| {
+                Some(at?.get(key.as_str()))
+            })
+            .flatten();
+        !append.meta_path.is_empty() && advertised == Some(&Value::Bool(true))
+    });
+    if let Some(append) = system_prompt {
+        let mut meta = Value::String(append.text.clone());
+        for key in append.meta_path.iter().rev() {
+            meta = json!({ key.as_str(): meta });
+        }
+        params["_meta"] = meta;
+    }
+    let (method, opened) = match &setup.resume {
+        None => ("session/new", Opened::New),
+        Some(id) => {
+            params["sessionId"] = json!(id);
+            if resume {
+                ("session/resume", Opened::Resumed)
+            } else if load_session {
+                ("session/load", Opened::Loaded)
+            } else {
+                return Err(AcpError::NotResumable);
+            }
+        }
+    };
+    conn.send(&request(2, method, params)).await?;
+    let opened_answer = if opened == Opened::Loaded {
+        conn.await_response_discarding_replay(2).await?
+    } else {
+        conn.await_response(2).await?
+    }
+    .map_err(|e| rpc_failure(method, e))?;
+    let usable =
+        |s: &&str| !s.is_empty() && s.len() <= MAX_SESSION_ID && !s.chars().any(char::is_control);
+    let session_id = match &setup.resume {
+        // A reopened session keeps its id; an answer that names another is refused.
+        Some(id) => match opened_answer.get("sessionId").and_then(Value::as_str) {
+            Some(answered) if answered != id => {
+                return Err(AcpError::Protocol(
+                    "the agent reopened a different session than the one asked for".into(),
+                ))
+            }
+            _ => id.clone(),
+        },
+        None => opened_answer
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(usable)
+            .ok_or_else(|| AcpError::Protocol("the agent returned no usable session id".into()))?
+            .to_string(),
+    };
     Ok(SessionInfo {
         session_id,
         agent_name,
@@ -356,6 +501,8 @@ async fn handshake(conn: &mut Conn, cwd: &str) -> Result<SessionInfo, AcpError> 
         load_session,
         resume,
         auth_methods,
+        opened,
+        system_prompt_taken: system_prompt.is_some(),
     })
 }
 
@@ -634,9 +781,13 @@ impl Actor {
                 ));
             }
             if turn.cancel_deadline.is_some_and(|d| now >= d) {
-                return Err(EndReason::Fault(
-                    "the agent did not end the turn after it was cancelled".into(),
-                ));
+                // An agent may finish a running tool before it answers a
+                // cancel (OpenCode does): it is stopped, and the chat can be
+                // resumed.
+                return Err(EndReason::Fault(format!(
+                    "the agent did not stop within {} seconds of the cancel, so it was stopped; resume the session to go on",
+                    limits.cancel_grace.as_secs()
+                )));
             }
         }
         let expired: Vec<u64> = self
@@ -817,11 +968,13 @@ impl Drop for AcpSession {
 }
 
 impl AcpSession {
-    /// Starts the agent, runs `initialize` and `session/new`, and returns the
+    /// Starts the agent, runs `initialize` and opens the session `setup`
+    /// describes (`session/new`, or a resume), and returns the
     /// session with its event stream. Everything before the first prompt,
     /// the credential lookup included, is inside `limits.startup`.
     pub async fn start(
         launch: &AcpLaunch,
+        setup: &SessionSetup,
         secrets: &Arc<SecretStore>,
         daemon_env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
         limits: AcpLimits,
@@ -878,6 +1031,10 @@ impl AcpSession {
             &lookup,
             &credentials,
             Stdio::piped(),
+            Place {
+                working_dir: launch.working_dir.as_deref(),
+                home: launch.home.as_deref(),
+            },
         )
         .map_err(|e| AcpError::Launch(e.0))?;
         drop(credentials);
@@ -902,7 +1059,7 @@ impl AcpSession {
             unrelated: 0,
         };
         conn.reader.set_ceiling(limits.session_bytes);
-        let info = match tokio::time::timeout(left, handshake(&mut conn, &cwd)).await {
+        let info = match tokio::time::timeout(left, handshake(&mut conn, &cwd, setup)).await {
             Ok(Ok(info)) => info,
             failed => {
                 stop(&mut process.child);
@@ -955,6 +1112,12 @@ impl AcpSession {
     /// or stored.
     pub fn redact(&self, text: &str) -> String {
         redact(&self.needles, text)
+    }
+
+    /// [`AcpSession::redact`] as a value that outlives the handle, for the
+    /// consumer that stores the session's text.
+    pub fn redactor(&self) -> Redactor {
+        Redactor(Arc::clone(&self.needles))
     }
 
     async fn ask(

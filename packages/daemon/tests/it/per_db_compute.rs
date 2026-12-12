@@ -35,6 +35,7 @@ fn test_context() -> (SharedContext, Arc<EmbeddingScheduler>) {
     let (_tx, model) = watch::channel::<Option<Arc<EmbeddingService>>>(None);
     let context = SharedContext {
         pty_manager: Arc::new(PtySessionManager::new()),
+        acp_sessions: Arc::new(nodespace_daemon::services::acp_sessions::AcpSessions::for_daemon()),
         model,
         has_model: false,
         scheduler: scheduler.clone(),

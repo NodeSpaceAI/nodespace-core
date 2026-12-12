@@ -6,7 +6,7 @@
 //! Shared by the `tool-cli` runner and the stdio transport of the `tool-mcp`
 //! runner.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -120,14 +120,25 @@ pub(crate) async fn reap(child: &mut tokio::process::Child) {
 pub(crate) struct Isolated {
     pub(crate) guard: GroupGuard,
     pub(crate) child: tokio::process::Child,
-    _scratch: ScratchDir,
+    working_dir: PathBuf,
+    _scratch: Option<ScratchDir>,
 }
 
 impl Isolated {
-    /// The private working directory the program runs in.
-    pub(crate) fn working_dir(&self) -> &std::path::Path {
-        &self._scratch.0
+    /// The directory the program runs in.
+    pub(crate) fn working_dir(&self) -> &Path {
+        &self.working_dir
     }
+}
+
+/// Where a program runs and which home it is given.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Place<'a> {
+    /// The directory it runs in; a fresh private one, removed afterwards, when
+    /// `None`.
+    pub(crate) working_dir: Option<&'a Path>,
+    /// Its `HOME`, in place of the daemon's; the daemon's when `None`.
+    pub(crate) home: Option<&'a Path>,
 }
 
 /// Largest program file an approval hashes.
@@ -462,22 +473,32 @@ pub(crate) async fn check_program_file(
 }
 
 /// Starts `program` with `argv`: no shell, the environment cleared and rebuilt
-/// from [`BASE_ENV`] (read through `base`) and `credentials`, a fresh private
-/// working directory, its own process group, stdout and stderr piped and the
-/// given stdin.
+/// from [`BASE_ENV`] (read through `base`, with `HOME` taken from `place`
+/// when it names one) and `credentials`, the working directory `place` names
+/// or a fresh private one, its own process group, stdout and stderr piped and
+/// the given stdin.
 pub(crate) fn spawn_isolated(
     program: &str,
     argv: &[String],
     base: &EnvLookup,
     credentials: &[(String, Zeroizing<String>)],
     stdin: Stdio,
+    place: Place<'_>,
 ) -> Result<Isolated, RemoteCallError> {
-    let scratch = ScratchDir::create().map_err(|e| {
-        RemoteCallError(format!(
-            "a working directory could not be made: {}",
-            e.kind()
-        ))
-    })?;
+    let scratch = match place.working_dir {
+        Some(_) => None,
+        None => Some(ScratchDir::create().map_err(|e| {
+            RemoteCallError(format!(
+                "a working directory could not be made: {}",
+                e.kind()
+            ))
+        })?),
+    };
+    let working_dir = match (place.working_dir, &scratch) {
+        (Some(dir), _) => dir.to_path_buf(),
+        (None, Some(scratch)) => scratch.0.clone(),
+        (None, None) => unreachable!("a scratch directory is made when no directory is named"),
+    };
     let child = {
         let mut command = Command::new(program);
         command
@@ -487,11 +508,14 @@ pub(crate) fn spawn_isolated(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .current_dir(&scratch.0);
+            .current_dir(&working_dir);
         for name in BASE_ENV {
             if let Some(value) = base(name) {
                 command.env(name, value);
             }
+        }
+        if let Some(home) = place.home {
+            command.env("HOME", home);
         }
         for (name, value) in credentials {
             command.env(name, value.as_str());
@@ -512,6 +536,7 @@ pub(crate) fn spawn_isolated(
     Ok(Isolated {
         guard,
         child,
+        working_dir,
         _scratch: scratch,
     })
 }
@@ -950,8 +975,15 @@ mod tests {
     #[tokio::test]
     async fn a_program_started_through_spawn_isolated_is_recorded_as_a_tools() {
         let base: EnvLookup = Arc::new(|name| std::env::var(name).ok());
-        let mut process = spawn_isolated("sleep", &["5".to_string()], &base, &[], Stdio::null())
-            .expect("sleep starts");
+        let mut process = spawn_isolated(
+            "sleep",
+            &["5".to_string()],
+            &base,
+            &[],
+            Stdio::null(),
+            Place::default(),
+        )
+        .expect("sleep starts");
         let pid = process.child.id().expect("a running child has an id");
         assert_eq!(crate::spawned::classify_peer(pid), Some(true));
         stop(&mut process.child);

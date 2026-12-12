@@ -3,6 +3,7 @@
 //! Each module wraps a slice of `packages/core` or `packages/agent` business
 //! logic and adapts it to the tonic-generated service trait.
 
+pub mod acp_sessions;
 pub mod agent_session_service;
 pub mod ai_chat_title;
 pub mod assembly;

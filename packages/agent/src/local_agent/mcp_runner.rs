@@ -793,6 +793,7 @@ impl McpRunner {
             &self.daemon_env,
             &credentials,
             std::process::Stdio::piped(),
+            super::process::Place::default(),
         )?;
         drop(credentials);
         let Isolated { guard, child, .. } = &mut process;

@@ -57,10 +57,18 @@ export interface AcpSessionSource {
   readonly usage: AcpSessionUsage | null;
   /** A problem the session reports (the agent exited, sign-in is needed). */
   readonly error: string | null;
+  /**
+   * Whether an agent process runs for the chat now. A source that does not
+   * know leaves it undefined, and the viewer then trusts the chat's stored
+   * status alone.
+   */
+  readonly running?: boolean;
   /** Each control is present only when the session supports it. */
   sendPrompt?(text: string): Promise<void>;
   cancelTurn?(): Promise<void>;
   answerPermission?(requestId: string, outcome: AcpPermissionOutcome): Promise<void>;
   endSession?(): Promise<void>;
   resumeSession?(): Promise<void>;
+  /** Start a new session on the chat; the agent does not remember an earlier one. */
+  startSession?(): Promise<void>;
 }
