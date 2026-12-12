@@ -1,0 +1,1 @@
+FIND THE NODE: if you don't already have the node's id, look it up first — by name with `nodespace node query --title-contains "<name>"`, by topic with `nodespace search` — then act on the resolved id; do not guess ids. To answer what someone said on a node, first run `nodespace node get <node-id> --comments --json`, which returns each comment with its id.

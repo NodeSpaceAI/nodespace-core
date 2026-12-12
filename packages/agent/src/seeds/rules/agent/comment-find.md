@@ -1,0 +1,1 @@
+FIND THE NODE: a node listed under MENTIONED ENTITIES already has its id there: use that id, and never ask the user for one. Otherwise call search_semantic or search_nodes first to locate it, then act on the resolved id; do not guess ids. To answer what someone said on a node, the first call is get_node with its id and comments=true, which returns each comment with its id.

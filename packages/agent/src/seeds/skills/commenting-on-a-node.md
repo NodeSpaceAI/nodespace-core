@@ -47,7 +47,7 @@ role: tool
 ---
 When reading or writing the comments on a node:
 
-FIND THE NODE: <!-- include: find-then-act -->
+<!-- include: comment-find -->
 
 <!-- include: comment-read -->
 
