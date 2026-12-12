@@ -309,8 +309,14 @@ impl AcpSessions {
         person_home: &Path,
         resume: Option<String>,
     ) -> Result<(AcpSession, mpsc::Receiver<AcpEvent>, AgentHome, bool), Status> {
-        let home = AgentHome::prepare(&self.homes, &start.node_id, person_home, &agent.login)
-            .map_err(|e| Status::internal(e.to_string()))?;
+        let home = AgentHome::prepare(
+            &self.homes,
+            &start.node_id,
+            person_home,
+            &agent.login,
+            agent.keychain_login,
+        )
+        .map_err(|e| Status::internal(e.to_string()))?;
         let mcp = nodespace_mcp(&start.search_path, &start.launch_env);
         let mcp_listed = mcp.is_some();
         let setup = SessionSetup {
@@ -1228,6 +1234,7 @@ for line in sys.stdin:
                 ("ACP_TOKEN".into(), TOKEN.into()),
             ],
             login: vec![".fake/login.json".into()],
+            keychain_login: false,
             login_command: "fake login".into(),
             system_prompt_meta: None,
         }

@@ -1586,6 +1586,7 @@ fn fake_descriptor(f: &Fixture, mode: &str) -> AcpAgentDescriptor {
         ],
         env: vec![("DECLARED".into(), "yes".into())],
         login: vec![".fake/login.json".into()],
+        keychain_login: false,
         login_command: "fake login".into(),
         system_prompt_meta: Some(vec!["fake".into(), "systemPrompt".into(), "append".into()]),
     }
@@ -1633,7 +1634,7 @@ async fn a_third_agent_needs_only_a_descriptor_and_runs_in_its_own_home_and_fold
         .clone()
         .expect("python3 is on the PATH");
     assert!(program.is_absolute(), "the program is pinned to its path");
-    let home = AgentHome::prepare(homes.path(), "s1", person.path(), &agent.login).unwrap();
+    let home = AgentHome::prepare(homes.path(), "s1", person.path(), &agent.login, false).unwrap();
     let home_path = home.path().to_path_buf();
     let launch = agent.launch(&program, folder_path.clone(), &home);
     let setup = SessionSetup {
