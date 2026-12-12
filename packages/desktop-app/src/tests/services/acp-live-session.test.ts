@@ -3,7 +3,7 @@
  * controls call the daemon for the chat it was made for.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', async () => {
@@ -14,21 +14,64 @@ vi.mock('@tauri-apps/api/core', async () => {
   });
 });
 
+import { render, cleanup } from '@testing-library/svelte';
 import { AcpLiveSession } from '$lib/services/acp-live-session.svelte';
+import AiChatAcpLiveViewer from '$lib/components/viewers/ai-chat-acp-live-viewer.svelte';
+import { labsFlags } from '$lib/stores/labs-flags.svelte';
+import { backendAdapter } from '$lib/services/backend-adapter';
+import type { RawNodeRelationships } from '$lib/services/relationship-grouping';
 import type { AcpStateMessage, AcpSessionState } from '$lib/services/tauri-commands';
 
 type Sink = { onmessage: (message: AcpStateMessage) => void };
 
-/** Answers each command as the daemon would; keeps the last state channel. */
-function daemon(): { channel: () => Sink; calls: () => Array<[string, unknown]> } {
+/** The relationships read of a chat linked to `project`, or to none. */
+function relationshipsOf(nodeId: string, project: { id: string; title: string } | null) {
+  return {
+    nodeId,
+    nodeType: 'ai-chat-acp',
+    groups: project
+      ? [
+          {
+            relationshipName: 'project',
+            direction: 'out',
+            related: [
+              {
+                id: project.id,
+                nodeType: 'software-project',
+                title: project.title,
+                contentPreview: project.title,
+                edgeProperties: {}
+              }
+            ],
+            count: 1
+          }
+        ]
+      : []
+  };
+}
+
+/**
+ * Answers each command as the daemon would; keeps the last state channel.
+ * The chat holds `project` until a start names another, which it then holds.
+ */
+function daemon(
+  project: { id: string; title: string } | null = null
+): { channel: () => Sink; calls: () => Array<[string, unknown]> } {
   let channel: Sink | null = null;
+  let stored = project;
+  vi.spyOn(backendAdapter, 'getNodeRelationships').mockImplementation(
+    async (nodeId: string) => relationshipsOf(nodeId, stored) as unknown as RawNodeRelationships
+  );
   mockInvoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
     if (command === 'stream_acp_session') {
       channel = args.onState as Sink;
       return 'stream-1';
     }
-    if (command === 'start_acp_session')
+    if (command === 'start_acp_session') {
+      const input = args.input as { projectId?: string };
+      if (input.projectId) stored = { id: input.projectId, title: 'Named project' };
       return { sessionId: 's-1', workingDir: '/w', resumed: false };
+    }
     return undefined;
   });
   return {
@@ -58,7 +101,15 @@ const RUNNING: AcpSessionState = {
 };
 
 describe('AcpLiveSession', () => {
-  beforeEach(() => mockInvoke.mockReset());
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    labsFlags.aiChatEnabled = false;
+  });
 
   it('shows the state the daemon streams, and clears it when the stream closes', async () => {
     const d = daemon();
@@ -178,6 +229,67 @@ describe('AcpLiveSession', () => {
     expect(commands).toContainEqual(['send_acp_prompt', { nodeId: 'chat-1', text: 'hi' }]);
   });
 
+  it("starts a fresh chat's first session in the chosen project, and later ones in the chat's", async () => {
+    const d = daemon();
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    await vi.waitFor(() => expect(session.project).toBeNull());
+    session.chooseLaunch({ projectId: 'p-1', folder: '/src/p', ready: true });
+
+    await session.startSession();
+    expect(d.calls()).toContainEqual([
+      'start_acp_session',
+      { input: { nodeId: 'chat-1', resume: false, projectId: 'p-1', projectFolder: '/src/p' } }
+    ]);
+    expect(session.project).toEqual({ id: 'p-1', title: 'Named project' });
+
+    // The chat now has its project: a later start names none, and the
+    // daemon runs it in the stored one.
+    mockInvoke.mockClear();
+    await session.startSession();
+    expect(d.calls()).toContainEqual([
+      'start_acp_session',
+      { input: { nodeId: 'chat-1', resume: false } }
+    ]);
+  });
+
+  it("names no project for a chat that has one, and shows it", async () => {
+    const d = daemon({ id: 'p-core', title: 'Core' });
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    await vi.waitFor(() => expect(session.project).toEqual({ id: 'p-core', title: 'Core' }));
+    session.chooseLaunch({ projectId: 'p-other', folder: null, ready: true });
+    await session.startSession();
+    expect(d.calls()).toContainEqual([
+      'start_acp_session',
+      { input: { nodeId: 'chat-1', resume: false } }
+    ]);
+  });
+
+  it('names no project on a resume', async () => {
+    const d = daemon();
+    const session = new AcpLiveSession('chat-1', () => true);
+    await session.attach();
+    await vi.waitFor(() => expect(session.project).toBeNull());
+    session.chooseLaunch({ projectId: 'p-1', folder: null, ready: true });
+    await session.resumeSession();
+    expect(d.calls()).toContainEqual([
+      'start_acp_session',
+      { input: { nodeId: 'chat-1', resume: true } }
+    ]);
+  });
+
+  it("starts nothing while the chosen project's folder is not named", async () => {
+    const d = daemon();
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    await vi.waitFor(() => expect(session.project).toBeNull());
+    session.chooseLaunch({ projectId: 'p-1', folder: null, ready: false });
+    await expect(session.startSession()).rejects.toThrow('folder');
+    expect(d.calls().some(([c]) => c === 'start_acp_session')).toBe(false);
+    expect(session.error).toContain('folder');
+  });
+
   it('sends a prompt to a running session without starting another', async () => {
     const d = daemon();
     const session = new AcpLiveSession('chat-1', () => true);
@@ -224,5 +336,16 @@ describe('AcpLiveSession', () => {
     await session.attach();
     session.dispose();
     expect(d.calls()).toContainEqual(['stop_acp_state_stream', { streamId: 'stream-1' }]);
+  });
+
+  it('the opened chat keeps following its session once its project is read', async () => {
+    const d = daemon({ id: 'p-1', title: 'Core' });
+    labsFlags.aiChatEnabled = true;
+    const { findByText } = render(AiChatAcpLiveViewer, { props: { nodeId: 'chat-1' } });
+    await findByText('Core');
+    // Still followed: a state the daemon streams after the read reaches the chat.
+    d.channel().onmessage({ kind: 'state', state: { ...RUNNING, pendingPermission: null } });
+    await findByText('End session');
+    expect(d.calls().map(([command]) => command)).not.toContain('stop_acp_state_stream');
   });
 });

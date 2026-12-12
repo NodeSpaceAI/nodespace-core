@@ -7,12 +7,21 @@
  * controls call the daemon. A chat whose session is not running can be
  * started or reopened from here; the first message sent to such a chat
  * starts its session.
+ *
+ * A chat's sessions run in its software project's checkout, else in the
+ * chat's private folder. The project is chosen before the chat's first
+ * session ({@link AcpLiveSession.chooseLaunch}); that start stores it as the
+ * chat's `project` link, and every later start, a resume or a new session,
+ * runs there by naming none.
  */
 
 import { Channel } from '@tauri-apps/api/core';
+import { backendAdapter } from '$lib/services/backend-adapter';
 import * as tauriCommands from '$lib/services/tauri-commands';
 import type { AcpStateMessage, AcpSessionState } from '$lib/services/tauri-commands';
 import type {
+  AcpChatProject,
+  AcpLaunchChoice,
   AcpPermissionOutcome,
   AcpPermissionRequest,
   AcpSessionSource,
@@ -24,6 +33,9 @@ import { createLogger } from '$lib/utils/logger';
 
 const log = createLogger('AcpLiveSession');
 
+/** The chat's link to the project its sessions run in, as the schema names it. */
+const PROJECT_LINK = 'project';
+
 export class AcpLiveSession implements AcpSessionSource {
   pendingPermission = $state<AcpPermissionRequest | null>(null);
   turnRunning = $state(false);
@@ -32,9 +44,18 @@ export class AcpLiveSession implements AcpSessionSource {
   running = $state(false);
   /** A start or a resume is under way. */
   starting = $state(false);
+  /** The chat's stored project: undefined until it is read. */
+  project = $state<AcpChatProject | null | undefined>(undefined);
+  launch = $state<AcpLaunchChoice>({ projectId: null, folder: null, ready: true });
 
   private streamId: string | null = null;
   private disposed = false;
+  /**
+   * The project has been asked for. A plain field, not `project`: `attach` runs
+   * inside the viewer's effect, and reading reactive state there would make the
+   * project's arrival rerun the effect, which disposes this session.
+   */
+  private projectRequested = false;
 
   /**
    * @param nodeId the chat
@@ -45,8 +66,31 @@ export class AcpLiveSession implements AcpSessionSource {
     private readonly hasStoredSession: () => boolean
   ) {}
 
-  /** Follows the chat's running session, if one runs. */
+  /** Reads the chat's stored project. */
+  async loadProject(): Promise<void> {
+    try {
+      const relationships = await backendAdapter.getNodeRelationships(this.nodeId);
+      const group = relationships?.groups.find(
+        (g) => g.relationshipName === PROJECT_LINK && g.direction === 'out'
+      );
+      const linked = group?.related[0];
+      if (this.disposed) return;
+      this.project = linked ? { id: linked.id, title: linked.title ?? linked.contentPreview } : null;
+    } catch (err) {
+      log.warn("Failed to read the chat's project", { error: toError(err).message });
+    }
+  }
+
+  chooseLaunch(choice: AcpLaunchChoice): void {
+    this.launch = { ...choice };
+  }
+
+  /** Follows the chat's running session, if one runs, and reads its project. */
   async attach(): Promise<void> {
+    if (!this.projectRequested) {
+      this.projectRequested = true;
+      void this.loadProject();
+    }
     if (this.disposed || this.streamId) return;
     const channel = new Channel<AcpStateMessage>();
     channel.onmessage = (message) => this.onMessage(message);
@@ -103,12 +147,27 @@ export class AcpLiveSession implements AcpSessionSource {
 
   private async open(resume: boolean): Promise<void> {
     if (this.starting) return;
+    // Only the chat's first start names a project: it is stored on the chat,
+    // and every later start runs there by naming none.
+    const first = !resume && !this.hasStoredSession() && this.project === null;
+    const choice = first ? this.launch : null;
+    if (choice && !choice.ready) {
+      this.error = "Name the project's folder on this machine before starting.";
+      throw new Error(this.error);
+    }
     this.starting = true;
     this.error = null;
     try {
-      await tauriCommands.acpStartSession({ nodeId: this.nodeId, resume });
+      await tauriCommands.acpStartSession({
+        nodeId: this.nodeId,
+        resume,
+        ...(choice?.projectId
+          ? { projectId: choice.projectId, projectFolder: choice.folder }
+          : {})
+      });
       this.running = true;
       this.streamId = null;
+      if (choice?.projectId) await this.loadProject();
       await this.attach();
     } catch (err) {
       this.error = toError(err).message;

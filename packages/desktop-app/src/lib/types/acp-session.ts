@@ -44,6 +44,25 @@ export interface AcpSessionUsage {
   size: number;
 }
 
+/** The software project whose checkout every session of the chat runs in. */
+export interface AcpChatProject {
+  id: string;
+  title: string;
+}
+
+/**
+ * The project the chat's first session is started for, chosen in the viewer
+ * while the chat has none. Once a start names it, it is the chat's project.
+ */
+export interface AcpLaunchChoice {
+  /** The chosen software project; null runs the session in the chat's private folder. */
+  projectId: string | null;
+  /** The project's folder to store for this machine; null keeps the one it has. */
+  folder: string | null;
+  /** False while a project is chosen and its folder is not named yet. */
+  ready: boolean;
+}
+
 /**
  * The running session's state and controls. Getters are reactive.
  *
@@ -63,6 +82,15 @@ export interface AcpSessionSource {
    * status alone.
    */
   readonly running?: boolean;
+  /**
+   * The chat's stored project, null when it has none. Undefined while it is
+   * not known, or when the source does not offer projects.
+   */
+  readonly project?: AcpChatProject | null;
+  /** What the next start of a chat with no project and no session names. */
+  readonly launch?: AcpLaunchChoice;
+  /** Choose the project the chat's first session runs in. */
+  chooseLaunch?(choice: AcpLaunchChoice): void;
   /** Each control is present only when the session supports it. */
   sendPrompt?(text: string): Promise<void>;
   cancelTurn?(): Promise<void>;

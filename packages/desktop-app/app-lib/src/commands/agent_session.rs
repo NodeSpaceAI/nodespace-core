@@ -579,8 +579,12 @@ pub struct StartAcpSessionInput {
     pub node_id: String,
     /// Reopen the session the node's `session_id` names; false starts a new one.
     pub resume: bool,
+    /// The software project the session runs in; stored as the chat's
+    /// project, which a start that names none uses.
     pub project_id: Option<String>,
     pub task_id: Option<String>,
+    /// The project's folder on this machine, when it is being set or changed.
+    pub project_folder: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -692,6 +696,7 @@ pub async fn start_acp_session(
                 resume: input.resume,
                 project_id: input.project_id,
                 task_id: input.task_id,
+                project_folder: input.project_folder,
             },
         )),
     )

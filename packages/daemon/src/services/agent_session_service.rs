@@ -146,6 +146,79 @@ impl AgentSessionHandler {
         Ok(None)
     }
 
+    /// Where an ACP chat's session runs: the project its context names, which
+    /// is the chat's ([`Self::acp_chat_project`]) else the task's software
+    /// project, and the folder by the terminal chat's rules, `None` for the
+    /// chat's private folder. A project the start names is stored on the chat
+    /// once its folder is known to be usable.
+    async fn acp_launch_place(
+        &self,
+        chat_id: &str,
+        named: Option<&str>,
+        given_folder: Option<&str>,
+        task: Option<&Node>,
+        resume: bool,
+    ) -> Result<(Option<String>, Option<PathBuf>), Status> {
+        let project = self.acp_chat_project(chat_id, named, resume).await?;
+        let folder = self
+            .launch_folder(project.as_deref(), given_folder, task)
+            .await?;
+        if let Some(named) = named {
+            self.store_acp_chat_project(chat_id, named).await?;
+        }
+        let project = match (project, task) {
+            (Some(project), _) => Some(project),
+            (None, Some(task)) => self.task_software_project(task).await?,
+            (None, None) => None,
+        };
+        Ok((project, folder))
+    }
+
+    /// The project an ACP chat's session runs in: the one the start names,
+    /// else the chat's stored `project` link. A resume runs where the session
+    /// ran, so it refuses a project other than the stored one.
+    async fn acp_chat_project(
+        &self,
+        chat_id: &str,
+        named: Option<&str>,
+        resume: bool,
+    ) -> Result<Option<String>, Status> {
+        let stored = self
+            .node_service
+            .get_related_nodes(chat_id, nodespace_types::AI_CHAT_ACP_PROJECT, "out")
+            .await
+            .map_err(|e| Status::internal(format!("reading the project of {chat_id} failed: {e}")))?
+            .into_iter()
+            .next()
+            .map(|project| project.id);
+        match (named, stored) {
+            (Some(named), Some(stored)) if resume && named != stored => {
+                Err(Status::failed_precondition(format!(
+                    "the chat's session ran in project {stored}: a resume runs there, so start a new session to use {named}"
+                )))
+            }
+            (Some(named), _) => Ok(Some(named.to_string())),
+            (None, stored) => Ok(stored),
+        }
+    }
+
+    /// Store `project_id` as the chat's `project` link, replacing any other,
+    /// so every later start of the chat runs in it.
+    async fn store_acp_chat_project(&self, chat_id: &str, project_id: &str) -> Result<(), Status> {
+        self.node_service
+            .create_relationship(
+                chat_id,
+                nodespace_types::AI_CHAT_ACP_PROJECT,
+                project_id,
+                serde_json::json!({}),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                Status::internal(format!("storing the project of chat {chat_id} failed: {e}"))
+            })
+    }
+
     /// The folder a launch runs in. A named project decides it. With only a
     /// task, the folder is that of the task's software project (its own, else
     /// its parent's); a plain task with none runs in the session's private
@@ -550,12 +623,18 @@ impl AgentSessionService for AgentSessionHandler {
             ),
             None => None,
         };
+        let (project_id, project_folder) = this
+            .acp_launch_place(
+                &req.node_id,
+                req.project_id.as_deref(),
+                req.project_folder.as_deref(),
+                task.as_ref(),
+                req.resume,
+            )
+            .await?;
         // The terminal chat's rules: the project's checkout, else a private
         // folder, here one per chat so a reopened session runs where it ran.
-        let working_dir = match this
-            .launch_folder(req.project_id.as_deref(), None, task.as_ref())
-            .await?
-        {
+        let working_dir = match project_folder {
             Some(folder) => folder,
             None => {
                 let folder = crate::nodespace_dir()
@@ -569,11 +648,6 @@ impl AgentSessionService for AgentSessionHandler {
                 })?;
                 folder
             }
-        };
-        let project_id = match (&req.project_id, &task) {
-            (Some(project), _) => Some(project.clone()),
-            (None, Some(task)) => this.task_software_project(task).await?,
-            (None, None) => None,
         };
         let title_of = |id: &str| {
             let node_service = this.node_service.clone();
@@ -1339,6 +1413,101 @@ mod tests {
             "{}",
             refused.message()
         );
+    }
+
+    // -- the project an ACP chat's session runs in ----------------------------
+
+    impl Fixture {
+        async fn acp_chat(&self) -> Node {
+            self.node("ai-chat-acp", "Chat", json!({ "agent": "opencode" }))
+                .await
+        }
+
+        async fn acp_place(
+            &self,
+            chat: &Node,
+            named: Option<&Node>,
+            resume: bool,
+        ) -> Result<(Option<String>, Option<PathBuf>), Status> {
+            self.acp_place_for(chat, named, None, resume).await
+        }
+
+        async fn acp_place_for(
+            &self,
+            chat: &Node,
+            named: Option<&Node>,
+            task: Option<&Node>,
+            resume: bool,
+        ) -> Result<(Option<String>, Option<PathBuf>), Status> {
+            self.handler
+                .acp_launch_place(&chat.id, named.map(|p| p.id.as_str()), None, task, resume)
+                .await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_acp_chat_started_for_a_project_runs_there_and_keeps_it() {
+        let f = Fixture::new().await;
+        let (project, folder) = f.software_project("repo-a").await;
+        let chat = f.acp_chat().await;
+
+        let first = f.acp_place(&chat, Some(&project), false).await.unwrap();
+        assert_eq!(first, (Some(project.id.clone()), Some(folder.clone())));
+
+        // A resume and a new session that name no project run in the chat's
+        // stored one.
+        for resume in [true, false] {
+            let again = f.acp_place(&chat, None, resume).await.unwrap();
+            assert_eq!(again, (Some(project.id.clone()), Some(folder.clone())));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_acp_resume_refuses_a_project_other_than_the_chats() {
+        let f = Fixture::new().await;
+        let (project, _) = f.software_project("repo-a").await;
+        let (other, other_folder) = f.software_project("repo-b").await;
+        let chat = f.acp_chat().await;
+        f.acp_place(&chat, Some(&project), false).await.unwrap();
+
+        let refused = f.acp_place(&chat, Some(&other), true).await.unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        assert!(
+            refused.message().contains(&project.id),
+            "{}",
+            refused.message()
+        );
+
+        // A new session may move the chat: the new project replaces the old.
+        let moved = f.acp_place(&chat, Some(&other), false).await.unwrap();
+        assert_eq!(moved, (Some(other.id.clone()), Some(other_folder.clone())));
+        let resumed = f.acp_place(&chat, None, true).await.unwrap();
+        assert_eq!(resumed, (Some(other.id.clone()), Some(other_folder)));
+    }
+
+    #[tokio::test]
+    async fn an_acp_chat_started_for_a_task_names_the_tasks_project_and_keeps_none() {
+        let f = Fixture::new().await;
+        let (project, folder) = f.software_project("repo-a").await;
+        let issue = f.node("issue", "Fix it", json!({})).await;
+        f.link(&project, "tasks", &issue).await;
+        let chat = f.acp_chat().await;
+
+        let place = f
+            .acp_place_for(&chat, None, Some(&issue), false)
+            .await
+            .unwrap();
+        assert_eq!(place, (Some(project.id.clone()), Some(folder)));
+        // The task's project is not stored as the chat's.
+        assert_eq!(f.acp_place(&chat, None, false).await.unwrap(), (None, None));
+    }
+
+    #[tokio::test]
+    async fn an_acp_chat_with_no_project_runs_in_its_private_folder() {
+        let f = Fixture::new().await;
+        let chat = f.acp_chat().await;
+        assert_eq!(f.acp_place(&chat, None, false).await.unwrap(), (None, None));
+        assert_eq!(f.acp_place(&chat, None, true).await.unwrap(), (None, None));
     }
 
     #[tokio::test]
