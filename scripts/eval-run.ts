@@ -455,7 +455,7 @@ async function main(): Promise<number> {
     machineHeld: () => machineSlotRefusal(),
     reapStale: () => reapStale(),
     acquire: async () => {
-      const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS });
+      const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS, quietTimeout: true });
       registerLockRelease(slot);
       return slot;
     },
