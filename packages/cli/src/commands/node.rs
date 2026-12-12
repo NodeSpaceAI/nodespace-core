@@ -212,7 +212,9 @@ pub struct CreateArgs {
     pub parent: Option<String>,
     /// Set one or more properties: `--property key=value` (repeatable). Values
     /// are parsed as JSON when possible (numbers, booleans, `null`, arrays,
-    /// objects), otherwise treated as a plain string. Required this way for
+    /// objects), otherwise treated as a plain string. A link field takes
+    /// `{"title":"…","url":"…"}` or a bare absolute URL (its own title).
+    /// Required this way for
     /// any schema field that is `required` with no default — validation runs
     /// at create time, so there is no way to supply it afterward via `update`.
     #[arg(long = "property", value_parser = parse_property)]
@@ -259,7 +261,9 @@ pub struct UpdateArgs {
     pub content: Option<String>,
     /// Set one or more properties: `--property key=value` (repeatable). Values
     /// are parsed as JSON when possible (numbers, booleans, `null`, arrays,
-    /// objects), otherwise treated as a plain string. Deep-merged into the
+    /// objects), otherwise treated as a plain string. A link field takes
+    /// `{"title":"…","url":"…"}` or a bare absolute URL (its own title).
+    /// Deep-merged into the
     /// node's existing properties (unspecified keys are left untouched). Do
     /// NOT use this to change a task's status; use `node set-status` instead.
     #[arg(long = "property", value_parser = parse_property)]

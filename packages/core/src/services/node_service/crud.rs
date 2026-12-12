@@ -3897,12 +3897,54 @@ impl NodeService {
             }
             node.properties =
                 Self::bucket_properties_by_owner(&node.node_type, &node.properties, owners, chain);
+            Self::expand_bare_link_urls(node, fields, chain);
         }
         self.behaviors.validate_node(node, chain)?;
         // A tool that is not on holds no approval: turning it off ends it.
         // After validation, so a malformed approval is still refused.
         crate::behaviors::end_approval_unless_enabled(chain.as_slice(), &mut node.properties);
         Ok(())
+    }
+
+    /// Store a bare absolute URL written for a `link` field (or an item of an
+    /// array of links) as a link whose title and URL are that URL. Any other
+    /// value is left for validation to judge and refuse.
+    fn expand_bare_link_urls(
+        node: &mut Node,
+        fields: &[crate::models::SchemaField],
+        chain: &[String],
+    ) {
+        use crate::models::{LinkValue, SchemaFieldType};
+        let expand = |value: &mut serde_json::Value| {
+            if let Some(link) = value.as_str().and_then(LinkValue::from_bare_url) {
+                *value = link;
+            }
+        };
+        let Some(buckets) = node.properties.as_object_mut() else {
+            return;
+        };
+        for scope in chain {
+            let Some(bucket) = buckets
+                .get_mut(scope.as_str())
+                .and_then(|v| v.as_object_mut())
+            else {
+                continue;
+            };
+            for field in fields {
+                let Some(value) = bucket.get_mut(&field.name) else {
+                    continue;
+                };
+                match (field.field_type, field.item_type) {
+                    (SchemaFieldType::Link, _) => expand(value),
+                    (SchemaFieldType::Array, Some(SchemaFieldType::Link)) => {
+                        if let Some(items) = value.as_array_mut() {
+                            items.iter_mut().for_each(expand);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Refuse properties the bucketing steps cannot place: properties that
