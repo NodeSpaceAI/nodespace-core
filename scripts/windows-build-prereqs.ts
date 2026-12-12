@@ -30,7 +30,7 @@ export interface Prerequisite {
   install: string[] | null;
   /** What to tell the person when `install` is `null`. */
   manualHint?: string;
-  /** Shown instead of `install.join(' ')` when set. */
+  /** One-line statement of what is missing, shown by the build preflight. */
   problem: string;
 }
 

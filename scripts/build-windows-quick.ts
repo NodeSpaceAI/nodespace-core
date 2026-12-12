@@ -133,7 +133,8 @@ interface PrereqResult {
 }
 
 /** Probes the machine for each prerequisite. */
-export async function probePrerequisites(): Promise<PrereqFacts> {
+export async function probePrerequisites(llvmBin?: string | null): Promise<PrereqFacts> {
+  const llvm = llvmBin === undefined ? await llvmBinDir() : llvmBin;
   let installedRustTargets: string[] | null = null;
   try {
     const output = await $`rustup target list --installed`.quiet().text();
@@ -144,7 +145,7 @@ export async function probePrerequisites(): Promise<PrereqFacts> {
 
   return {
     hasCargoXwin: await commandExists('cargo-xwin'),
-    hasLlvm: (await llvmBinDir()) !== null,
+    hasLlvm: llvm !== null,
     hasLldLink: await commandExists('lld-link'),
     hasNinja: await commandExists('ninja'),
     hasMakensis: await commandExists('makensis'),
@@ -154,7 +155,7 @@ export async function probePrerequisites(): Promise<PrereqFacts> {
 
 async function checkPrerequisites(): Promise<PrereqResult> {
   const llvmBin = await llvmBinDir();
-  const problems = missingPrerequisites(await probePrerequisites());
+  const problems = missingPrerequisites(await probePrerequisites(llvmBin));
 
   if (problems.length > 0) {
     console.error('error: missing prerequisites for `bun run build:windows:quick`:\n');
