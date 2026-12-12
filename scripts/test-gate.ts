@@ -47,8 +47,8 @@
 import { $ } from "bun";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, SEED_SKILL_DIR } from "./gate-scope";
-import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, MODEL_LOCK_PATH, MODEL_SLOT_WHAT, MODEL_WAIT_CAP_MS, registerLockRelease } from "./gate-lock";
+import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, parsePrs, SEED_SKILL_DIR } from "./gate-scope";
+import { acquireGateLock, DISABLE_ENV_VAR, formatBusyRefusal, isPidAlive, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, MODEL_LOCK_PATH, MODEL_SLOT_WHAT, MODEL_WAIT_CAP_MS, registerLockRelease } from "./gate-lock";
 import { SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
 import {
   crateTests,
@@ -295,15 +295,18 @@ if (!existsSync(join(TOOLS_DIR, "bin", "cargo-nextest"))) {
 // sharing the machine is exactly what the slot exists to prevent. The cap sits
 // above the longest legitimate hold ahead of it (a test:changed Rust tier's
 // 60-minute timeout).
+const gateKind = `merge gate${parsePrs(process.argv.slice(2)).map((n) => ` #${n}`).join("")}`;
 const machineSlot = await acquireGateLock({
   lockPath: MACHINE_LOCK_PATH,
   what: MACHINE_SLOT_WHAT,
+  kind: gateKind,
   urgent: true,
   shared: true,
   maxWaitMs: MACHINE_SLOT_WAIT_CAP_MS,
 });
 if (!machineSlot.held) {
-  console.error("\n✗ Could not take the machine slot (see above), so this gate would share the machine. Re-run when it is free.\n");
+  const holder = machineSlot.lastHolder;
+  console.error(formatBusyRefusal("machine slot", holder, "re-run the gate", Date.now(), holder !== null && !isPidAlive(holder.pid)));
   process.exit(GATE_INFRA_EXIT);
 }
 registerLockRelease(machineSlot);
@@ -418,12 +421,14 @@ if (seedTextOnly) {
 const modelSlot = await acquireGateLock({
   lockPath: MODEL_LOCK_PATH,
   what: MODEL_SLOT_WHAT,
+  kind: `${gateKind} seam tests`,
   urgent: true,
   shared: true,
   maxWaitMs: MODEL_WAIT_CAP_MS,
 });
 if (!modelSlot.held) {
-  console.error("\n✗ Could not take the model lock (see above), so the seam tests would share the GPU. Re-run when it is free.\n");
+  const holder = modelSlot.lastHolder;
+  console.error(formatBusyRefusal("model lock", holder, "re-run the gate", Date.now(), holder !== null && !isPidAlive(holder.pid)));
   process.exit(GATE_INFRA_EXIT);
 }
 registerLockRelease(modelSlot);

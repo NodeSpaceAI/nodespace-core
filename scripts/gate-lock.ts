@@ -142,6 +142,14 @@ export interface LockHolder {
   user: string;
   /** Working directory of the holder, so the waiting line can name the worktree. */
   cwd: string;
+  /**
+   * What the run is ("merge gate #12", "test:changed", "eval agent"), so a
+   * waiter can tell how long to expect to wait. Absent in a lock written by a
+   * run that did not say.
+   */
+  kind?: string;
+  /** Git branch the holder runs on, absent when it was not on one. */
+  branch?: string;
 }
 
 export function serializeHolder(holder: LockHolder): string {
@@ -168,13 +176,18 @@ export function parseHolder(raw: string): LockHolder | null {
     return null;
   }
   if (!parsed || typeof parsed !== "object") return null;
-  const { pid, startedAt, host, user, cwd } = parsed as Record<string, unknown>;
+  const { pid, startedAt, host, user, cwd, kind, branch } = parsed as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
   if (typeof host !== "string" || typeof cwd !== "string") return null;
   // `user` only labels the waiting line, so it never decides whether a record
   // is interpretable — that would let a display field get a live lock reaped.
-  return { pid, startedAt, host, user: typeof user === "string" ? user : "?", cwd };
+  const holder: LockHolder = { pid, startedAt, host, user: typeof user === "string" ? user : "?", cwd };
+  // Like `user`, these only label the lines a waiter prints; a lock written
+  // without them (an older run) is still a live claim.
+  if (typeof kind === "string" && kind !== "") holder.kind = kind;
+  if (typeof branch === "string" && branch !== "") holder.branch = branch;
+  return holder;
 }
 
 /**
@@ -212,12 +225,26 @@ export function formatDuration(ms: number): string {
 }
 
 /**
- * Who holds the lock and for how long, e.g. "pid 123 (alice) in
- * issue-45-foo, holding 3m05s". Built from the lock's own contents only: the
- * holder's worktree may be in another account's home, unreadable to us.
+ * Who holds the lock and for how long, e.g. "test:changed, pid 123 (alice) in
+ * issue-45-foo on branch issue-45-foo, holding 3m05s". Built from the lock's
+ * own contents only: the holder's worktree may be in another account's home,
+ * unreadable to us. A lock with no recorded kind or branch leaves them out.
  */
-function describeHolder(holder: LockHolder, now: number): string {
-  return `pid ${holder.pid} (${holder.user}) in ${basename(holder.cwd)}, holding ${formatDuration(now - holder.startedAt)}`;
+export function describeHolder(holder: LockHolder, now: number): string {
+  const kind = holder.kind ? `${holder.kind}, ` : "";
+  const branch = holder.branch ? ` on branch ${holder.branch}` : "";
+  return `${kind}pid ${holder.pid} (${holder.user}) in ${basename(holder.cwd)}${branch}, holding ${formatDuration(now - holder.startedAt)}`;
+}
+
+/** The branch checked out in `cwd`, or undefined on a detached HEAD or outside a repository. */
+export function currentBranch(cwd: string = process.cwd()): string | undefined {
+  try {
+    const result = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd, stdout: "pipe", stderr: "ignore" });
+    const branch = result.exitCode === 0 ? result.stdout.toString().trim() : "";
+    return branch === "" || branch === "HEAD" ? undefined : branch;
+  } catch {
+    return undefined;
+  }
 }
 
 /** This process's account name, or its uid where the name can't be looked up. */
@@ -240,13 +267,32 @@ export function formatQueuedLine(ahead: number, holder: LockHolder | null, now: 
   return `  queued (${position}${running}) — waited ${formatDuration(waitedMs)}`;
 }
 
-export function formatTimeoutWarning(holder: LockHolder | null, maxWaitMs: number): string {
-  const who = holder ? `pid ${holder.pid}` : "the holder";
+export function formatTimeoutWarning(holder: LockHolder | null, maxWaitMs: number, now: number = Date.now()): string {
+  const who = holder ? describeHolder(holder, now) : "the holder";
   return (
     `\n⚠ Still waiting on another run (${who}) after ${formatDuration(maxWaitMs)} — running anyway.\n` +
     "  Both runs now share the machine, so timeouts and perf assertions in this\n" +
     "  run are less trustworthy than usual. If it fails oddly, re-run it alone.\n"
   );
+}
+
+/**
+ * The refusal a caller prints when the slot stayed busy: what held it, and what
+ * to do next. `retry` says what to re-run ("re-run the Rust tier"). A holder
+ * whose pid is gone is a stale lock, which the next try clears.
+ */
+export function formatBusyRefusal(
+  slot: string,
+  holder: LockHolder | null,
+  retry: string,
+  now: number = Date.now(),
+  holderGone: boolean = false
+): string {
+  if (holder === null) return `\n✗ The ${slot} stayed busy (see above) — ${retry} when it is free.\n`;
+  const next = holderGone
+    ? `That run is gone, so its stale lock is cleared on the next try: ${retry} now.`
+    : `Wait for it to finish, then ${retry}.`;
+  return `\n✗ The ${slot} stayed busy, held by ${describeHolder(holder, now)}. ${next}\n`;
 }
 
 export interface AcquireOptions {
@@ -263,6 +309,10 @@ export interface AcquireOptions {
   pid?: number;
   /** What the lock serializes, for the waiting messages. */
   what?: string;
+  /** What this run is, recorded in the lock for other waiters' lines ("test:changed"). */
+  kind?: string;
+  /** Branch recorded in the lock; defaults to the branch checked out in the working directory. */
+  branch?: string;
   /** Queue ahead of every non-urgent waiter (the merge gate). */
   urgent?: boolean;
   /**
@@ -283,6 +333,8 @@ export interface AcquireOptions {
 export interface GateLock {
   /** False when the lock was skipped or waited out — the gate ran unserialized. */
   held: boolean;
+  /** The last holder seen while waiting, for the caller's refusal line; null when none was read. */
+  lastHolder: LockHolder | null;
   release: () => void;
 }
 
@@ -652,12 +704,15 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
 
   if (process.env[DISABLE_ENV_VAR]) {
     log(`\n⚠ ${DISABLE_ENV_VAR} set — running without the lock (heavy runs may overlap).\n`);
-    return { held: false, release: () => {} };
+    return { held: false, lastHolder: null, release: () => {} };
   }
 
   const startedWaitingAt = now();
   const pid = options.pid ?? process.pid;
   const holder: LockHolder = { pid, startedAt: startedWaitingAt, host, user: currentUser(), cwd: process.cwd() };
+  if (options.kind) holder.kind = options.kind;
+  const branch = options.branch ?? currentBranch();
+  if (branch) holder.branch = branch;
   let announced = false;
   let lastSeen: LockHolder | null = null;
 
@@ -674,7 +729,7 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
         hint +
         "\n  Running unserialized — concurrent gates on this machine may contend.\n"
     );
-    return { held: false, release: () => {} };
+    return { held: false, lastHolder: lastSeen, release: () => {} };
   }
   // Leaving the queue is part of every way out of this function; a ticket
   // left behind by a crash is reaped by the next waiter's pid check.
@@ -691,8 +746,8 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
       const waitedMs = now() - startedWaitingAt;
       if (waitedMs >= maxWaitMs) {
         leaveQueue();
-        if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs));
-        return { held: false, release: () => {} };
+        if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs, now()));
+        return { held: false, lastHolder: lastSeen, release: () => {} };
       }
       const current = readHolder(lockPath);
       if (current.state === "held") lastSeen = current.holder;
@@ -724,7 +779,7 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
         `\n⚠ Could not use the gate lock (${err instanceof Error ? err.message : String(err)}).` +
           "\n  Running unserialized — concurrent gates on this machine may contend.\n"
       );
-      return { held: false, release: () => {} };
+      return { held: false, lastHolder: lastSeen, release: () => {} };
     }
     if (created) {
       leaveQueue();
@@ -735,6 +790,7 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
       let released = false;
       return {
         held: true,
+        lastHolder: null,
         release: () => {
           if (released) return;
           released = true;
@@ -766,8 +822,8 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
       const waitedMs = now() - startedWaitingAt;
       if (waitedMs >= maxWaitMs) {
         leaveQueue();
-        if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs));
-        return { held: false, release: () => {} };
+        if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs, now()));
+        return { held: false, lastHolder: lastSeen, release: () => {} };
       }
       status(
         `waiting:${current.state}`,
@@ -801,8 +857,8 @@ export async function acquireGateLock(options: AcquireOptions): Promise<GateLock
     const waitedMs = now() - startedWaitingAt;
     if (waitedMs >= maxWaitMs) {
       leaveQueue();
-      if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs));
-      return { held: false, release: () => {} };
+      if (!options.quietTimeout) console.warn(formatTimeoutWarning(lastSeen, maxWaitMs, now()));
+      return { held: false, lastHolder: lastSeen, release: () => {} };
     }
 
     if (!announced) {

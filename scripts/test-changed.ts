@@ -19,7 +19,7 @@
 
 import { join } from "node:path";
 import { reportBranchBehind } from "./check-branch-behind";
-import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, registerLockRelease } from "./gate-lock";
+import { acquireGateLock, DISABLE_ENV_VAR, formatBusyRefusal, isPidAlive, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, registerLockRelease } from "./gate-lock";
 import { describeScope, gateScope } from "./gate-scope";
 import { formatDepsResult, formatPruneResult, freeGiB, freeSpaceRefusal, pruneDeps, pruneIncremental, WORKTREE_INCREMENTAL } from "./gate-disk";
 import { crateTests, createLogDir, GATE_INFRA_EXIT, runStage, TIERS, type StageSpec } from "./gate-stage";
@@ -59,12 +59,13 @@ if (scope.scripts) await run(niced(TIERS.scripts));
 if (scope.skill) await run(niced(TIERS.skill));
 if (scope.frontend) await run(niced(TIERS.browser));
 if (scope.rust) {
-  const slot = await acquireGateLock({ lockPath: MACHINE_LOCK_PATH, what: MACHINE_SLOT_WHAT, shared: true });
+  const slot = await acquireGateLock({ lockPath: MACHINE_LOCK_PATH, what: MACHINE_SLOT_WHAT, shared: true, kind: "test:changed" });
   // Past the wait cap the lock would let this run anyway, building Rust beside
   // a merge gate's tests. Stop instead — unless the person opted out of the
   // lock on purpose.
   if (!slot.held && !process.env[DISABLE_ENV_VAR]) {
-    console.error("\n✗ The machine slot stayed busy (see above) — re-run the Rust tier when it is free.\n");
+    const holder = slot.lastHolder;
+    console.error(formatBusyRefusal("machine slot", holder, "re-run the Rust tier", Date.now(), holder !== null && !isPidAlive(holder.pid)));
     process.exit(1);
   }
   registerLockRelease(slot);

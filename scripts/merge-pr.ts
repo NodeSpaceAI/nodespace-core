@@ -54,6 +54,7 @@ import { type Outcome, recordLandedCommit } from "./record-landed-commit";
 import { BRANCH_PREFIX } from "./worktree";
 import {
   acquireGateLock,
+  formatBusyRefusal,
   DISABLE_ENV_VAR,
   formatDuration,
   isPidAlive,
@@ -448,7 +449,7 @@ export async function buildStack(cwd: string, mainSha: string, prs: QueuedPr[]):
  * registry, the network or this machine. That leaves the checkout at main,
  * which the next round resets anyway.
  */
-async function runGate(cwd: string, mainSha: string): Promise<{ verdict: "passed" | "failed" | "infra"; tail: string }> {
+async function runGate(cwd: string, mainSha: string, prs: number[]): Promise<{ verdict: "passed" | "failed" | "infra"; tail: string }> {
   const changed = (await git(cwd, "diff", "--name-only", mainSha, "HEAD")).split("\n");
   let install = await $`bun install`.cwd(cwd).quiet().nothrow();
   if (install.exitCode !== 0) install = await $`bun install`.cwd(cwd).quiet().nothrow();
@@ -463,7 +464,7 @@ async function runGate(cwd: string, mainSha: string): Promise<{ verdict: "passed
   }
   // The base lets the gate see a stack of seeded skills' text alone, which it
   // narrows to what that text can reach (test-gate.ts).
-  const proc = Bun.spawn(["bun", "run", "scripts/test-gate.ts", "--mode=merge", `--base=${mainSha}`], {
+  const proc = Bun.spawn(["bun", "run", "scripts/test-gate.ts", "--mode=merge", `--base=${mainSha}`, `--prs=${prs.join(",")}`], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -665,7 +666,7 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
       prs = stack.map((e) => e.pr);
       await renew();
       console.log(`\n▶ Merge gate on ${prs.map((p) => `#${p}`).join(", ")} (stacked on ${mainSha.slice(0, 8)}) in ${gate}`);
-      const result = await runGate(gate, mainSha);
+      const result = await runGate(gate, mainSha, prs);
       if (!holding) {
         console.error("\n✗ This machine lost the queue's lock during the gate (another machine took it over); nothing landed.");
         return moved;
@@ -707,8 +708,8 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
 
 /** `--dry-run`: gates this one PR on current main in the gate checkout. */
 async function dryRun(pr: number, info: PullRequest, repoRoot: string): Promise<void> {
-  const checkout = await acquireGateLock({ lockPath: MERGE_LOCK_PATH, what: "gate checkout", maxWaitMs: GATE_CHECKOUT_WAIT_MS });
-  if (!checkout.held) fail("This machine's gate checkout stayed busy. Re-run when it is free.");
+  const checkout = await acquireGateLock({ lockPath: MERGE_LOCK_PATH, what: "gate checkout", kind: `merge gate --dry-run #${pr}`, maxWaitMs: GATE_CHECKOUT_WAIT_MS });
+  if (!checkout.held) fail(formatBusyRefusal("gate checkout", checkout.lastHolder, "re-run").trim().replace(/^✗ /, ""));
   registerLockRelease(checkout);
   const gate = await prepareGateCheckout(repoRoot);
   const head = await remoteHead(gate, info.headRefName);
@@ -719,7 +720,7 @@ async function dryRun(pr: number, info: PullRequest, repoRoot: string): Promise<
   const { stack, ejected } = await buildStack(gate, mainSha, [{ pr, title: info.title, headRefName: info.headRefName, head }]);
   if (stack.length === 0) fail(`PR #${pr} can't be gated: ${ejected[0]?.reason ?? "nothing to test."}`);
   console.log(`\n▶ Merge gate on #${pr} (stacked on ${mainSha.slice(0, 8)}) in ${gate}`);
-  const result = await runGate(gate, mainSha);
+  const result = await runGate(gate, mainSha, [pr]);
   if (result.verdict === "infra") fail("This machine couldn't run the gate (see above).");
   if (result.verdict === "failed") fail(`The merge gate failed on #${pr}, on top of main.`);
   console.log(`\n✓ Dry run: the merge gate passed on #${pr}. Nothing queued, pushed or merged.\n`);
@@ -858,7 +859,7 @@ async function main(): Promise<void> {
       if ((sha === null || stale) && !checkoutBusy) {
         // The read above is only a hint — two waiters here can both see it
         // free — so the loser waits a few seconds, not a whole round.
-        const checkout = await acquireGateLock({ lockPath: MERGE_LOCK_PATH, what: "gate checkout", maxWaitMs: WAITER_CHECKOUT_WAIT_MS, quietTimeout: true });
+        const checkout = await acquireGateLock({ lockPath: MERGE_LOCK_PATH, what: "gate checkout", kind: `merge queue round #${pr}`, maxWaitMs: WAITER_CHECKOUT_WAIT_MS, quietTimeout: true });
         let ran = false;
         let moved = false;
         try {
