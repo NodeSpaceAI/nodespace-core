@@ -17,3 +17,5 @@ pub mod remote_image;
 pub mod schemas;
 pub mod seed_updates;
 pub mod settings;
+#[cfg(not(windows))]
+mod shell_rc;

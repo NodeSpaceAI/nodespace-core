@@ -969,10 +969,7 @@ mod windows_tests {
         let _taken = ClientOptions::new().open(&pipe).expect("take the instance");
         first.connect().await.expect("accept");
 
-        let busy = ClientOptions::new()
-            .open(&pipe)
-            .err()
-            .expect("pipe is busy");
+        let busy = ClientOptions::new().open(&pipe).expect_err("pipe is busy");
         assert_eq!(busy.raw_os_error(), Some(ERROR_PIPE_BUSY));
 
         let next_pipe = pipe.clone();
