@@ -138,7 +138,8 @@ async fn a_malformed_link_is_refused_naming_the_field_and_the_problem() -> Resul
     let url = "https://example.com/a";
 
     for (value, problem) in [
-        (json!(url), "received the string"),
+        (json!("example.com/a"), "received the string"),
+        (json!("not a url"), "title\":\"…\",\"url"),
         (
             json!(7),
             "an object with exactly the keys 'title' and 'url'",
@@ -184,11 +185,38 @@ async fn a_malformed_link_is_refused_naming_the_field_and_the_problem() -> Resul
 
     // An update is checked like a create.
     let id = create_repo(&svc, json!({})).await?;
-    let msg = update_repo(&svc, &id, json!({ "repository": url }))
+    let msg = update_repo(&svc, &id, json!({ "repository": "example.com/a" }))
         .await
-        .expect_err("a bare string is not a link")
+        .expect_err("a bare string that is not a URL is not a link")
         .to_string();
     assert!(msg.contains("Link field 'repository'"), "{msg}");
+    Ok(())
+}
+
+/// A bare absolute URL stands for a link whose title and URL are that URL.
+#[tokio::test]
+async fn a_bare_url_is_stored_as_a_link_titled_by_itself() -> Result<()> {
+    let (svc, _tmp) = create_test_service().await?;
+    seed_repo_schema(&svc).await?;
+    let url = "https://github.com/NodeSpaceAI/core/pull/7";
+    let link = json!({ "title": url, "url": url });
+
+    let id = create_repo(&svc, json!({ "repository": url, "commits": [url] })).await?;
+    let props = repo_props(&svc, &id).await?;
+    assert_eq!(props["repository"], link);
+    assert_eq!(props["commits"], json!([link]));
+
+    let other = "https://example.com/b";
+    update_repo(&svc, &id, json!({ "repository": other })).await?;
+    assert_eq!(
+        repo_props(&svc, &id).await?["repository"],
+        json!({ "title": other, "url": other })
+    );
+
+    // The object form still keeps its own title.
+    let titled = json!({ "title": "PR 7", "url": url });
+    update_repo(&svc, &id, json!({ "repository": titled })).await?;
+    assert_eq!(repo_props(&svc, &id).await?["repository"], titled);
     Ok(())
 }
 

@@ -216,8 +216,11 @@ impl LinkValue {
         const SHAPE: &str = "an object with exactly the keys 'title' and 'url'";
         let Some(object) = value.as_object() else {
             return Err(match value.as_str() {
-                Some(s) => format!("must be {SHAPE}, but received the string '{s}'"),
-                None => format!("must be {SHAPE}"),
+                Some(s) => format!(
+                    "must be {SHAPE}, but received the string '{s}'; write it as \
+                     {{\"title\":\"…\",\"url\":\"…\"}}, or give a bare absolute URL"
+                ),
+                None => format!("must be {SHAPE}, written as {{\"title\":\"…\",\"url\":\"…\"}}"),
             });
         };
         if let Some(extra) = object.keys().find(|k| *k != "title" && *k != "url") {
@@ -252,6 +255,13 @@ impl LinkValue {
                 link.url
             )),
         }
+    }
+
+    /// The link a bare URL stands for: the URL is its own title. A string
+    /// that is not an absolute URL is not read as a link, and is `None`.
+    pub fn from_bare_url(url: &str) -> Option<serde_json::Value> {
+        let value = serde_json::json!({ "title": url, "url": url });
+        Self::from_json(&value).ok().map(|_| value)
     }
 
     /// What the link shows as plain text: its title, or its URL when it has
