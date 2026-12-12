@@ -18,6 +18,15 @@ import {
   REPO_ROOT,
   type EvalEnv,
 } from "./env.ts";
+import { existsSync } from "node:fs";
+import {
+  BASELINE_REPS,
+  baselinePathFor,
+  identityOf,
+  recordRefusal,
+  toBaseline,
+  type ComparedAgainst,
+} from "./baseline.ts";
 import {
   captureSnapshot,
   diffSnapshots,
@@ -319,7 +328,7 @@ export function parseTurnOutput(out: string, latencyMs: number): TurnRecord {
 
 function gitCommit(): { commit: string; dirty: boolean } {
   const rev = Bun.spawnSync(
-    ["git", "-C", REPO_ROOT, "rev-parse", "--short", "HEAD"],
+    ["git", "-C", REPO_ROOT, "rev-parse", "HEAD"],
     {
       stdout: "pipe",
       stderr: "pipe",
@@ -336,6 +345,16 @@ function gitCommit(): { commit: string; dirty: boolean } {
     commit: rev.exitCode === 0 ? rev.stdout.toString().trim() : "(unknown)",
     dirty: status.exitCode === 0 && status.stdout.toString().trim().length > 0,
   };
+}
+
+/** True when HEAD is `origin/main` or reachable from it. */
+function headIsOnMain(): boolean {
+  return (
+    Bun.spawnSync(["git", "-C", REPO_ROOT, "merge-base", "--is-ancestor", "HEAD", "origin/main"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exitCode === 0
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -374,6 +393,10 @@ export function readBaselineReliability(
     const agg = aggregateReps([b.results]);
     return { reps: 1, byId: new Map(agg.scenarios.map((s) => [s.id, s])) };
   }
+  // A committed baseline keeps the verdicts, not the turns.
+  if (Array.isArray(b.aggregate?.scenarios) && b.aggregate.reps > 0) {
+    return { reps: b.aggregate.reps, byId: new Map(b.aggregate.scenarios.map((s) => [s.id, s])) };
+  }
   return null;
 }
 
@@ -392,7 +415,8 @@ export function baselineVerdictLine(evalName: string, scoredScenarios: number, r
 }
 
 /**
- * Compare against a recorded baseline. Returns the regression count.
+ * Compare against a recorded baseline. Returns the regression count and the
+ * identity of the baseline compared with (null when it could not be read).
  *
  * Joins on scenario `id`, not the prompt text: prompts get reworded (the
  * decontamination pass rewrote every one of them) and joining on text would
@@ -402,7 +426,7 @@ async function compareToBaseline(
   evalName: string,
   aggregate: RunAggregate,
   baselinePath: string,
-): Promise<number> {
+): Promise<{ regressions: number; against: ComparedAgainst | null }> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await Bun.file(baselinePath).text());
@@ -412,7 +436,7 @@ async function compareToBaseline(
     console.error(
       `[${evalName}] Warning: could not read baseline at ${baselinePath}: ${e}`,
     );
-    return 0;
+    return { regressions: 0, against: null };
   }
 
   const base = readBaselineReliability(parsed);
@@ -421,7 +445,7 @@ async function compareToBaseline(
       `[${evalName}] Warning: baseline at ${baselinePath} carries neither ` +
         `\`reps\` nor \`results\` — nothing to compare against.`,
     );
-    return 0;
+    return { regressions: 0, against: null };
   }
 
   const p = (parsed as Partial<EvalResults>).provenance;
@@ -495,7 +519,7 @@ async function compareToBaseline(
   }
 
   console.log(baselineVerdictLine(evalName, aggregate.scoredScenarios, regressions));
-  return regressions;
+  return { regressions, against: identityOf(parsed) };
 }
 
 // ---------------------------------------------------------------------------
@@ -990,7 +1014,8 @@ export function formatReliabilityTable(aggregate: RunAggregate): string[] {
 function usage(fixture: EvalFixture): string {
   return (
     `usage: bun run scripts/eval/${fixture.name}.ts <label> [out.json] [--runs N]\n` +
-    `       [--between-runs <cmd>] [--baseline <path>] [--only <id,id,...>]\n` +
+    `       [--between-runs <cmd>] [--baseline <path>] [--record-baseline]\n` +
+    `       [--only <id,id,...>]\n` +
     `       bun run scripts/eval/${fixture.name}.ts --list\n\n` +
     `  ${fixture.description}\n\n` +
     `  label          tag recorded in the results (e.g. 'e4b')\n` +
@@ -1002,7 +1027,11 @@ function usage(fixture: EvalFixture): string {
     `                 after the last) — purge the database and restart the daemon\n` +
     `                 here. Reps run against the same daemon otherwise, and the\n` +
     `                 runner aborts if guidance drifts between them.\n` +
-    `  --baseline     compare against a recorded run and fail on regression\n` +
+    `  --baseline     compare against this recorded run instead of the suite's\n` +
+    `                 committed baseline (scripts/eval/baselines/${fixture.name}.json),\n` +
+    `                 and fail on regression\n` +
+    `  --record-baseline  write the suite's committed baseline from this run.\n` +
+    `                 Needs --runs 3, a full run, a clean tree and HEAD on origin/main.\n` +
     `  --only         run only these scenarios, by id (comma-separated). Their\n` +
     `                 setup turns still run, and so does any scenario ahead of one\n` +
     `                 in the same chat: it is the conversation the selected one is\n` +
@@ -1597,7 +1626,16 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
     }
   }
 
-  const baselinePath = takeFlag(argv, "--baseline", fixture);
+  const explicitBaseline = takeFlag(argv, "--baseline", fixture);
+  const recordIndex = argv.indexOf("--record-baseline");
+  const recordBaseline = recordIndex !== -1;
+  if (recordBaseline) argv.splice(recordIndex, 1);
+  // A run compares with its suite's committed baseline unless one is named. A
+  // partial run is not comparable to a full baseline, so it compares with none.
+  const committedPath = baselinePathFor(fullFixture.name);
+  const baselinePath =
+    explicitBaseline ??
+    (selection === undefined && existsSync(committedPath) ? committedPath : undefined);
   const betweenRuns = takeFlag(argv, "--between-runs", fixture);
   const runsArg = takeFlag(argv, "--runs", fixture);
 
@@ -1614,12 +1652,30 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
   // A partial run has no entry for the scenarios it left out, and a baseline
   // diff would report each of them as removed. Comparing like with like means
   // comparing full runs.
-  if (selection !== undefined && baselinePath !== undefined) {
+  if (selection !== undefined && explicitBaseline !== undefined) {
     console.error(
       `--only cannot be combined with --baseline: a partial run is not comparable ` +
         `to a recorded full one.\n\n${usage(fixture)}`,
     );
     process.exit(EXIT_USAGE);
+  }
+  if (recordBaseline) {
+    const why =
+      selection !== undefined
+        ? "--record-baseline needs a full run, not --only"
+        : explicitBaseline !== undefined
+          ? "--record-baseline compares with the committed baseline; drop --baseline"
+          : runs !== BASELINE_REPS
+            ? `--record-baseline needs --runs ${BASELINE_REPS}`
+            : gitCommit().dirty
+              ? "--record-baseline needs a clean working tree: the baseline names the commit it measured"
+              : !headIsOnMain()
+                ? "--record-baseline needs HEAD on origin/main: a baseline is measured on main"
+                : null;
+    if (why !== null) {
+      console.error(`${why}\n\n${usage(fixture)}`);
+      process.exit(EXIT_USAGE);
+    }
   }
   if (betweenRuns !== undefined && runs === 1) {
     console.error(
@@ -1714,7 +1770,9 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
       }
       if (runs > 1) console.error(`[${fixture.name}] ── rep ${rep}/${runs} ──`);
 
+      const repStarted = Date.now();
       const results = runRep(fixture, env);
+      const durationMs = Date.now() - repStarted;
       // A model another process loaded while this rep ran (a queued merge's
       // seam tests start one) can have starved the turns of GPU memory after
       // the gate's check passed. Throwing here aborts before any results file.
@@ -1769,6 +1827,7 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
       reps.push({
         rep,
         provenance,
+        durationMs,
         summary: {
           total: scored.length,
           passed,
@@ -1836,9 +1895,11 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
     `   Context:  n_ctx ${firstProvenance.nCtx} · host RAM ${firstProvenance.hostMemoryGb} GB`,
   );
   console.log(
-    `   Commit:   ${firstProvenance.evalCommit}${firstProvenance.dirty ? " (dirty)" : ""}`,
+    `   Commit:   ${firstProvenance.evalCommit.slice(0, 9)}${firstProvenance.dirty ? " (dirty)" : ""}`,
   );
-  console.log(`   Reps:     ${aggregate.reps}`);
+  console.log(
+    `   Reps:     ${aggregate.reps} (${reps.map((r) => `${Math.round((r.durationMs ?? 0) / 60000)} min`).join(", ")})`,
+  );
   if (selection !== undefined) {
     console.log(`   Partial:  only ${selection.join(", ")} — not a full-suite score`);
   }
@@ -1968,8 +2029,27 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
   );
 
   let regressions = 0;
+  let against: ComparedAgainst | null = null;
   if (baselinePath) {
-    regressions = await compareToBaseline(fixture.name, aggregate, baselinePath);
+    ({ regressions, against } = await compareToBaseline(fixture.name, aggregate, baselinePath));
+  } else if (selection === undefined) {
+    console.log(`[${fixture.name}] No committed baseline at ${committedPath}, so nothing was compared.`);
+  }
+  evalResults.comparedAgainst = against;
+  await Bun.write(outPath, JSON.stringify(evalResults, null, 2));
+
+  if (recordBaseline) {
+    const refusal = recordRefusal(evalResults, headIsOnMain());
+    if (refusal !== null) {
+      console.error(`\n[${fixture.name}] ✗ Not recording a baseline: ${refusal}`);
+      process.exit(EXIT_FAILED);
+    }
+    const baseline = toBaseline(evalResults, against);
+    await Bun.write(committedPath, JSON.stringify(baseline, null, 2) + "\n");
+    console.error(
+      `[${fixture.name}] recorded the baseline at ${committedPath} ` +
+        `(${baseline.knownFailures.length} known failure(s), reps took ${Math.round(baseline.timing.totalMs / 60000)} min)`,
+    );
   }
 
   // The exit code follows pass^k, not the last rep: a suite that passes

@@ -73,14 +73,17 @@ export interface EvalArgs {
   out?: string;
   only?: string;
   baseline?: string;
+  recordBaseline?: boolean;
 }
 
 export function usage(): string {
   return (
-    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>]\n` +
+    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline]\n` +
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
     `  Runs the suite ${EVAL_RUNS} reps against an isolated daemon this command starts and stops.\n` +
-    `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.`
+    `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
+    `  A run compares with the suite's committed baseline (scripts/eval/baselines/) unless --baseline names another.\n` +
+    `  --record-baseline writes the committed baseline from a full run; HEAD must be a clean origin/main.`
   );
 }
 
@@ -97,6 +100,9 @@ export function parseArgs(argv: string[]): EvalArgs | string {
   };
   const only = take("--only");
   const baseline = take("--baseline");
+  const recordAt = rest.indexOf("--record-baseline");
+  const recordBaseline = recordAt >= 0;
+  if (recordBaseline) rest.splice(recordAt, 1);
   if (only === null || baseline === null) return `a flag is missing its value\n\n${usage()}`;
   const unknown = rest.find((a) => a.startsWith("--"));
   if (unknown !== undefined) {
@@ -112,7 +118,17 @@ export function parseArgs(argv: string[]): EvalArgs | string {
   if (only !== undefined && baseline !== undefined) {
     return `--only cannot be combined with --baseline: a partial run is not comparable\n\n${usage()}`;
   }
-  return { suite, label: label ?? `${suite}-${new Date().toISOString().slice(0, 10)}`, out, only, baseline };
+  if (recordBaseline && (only !== undefined || baseline !== undefined)) {
+    return `--record-baseline needs a full run compared with the committed baseline: drop --only and --baseline\n\n${usage()}`;
+  }
+  return {
+    suite,
+    label: label ?? `${suite}-${new Date().toISOString().slice(0, 10)}`,
+    out,
+    only,
+    baseline,
+    ...(recordBaseline ? { recordBaseline } : {}),
+  };
 }
 
 /** The models folder the daemon resolves: NODESPACE_MODELS_DIR, else <home>/models. */
@@ -325,6 +341,7 @@ export function suiteCommand(plan: Plan, home: string): string[] {
   cmd.push("--runs", String(EVAL_RUNS), "--between-runs", `bun run ${join(REPO_ROOT, "scripts", "eval-run.ts")} --restart ${home}`);
   if (plan.args.only !== undefined) cmd.push("--only", plan.args.only);
   if (plan.args.baseline !== undefined) cmd.push("--baseline", plan.args.baseline);
+  if (plan.args.recordBaseline) cmd.push("--record-baseline");
   return cmd;
 }
 
