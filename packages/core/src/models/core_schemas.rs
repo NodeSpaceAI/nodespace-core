@@ -1461,7 +1461,9 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
         // AI Chat (ACP): a conversation with an external agent driven over the
         // Agent Client Protocol. Its messages are `ai-chat-message` children.
         // `session_id` (the agent's own id for the session) never leaves the
-        // machine.
+        // machine. Its `project` link names the software project whose
+        // checkout every session of the chat runs in, so a reopened session
+        // runs where it ran.
         SchemaNode {
             envelope: envelope("ai-chat-acp", "AI Chat (ACP)"),
             extends: Some("ai-chat".to_string()),
@@ -1512,7 +1514,19 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     unique_case_insensitive: None,
                 },
             ],
-            relationships: vec![],
+            relationships: vec![SchemaRelationship {
+                name: nodespace_types::AI_CHAT_ACP_PROJECT.to_string(),
+                target_type: Some("software-project".to_string()),
+                direction: RelationshipDirection::Out,
+                cardinality: RelationshipCardinality::One,
+                required: None,
+                reverse_name: "acp_chats".to_string(),
+                reverse_cardinality: RelationshipCardinality::Many,
+                edge_fields: None,
+                description: Some(
+                    "The software project whose checkout this chat's sessions run in".to_string(),
+                ),
+            }],
             title_template: None,
             properties_header_summary_template: None,
             context_paths: Vec::new(),
@@ -3959,6 +3973,15 @@ mod tests {
         let acp = find("ai-chat-acp");
         assert!(!acp.is_abstract);
         assert_eq!(field_names(acp), ["session_status", "session_id"]);
+        // One project per chat, so every session of the chat runs in the
+        // same checkout.
+        assert_eq!(acp.relationships.len(), 1);
+        let project = &acp.relationships[0];
+        assert_eq!(project.name, nodespace_types::AI_CHAT_ACP_PROJECT);
+        assert_eq!(project.target_type.as_deref(), Some("software-project"));
+        assert_eq!(project.direction, RelationshipDirection::Out);
+        assert_eq!(project.cardinality, RelationshipCardinality::One);
+        assert_eq!(project.reverse_name, "acp_chats");
 
         for subtype in [native, pty, acp] {
             assert_eq!(
@@ -4064,13 +4087,15 @@ mod tests {
         assert_eq!(pins.reverse_cardinality, RelationshipCardinality::Many);
         assert!(pins.edge_fields.is_none());
 
-        for other in [
-            CoreNodeType::AiChat,
-            CoreNodeType::AiChatPty,
-            CoreNodeType::AiChatAcp,
-        ] {
+        for other in [CoreNodeType::AiChat, CoreNodeType::AiChatPty] {
             assert!(core_schema(other).unwrap().relationships.is_empty());
         }
+        // The ACP chat declares its project link, and no pins.
+        assert!(core_schema(CoreNodeType::AiChatAcp)
+            .unwrap()
+            .relationships
+            .iter()
+            .all(|r| r.name != nodespace_types::AI_CHAT_PINS));
     }
 
     /// The machine-bound fields are `local_only`; everything else, the summary

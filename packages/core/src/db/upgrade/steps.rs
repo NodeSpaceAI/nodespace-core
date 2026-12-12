@@ -45,19 +45,87 @@ pub const STEPS: &[Step] = &[Step {
         "skill-replaces-within-scope",
         "replies-are-comments",
         "task-needs-input-status",
+        "acp-chat-project-link",
     ],
     run: level_three,
 }];
 
-/// Level 3: the three `migrate` changes the release after 0.3.17 ships, one
+/// Level 3: the four `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
 fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
     Box::pin(async move {
         let declared = declare_skill_replacement(conn).await?;
         let replies = replies_become_comments(conn).await?;
         let needs_input = add_task_needs_input(conn).await?;
-        Ok(declared + replies + needs_input)
+        let acp_project = declare_acp_chat_project(conn).await?;
+        Ok(declared + replies + needs_input + acp_project)
     })
+}
+
+/// Level 3: declare the `project` relationship on the stored `ai-chat-acp`
+/// schema. No chat holds such an edge yet, so no other row changes.
+async fn declare_acp_chat_project(conn: &libsql::Connection) -> Result<u64> {
+    let schemas = crate::models::core_schemas::get_core_schemas();
+    let project = schemas
+        .iter()
+        .find(|schema| schema.envelope.id == "ai-chat-acp")
+        .and_then(|schema| {
+            schema
+                .relationships
+                .iter()
+                .find(|rel| rel.name == crate::models::AI_CHAT_ACP_PROJECT)
+        })
+        .context("the core ai-chat-acp schema declares no 'project'")?;
+    let now = chrono::Utc::now().to_rfc3339();
+    declare_core_relationship(conn, "ai-chat-acp", project, &now).await
+}
+
+/// Insert the declaration row of `relationship` on the stored core schema
+/// `schema_id` where it is missing, and raise the schema node's version.
+/// Opening a database never adds a declaration to a core schema it already
+/// holds, so a relationship a core schema gains is declared here. Returns the
+/// rows added.
+async fn declare_core_relationship(
+    conn: &libsql::Connection,
+    schema_id: &str,
+    relationship: &crate::models::schema::SchemaRelationship,
+    now: &str,
+) -> Result<u64> {
+    let out_node = crate::db::sqlite_store::declaration_out_node(schema_id, relationship);
+    let added = conn
+        .execute(
+            "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+             reverse_relationship_type, properties, version, created_at, modified_at) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7 \
+             WHERE EXISTS (SELECT 1 FROM node WHERE id = ?2) \
+             AND NOT EXISTS (SELECT 1 FROM relationship \
+                             WHERE in_node = ?2 AND relationship_type = ?4)",
+            libsql::params![
+                uuid::Uuid::new_v4().to_string(),
+                schema_id,
+                out_node,
+                relationship.name.clone(),
+                relationship.reverse_name.clone(),
+                serde_json::to_string(relationship)?,
+                now
+            ],
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Failed to declare '{}' on the {schema_id} schema",
+                relationship.name
+            )
+        })?;
+    if added > 0 {
+        conn.execute(
+            "UPDATE node SET version = version + 1, modified_at = ?2 WHERE id = ?1",
+            libsql::params![schema_id, now],
+        )
+        .await
+        .with_context(|| format!("Failed to record the {schema_id} schema's new declaration"))?;
+    }
+    Ok(added)
 }
 
 /// Level 3: add `needs_input` to the stored `task` schema's `status` field,
@@ -92,36 +160,7 @@ async fn add_task_needs_input(conn: &libsql::Connection) -> Result<u64> {
         .iter()
         .find(|rel| rel.name == crate::models::TASK_WAITING_ON)
         .context("the core task schema declares no 'waiting_on'")?;
-    let out_node = crate::db::sqlite_store::declaration_out_node("task", waiting_on);
-    let rel_added = conn
-        .execute(
-            "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
-             reverse_relationship_type, properties, version, created_at, modified_at) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7 \
-             WHERE EXISTS (SELECT 1 FROM node WHERE id = ?2) \
-             AND NOT EXISTS (SELECT 1 FROM relationship \
-                             WHERE in_node = ?2 AND relationship_type = ?4)",
-            libsql::params![
-                uuid::Uuid::new_v4().to_string(),
-                "task",
-                out_node,
-                waiting_on.name.clone(),
-                waiting_on.reverse_name.clone(),
-                serde_json::to_string(waiting_on)?,
-                now.clone()
-            ],
-        )
-        .await
-        .context("Failed to declare 'waiting_on' on the task schema")?;
-    if rel_added > 0 {
-        conn.execute(
-            "UPDATE node SET version = version + 1, modified_at = ?2 WHERE id = ?1",
-            libsql::params!["task", now.clone()],
-        )
-        .await
-        .context("Failed to record the task schema's new declaration")?;
-        changed += rel_added;
-    }
+    changed += declare_core_relationship(conn, "task", waiting_on, &now).await?;
 
     // 3. Update `issue` schema's `status` field description to match this build.
     let shipped_issue_status = issue_schema

@@ -776,6 +776,22 @@
         "editedUsersAffected": false,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "acp-chat-project-link",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "schemas.ai-chat-acp.relationships.project->software-project/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core ai-chat-acp schema declares the `project` relationship to one software project (reverse `acp_chats`, cardinality one so naming another replaces it), naming the checkout the chat's sessions run in. Opening a database never adds a relationship declaration to a core schema it already holds, so an existing database needs upgrade step 3 to take it up.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The relationship declarations of the stored core `ai-chat-acp` schema node. No chat holds a `project` edge yet, and no chat or link is changed or removed.",
+        "transformation": "Upgrade step 3 inserts the `project` declaration row on the `ai-chat-acp` schema where missing and raises that schema node's version."
+      }
     }
   ]
 }
