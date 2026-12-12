@@ -101,8 +101,8 @@ struct DaemonInstall {
     /// The installed daemon executable inside `bin_dir`.
     binary: PathBuf,
     /// The source stamp recording which bundled file `binary` was copied from.
-    /// Read only by the unix stale-daemon check; a test pins its location everywhere.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// Read by the unix stale-daemon check and, on Windows, before the running
+    /// daemon's binary is replaced; a test pins its location everywhere.
     stamp: PathBuf,
 }
 
@@ -1120,7 +1120,7 @@ async fn bring_up_daemon() -> Result<()> {
     let DaemonInstall {
         bin_dir,
         binary: daemon_bin,
-        ..
+        stamp: daemon_stamp,
     } = daemon_install(&home);
     let log_dir = home.join(DAEMON_LOG_DIR);
     let db_dir = home.join(DAEMON_DB_DIR);
@@ -1168,6 +1168,19 @@ async fn bring_up_daemon() -> Result<()> {
     // Always check whether the bundled sidecar differs from the installed binary.
     // If the daemon is already running but the binary changed (e.g. dev rebuild),
     // kill it so the updated binary gets launched below.
+    //
+    // Windows locks a running executable, so the running daemon is stopped
+    // before its binary is replaced; the copy would otherwise fail with
+    // "Access is denied" and leave the old daemon serving the new app.
+    #[cfg(windows)]
+    if daemon_bin.is_file()
+        && resolve_sidecar_path(daemon_binary_name())
+            .is_ok_and(|bundled| !installed_matches_source(&bundled, &daemon_bin, &daemon_stamp))
+    {
+        kill_running_daemon(&socket_path).await;
+    }
+    #[cfg(not(windows))]
+    let _ = &daemon_stamp;
     let binary_updated = extract_sidecar_if_changed(daemon_binary_name(), &bin_dir).await?;
     let cli_extraction = extract_sidecar_if_changed(CLI_BINARY_NAME, &bin_dir).await;
     stop_replaced_daemon_on_failure(cli_extraction, binary_updated && !evicted, || {
