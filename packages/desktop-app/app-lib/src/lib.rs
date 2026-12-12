@@ -47,6 +47,11 @@ pub mod desktop_client;
 // First-launch skill installer
 pub mod skill_setup;
 
+// The user `Path` on Windows, read and written in the registry. Its string
+// logic is compiled for tests on every platform.
+#[cfg(any(windows, test))]
+mod windows_path;
+
 // Routes AppKit's `terminate:` quits (Dock, logout) through the app's own quit path.
 #[cfg(target_os = "macos")]
 mod terminate_hook;
