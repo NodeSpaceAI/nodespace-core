@@ -81,3 +81,9 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# Proc-macro and build-script dylibs are host tools and are never shipped.
+# Stripped, the ones cargo-xwin compiles on macOS get a malformed LINKEDIT
+# section and rustc cannot load them ("can't find crate for `phf_macros`").
+[profile.release.build-override]
+strip = "none"
