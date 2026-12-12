@@ -320,6 +320,7 @@ async fn write_setup_state_at(path: &Path, state: &SetupState) -> Result<()> {
 /// files a GUI-launched process never sources. Without augmentation, this
 /// check reports "not found" even when the CLI is genuinely correctly
 /// installed and would resolve fine from a terminal.
+#[cfg(not(windows))]
 pub fn check_cli_on_path() -> bool {
     crate::daemon_setup::hide_console_window(&mut Command::new("nodespace"))
         .args(["--version"])
@@ -329,6 +330,15 @@ pub fn check_cli_on_path() -> bool {
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+/// Whether `nodespace` runs from a newly opened terminal, read from the user
+/// and machine `Path` in the registry. Running the CLI cannot tell: Windows
+/// finds the copy beside the app's own executable first (see
+/// [`crate::windows_path`]).
+#[cfg(windows)]
+pub fn check_cli_on_path() -> bool {
+    crate::windows_path::cli_on_new_terminal_path()
 }
 
 /// [`check_cli_on_path`] on the blocking thread pool, for callers on an async
