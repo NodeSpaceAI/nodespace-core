@@ -58,8 +58,8 @@ pub use ai_chat::{
     AiChatAcpNode, AiChatBase, AiChatConfirmationStatus, AiChatMessageNode, AiChatMessageRole,
     AiChatNativeNode, AiChatPartKind, AiChatPendingDeleteEdge, AiChatProvider, AiChatPtyNode,
     AiChatResolvedEdge, AiChatSessionStatus, AiChatToolKind, AiChatToolStatus, AiChatTurnOutcome,
-    AiChatTurnStatus, AiChatWrite, AiChatWroteEdge, AI_CHAT_PENDING_DELETE, AI_CHAT_PINS,
-    AI_CHAT_RESOLVED, AI_CHAT_WROTE, NODESPACE_AGENT,
+    AiChatTurnStatus, AiChatWrite, AiChatWroteEdge, AI_CHAT_ACP_PROJECT, AI_CHAT_PENDING_DELETE,
+    AI_CHAT_PINS, AI_CHAT_RESOLVED, AI_CHAT_WROTE, NODESPACE_AGENT,
 };
 pub use collection::{CollectionNode, CollectionNodeUpdate};
 pub use comment::{

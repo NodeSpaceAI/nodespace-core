@@ -12,6 +12,7 @@ vi.mock('$lib/utils/logger', () => ({
 
 import AiChatAcpNodeViewer from '$lib/components/viewers/ai-chat-acp-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { backendAdapter } from '$lib/services/backend-adapter';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { labsFlags } from '$lib/stores/labs-flags.svelte';
 import type { Node } from '$lib/types/node';
@@ -542,6 +543,95 @@ describe('AiChatAcpNodeViewer', () => {
       session.error = 'Sign in to Claude Code in a terminal first';
       const { findByRole } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
       expect((await findByRole('alert')).textContent).toContain('Sign in to Claude Code');
+    });
+  });
+
+  describe('the project a chat runs in', () => {
+    const PROJECTS = [
+      { id: 'p-core', nodeType: 'software-project', content: 'Core', title: 'Core', checkoutPath: '/src/core' },
+      { id: 'p-new', nodeType: 'software-project', content: 'New', title: 'New' }
+    ];
+
+    /** A chat with no project and no session yet, as a fresh one is. */
+    function freshChat(): FixtureAcpSession {
+      seedChat('active', null);
+      vi.spyOn(backendAdapter, 'queryNodes').mockResolvedValue(PROJECTS as unknown as Node[]);
+      const session = new FixtureAcpSession();
+      session.running = false;
+      session.project = null;
+      return session;
+    }
+
+    it("asks which project a fresh chat's first session runs in", async () => {
+      const session = freshChat();
+      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      const select = (await findByLabelText('Project')) as HTMLSelectElement;
+      await waitFor(() => expect(select.options).toHaveLength(3));
+
+      await fireEvent.change(select, { target: { value: 'p-core' } });
+      // The folder the project already has is not sent again.
+      await waitFor(() =>
+        expect(session.launch).toEqual({ projectId: 'p-core', folder: null, ready: true })
+      );
+
+      await fireEvent.change(select, { target: { value: '' } });
+      await waitFor(() =>
+        expect(session.launch).toEqual({ projectId: null, folder: null, ready: true })
+      );
+    });
+
+    it('holds the first message until a project with no folder has one', async () => {
+      const session = freshChat();
+      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      const select = (await findByLabelText('Project')) as HTMLSelectElement;
+      await waitFor(() => expect(select.options).toHaveLength(3));
+      await fireEvent.change(select, { target: { value: 'p-new' } });
+
+      const input = (await findByLabelText('Chat message input')) as HTMLTextAreaElement;
+      await waitFor(() => expect(input.disabled).toBe(true));
+      expect(session.launch.ready).toBe(false);
+
+      const folder = (await findByLabelText('Folder on this machine')) as HTMLInputElement;
+      await fireEvent.input(folder, { target: { value: '/src/new' } });
+      await waitFor(() =>
+        expect(session.launch).toEqual({ projectId: 'p-new', folder: '/src/new', ready: true })
+      );
+      expect(input.disabled).toBe(false);
+    });
+
+    it("names the chat's project in the session bar and asks for none", async () => {
+      const session = freshChat();
+      session.project = { id: 'p-core', title: 'Core' };
+      const { findByText, queryByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
+      await findByText('Core');
+      expect(queryByLabelText('Project')).toBeNull();
+    });
+
+    it('asks which project an ended chat that never had a session starts in', async () => {
+      const session = freshChat();
+      seedChat('ended', null);
+      const { findByLabelText, findByRole } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
+      const select = (await findByLabelText('Project')) as HTMLSelectElement;
+      await waitFor(() => expect(select.options).toHaveLength(3));
+      await fireEvent.change(select, { target: { value: 'p-core' } });
+      await waitFor(() =>
+        expect(session.launch).toEqual({ projectId: 'p-core', folder: null, ready: true })
+      );
+      await findByRole('button', { name: 'New session' });
+    });
+
+    it('asks for no project once the chat has had a session', async () => {
+      const session = freshChat();
+      seedChat('active', 'sess-1');
+      const { findByLabelText, queryByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
+      await findByLabelText('Chat message input');
+      expect(queryByLabelText('Project')).toBeNull();
     });
   });
 });

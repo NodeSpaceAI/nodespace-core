@@ -3,6 +3,8 @@
  * session would hand the viewer, with every control recorded.
  */
 import type {
+  AcpChatProject,
+  AcpLaunchChoice,
   AcpPermissionOutcome,
   AcpPermissionRequest,
   AcpSessionSource,
@@ -15,6 +17,8 @@ export class FixtureAcpSession implements AcpSessionSource {
   usage = $state<AcpSessionUsage | null>(null);
   error = $state<string | null>(null);
   running = $state<boolean | undefined>(undefined);
+  project = $state<AcpChatProject | null | undefined>(undefined);
+  launch = $state<AcpLaunchChoice>({ projectId: null, folder: null, ready: true });
 
   prompts: string[] = [];
   answers: Array<{ requestId: string; outcome: AcpPermissionOutcome }> = [];
@@ -23,6 +27,9 @@ export class FixtureAcpSession implements AcpSessionSource {
   resumed = 0;
   started = 0;
 
+  chooseLaunch(choice: AcpLaunchChoice): void {
+    this.launch = { ...choice };
+  }
   async sendPrompt(text: string): Promise<void> {
     this.prompts.push(text);
   }

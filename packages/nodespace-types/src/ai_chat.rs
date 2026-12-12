@@ -144,6 +144,9 @@ pub const AI_CHAT_RESOLVED: &str = "resolved";
 pub const AI_CHAT_PENDING_DELETE: &str = "pending_delete";
 /// The relationship from a native chat to a node it pins (ADR-090 §4).
 pub const AI_CHAT_PINS: &str = "pins";
+/// The relationship from an ACP chat to the software project its sessions run
+/// in.
+pub const AI_CHAT_ACP_PROJECT: &str = "project";
 
 /// One successful write tool call, as its message's `wrote` edge records it.
 ///
