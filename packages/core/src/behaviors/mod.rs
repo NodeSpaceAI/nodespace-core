@@ -568,6 +568,7 @@ impl NodeBehavior for HeaderNodeBehavior {
 /// Core values (protected, cannot be removed):
 /// - "open" - Not started (default)
 /// - "in_progress" - Currently being worked on
+/// - "needs_input" - Cannot go on without an answer from the person named in `waiting_on`
 /// - "in_review" - Finished and waiting on review
 /// - "done" - Finished
 /// - "cancelled" - Cancelled/abandoned

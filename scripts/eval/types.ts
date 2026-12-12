@@ -457,6 +457,13 @@ export interface EvalFixture {
      */
     relations?: string[];
     /**
+     * Seeded nodes whose outgoing edges each snapshot walks beside the nodes
+     * this group created, for a fixture whose scenarios add links or children
+     * directly to a pre-seeded node (such as `waiting_on` and `has_child` on a
+     * stalled task). Absent walks only group-created and newly added nodes.
+     */
+    edgesOn?: (n: SnapshotNode) => boolean;
+    /**
      * The nodes whose comments and replies each snapshot reads, for a fixture
      * whose scenarios write comments: comments take part in no node query,
      * so the snapshot holds them only through this. Absent reads none.

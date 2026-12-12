@@ -26,6 +26,7 @@ import {
   checkUniformity,
   deriveTracePath,
   describeExclusions,
+  edgeWalkPredicate,
   formatReliabilityTable,
   markerFor,
   parseTurnOutput,
@@ -1338,5 +1339,26 @@ describe("baselineVerdictLine", () => {
   test("reports regressions and a clean comparison for a scored run", () => {
     expect(baselineVerdictLine("e", 3, 2)).toContain("✗ 2 regression(s)");
     expect(baselineVerdictLine("e", 3, 0)).toContain("✓ No regressions");
+  });
+});
+
+describe("edgeWalkPredicate", () => {
+  const n = (id: string) => ({ id, node_type: "task", content: id, properties: {} });
+
+  test("walks group-created nodes, fixture edgesOn seeded nodes, and newly created after-nodes", () => {
+    const groupNodeIds = new Set(["created-earlier"]);
+    const edgesOn = (node: { id: string }) => node.id === "seeded-stopped";
+
+    const beforePred = edgeWalkPredicate(groupNodeIds, edgesOn);
+    expect(beforePred(n("created-earlier"))).toBe(true);
+    expect(beforePred(n("seeded-stopped"))).toBe(true);
+    expect(beforePred(n("seeded-other"))).toBe(false);
+
+    const beforeNodes = [n("created-earlier"), n("seeded-stopped"), n("seeded-other")];
+    const afterPred = edgeWalkPredicate(groupNodeIds, edgesOn, beforeNodes);
+    expect(afterPred(n("created-earlier"))).toBe(true);
+    expect(afterPred(n("seeded-stopped"))).toBe(true);
+    expect(afterPred(n("brand-new-header"))).toBe(true);
+    expect(afterPred(n("seeded-other"))).toBe(false);
   });
 });

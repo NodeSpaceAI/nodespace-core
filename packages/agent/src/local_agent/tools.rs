@@ -6945,22 +6945,35 @@ impl GraphToolExecutor {
             resolve_node_reference(&ns, TOOL, &params.task, "task", CoreNodeType::Task, "task")
                 .await?;
 
-        // Reuse an existing direct `## Needs input` header child (any heading
-        // level, any letter case), or create one under the stalled task.
+        // Snapshot any prior `waiting_on` person before writing so a later
+        // failure (such as a Play refusal or version conflict) can restore it.
+        let previous_waiting_on = ns
+            .get_related_nodes(&task_id, TASK_WAITING_ON, "out")
+            .await
+            .map_err(|e| {
+                ToolError::ExecutionFailed(format!("{TOOL} failed reading waiting_on: {e}"))
+            })?
+            .into_iter()
+            .find(nodespace_core::governance::participates)
+            .map(|node| node.id);
+
+        // Reuse an existing participating direct `## Needs input` header child
+        // (any heading level, any letter case), or create one under the stalled task.
         let children = ns.get_children(&task_id).await.map_err(|e| {
             ToolError::ExecutionFailed(format!("{TOOL} failed reading children: {e}"))
         })?;
         let existing_header = children.into_iter().find(|child| {
-            CoreNodeType::Header.is_exactly(&child.node_type)
+            nodespace_core::governance::participates(child)
+                && CoreNodeType::Header.is_exactly(&child.node_type)
                 && child
                     .content
                     .trim_start_matches('#')
                     .trim()
                     .eq_ignore_ascii_case("needs input")
         });
-        let header_id = match existing_header {
-            Some(header) => header.id,
-            None => {
+        let (header_id, created_header) = match existing_header {
+            Some(header) => (header.id, false),
+            None => (
                 node_ops::create_node(
                     &ns,
                     node_ops::CreateNodeInput {
@@ -6978,11 +6991,84 @@ impl GraphToolExecutor {
                 )
                 .await
                 .map_err(|e| ops_error_to_tool(e, TOOL))?
-                .node_id
+                .node_id,
+                true,
+            ),
+        };
+
+        // Roll back whatever this call created so a failed link or refused
+        // status move never leaves orphaned nodes or stray `waiting_on` links
+        // silently behind. If any cleanup call fails, report the partial state.
+        let rollback = |step: &'static str,
+                        cause: String,
+                        node_to_delete: Option<String>,
+                        revert_waiting_on: bool| {
+            let ns = ns.clone();
+            let task_id = task_id.clone();
+            let person_id = person_id.clone();
+            let previous_waiting_on = previous_waiting_on.clone();
+            async move {
+                let mut leftover = Vec::new();
+                if revert_waiting_on {
+                    let reverted = match previous_waiting_on {
+                        Some(ref prev) if prev == &person_id => true,
+                        Some(ref prev) => rel_ops::create_relationship(
+                            &ns,
+                            rel_ops::CreateRelInput {
+                                source_id: task_id.clone(),
+                                relationship_name: TASK_WAITING_ON.to_string(),
+                                target_id: prev.clone(),
+                                edge_data: None,
+                            },
+                        )
+                        .await
+                        .is_ok(),
+                        None => rel_ops::delete_relationship(
+                            &ns,
+                            rel_ops::DeleteRelInput {
+                                source_id: task_id.clone(),
+                                relationship_name: TASK_WAITING_ON.to_string(),
+                                target_id: person_id.clone(),
+                            },
+                        )
+                        .await
+                        .is_ok(),
+                    };
+                    if !reverted {
+                        leftover.push(format!(
+                            "waiting_on on {} still points to {}",
+                            node_uri(&task_id),
+                            node_uri(&person_id)
+                        ));
+                    }
+                }
+                if let Some(node_id) = node_to_delete {
+                    let removed = node_ops::delete_node(
+                        &ns,
+                        node_ops::DeleteNodeInput {
+                            node_id: node_id.clone(),
+                            version: None,
+                        },
+                    )
+                    .await
+                    .is_ok();
+                    if !removed {
+                        leftover.push(format!(
+                            "created node {} remains in the graph",
+                            node_uri(&node_id)
+                        ));
+                    }
+                }
+                let state = if leftover.is_empty() {
+                    "Nothing was changed.".to_string()
+                } else {
+                    format!("Partial write remains: {}.", leftover.join("; "))
+                };
+                ToolError::ExecutionFailed(format!("{TOOL} failed while {step}: {cause}. {state}"))
             }
         };
 
-        let question_node_id = node_ops::create_node(
+        let question_node_id = match node_ops::create_node(
             &ns,
             node_ops::CreateNodeInput {
                 id: None,
@@ -6998,13 +7084,26 @@ impl GraphToolExecutor {
             },
         )
         .await
-        .map_err(|e| ops_error_to_tool(e, TOOL))?
-        .node_id;
+        {
+            Ok(out) => out.node_id,
+            Err(e) => {
+                let to_delete = created_header.then(|| header_id.clone());
+                return Err(
+                    rollback("writing the question", e.to_string(), to_delete, false).await,
+                );
+            }
+        };
+
+        let node_to_delete = if created_header {
+            Some(header_id.clone())
+        } else {
+            Some(question_node_id.clone())
+        };
 
         // Link `waiting_on` before moving to `needs_input` so the needs-input
         // Play sees the person who owes the answer. Cardinality One replaces
         // any previous `waiting_on` person while leaving `assignee` unchanged.
-        rel_ops::create_relationship(
+        if let Err(e) = rel_ops::create_relationship(
             &ns,
             rel_ops::CreateRelInput {
                 source_id: task_id.clone(),
@@ -7014,18 +7113,33 @@ impl GraphToolExecutor {
             },
         )
         .await
-        .map_err(|e| ops_error_to_tool(e, TOOL))?;
+        {
+            return Err(rollback("linking waiting_on", e.to_string(), node_to_delete, false).await);
+        }
 
-        let current_version = ns
-            .get_node(&task_id)
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("{TOOL} failed reading task: {e}")))?
-            .ok_or_else(|| {
-                ToolError::ExecutionFailed(format!("{TOOL}: task '{task_id}' disappeared"))
-            })?
-            .version;
+        let current_version = match ns.get_node(&task_id).await {
+            Ok(Some(node)) => node.version,
+            Ok(None) => {
+                return Err(rollback(
+                    "reading the task before status update",
+                    format!("task '{task_id}' disappeared"),
+                    node_to_delete,
+                    true,
+                )
+                .await);
+            }
+            Err(e) => {
+                return Err(rollback(
+                    "reading the task before status update",
+                    e.to_string(),
+                    node_to_delete,
+                    true,
+                )
+                .await);
+            }
+        };
 
-        node_ops::update_node(
+        if let Err(e) = node_ops::update_node(
             &ns,
             node_ops::UpdateNodeInput {
                 node_id: task_id.clone(),
@@ -7035,7 +7149,15 @@ impl GraphToolExecutor {
             },
         )
         .await
-        .map_err(|e| ops_error_to_tool(e, TOOL))?;
+        {
+            return Err(rollback(
+                "setting status to needs_input",
+                e.to_string(),
+                node_to_delete,
+                true,
+            )
+            .await);
+        }
 
         Ok(ok_result(
             tool_call_id,

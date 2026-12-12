@@ -3840,7 +3840,13 @@ fn terse_write_fact(w: &CompletedWrite) -> Option<String> {
                     .find_map(|key| args.get(*key).and_then(|v| v.as_str()))
             };
             Some(
-                match named(&["waiting_on", "owner", "owner_id", "person_id"]) {
+                match named(&[
+                    "waiting_on",
+                    "waiting_on_id",
+                    "owner",
+                    "owner_id",
+                    "person_id",
+                ]) {
                     Some(person) => format!(
                         "Fact: task {id} was marked needs_input waiting on {person} with the \
                          question written under its Needs input heading."

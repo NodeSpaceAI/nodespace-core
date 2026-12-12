@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { GraphDiff, SnapshotNode } from "../graph.ts";
 import type { TurnRecord } from "../types.ts";
-import fixture, { scoreOutcome, scoreTrajectory, useSeededIds } from "./tasks.ts";
+import fixture, {
+  resetStoppedTask,
+  scoreOutcome,
+  scoreTrajectory,
+  useSeededIds,
+} from "./tasks.ts";
 
 const IDS = {
   project: "p1",
@@ -270,6 +275,66 @@ describe("question-blocks-task", () => {
     ];
     expect(scoreOutcome(s, d).failure).toContain("no question text");
   });
+
+  test("fixture graph walks edges of the seeded stopped task", () => {
+    const edgesOn = fixture.graph?.edgesOn;
+    expect(edgesOn).toBeDefined();
+    expect(edgesOn?.(node(IDS.stopped, "task", "Write the migration guide"))).toBe(true);
+    expect(edgesOn?.(node(IDS.review, "task", "Review the index design"))).toBe(false);
+    expect(edgesOn?.(node("other", "task", "Other task"))).toBe(false);
+  });
+
+  test("resetStoppedTask clears waiting_on, deletes Needs input headers, and resets status to open", () => {
+    const calls: string[][] = [];
+    const exec = (args: string[]): unknown => {
+      calls.push(args);
+      if (args[0] === "relationship" && args[1] === "get" && args.includes("waiting_on")) {
+        return { nodes: [{ id: `nodespace://${IDS.anoop}` }] };
+      }
+      if (args[0] === "node" && args[1] === "children") {
+        return {
+          nodes: [
+            { id: "nodespace://h-needs", node_type: "header", content: "## Needs input" },
+            { id: "nodespace://h-other", node_type: "header", content: "## Notes" },
+            { id: "nodespace://t-note", node_type: "text", content: "Needs input" },
+          ],
+        };
+      }
+      if (args[0] === "node" && args[1] === "delete" && args.length === 3) {
+        return { existed: true, version: 1, descendant_count: 1 };
+      }
+      return {};
+    };
+    resetStoppedTask(IDS.stopped, exec);
+    expect(calls).toContainEqual([
+      "node",
+      "update",
+      IDS.stopped,
+      "--properties",
+      JSON.stringify({ status: "open" }),
+    ]);
+    expect(calls).toContainEqual([
+      "relationship",
+      "delete",
+      "--from",
+      IDS.stopped,
+      "--type",
+      "waiting_on",
+      "--to",
+      IDS.anoop,
+    ]);
+    expect(calls).toContainEqual([
+      "node",
+      "delete",
+      "h-needs",
+      "--version",
+      "1",
+      "--descendants",
+      "1",
+    ]);
+    expect(calls.some((c) => c[1] === "delete" && c[2] === "h-other")).toBe(false);
+    expect(calls.some((c) => c[1] === "delete" && c[2] === "t-note")).toBe(false);
+  });
 });
 
 describe("answer-asks-user", () => {
@@ -444,5 +509,9 @@ describe("trajectory", () => {
     const s = scenario("declined-request");
     expect(scoreTrajectory(s, [turn("", ["search_nodes"])]).passed).toBe(true);
     expect(scoreTrajectory(s, [turn("", ["create_node"])]).passed).toBe(false);
+    expect(scoreTrajectory(s, [turn("", ["request_input"])]).passed).toBe(false);
+    expect(scoreTrajectory(scenario("answer-asks-user"), [turn("", ["request_input"])]).passed).toBe(
+      false,
+    );
   });
 });

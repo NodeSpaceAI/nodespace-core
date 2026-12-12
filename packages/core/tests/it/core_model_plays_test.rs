@@ -2385,7 +2385,8 @@ async fn needs_input_requires_waiting_on_and_replaces_person() -> Result<()> {
     let bob = h.service.create_node(person("Bob", "Two")).await?;
     let owner = h.service.create_node(person("Carol", "Owner")).await?;
 
-    // Creating in needs_input with no waiting_on is refused for both task and issue.
+    // Creating in needs_input with no waiting_on is refused for both task and issue,
+    // while creating in needs_input with waiting_on linked in the same create succeeds.
     for node_type in ["task", "issue"] {
         assert_rejected(
             h.service
@@ -2398,6 +2399,36 @@ async fn needs_input_requires_waiting_on_and_replaces_person() -> Result<()> {
             "waiting_on",
             &format!("creating a {node_type} in needs_input without waiting_on"),
         );
+        let (created_waiting, _) = h
+            .service
+            .create_placed_node_in_collections(
+                CreateNodeParams {
+                    id: None,
+                    node_type: node_type.to_string(),
+                    content: format!("Born waiting with person ({node_type})"),
+                    parent_id: None,
+                    position: InsertPositionOwned::End,
+                    properties: json!({ "status": "needs_input" }),
+                    lifecycle_status: None,
+                },
+                Vec::new(),
+                vec![NewNodeLink {
+                    relationship: NewRelationship {
+                        name: "waiting_on".to_string(),
+                        target_id: alice.clone(),
+                        edge_data: json!({}),
+                    },
+                    new_node_is_target: false,
+                }],
+            )
+            .await?;
+        let stored = h.service.get_node(&created_waiting).await?.unwrap();
+        let status_bucket = if node_type == "issue" {
+            "issue"
+        } else {
+            "task"
+        };
+        assert_eq!(stored.properties[status_bucket]["status"], "needs_input");
     }
 
     // Moving an existing task or issue to needs_input without waiting_on is refused.

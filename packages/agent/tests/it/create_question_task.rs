@@ -6,15 +6,17 @@
 //! ambiguous id or title leaves the graph untouched.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use nodespace_agent::local_agent::tools::GraphToolExecutor;
 use nodespace_agent::{AgentToolExecutor, ToolError};
 use nodespace_core::db::SqliteStore;
-use nodespace_core::models::Node;
-use nodespace_core::services::NodeService;
+use nodespace_core::models::{Node, NodeUpdate};
+use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
+use nodespace_core::PlaybookEngine;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use tokio::sync::RwLock;
+use tokio::sync::{watch, RwLock};
 
 const ANOOP: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b01";
 const MARA: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b02";
@@ -432,5 +434,159 @@ async fn works_on_a_task_with_no_project() {
     assert_eq!(
         ns.get_node(LOOSE).await.unwrap().unwrap().properties["task"]["status"],
         "needs_input"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
+    let (executor, ns, _tmp) = executor().await;
+
+    // Seed a custom Play that refuses moving any task to `needs_input`, so
+    // `request_input` reaches the final status update and hits a refusal.
+    ns.create_node(Node::new(
+        "play".to_string(),
+        "Block needs_input for rollback test".to_string(),
+        json!({
+            "enabled": true,
+            "rules": [{
+                "name": "reject-all-needs-input",
+                "description": "Reject all moves to needs_input for rollback test",
+                "class": "invariant",
+                "trigger": {
+                    "type": "graph_event",
+                    "on": "property_changed",
+                    "select": { "target_type": "task" },
+                    "property_key": "task.status"
+                },
+                "conditions": [{
+                    "expr": "node.status == 'needs_input'",
+                    "description": "The task is being moved to needs_input"
+                }],
+                "actions": [{
+                    "action_type": "reject",
+                    "description": "Reject the status change for test",
+                    "params": { "message": "needs_input is frozen for test" }
+                }]
+            }]
+        }),
+    ))
+    .await
+    .unwrap();
+
+    let engine = Arc::new(PlaybookEngine::new(ns.clone()));
+    ns.set_playbook_lifecycle(engine.lifecycle().clone());
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let engine_task = engine.clone();
+    tokio::spawn(async move { engine_task.start(shutdown_rx).await });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    // Case 1: no existing Needs input header, no prior waiting_on -> both the
+    // newly created header/question and the new waiting_on link are rolled back.
+    let err = executor
+        .execute(
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": STOPPED }),
+        )
+        .await
+        .expect_err("refused status move must return an error");
+    assert!(
+        err.to_string().contains("needs_input is frozen for test"),
+        "{err:?}"
+    );
+    assert!(
+        ns.get_children(STOPPED).await.unwrap().is_empty(),
+        "newly created header and question must be rolled back"
+    );
+    assert!(
+        related(&executor, STOPPED, "waiting_on", "out")
+            .await
+            .is_empty(),
+        "newly created waiting_on link must be rolled back"
+    );
+
+    // Case 2: pre-existing Needs input header and prior waiting_on (Ingrid) ->
+    // only the newly created question node is deleted, the existing header stays,
+    // and waiting_on is restored to Ingrid.
+    let existing_header = ns
+        .create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: "header".to_string(),
+            content: "## Needs input".to_string(),
+            parent_id: Some(STOPPED.to_string()),
+            position: InsertPositionOwned::End,
+            properties: json!({}),
+            lifecycle_status: None,
+        })
+        .await
+        .unwrap();
+    ns.create_relationship(STOPPED, "waiting_on", INGRID, json!({}))
+        .await
+        .unwrap();
+
+    let err = executor
+        .execute(
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": STOPPED }),
+        )
+        .await
+        .expect_err("second refused status move must return an error");
+    assert!(
+        err.to_string().contains("needs_input is frozen for test"),
+        "{err:?}"
+    );
+    let task_children = ns.get_children(STOPPED).await.unwrap();
+    assert_eq!(task_children.len(), 1, "existing header must remain");
+    assert_eq!(task_children[0].id, existing_header);
+    assert!(
+        ns.get_children(&existing_header).await.unwrap().is_empty(),
+        "newly created question under existing header must be rolled back"
+    );
+    assert_eq!(
+        related(&executor, STOPPED, "waiting_on", "out").await,
+        [INGRID],
+        "previous waiting_on person must be restored"
+    );
+
+    let _ = shutdown_tx.send(true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archived_needs_input_header_is_not_reused() {
+    let (executor, ns, _tmp) = executor().await;
+
+    let archived_header = ns
+        .create_node_with_parent(CreateNodeParams {
+            id: None,
+            node_type: "header".to_string(),
+            content: "## Needs input".to_string(),
+            parent_id: Some(STOPPED.to_string()),
+            position: InsertPositionOwned::End,
+            properties: json!({}),
+            lifecycle_status: None,
+        })
+        .await
+        .unwrap();
+    ns.update_node(
+        &archived_header,
+        1,
+        NodeUpdate {
+            lifecycle_status: Some("archived".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let result = executor
+        .execute(
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": STOPPED }),
+        )
+        .await
+        .expect("request_input must create a fresh active header");
+    let header_id = bare(&result.result, "header_id");
+    assert_ne!(
+        header_id, archived_header,
+        "must not reuse an archived Needs input header"
     );
 }

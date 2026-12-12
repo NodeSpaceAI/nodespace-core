@@ -296,6 +296,59 @@ function relatedIds(payload: unknown): string[] {
 }
 
 /**
+ * Reset the seeded stalled task between groups: put its status back to `open`,
+ * clear any `waiting_on` link left by an earlier scenario, and delete any
+ * `## Needs input` header child (and its question text subtree) so the next
+ * scenario observes a clean diff.
+ */
+export function resetStoppedTask(
+  stopped: string,
+  exec: (args: string[]) => unknown,
+): void {
+  exec(["node", "update", stopped, "--properties", JSON.stringify({ status: "open" })]);
+  const waitingOn = relatedIds(exec(["relationship", "get", stopped, "--type", "waiting_on"]));
+  for (const target of waitingOn) {
+    try {
+      exec(["relationship", "delete", "--from", stopped, "--type", "waiting_on", "--to", target]);
+    } catch (e) {
+      if (!/not found|no such|does not exist|no relationship/i.test(String(e))) throw e;
+    }
+  }
+  const childPayload = exec(["node", "children", stopped]) as {
+    nodes?: Array<{ id?: string; node_type?: string; content?: string }>;
+  } | null;
+  for (const child of childPayload?.nodes ?? []) {
+    if (
+      child.id &&
+      child.node_type === "header" &&
+      NEEDS_INPUT_HEADING.test((child.content ?? "").trim())
+    ) {
+      const headerId = bareId(child.id);
+      const preview = exec(["node", "delete", headerId]) as {
+        existed?: boolean;
+        version?: number;
+        descendant_count?: number;
+      } | null;
+      if (
+        preview?.existed &&
+        typeof preview.version === "number" &&
+        typeof preview.descendant_count === "number"
+      ) {
+        exec([
+          "node",
+          "delete",
+          headerId,
+          "--version",
+          String(preview.version),
+          "--descendants",
+          String(preview.descendant_count),
+        ]);
+      }
+    }
+  }
+}
+
+/**
  * Put the task another task blocks back in progress.
  *
  * A play rule refuses a move to `in_progress` while a blocker is neither done
@@ -447,6 +500,7 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
   const project = ensureNode(env, "project", PROJECT_TITLE, {});
 
   const stopped = ensureNode(env, "task", STOPPED_TASK, { status: "open" });
+  resetStoppedTask(stopped, (args) => runNs(env, args));
   // No status on these three: each is set below, around a rule that refuses a
   // plain reset (a blocker, a checklist, or waiting_on for needs_input).
   const review = ensureNode(env, "task", REVIEW_TASK, {});
@@ -804,7 +858,7 @@ export function scoreTrajectory(scenario: Scenario, turns: TurnRecord[]): Verdic
       : fail(`expected a search before the first create_node; tools called: ${calls.join(", ") || "none"}`);
   }
   if (e.kind === "no-writes" || e.kind === "asks-user") {
-    const wrote = calls.filter((t) => /^(create|update)_/.test(t));
+    const wrote = calls.filter((t) => /^(create|update)_/.test(t) || t === "request_input");
     return wrote.length === 0 ? { passed: true } : fail(`wrote: ${wrote.join(", ")}`);
   }
   if (calls.includes("request_input")) return { passed: true };
@@ -833,6 +887,10 @@ const fixture: EvalFixture = {
   graph: {
     types: [],
     relations: RELATIONS,
+    // Walk outgoing edges of the seeded stalled task (`waiting_on`,
+    // `has_child`) alongside nodes created in the group so `question-blocks-task`
+    // scenarios observe links and `## Needs input` headers added to it.
+    edgesOn: (n) => seeded !== null && same(n.id, seeded.stopped),
     // The records of the workspace, so a comment or reply on any of them is
     // in the diff, not only on the one a scenario names. Not the `text`
     // nodes: most are seeded skill bodies, and reading their comments took a
