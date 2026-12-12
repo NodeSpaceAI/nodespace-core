@@ -859,7 +859,12 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("node-deletion-wrong-skill"),
     procedure_rule!("node-deletion-delete-call"),
     procedure_rule!("comment-delete"),
-    // Commenting on a Node
+    // Commenting on a Node. Its find step is its own rule, not
+    // `find-then-act`: a reply needs the comment's id, which only a read of
+    // the node with its comments gives, and a node already resolved in the
+    // turn's mentioned entities must be used rather than searched for or
+    // asked about, which the shared rule does not say.
+    procedure_rule!("comment-find"),
     procedure_rule!("comment-read"),
     procedure_rule!("comment-write"),
     // Conflict Journal
