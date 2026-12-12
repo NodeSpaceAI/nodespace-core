@@ -62,13 +62,15 @@ export const TextNodeHelpers = {
    * @returns New text node
    */
   createTextNode(content: string): TextNode {
+    const now = new Date();
+    const timestamp = now.toISOString();
     return {
       lifecycleStatus: 'active',
-      id: `text-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `text-${now.getTime()}-${Math.random().toString(36).substring(2, 9)}`,
       nodeType: 'text',
       content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };

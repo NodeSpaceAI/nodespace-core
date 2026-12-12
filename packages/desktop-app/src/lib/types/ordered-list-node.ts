@@ -71,13 +71,15 @@ export const OrderedListNodeHelpers = {
    * ```
    */
   createOrderedListItem(content: string): OrderedListNode {
+    const now = new Date();
+    const timestamp = now.toISOString();
     return {
       lifecycleStatus: 'active',
-      id: `ordered-list-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `ordered-list-${now.getTime()}-${Math.random().toString(36).substring(2, 9)}`,
       nodeType: 'ordered-list',
       content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };

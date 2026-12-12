@@ -122,13 +122,14 @@ export const DateNodeHelpers = {
   createTodayNode(): DateNode {
     const today = new Date();
     const id = generateDateId(today);
+    const timestamp = today.toISOString();
     return {
       lifecycleStatus: 'active',
       id,
       nodeType: 'date',
       content: '',
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };
@@ -142,13 +143,14 @@ export const DateNodeHelpers = {
    */
   createDateNode(date: Date | string): DateNode {
     const id = typeof date === 'string' ? date : generateDateId(date);
+    const timestamp = new Date().toISOString();
     return {
       lifecycleStatus: 'active',
       id,
       nodeType: 'date',
       content: '',
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };
