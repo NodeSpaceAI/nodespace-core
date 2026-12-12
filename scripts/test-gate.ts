@@ -48,7 +48,7 @@ import { $ } from "bun";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, SEED_SKILL_DIR } from "./gate-scope";
-import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, registerLockRelease } from "./gate-lock";
+import { acquireGateLock, DISABLE_ENV_VAR, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, MODEL_LOCK_PATH, MODEL_SLOT_WHAT, MODEL_WAIT_CAP_MS, registerLockRelease } from "./gate-lock";
 import { SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
 import {
   crateTests,
@@ -413,6 +413,20 @@ if (seedTextOnly) {
 // wall-clock is dominated by the one real-inference test (~25-40s), and the
 // rest are sub-second each — so =1 trades no meaningful time for real
 // reliability.
+// The seam tests load a chat model, so they take the model lock: an agent eval
+// holds it for at most MODEL_HOLD_CAP_MS and this wait is longer than that.
+const modelSlot = await acquireGateLock({
+  lockPath: MODEL_LOCK_PATH,
+  what: MODEL_SLOT_WHAT,
+  urgent: true,
+  shared: true,
+  maxWaitMs: MODEL_WAIT_CAP_MS,
+});
+if (!modelSlot.held) {
+  console.error("\n✗ Could not take the model lock (see above), so the seam tests would share the GPU. Re-run when it is free.\n");
+  process.exit(GATE_INFRA_EXIT);
+}
+registerLockRelease(modelSlot);
 await run({
   label: "Tauri-seam integration tests (ADR-048)",
   command: `cargo test -p nodespace-app-lib --test it -- --test-threads=1`,
