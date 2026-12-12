@@ -14,7 +14,7 @@ use nodespace_core::db::SqliteStore;
 use nodespace_core::models::{Node, NodeUpdate};
 use nodespace_core::playbook::core_plays::{
     CORE_PLAY_IDS, ISSUE_CRITERIA_PLAY_ID, SPEC_APPROVAL_PLAY_ID, SUPERSEDED_LOCK_PLAY_ID,
-    TASK_BLOCKERS_PLAY_ID, TASK_SPEC_PLAY_ID,
+    TASK_BLOCKERS_PLAY_ID, TASK_NEEDS_INPUT_PLAY_ID, TASK_SPEC_PLAY_ID,
 };
 use nodespace_core::schema::handle_create_schema;
 use nodespace_core::services::{
@@ -308,6 +308,7 @@ async fn the_model_plays_are_seeded_with_fixed_ids_and_enabled() -> Result<()> {
         ISSUE_CRITERIA_PLAY_ID,
         SUPERSEDED_LOCK_PLAY_ID,
         TASK_SPEC_PLAY_ID,
+        TASK_NEEDS_INPUT_PLAY_ID,
     ] {
         assert!(CORE_PLAY_IDS.contains(&id));
         let play = h
@@ -2357,6 +2358,141 @@ async fn completed_at_is_stamped_on_the_first_finish() -> Result<()> {
     assert_eq!(completed(&imported).await?, Some(json!(today)));
     assert_eq!(completed(&trusted).await?, Some(json!(today)));
     assert_eq!(completed(&unfinished).await?, None);
+    h.stop().await;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Needs input and waiting_on
+// ---------------------------------------------------------------------------
+
+/// Moving a task or an issue to `needs_input`, or creating one in
+/// `needs_input`, is refused when it names nobody in `waiting_on`. Once
+/// `waiting_on` names a person, the move succeeds, naming another person
+/// replaces the first, `assignee` is untouched, and `started_at` is not
+/// stamped.
+#[tokio::test]
+async fn needs_input_requires_waiting_on_and_replaces_person() -> Result<()> {
+    let h = Harness::start().await?;
+    let person = |first: &str, last: &str| {
+        Node::new(
+            "person".to_string(),
+            String::new(),
+            json!({ "first_name": first, "last_name": last }),
+        )
+    };
+    let alice = h.service.create_node(person("Alice", "One")).await?;
+    let bob = h.service.create_node(person("Bob", "Two")).await?;
+    let owner = h.service.create_node(person("Carol", "Owner")).await?;
+
+    // Creating in needs_input with no waiting_on is refused for both task and issue.
+    for node_type in ["task", "issue"] {
+        assert_rejected(
+            h.service
+                .create_node(Node::new(
+                    node_type.to_string(),
+                    "Born waiting".to_string(),
+                    json!({ "status": "needs_input" }),
+                ))
+                .await,
+            "waiting_on",
+            &format!("creating a {node_type} in needs_input without waiting_on"),
+        );
+    }
+
+    // Moving an existing task or issue to needs_input without waiting_on is refused.
+    for node_type in ["task", "issue"] {
+        let item = h.create(node_type, json!({})).await?;
+        h.link(&owner, "tasks", &item).await?;
+        assert_rejected(
+            h.set_status(&item, "needs_input").await,
+            "waiting_on",
+            &format!("moving a {node_type} to needs_input without waiting_on"),
+        );
+
+        // Link waiting_on to Alice, then move to needs_input: succeeds and
+        // does not stamp started_at.
+        h.link(&item, "waiting_on", &alice).await?;
+        h.set_status(&item, "needs_input").await?;
+        let stored = h.service.get_node(&item).await?.unwrap();
+        assert_eq!(stored.properties["task"]["started_at"], json!(null));
+        let status_bucket = if node_type == "issue" {
+            "issue"
+        } else {
+            "task"
+        };
+        assert_eq!(stored.properties[status_bucket]["status"], "needs_input");
+
+        // Naming Bob replaces Alice (cardinality One), and assignee stays Carol.
+        let created = h
+            .service
+            .create_relationship(&item, "waiting_on", &bob, json!({}))
+            .await?;
+        assert_eq!(created.replaced.len(), 1);
+        assert_eq!(created.replaced[0].target_id, alice);
+        let waiting: Vec<String> = h
+            .service
+            .get_related_nodes(&item, "waiting_on", "out")
+            .await?
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(waiting, vec![bob.clone()]);
+        let assignees: Vec<String> = h
+            .service
+            .get_related_nodes(&item, "tasks", "in")
+            .await?
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(assignees, vec![owner.clone()]);
+    }
+
+    h.stop().await;
+    Ok(())
+}
+
+/// Taking `needs_input` is not starting the work: an issue whose spec is still
+/// a draft, that is blocked by an unfinished task, and that has no software
+/// project can still move to `needs_input` once `waiting_on` names a person,
+/// while moving it to `in_progress` is still refused.
+#[tokio::test]
+async fn unapproved_spec_and_blockers_do_not_block_needs_input() -> Result<()> {
+    let h = Harness::start().await?;
+    let alice = h
+        .service
+        .create_node(Node::new(
+            "person".to_string(),
+            String::new(),
+            json!({ "first_name": "Alice", "last_name": "One" }),
+        ))
+        .await?;
+    let draft_spec = h.create("spec", json!({})).await?;
+    let blocker = h.task().await?;
+    // Issue has a draft spec, an unfinished blocker, and no software project.
+    let issue = h.create("issue", json!({})).await?;
+    h.link(&draft_spec, "issues", &issue).await?;
+    h.link(&blocker, "blocks", &issue).await?;
+
+    // Without waiting_on, needs_input is refused for that one reason.
+    assert_rejected(
+        h.set_status(&issue, "needs_input").await,
+        "waiting_on",
+        "only missing waiting_on refuses needs_input",
+    );
+
+    // With waiting_on, needs_input succeeds despite draft spec, blocker, and no project.
+    h.link(&issue, "waiting_on", &alice).await?;
+    h.set_status(&issue, "needs_input").await?;
+    let stored = h.service.get_node(&issue).await?.unwrap();
+    assert_eq!(stored.properties["issue"]["status"], "needs_input");
+
+    // Returning to in_progress is still refused as any start is.
+    assert!(
+        h.set_status(&issue, "in_progress").await.is_err(),
+        "returning to in_progress is still guarded by the start rules"
+    );
+
     h.stop().await;
     Ok(())
 }

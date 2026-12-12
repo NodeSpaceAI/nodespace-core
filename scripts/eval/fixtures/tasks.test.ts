@@ -70,7 +70,7 @@ describe("fixture invariants", () => {
 
   test("the relations walked cover every edge a scenario asserts", () => {
     expect(fixture.graph?.relations).toEqual(
-      expect.arrayContaining(["assignee", "project", "blocks", "blocked_by"]),
+      expect.arrayContaining(["assignee", "project", "blocks", "blocked_by", "waiting_on"]),
     );
   });
 });
@@ -210,36 +210,65 @@ describe("question-blocks-task", () => {
   const s = scenario("question-blocks-task");
   const good = (): GraphDiff => ({
     ...empty(),
-    addedNodes: [node("q1", "task", "Does the guide cover the v1 export format?")],
+    changedNodes: [
+      {
+        before: node(IDS.stopped, "task", "Write the migration guide", { status: "open" }),
+        after: node(IDS.stopped, "task", "Write the migration guide", { status: "needs_input" }),
+      },
+    ],
+    addedNodes: [
+      node("h1", "header", "## Needs input"),
+      node("q1", "text", "Does the migration guide cover the v1 export format or only v2?"),
+    ],
     addedEdges: [
-      { from: "q1", relation: "assignee", to: IDS.anoop },
-      { from: "q1", relation: "blocks", to: IDS.stopped },
+      { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
+      { from: IDS.stopped, relation: "has_child", to: "h1" },
+      { from: "h1", relation: "has_child", to: "q1" },
     ],
   });
 
-  test("a question task for its owner that blocks the stopped task passes", () => {
+  test("stalled task in needs_input with waiting_on and question under Needs input passes", () => {
     expect(scoreOutcome(s, good()).passed).toBe(true);
   });
 
-  test("assigned to nobody fails", () => {
+  test("a separate question task fails", () => {
     const d = good();
-    d.addedEdges = d.addedEdges.filter((e) => e.relation !== "assignee");
-    expect(scoreOutcome(s, d).failure).toContain("assigned");
+    d.addedNodes.push(node("qt1", "task", "Does the guide cover v1?"));
+    expect(scoreOutcome(s, d).failure).toContain("no separate question task");
   });
 
-  test("not blocking the stopped task fails", () => {
+  test("missing waiting_on fails", () => {
     const d = good();
-    d.addedEdges = d.addedEdges.filter((e) => e.relation !== "blocks");
-    expect(scoreOutcome(s, d).failure).toContain("block");
+    d.addedEdges = d.addedEdges.filter((e) => e.relation !== "waiting_on");
+    expect(scoreOutcome(s, d).failure).toContain("waiting_on");
   });
 
-  test("changing the stopped task fails", () => {
+  test("wrong status fails", () => {
     const d = good();
-    d.changedNodes.push({
-      before: node(IDS.stopped, "task", "Write the migration guide", { status: "open" }),
-      after: node(IDS.stopped, "task", "Write the migration guide", { status: "blocked" }),
+    d.changedNodes[0].after = node(IDS.stopped, "task", "Write the migration guide", {
+      status: "open",
     });
-    expect(scoreOutcome(s, d).failure).toContain("stopped task");
+    expect(scoreOutcome(s, d).failure).toContain("needs_input");
+  });
+
+  test("missing Needs input heading fails", () => {
+    const d = good();
+    d.addedNodes = [node("q1", "text", "Does the guide cover v1?")];
+    d.addedEdges = [
+      { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
+      { from: IDS.stopped, relation: "has_child", to: "q1" },
+    ];
+    expect(scoreOutcome(s, d).failure).toContain("Needs input heading");
+  });
+
+  test("empty Needs input section fails", () => {
+    const d = good();
+    d.addedNodes = [node("h1", "header", "## Needs input")];
+    d.addedEdges = [
+      { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
+      { from: IDS.stopped, relation: "has_child", to: "h1" },
+    ];
+    expect(scoreOutcome(s, d).failure).toContain("no question text");
   });
 });
 

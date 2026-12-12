@@ -1,9 +1,9 @@
-//! `create_question_task`: a question put down for a person so that a task
-//! waits for their answer, in one call.
+//! `request_input`: mark a stalled task or issue as `needs_input` waiting on a
+//! person, with the question written under its `## Needs input` heading, in one
+//! call.
 //!
-//! The task, its assignee link, the `blocks` edge onto the stopped task and
-//! the project link are one write. A bad end refuses before anything is
-//! created, so a model that mixes up ids leaves nothing behind.
+//! Both ends are resolved and checked before anything is written, so a bad or
+//! ambiguous id or title leaves the graph untouched.
 
 use std::sync::Arc;
 
@@ -18,13 +18,14 @@ use tokio::sync::RwLock;
 
 const ANOOP: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b01";
 const MARA: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b02";
+const INGRID: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b08";
 const STOPPED: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b03";
 const PROJECT: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b04";
 const LOOSE: &str = "6c2d8b41-3f5e-4a79-8b24-8d1e9f7a2b05";
 
 const QUESTION: &str = "Does the migration guide cover the v1 export format or only v2?";
 
-/// A graph with two people, a stopped task Mara owns inside a project, and a
+/// A graph with three people, a stopped task Mara owns inside a project, and a
 /// task that sits in no project.
 async fn executor() -> (GraphToolExecutor, Arc<NodeService>, TempDir) {
     let tmp = TempDir::new().unwrap();
@@ -32,7 +33,11 @@ async fn executor() -> (GraphToolExecutor, Arc<NodeService>, TempDir) {
         Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
     let ns = Arc::new(NodeService::new(&mut store).await.unwrap());
 
-    for (id, first, last) in [(ANOOP, "Anoop", "Nair"), (MARA, "Mara", "Quint")] {
+    for (id, first, last) in [
+        (ANOOP, "Anoop", "Nair"),
+        (MARA, "Mara", "Quint"),
+        (INGRID, "Ingrid", "Solberg"),
+    ] {
         ns.create_node(Node::new_with_id(
             id.to_string(),
             "person".to_string(),
@@ -126,109 +131,103 @@ async fn task_count(executor: &GraphToolExecutor) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_call_makes_the_task_assigns_it_blocks_the_stopped_task_and_joins_its_project() {
+async fn one_call_writes_question_under_needs_input_links_waiting_on_and_sets_status() {
     let (executor, ns, _tmp) = executor().await;
-    let stopped_before = ns.get_node(STOPPED).await.unwrap().unwrap();
+    let before = task_count(&executor).await;
 
     let result = executor
         .execute(
-            "create_question_task",
-            json!({ "question": QUESTION, "owner_id": ANOOP, "stopped_task_id": STOPPED }),
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": STOPPED }),
         )
         .await
-        .expect("create_question_task must run");
+        .expect("request_input must run");
     assert!(!result.is_error, "{:?}", result.result);
 
-    let question = bare(&result.result, "id");
-    assert_eq!(bare(&result.result, "assigned_to"), ANOOP);
-    assert_eq!(bare(&result.result, "blocks"), STOPPED);
-    assert_eq!(bare(&result.result, "project"), PROJECT);
+    // No separate task is created.
+    assert_eq!(task_count(&executor).await, before);
+    assert_eq!(bare(&result.result, "id"), STOPPED);
+    assert_eq!(bare(&result.result, "waiting_on"), ANOOP);
+    assert_eq!(result.result["status"], "needs_input");
 
-    // Assigned to the person who owes the answer.
-    assert!(related(&executor, ANOOP, "tasks", "out")
-        .await
-        .contains(&question));
-    // Blocking the stopped task, not blocked by it.
+    // Stalled task takes needs_input, waits on Anoop, and keeps Mara as assignee.
+    let stopped = ns.get_node(STOPPED).await.unwrap().unwrap();
+    assert_eq!(stopped.properties["task"]["status"], "needs_input");
     assert_eq!(
-        related(&executor, &question, "blocks", "out").await,
-        [STOPPED]
+        related(&executor, STOPPED, "waiting_on", "out").await,
+        [ANOOP]
     );
-    // In the stopped task's project.
-    assert!(related(&executor, PROJECT, "tasks", "out")
-        .await
-        .contains(&question));
-
-    // The stopped task keeps its owner and its status.
     assert!(related(&executor, MARA, "tasks", "out")
         .await
         .contains(&STOPPED.to_string()));
-    let stopped = ns.get_node(STOPPED).await.unwrap().unwrap();
-    assert_eq!(stopped.properties, stopped_before.properties);
-    assert_eq!(stopped.version, stopped_before.version);
 
-    let node = ns.get_node(&question).await.unwrap().unwrap();
-    assert_eq!(node.node_type, "task");
-    assert_eq!(node.content, QUESTION);
-}
+    // Question sits under a `## Needs input` header child of the stalled task.
+    let header_id = bare(&result.result, "header_id");
+    let question_id = bare(&result.result, "question_id");
+    let header = ns.get_node(&header_id).await.unwrap().unwrap();
+    assert_eq!(header.node_type, "header");
+    assert_eq!(header.content, "## Needs input");
+    let question = ns.get_node(&question_id).await.unwrap().unwrap();
+    assert_eq!(question.node_type, "text");
+    assert_eq!(question.content, QUESTION);
+    assert!(related(&executor, STOPPED, "has_child", "out")
+        .await
+        .contains(&header_id));
+    assert!(related(&executor, &header_id, "has_child", "out")
+        .await
+        .contains(&question_id));
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_task_with_no_project_is_blocked_all_the_same() {
-    let (executor, _ns, _tmp) = executor().await;
-
-    let result = executor
+    // A second call naming Ingrid reuses the existing Needs input heading and
+    // replaces Anoop as waiting_on.
+    let second = executor
         .execute(
-            "create_question_task",
-            json!({ "question": QUESTION, "owner_id": ANOOP, "stopped_task_id": LOOSE }),
+            "request_input",
+            json!({ "question": "Also confirm the deadline?", "waiting_on": INGRID, "task": STOPPED }),
         )
         .await
-        .expect("create_question_task must run");
-
-    let question = bare(&result.result, "id");
-    assert!(result.result["project"].is_null(), "{:?}", result.result);
+        .expect("second request_input must run");
+    assert_eq!(bare(&second.result, "header_id"), header_id);
     assert_eq!(
-        related(&executor, &question, "blocks", "out").await,
-        [LOOSE]
+        related(&executor, STOPPED, "waiting_on", "out").await,
+        [INGRID]
     );
-    assert!(related(&executor, ANOOP, "tasks", "out")
-        .await
-        .contains(&question));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_owner_that_does_not_exist_refuses_with_nothing_created() {
-    let (executor, _ns, _tmp) = executor().await;
-    let before = task_count(&executor).await;
+async fn a_person_that_does_not_exist_refuses_with_nothing_written() {
+    let (executor, ns, _tmp) = executor().await;
+    let before = ns.get_node(STOPPED).await.unwrap().unwrap();
 
     let error = executor
         .execute(
-            "create_question_task",
+            "request_input",
             json!({
                 "question": QUESTION,
-                "owner_id": "6c2d8b41-3f5e-4a79-8b24-ffffffffffff",
-                "stopped_task_id": STOPPED
+                "waiting_on": "6c2d8b41-3f5e-4a79-8b24-ffffffffffff",
+                "task": STOPPED
             }),
         )
         .await
-        .expect_err("a missing owner must be refused");
+        .expect_err("a missing person must be refused");
 
     assert!(
-        matches!(&error, ToolError::UnresolvedId { tool, .. } if tool == "create_question_task"),
+        matches!(&error, ToolError::UnresolvedId { tool, .. } if tool == "request_input"),
         "{error:?}"
     );
-    assert_eq!(task_count(&executor).await, before);
+    let after = ns.get_node(STOPPED).await.unwrap().unwrap();
+    assert_eq!(after.version, before.version);
+    assert!(ns.get_children(STOPPED).await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ids_given_the_wrong_way_round_name_the_fix_and_create_nothing() {
-    let (executor, _ns, _tmp) = executor().await;
-    let before = task_count(&executor).await;
+async fn ids_given_the_wrong_way_round_name_the_fix_and_write_nothing() {
+    let (executor, ns, _tmp) = executor().await;
+    let before = ns.get_node(STOPPED).await.unwrap().unwrap();
 
-    // The stopped task where the person belongs, and the person where the
-    // task belongs: the mix-up a model makes when it copies ids by position.
     let error = executor
         .execute(
-            "create_question_task",
-            json!({ "question": QUESTION, "owner_id": STOPPED, "stopped_task_id": ANOOP }),
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": STOPPED, "task": ANOOP }),
         )
         .await
         .expect_err("swapped ids must be refused");
@@ -236,20 +235,22 @@ async fn ids_given_the_wrong_way_round_name_the_fix_and_create_nothing() {
     let ToolError::InvalidArguments { reason, .. } = &error else {
         panic!("expected InvalidArguments, got {error:?}");
     };
-    assert!(reason.contains("'owner' must be a person"), "{reason}");
-    assert!(reason.contains("Nothing was created"), "{reason}");
-    assert_eq!(task_count(&executor).await, before);
+    assert!(reason.contains("'waiting_on' must be a person"), "{reason}");
+    assert_eq!(
+        ns.get_node(STOPPED).await.unwrap().unwrap().version,
+        before.version
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_question_is_refused() {
-    let (executor, _ns, _tmp) = executor().await;
-    let before = task_count(&executor).await;
+    let (executor, ns, _tmp) = executor().await;
+    let before = ns.get_node(STOPPED).await.unwrap().unwrap();
 
     let error = executor
         .execute(
-            "create_question_task",
-            json!({ "question": "   ", "owner_id": ANOOP, "stopped_task_id": STOPPED }),
+            "request_input",
+            json!({ "question": "   ", "waiting_on": ANOOP, "task": STOPPED }),
         )
         .await
         .expect_err("an empty question must be refused");
@@ -258,46 +259,47 @@ async fn an_empty_question_is_refused() {
         matches!(error, ToolError::InvalidArguments { .. }),
         "{error:?}"
     );
-    assert_eq!(task_count(&executor).await, before);
+    assert_eq!(
+        ns.get_node(STOPPED).await.unwrap().unwrap().version,
+        before.version
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_task_and_the_person_may_be_named_by_title() {
-    let (executor, _ns, _tmp) = executor().await;
+    let (executor, ns, _tmp) = executor().await;
 
     let result = executor
         .execute(
-            "create_question_task",
+            "request_input",
             json!({
                 "question": QUESTION,
-                "owner": "anoop nair",
-                "stopped_task": "Write the migration guide"
+                "waiting_on": "anoop nair",
+                "task": "Write the migration guide"
             }),
         )
         .await
         .expect("a title that names one node must resolve");
 
-    let question = bare(&result.result, "id");
-    assert_eq!(bare(&result.result, "assigned_to"), ANOOP);
-    assert_eq!(bare(&result.result, "blocks"), STOPPED);
+    assert_eq!(bare(&result.result, "id"), STOPPED);
+    assert_eq!(bare(&result.result, "waiting_on"), ANOOP);
     assert_eq!(
-        related(&executor, &question, "blocks", "out").await,
-        [STOPPED]
+        ns.get_node(STOPPED).await.unwrap().unwrap().properties["task"]["status"],
+        "needs_input"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_title_nothing_has_is_a_missing_node() {
     let (executor, _ns, _tmp) = executor().await;
-    let before = task_count(&executor).await;
 
     let error = executor
         .execute(
-            "create_question_task",
+            "request_input",
             json!({
                 "question": QUESTION,
-                "owner": ANOOP,
-                "stopped_task": "Write the changelog"
+                "waiting_on": ANOOP,
+                "task": "Write the changelog"
             }),
         )
         .await
@@ -307,7 +309,6 @@ async fn a_title_nothing_has_is_a_missing_node() {
         matches!(&error, ToolError::UnresolvedId { id, .. } if id == "Write the changelog"),
         "{error:?}"
     );
-    assert_eq!(task_count(&executor).await, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -322,15 +323,14 @@ async fn a_title_two_tasks_share_is_refused_with_their_ids() {
     ))
     .await
     .unwrap();
-    let before = task_count(&executor).await;
 
     let error = executor
         .execute(
-            "create_question_task",
+            "request_input",
             json!({
                 "question": QUESTION,
-                "owner": ANOOP,
-                "stopped_task": "Write the migration guide"
+                "waiting_on": ANOOP,
+                "task": "Write the migration guide"
             }),
         )
         .await
@@ -343,7 +343,6 @@ async fn a_title_two_tasks_share_is_refused_with_their_ids() {
         reason.contains(STOPPED) && reason.contains(TWIN),
         "{reason}"
     );
-    assert_eq!(task_count(&executor).await, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -367,28 +366,24 @@ async fn an_archived_person_named_by_id_is_a_missing_node() {
     )
     .await
     .unwrap();
-    let before = task_count(&executor).await;
 
     let error = executor
         .execute(
-            "create_question_task",
-            json!({ "question": QUESTION, "owner": GONE, "stopped_task": STOPPED }),
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": GONE, "task": STOPPED }),
         )
         .await
-        .expect_err("an archived owner must be refused");
+        .expect_err("an archived person must be refused");
 
     assert!(
         matches!(&error, ToolError::UnresolvedId { id, .. } if id == GONE),
         "{error:?}"
     );
-    assert_eq!(task_count(&executor).await, before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_short_title_many_tasks_contain_still_finds_the_exact_one() {
     let (executor, ns, _tmp) = executor().await;
-    // Sixty tasks whose titles contain the exact title: more than one page of
-    // substring matches, none of them the match.
     for i in 0..60 {
         ns.create_node(Node::new_with_id(
             format!("7d3e9c52-4a6f-4b8a-9c35-9e2f0a8b3c{i:02}"),
@@ -410,14 +405,32 @@ async fn a_short_title_many_tasks_contain_still_finds_the_exact_one() {
 
     let result = executor
         .execute(
-            "create_question_task",
-            json!({ "question": QUESTION, "owner": ANOOP, "stopped_task": "Docs" }),
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": "Docs" }),
         )
         .await
         .expect("the exact title must be found among the substring matches");
 
     assert_eq!(
-        bare(&result.result, "blocks"),
+        bare(&result.result, "id"),
         "7d3e9c52-4a6f-4b8a-9c35-9e2f0a8b3cff"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn works_on_a_task_with_no_project() {
+    let (executor, ns, _tmp) = executor().await;
+
+    let result = executor
+        .execute(
+            "request_input",
+            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": LOOSE }),
+        )
+        .await
+        .expect("request_input must run");
+    assert_eq!(bare(&result.result, "id"), LOOSE);
+    assert_eq!(
+        ns.get_node(LOOSE).await.unwrap().unwrap().properties["task"]["status"],
+        "needs_input"
     );
 }

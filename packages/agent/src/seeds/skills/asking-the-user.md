@@ -39,7 +39,7 @@ ASK ONE QUESTION AT A TIME, the one on the frontier whose answer opens the most 
 
 <!-- include: ask-decision-brief -->
 
-A RECOMMENDATION IS NEVER AN ANSWER: do not act on it, and do not treat silence or a vague reply as agreement. Wait for the answer. If it does not choose, ask again more plainly.
+A RECOMMENDATION IS NEVER AN ANSWER: do not act on it, and do not treat silence or a vague reply as agreement. Wait for the answer. If it does not choose, ask again more plainly. When the person who owes an answer is in this conversation, ask them directly and change no task status; when a task cannot go on without someone who is not here or cannot answer now, park the question on the task under `## Needs input` with `waiting_on` and status Needs Input by following Answering a Question.
 
 AFTER EACH ANSWER, work the tree again: a settled decision opens the questions that hung off it, and may make others unnecessary. Say so rather than asking them anyway.
 

@@ -41,18 +41,186 @@ pub struct Step {
 /// build's own level.
 pub const STEPS: &[Step] = &[Step {
     level: 3,
-    entries: &["skill-replaces-within-scope", "replies-are-comments"],
+    entries: &[
+        "skill-replaces-within-scope",
+        "replies-are-comments",
+        "task-needs-input-status",
+    ],
     run: level_three,
 }];
 
-/// Level 3: the two `migrate` changes the release after 0.3.17 ships, one
+/// Level 3: the three `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
 fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
     Box::pin(async move {
         let declared = declare_skill_replacement(conn).await?;
         let replies = replies_become_comments(conn).await?;
-        Ok(declared + replies)
+        let needs_input = add_task_needs_input(conn).await?;
+        Ok(declared + replies + needs_input)
     })
+}
+
+/// Level 3: add `needs_input` to the stored `task` schema's `status` field,
+/// declare `waiting_on` on the `task` schema, and bring the stored `issue`
+/// schema's `status` description into step with this build. Preserves any
+/// `userValues` the user added (deduplicating `needs_input` if it had been
+/// added as a user value) and leaves every other field and node untouched.
+async fn add_task_needs_input(conn: &libsql::Connection) -> Result<u64> {
+    let schemas = crate::models::core_schemas::get_core_schemas();
+    let task_schema = schemas
+        .iter()
+        .find(|schema| schema.envelope.id == "task")
+        .context("this build declares no core task schema")?;
+    let issue_schema = schemas
+        .iter()
+        .find(|schema| schema.envelope.id == "issue")
+        .context("this build declares no core issue schema")?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut changed = 0;
+
+    // 1. Update `task` schema's `status` field (coreValues + description).
+    let shipped_task_status = task_schema
+        .fields
+        .iter()
+        .find(|f| f.name == "status")
+        .context("the core task schema declares no 'status' field")?;
+    changed += sync_core_status_field(conn, "task", shipped_task_status, &now).await?;
+
+    // 2. Declare `waiting_on` on the stored `task` schema where missing.
+    let waiting_on = task_schema
+        .relationships
+        .iter()
+        .find(|rel| rel.name == crate::models::TASK_WAITING_ON)
+        .context("the core task schema declares no 'waiting_on'")?;
+    let out_node = crate::db::sqlite_store::declaration_out_node("task", waiting_on);
+    let rel_added = conn
+        .execute(
+            "INSERT INTO relationship (id, in_node, out_node, relationship_type, \
+             reverse_relationship_type, properties, version, created_at, modified_at) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7 \
+             WHERE EXISTS (SELECT 1 FROM node WHERE id = ?2) \
+             AND NOT EXISTS (SELECT 1 FROM relationship \
+                             WHERE in_node = ?2 AND relationship_type = ?4)",
+            libsql::params![
+                uuid::Uuid::new_v4().to_string(),
+                "task",
+                out_node,
+                waiting_on.name.clone(),
+                waiting_on.reverse_name.clone(),
+                serde_json::to_string(waiting_on)?,
+                now.clone()
+            ],
+        )
+        .await
+        .context("Failed to declare 'waiting_on' on the task schema")?;
+    if rel_added > 0 {
+        conn.execute(
+            "UPDATE node SET version = version + 1, modified_at = ?2 WHERE id = ?1",
+            libsql::params!["task", now.clone()],
+        )
+        .await
+        .context("Failed to record the task schema's new declaration")?;
+        changed += rel_added;
+    }
+
+    // 3. Update `issue` schema's `status` field description to match this build.
+    let shipped_issue_status = issue_schema
+        .fields
+        .iter()
+        .find(|f| f.name == "status")
+        .context("the core issue schema declares no 'status' field")?;
+    changed += sync_core_status_field(conn, "issue", shipped_issue_status, &now).await?;
+
+    Ok(changed)
+}
+
+/// Bring the stored `status` field of core schema `schema_id` into step with
+/// `shipped` (`coreValues` and `description`), preserving any `userValues`
+/// that do not collide with the new core values.
+async fn sync_core_status_field(
+    conn: &libsql::Connection,
+    schema_id: &str,
+    shipped: &crate::models::SchemaField,
+    now: &str,
+) -> Result<u64> {
+    let mut rows = conn
+        .query(
+            "SELECT properties FROM node WHERE id = ?1",
+            libsql::params![schema_id],
+        )
+        .await
+        .with_context(|| format!("Failed to read stored '{schema_id}' schema"))?;
+    let Some(row) = rows
+        .next()
+        .await
+        .with_context(|| format!("Failed to read stored '{schema_id}' schema"))?
+    else {
+        return Ok(0);
+    };
+    let raw: String = row
+        .get(0)
+        .with_context(|| format!("Failed to read '{schema_id}' schema properties"))?;
+    drop(rows);
+
+    let mut props: serde_json::Value = serde_json::from_str(&raw)
+        .with_context(|| format!("Stored '{schema_id}' schema properties are not JSON"))?;
+    let Some(fields) = props.get_mut("fields").and_then(|v| v.as_array_mut()) else {
+        return Ok(0);
+    };
+    let Some(status_field) = fields
+        .iter_mut()
+        .find(|f| f.get("name").and_then(|n| n.as_str()) == Some("status"))
+        .and_then(|f| f.as_object_mut())
+    else {
+        return Ok(0);
+    };
+
+    let shipped_value = serde_json::to_value(shipped)?;
+    let shipped_core_values = shipped_value.get("coreValues").cloned();
+    let shipped_description = shipped_value.get("description").cloned();
+    let mut updated = false;
+
+    if let Some(core_values) = shipped_core_values {
+        if status_field.get("coreValues") != Some(&core_values) {
+            // Remove any user value that is now a core value so the vocabulary
+            // stays duplicate-free.
+            if let Some(core_names) = core_values.as_array() {
+                let names: std::collections::HashSet<&str> = core_names
+                    .iter()
+                    .filter_map(|v| v.get("value").and_then(|s| s.as_str()))
+                    .collect();
+                if let Some(user_values) = status_field
+                    .get_mut("userValues")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    user_values.retain(|v| {
+                        v.get("value")
+                            .and_then(|s| s.as_str())
+                            .is_none_or(|name| !names.contains(name))
+                    });
+                }
+            }
+            status_field.insert("coreValues".to_string(), core_values);
+            updated = true;
+        }
+    }
+    if let Some(description) = shipped_description {
+        if status_field.get("description") != Some(&description) {
+            status_field.insert("description".to_string(), description);
+            updated = true;
+        }
+    }
+    if !updated {
+        return Ok(0);
+    }
+    let next_raw = serde_json::to_string(&props)?;
+    conn.execute(
+        "UPDATE node SET properties = ?2, version = version + 1, modified_at = ?3 WHERE id = ?1",
+        libsql::params![schema_id, next_raw, now],
+    )
+    .await
+    .with_context(|| format!("Failed to update stored '{schema_id}' schema"))?;
+    Ok(1)
 }
 
 /// The relationships level 3 declares on the core `skill` schema. Opening a

@@ -12,6 +12,7 @@ export type IssueStatus =
   | 'open'
   | 'in_progress'
   | 'changes_requested'
+  | 'needs_input'
   | 'in_review'
   | 'ready_to_merge'
   | 'done'

@@ -126,7 +126,7 @@ pub use skill::{
 };
 pub use software_project::{SoftwareProjectNode, SoftwareProjectNodeUpdate};
 pub use spec::{SpecNode, SpecNodeUpdate, SpecStatus};
-pub use task::{TaskNode, TaskNodeUpdate, TaskStatus};
+pub use task::{TaskNode, TaskNodeUpdate, TaskStatus, TASK_AWAITED_BY, TASK_WAITING_ON};
 pub use tool_binding::{
     check_closed_root, is_secret_name, is_tool_name, secret_value_problem, CredentialRef,
     EnvSecret, HttpAuth, StaticHeader, ToolBindingError, ToolCliFields, ToolMcpFields,

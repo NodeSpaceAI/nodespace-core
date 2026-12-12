@@ -3824,7 +3824,14 @@ mod tests {
             let status = rank_of("task", "status").await.expect("task.status");
             assert_eq!(
                 status.values,
-                ["open", "in_progress", "in_review", "done", "cancelled"]
+                [
+                    "open",
+                    "in_progress",
+                    "needs_input",
+                    "in_review",
+                    "done",
+                    "cancelled"
+                ]
             );
             let priority = rank_of("project", "priority").await.expect("priority");
             assert_eq!(

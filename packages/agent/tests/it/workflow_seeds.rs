@@ -24,7 +24,7 @@ use nodespace_core::models::{Node, NodeUpdate, SkillFields, SKILL_APPLIES_TO, SK
 use nodespace_core::services::query_service::core_queries::{
     core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID,
     DECISIONS_BY_STATUS_QUERY_ID, READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID,
-    SPECS_BY_STATUS_QUERY_ID,
+    SPECS_BY_STATUS_QUERY_ID, WAITING_ON_YOU_QUERY_ID,
 };
 use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
 use nodespace_core::PlaybookEngine;
@@ -194,12 +194,14 @@ impl Harness {
         .await
     }
 
-    /// The questions waiting on the user, found by the search the rule for
-    /// taking one carries.
+    /// What is waiting on the user: the seeded "Waiting on you" queue, run as
+    /// the rule for taking one says to run it.
     async fn waiting_questions(&self, limit: usize) -> Value {
-        let mut args = recipe("task-question-take");
-        args["limit"] = json!(limit);
-        self.ok("search_nodes", args).await
+        self.ok(
+            "run_query",
+            json!({ "query": "Waiting on you", "limit": limit }),
+        )
+        .await
     }
 
     /// Each node of a search result read as `get_node_context` reads it, in
@@ -449,7 +451,7 @@ async fn the_procedures_are_seeded_with_their_links() {
     // The procedures of work that is not a node of its own are attached to
     // nothing: they are found by what they are for.
     assert!(attached(CREATING).is_empty());
-    assert!(attached(ANSWERING).is_empty());
+    assert_eq!(attached(ANSWERING), [WAITING_ON_YOU_QUERY_ID]);
     // A design question comes up while a spec is written, and a proposed
     // decision waits on the facts that settle it; a defect typed in by hand
     // is diagnosed by what the procedure is for.
@@ -473,6 +475,7 @@ async fn the_procedures_are_seeded_with_their_links() {
         IMPLEMENTING,
         REVIEWING,
         ADDRESSING,
+        ANSWERING,
         "Writing a Spec",
         "Splitting a Spec into Issues",
         "Asking the User",
@@ -1053,7 +1056,9 @@ async fn update_task_status_takes_an_issues_own_statuses_on_an_issue_only() {
             )
             .await;
         assert!(
-            refused.contains("Must be one of: open, in_progress, in_review, done, cancelled"),
+            refused.contains(
+                "Must be one of: open, in_progress, needs_input, in_review, done, cancelled"
+            ),
             "{refused}"
         );
         assert_eq!(h.status(&task).await, "open");
@@ -1519,60 +1524,54 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
     assert_eq!(ready["count"], 1, "{ready}");
     assert!(!ready.to_string().contains(&by_hand), "{ready}");
 
-    // A question the issue's owner needs answered by the user: a task
-    // assigned to them that blocks the issue.
+    // A question the issue's owner needs answered by the user: the issue
+    // itself moves to Needs Input with `waiting_on` naming the user and the
+    // question written under a `## Needs input` heading.
     let me = h.ns.get_local_person().await.unwrap().unwrap().id;
-    let question = bare(
-        h.ok(
-            "create_node",
-            json!({ "node_type": "task", "content": "Is three retries enough, or is it five?" }),
+    let requested = h
+        .ok(
+            "request_input",
+            json!({
+                "task": uri(&issue),
+                "waiting_on": uri(&me),
+                "question": "Is three retries enough, or is it five?",
+            }),
         )
-        .await["id"]
-            .as_str()
-            .unwrap(),
-    );
-    h.ok(
-        "create_relationship",
-        json!({ "from_id": uri(&me), "relationship_type": "tasks", "to_id": question }),
-    )
-    .await;
-    h.ok(
-        "create_relationship",
-        json!({ "from_id": question, "relationship_type": "blocks", "to_id": issue }),
-    )
-    .await;
+        .await;
+    let header_id = requested["header_id"].as_str().unwrap().to_string();
 
-    // The stopped issue is no longer ready and has not changed.
-    assert_eq!(h.status(&issue).await, "open");
+    // The stalled issue is in `needs_input` and is no longer ready.
+    assert_eq!(h.status(&issue).await, "needs_input");
     let ready = h.ready_issues(10).await;
     assert_eq!(ready["count"], 0, "{ready}");
 
-    // Answering, steps 1 to 3: the question is the user's; the search finds
-    // it and a context read of it brings back the task it blocks. The answer
-    // is recorded under it and it is completed.
+    // Answering, steps 1 to 3: "Waiting on you" finds the stalled issue; the
+    // answer is recorded under the `## Needs input` heading and the status
+    // returns to `open` (it was open before input was needed).
     let found = h.waiting_questions(1).await;
-    assert_eq!(found["nodes"][0]["id"], uri(&question), "{found}");
-    let waiting = h.with_context_paths(&found, json!([["blocks"]])).await;
-    let item = &waiting["items"][0];
-    assert_eq!(item["id"], uri(&question), "{waiting}");
+    assert_eq!(found["nodes"][0]["id"], uri(&issue), "{found}");
+    let context = h
+        .ok("get_node_context", json!({ "id": uri(&issue), "depth": 2 }))
+        .await;
     assert!(
-        reached(&item["paths"])
-            .iter()
-            .any(|(path, ids)| path == "blocks" && ids.contains(&uri(&issue))),
-        "the task it blocks comes back: {waiting}"
+        context
+            .to_string()
+            .contains("Is three retries enough, or is it five?"),
+        "context carries the question: {context}"
     );
     h.ok(
         "create_node",
-        json!({ "node_type": "text", "parent_id": question, "content": "Five." }),
+        json!({ "node_type": "text", "parent_id": bare(&header_id), "content": "Five." }),
     )
     .await;
+    let version = h.ns.get_node(&issue).await.unwrap().unwrap().version;
     h.ok(
         "update_task_status",
-        json!({ "id": uri(&question), "status": "done", "version": item["node_version"] }),
+        json!({ "id": uri(&issue), "status": "open", "version": version }),
     )
     .await;
 
-    // The issue is ready again, with nothing else changed on it.
+    // The issue is ready again and no longer waiting on the user.
     assert_eq!(h.status(&issue).await, "open");
     let ready = h.ready_issues(1).await;
     assert_eq!(ready["nodes"][0]["id"], uri(&issue), "{ready}");
@@ -2395,22 +2394,6 @@ fn ready_list_type(title: &str) -> Option<&'static Value> {
     (title == "Ready tasks").then(|| ISSUE.get_or_init(|| json!("issue")))
 }
 
-/// The `--filters` and `--sorting` arguments of the command a rule gives an
-/// agent outside the app.
-fn cli_recipe(rule: &str) -> (Value, Value) {
-    let text = rule_text(rule, RuleForm::SkillMd).unwrap_or_else(|| panic!("no rule {rule}"));
-    let argument = |flag: &str| -> Value {
-        let start = text
-            .find(flag)
-            .unwrap_or_else(|| panic!("{rule} has no {flag}"))
-            + flag.len();
-        let end = start + text[start..].find('\'').expect("the argument is quoted");
-        serde_json::from_str(&text[start..end])
-            .unwrap_or_else(|e| panic!("{rule}: {flag} is not JSON: {e}"))
-    };
-    (argument("--filters '"), argument("--sorting '"))
-}
-
 /// The checklist condition of "Ready issues": a checkbox directly under the
 /// task or under its Acceptance Criteria heading.
 fn has_checklist() -> Value {
@@ -2466,37 +2449,29 @@ fn ready_issues_is_the_removed_list_and_the_rule_runs_it() {
         .contains("nodespace query run \"Ready issues\""));
 }
 
-/// Both forms of the rule for taking a question carry the definition the
-/// removed "Waiting on you" list had: the same filters and sort, as exact
-/// JSON, and read the question with its context in a second step.
+/// Both forms of the rule for taking what waits on the user run the seeded
+/// "Waiting on you" queue, and Answering a Question is attached to it.
 #[test]
-fn the_question_rule_carries_the_removed_list_as_exact_json() {
-    let removed: Value = serde_json::from_str(REMOVED_QUEUES).unwrap();
-    let rule = "task-question-take";
-    let definition = &removed["Waiting on you"];
-    let args = recipe(rule);
-    assert_eq!(args["node_type"], definition["target_type"]);
-    assert_eq!(args["filters"], definition["filters"]);
-    assert_eq!(args["sorting"], definition["sorting"]);
-    assert_eq!(args["limit"], 1);
-
-    let (filters, sorting) = cli_recipe(rule);
-    assert_eq!(filters, definition["filters"], "(command)");
-    assert_eq!(sorting, definition["sorting"], "(command)");
-    let command = rule_text(rule, RuleForm::SkillMd).unwrap();
+fn the_question_rule_runs_waiting_on_you_queue() {
+    let answering = skill_seeds()
+        .iter()
+        .find(|seed| seed.id == ANSWERING_A_QUESTION_SKILL_ID)
+        .expect("Answering a Question is seeded");
     assert!(
-        command.contains("nodespace query --type task "),
+        answering.attached_to.contains(&WAITING_ON_YOU_QUERY_ID),
+        "Answering a Question must be attached to Waiting on you"
+    );
+    let agent = rule_text("task-question-take", RuleForm::Agent).unwrap();
+    assert!(agent.contains("run_query"), "{agent}");
+    assert!(agent.contains("\"Waiting on you\""), "{agent}");
+    assert!(agent.contains("get_node_context"), "{agent}");
+
+    let command = rule_text("task-question-take", RuleForm::SkillMd).unwrap();
+    assert!(
+        command.contains("nodespace query run \"Waiting on you\" --limit 1"),
         "{command}"
     );
-    assert!(command.contains("--limit 1"), "{command}");
-
-    // A question is read with its context in a second step.
-    assert!(rule_text(rule, RuleForm::Agent)
-        .unwrap()
-        .contains("get_node_context"));
-    assert!(rule_text(rule, RuleForm::SkillMd)
-        .unwrap()
-        .contains("nodespace node get"));
+    assert!(command.contains("nodespace node get"), "{command}");
 }
 
 /// On a seeded fixture "Ready issues" returns the issues the removed "Ready
@@ -2625,13 +2600,12 @@ async fn ready_issues_reads_the_acceptance_criteria_heading() {
     }
 }
 
-/// The same for "Waiting on you": the open questions assigned to the user
-/// that block another task, most urgent first, and the second step reads the
-/// task a question blocks.
+/// The seeded "Waiting on you" queue lists tasks and issues in `needs_input`
+/// whose `waiting_on` names the current person, most urgent first, and leaves
+/// out other statuses and items waiting on someone else.
 #[tokio::test]
-async fn the_waiting_search_returns_what_the_removed_list_returned() {
+async fn waiting_on_you_returns_tasks_and_issues_waiting_on_the_user() {
     let h = start().await;
-    let saved = save_removed_queue(&h, "Waiting on you").await;
     let me = h.ns.get_local_person().await.unwrap().unwrap().id;
     let teammate = h
         .create(
@@ -2642,38 +2616,38 @@ async fn the_waiting_search_returns_what_the_removed_list_returned() {
         .await;
     let work = h.create("task", "The work", json!({})).await;
 
-    let question = |name: &'static str, props: Value, owner: String| {
+    let waiting = |node_type: &'static str, name: &'static str, props: Value, person: String| {
         let h = &h;
-        let work = work.clone();
         async move {
-            let id = h.create("task", name, props).await;
-            h.link(&owner, "tasks", &id).await;
-            h.link(&id, "blocks", &work).await;
+            let id = h.create(node_type, name, props).await;
+            h.link(&id, "waiting_on", &person).await;
+            h.set(&id, json!({ "status": "needs_input" })).await;
             id
         }
     };
-    let later = question("later", json!({ "priority": "low" }), me.clone()).await;
-    let urgent = question("urgent", json!({ "priority": "highest" }), me.clone()).await;
-    // Not mine, finished, and not a question at all.
-    let theirs = question("theirs", json!({}), teammate.clone()).await;
-    let answered = question("answered", json!({}), me.clone()).await;
-    h.set(&answered, json!({ "status": "done" })).await;
+    let later = waiting("task", "later", json!({ "priority": "low" }), me.clone()).await;
+    let urgent = waiting(
+        "issue",
+        "urgent",
+        json!({ "priority": "highest" }),
+        me.clone(),
+    )
+    .await;
+    h.link(&urgent, "blocks", &work).await;
+    // Waiting on someone else, returned to open, and an ordinary open task.
+    let theirs = waiting("task", "theirs", json!({}), teammate.clone()).await;
+    let answered = waiting("task", "answered", json!({}), me.clone()).await;
+    h.set(&answered, json!({ "status": "open" })).await;
     let plain = h.create("task", "my own work", json!({})).await;
     h.link(&me, "tasks", &plain).await;
 
-    let by_search = ids_of(&h.waiting_questions(50).await);
-    let by_query = ids_of_saved(&h, &saved).await;
-    assert_eq!(
-        by_search, by_query,
-        "the search and the removed list differ"
-    );
-    assert_eq!(by_search, [uri(&urgent), uri(&later)]);
+    let listed = ids_of(&h.waiting_questions(50).await);
+    assert_eq!(listed, [uri(&urgent), uri(&later)]);
     for left_out in [&theirs, &answered, &plain] {
-        assert!(!by_search.contains(&uri(left_out)), "{left_out} is listed");
+        assert!(!listed.contains(&uri(left_out)), "{left_out} is listed");
     }
 
-    // The second step: the question read with its context brings back the
-    // task it blocks.
+    // The second step: reading with context brings back any blocked work.
     let read = h
         .with_context_paths(&h.waiting_questions(1).await, json!([["blocks"]]))
         .await;
@@ -2732,9 +2706,9 @@ fn a_skill_names_only_tools_in_its_list() {
             "{pair:?} no longer lacks the tool: take it off the list above"
         );
     }
-    // Each skill that runs a list lists the tool it calls: Implementing an
-    // Issue runs the "Ready issues" queue, Answering a Question a search.
-    for (title, tool) in [(IMPLEMENTING, "run_query"), (ANSWERING, "search_nodes")] {
+    // Each skill that runs a queue lists `run_query`: Implementing an Issue runs
+    // "Ready issues", and Answering a Question runs "Waiting on you".
+    for (title, tool) in [(IMPLEMENTING, "run_query"), (ANSWERING, "run_query")] {
         let seed = skill_seeds()
             .iter()
             .find(|seed| seed.title == title)

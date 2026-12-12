@@ -102,6 +102,7 @@ function realTaskSchema(): SchemaNode {
         [
           { value: 'open', label: 'Open' },
           { value: 'in_progress', label: 'In Progress' },
+          { value: 'needs_input', label: 'Needs Input' },
           { value: 'in_review', label: 'In Review' },
           { value: 'done', label: 'Done' },
           { value: 'cancelled', label: 'Cancelled' }

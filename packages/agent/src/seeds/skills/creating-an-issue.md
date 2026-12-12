@@ -18,7 +18,7 @@ tools:
   - update_node
   - create_relationship
   - update_task_status
-  - create_question_task
+  - request_input
   - create_task
   - route_clarify
 # Two finds, the issue, its brief and checklist, the project link, and
@@ -58,7 +58,7 @@ STEP 9, WRITE THE ISSUE IN ITS PROJECT: <!-- include: task-create-whole -->
 
 WHEN A REQUEST IS DECLINED: when the user decides this will not be done, leave no open issue. Record a decision that says what will not be done and why, so STEP 2 finds it next time. <!-- include: decision-create --> If an issue was already created for it, cancel it. <!-- include: issue-cancel --> What will not be done is a standing rule with no work to wait for, so once they agree the decision goes straight from Proposed to In effect. <!-- include: decision-in-effect -->
 
-WHEN YOU CANNOT GO ON WITHOUT AN ANSWER: when the user is the one who owes it, ask them directly and wait. When it must come from someone else, or cannot come now, do not leave the issue looking ready: put the question to that person as Answering a Question says, as a question task that blocks the issue. <!-- include: task-question-create --> The issue keeps its status, and is ready again when the question is finished.
+WHEN YOU CANNOT GO ON WITHOUT AN ANSWER: when the user is the one who owes it, ask them directly and wait without changing status. When it must come from someone else, or cannot come now, do not leave the issue looking ready: put the question under its `## Needs input` heading, link `waiting_on` to that person (leaving `assignee` unchanged) and set its status to Needs Input, as Answering a Question says (or write a separate Needs Input question task blocking each item only when one answer holds up several items). <!-- include: task-question-create --> Leaving it in Needs Input keeps it off Ready issues until the answer returns it to Open. Waiting for code review keeps In Review, and waiting for approval of a spec or decision keeps their own statuses.
 
 <!-- include: enum-label -->
 

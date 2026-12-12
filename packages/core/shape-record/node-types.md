@@ -56,7 +56,7 @@ No fields of its own.
 
 | Field | Storage | Type | Values |
 |---|---|---|---|
-| `status` | `task.status` | enum, extensible | `open`, `in_progress`, `in_review`, `done`, `cancelled` |
+| `status` | `task.status` | enum, extensible | `open`, `in_progress`, `needs_input`, `in_review`, `done`, `cancelled` |
 | `priority` | `task.priority` | enum, extensible | `highest`, `high`, `medium`, `low`, `lowest` |
 | `due_date` | `task.due_date` | date | |
 | `started_at` | `task.started_at` | date | |

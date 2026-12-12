@@ -125,6 +125,7 @@ describe('readGroupValueAtScope', () => {
     coreValues: [
       { value: 'open', label: 'Open' },
       { value: 'in_progress', label: 'In Progress' },
+      { value: 'needs_input', label: 'Needs Input' },
       { value: 'in_review', label: 'In Review' },
       { value: 'done', label: 'Done' }
     ]
@@ -146,18 +147,24 @@ describe('readGroupValueAtScope', () => {
     expect(readGroupValueAtScope(issue('ready_to_merge'), taskStatus, issueStatus)).toBe(
       'in_review'
     );
+    expect(readGroupValueAtScope(issue('needs_input'), taskStatus, issueStatus)).toBe(
+      'needs_input'
+    );
     expect(readGroupValueAtScope(issue('done'), taskStatus, issueStatus)).toBe('done');
 
     // Every issue lands in a column the board has: none is left unassigned.
     const columns = enumColumns(taskStatus).map((c) => c.value);
-    const items = ['open', 'changes_requested', 'in_review', 'ready_to_merge'].map((status, i) => ({
-      id: `i${i}`,
-      value: readGroupValueAtScope(issue(status), taskStatus, issueStatus)
-    }));
+    const items = ['open', 'changes_requested', 'needs_input', 'in_review', 'ready_to_merge'].map(
+      (status, i) => ({
+        id: `i${i}`,
+        value: readGroupValueAtScope(issue(status), taskStatus, issueStatus)
+      })
+    );
     const buckets = groupByColumn(items, columns);
     expect(buckets.get('open')).toEqual(['i0']);
     expect(buckets.get('in_progress')).toEqual(['i1']);
-    expect(buckets.get('in_review')).toEqual(['i2', 'i3']);
+    expect(buckets.get('needs_input')).toEqual(['i2']);
+    expect(buckets.get('in_review')).toEqual(['i3', 'i4']);
     expect(buckets.get(UNASSIGNED)).toEqual([]);
   });
 

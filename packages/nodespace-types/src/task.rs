@@ -4,11 +4,21 @@ use crate::helpers::deserialize_clearable;
 use crate::node::NodeEnvelope;
 use crate::priority::Priority;
 
+/// Relationship name on `task`: the one person whose answer the task cannot
+/// go on without. Distinct from `assignee`, who does the work.
+pub const TASK_WAITING_ON: &str = "waiting_on";
+
+/// Reverse name on `person` of [`TASK_WAITING_ON`]: the tasks waiting on that
+/// person.
+pub const TASK_AWAITED_BY: &str = "awaited_by";
+
 /// Where a task stands.
 ///
-/// The five core statuses are named, in workflow order; any other string is a
-/// status a user added to the task schema. `in_review` is work that is
-/// finished and waiting on review, so a task in review has been started.
+/// The six core statuses are named, in workflow order; any other string is a
+/// status a user added to the task schema. `needs_input` means the task cannot
+/// go on without an answer from the person named in `waiting_on`, and is not
+/// starting the work. `in_review` is work that is finished and waiting on
+/// review, so a task in review has been started.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(rename_all = "snake_case"))]
@@ -16,6 +26,7 @@ pub enum TaskStatus {
     #[default]
     Open,
     InProgress,
+    NeedsInput,
     InReview,
     Done,
     Cancelled,
@@ -26,9 +37,10 @@ pub enum TaskStatus {
 
 impl TaskStatus {
     /// The core statuses: every variant but the user-defined one.
-    pub const CORE: [Self; 5] = [
+    pub const CORE: [Self; 6] = [
         Self::Open,
         Self::InProgress,
+        Self::NeedsInput,
         Self::InReview,
         Self::Done,
         Self::Cancelled,
@@ -40,6 +52,7 @@ impl TaskStatus {
         match s {
             "open" => Self::Open,
             "in_progress" => Self::InProgress,
+            "needs_input" => Self::NeedsInput,
             "in_review" => Self::InReview,
             "done" => Self::Done,
             "cancelled" => Self::Cancelled,
@@ -51,6 +64,7 @@ impl TaskStatus {
         match self {
             Self::Open => "open",
             Self::InProgress => "in_progress",
+            Self::NeedsInput => "needs_input",
             Self::InReview => "in_review",
             Self::Done => "done",
             Self::Cancelled => "cancelled",
@@ -296,17 +310,34 @@ mod tests {
     }
 
     #[test]
-    fn in_review_is_a_core_status_between_in_progress_and_done() {
+    fn needs_input_and_in_review_are_core_statuses_in_workflow_order() {
         let names: Vec<&str> = TaskStatus::CORE.iter().map(TaskStatus::as_str).collect();
         assert_eq!(
             names,
-            ["open", "in_progress", "in_review", "done", "cancelled"]
+            [
+                "open",
+                "in_progress",
+                "needs_input",
+                "in_review",
+                "done",
+                "cancelled"
+            ]
         );
+        assert_eq!(
+            TaskStatus::from_value("needs_input"),
+            TaskStatus::NeedsInput
+        );
+        assert!(TaskStatus::NeedsInput.is_core());
         assert_eq!(TaskStatus::from_value("in_review"), TaskStatus::InReview);
         assert!(TaskStatus::InReview.is_core());
         assert!(TaskStatus::InReview.is_started());
         assert!(TaskStatus::InProgress.is_started());
-        for status in [TaskStatus::Open, TaskStatus::Done, TaskStatus::Cancelled] {
+        for status in [
+            TaskStatus::Open,
+            TaskStatus::NeedsInput,
+            TaskStatus::Done,
+            TaskStatus::Cancelled,
+        ] {
             assert!(!status.is_started(), "{status:?}");
         }
     }

@@ -15,7 +15,7 @@ use nodespace_core::models::{Node, NodeUpdate, QueryFields};
 use nodespace_core::ops::query_ops::{run_saved_query_nodes, AgentFilterItem, RunSavedQueryInput};
 use nodespace_core::services::query_service::core_queries::{
     core_query_templates, AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, CORE_QUERY_IDS,
-    READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID,
+    READY_ISSUES_QUERY_ID, READY_TO_MERGE_QUERY_ID, WAITING_ON_YOU_QUERY_ID,
 };
 use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
 use serde_json::{json, Value};
@@ -66,15 +66,10 @@ pub(crate) async fn define_removed_queue(service: &NodeService, title: &str) -> 
     id
 }
 
-/// A service holding the four removed lists beside the seeded queries.
+/// A service holding the three removed lists beside the seeded queries.
 async fn test_service_with_removed_queues() -> Result<(Arc<NodeService>, TempDir)> {
     let (service, tmp) = test_service().await?;
-    for title in [
-        "Ready tasks",
-        "In progress",
-        "Needs shaping",
-        "Waiting on you",
-    ] {
+    for title in ["Ready tasks", "In progress", "Needs shaping"] {
         define_removed_queue(&service, title).await;
     }
     Ok((service, tmp))
@@ -158,7 +153,7 @@ async fn run_with(
 }
 
 #[tokio::test]
-async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -> Result<()> {
+async fn every_database_is_seeded_with_the_seven_queries_under_their_fixed_ids() -> Result<()> {
     let (service, _tmp) = test_service().await?;
 
     let mut titles = Vec::new();
@@ -180,18 +175,14 @@ async fn every_database_is_seeded_with_the_six_queries_under_their_fixed_ids() -
             "Ready issues",
             "Awaiting review",
             "Changes requested",
-            "Ready to merge"
+            "Ready to merge",
+            "Waiting on you"
         ]
     );
 
-    // Nothing task-level is seeded: those lists are filters a procedure carries.
-    assert_eq!(CORE_QUERY_IDS.len(), 6);
-    for title in [
-        "Ready tasks",
-        "In progress",
-        "Needs shaping",
-        "Waiting on you",
-    ] {
+    // The three remaining task-level lists are filters a procedure carries.
+    assert_eq!(CORE_QUERY_IDS.len(), 7);
+    for title in ["Ready tasks", "In progress", "Needs shaping"] {
         assert!(!titles.iter().any(|t| t == title), "{title} is seeded");
     }
 
@@ -532,101 +523,121 @@ async fn needs_shaping_lists_an_open_task_with_no_checklist() -> Result<()> {
     Ok(())
 }
 
-/// A question is a task assigned to the person who owes the answer, and the
-/// stopped task is `blocked_by` it (ADR-099). The stopped task keeps its
-/// status and its assignee, leaves Ready tasks while the question is open,
-/// and is ready again when the question is finished. "Waiting on you" lists
-/// the question for the person it is assigned to and for nobody else.
+/// A task or issue that cannot go on without a person takes `needs_input` and
+/// names that person in `waiting_on`. It leaves "Ready tasks" and "Ready
+/// issues" while in `needs_input`, keeps its assignee, and appears in the
+/// shipped "Waiting on you" query for the person it waits on and nobody else.
 #[tokio::test]
-async fn a_question_task_stops_the_task_it_blocks_and_waits_on_you() -> Result<()> {
+async fn waiting_on_you_lists_tasks_and_issues_in_needs_input_for_the_reader() -> Result<()> {
     let (service, _tmp) = test_service_with_removed_queues().await?;
     let me = service.get_local_person().await?.unwrap().id;
     let teammate = another_person(&service).await;
+    let project = create(&service, "software-project", "Core", json!({})).await;
 
-    // The teammate owns the work and has started it.
-    let work = ready_task(&service, "the work", json!({})).await;
-    assign(&service, &teammate, &work).await;
-    set(&service, &work, json!({ "status": "in_progress" })).await;
-    set(&service, &work, json!({ "status": "open" })).await;
-    assert_eq!(run(&service, "Ready tasks").await, ["the work"]);
+    // A plain task and an issue, both assigned to the teammate.
+    let task = ready_task(&service, "the task", json!({ "priority": "low" })).await;
+    assign(&service, &teammate, &task).await;
 
-    // They need an answer from me: a question task, assigned to me, that
-    // blocks the work.
-    let question = ready_task(&service, "Which provider do we use?", json!({})).await;
-    assign(&service, &me, &question).await;
-    link(&service, &question, "blocks", &work).await;
-    // A question put to the teammate is not on my list.
-    let theirs = ready_task(&service, "Is the staging key rotated?", json!({})).await;
-    assign(&service, &teammate, &theirs).await;
-    link(&service, &theirs, "blocks", &work).await;
+    let issue = create(
+        &service,
+        "issue",
+        "the issue",
+        json!({ "priority": "high" }),
+    )
+    .await;
+    create_child(&service, &issue, "checkbox", "- [ ] It works").await;
+    link(&service, &project, "tasks", &issue).await;
+    assign(&service, &teammate, &issue).await;
 
-    // The work keeps its status and its assignee.
-    let stopped = service.get_node(&work).await?.unwrap();
-    assert_eq!(stopped.properties["task"]["status"], "open");
-    let assignee = service.get_related_nodes(&work, "tasks", "in").await?;
+    // A task waiting on the teammate, not me.
+    let theirs = ready_task(&service, "theirs", json!({ "priority": "highest" })).await;
+    link(&service, &theirs, "waiting_on", &teammate).await;
+    set(&service, &theirs, json!({ "status": "needs_input" })).await;
+
+    // Both wait on me now: neither is ready, and both appear in Waiting on you,
+    // highest priority first.
+    link(&service, &task, "waiting_on", &me).await;
+    set(&service, &task, json!({ "status": "needs_input" })).await;
+    link(&service, &issue, "waiting_on", &me).await;
+    set(&service, &issue, json!({ "status": "needs_input" })).await;
+
+    assert!(!run(&service, "Ready tasks")
+        .await
+        .contains(&"the task".to_string()));
+    assert!(!run(&service, "Ready issues")
+        .await
+        .contains(&"the issue".to_string()));
     assert_eq!(
-        assignee.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        run(&service, "Waiting on you").await,
+        ["the issue", "the task"]
+    );
+    assert_eq!(
+        run(&service, WAITING_ON_YOU_QUERY_ID).await,
+        ["the issue", "the task"]
+    );
+
+    // Assignee stays the teammate (tasks/in also includes the project).
+    let assignee = service.get_related_nodes(&issue, "tasks", "in").await?;
+    assert_eq!(
+        assignee
+            .iter()
+            .filter(|n| n.node_type == "person")
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
         [teammate.as_str()]
     );
 
-    // It is not ready while a question is unfinished, and the question is in
-    // my queue and not the teammate's.
-    let ready = run(&service, "Ready tasks").await;
-    assert!(!ready.contains(&"the work".to_string()), "{ready:?}");
-    assert_eq!(
-        run(&service, "Waiting on you").await,
-        ["Which provider do we use?"]
-    );
+    // Moving back to open takes it out of Waiting on you (even if waiting_on
+    // still exists) and puts it back in Ready issues.
+    set(&service, &issue, json!({ "status": "open" })).await;
+    assert_eq!(run(&service, "Waiting on you").await, ["the task"]);
+    assert!(run(&service, "Ready issues")
+        .await
+        .contains(&"the issue".to_string()));
 
-    // Answering: the answer is recorded under the question, and the question
-    // is completed. The other question still blocks.
-    create_child(&service, &question, "text", "Use the hosted one.").await;
-    set(&service, &question, json!({ "status": "done" })).await;
+    // Replacing waiting_on with the teammate takes the task out of my queue.
+    link(&service, &task, "waiting_on", &teammate).await;
     assert!(run(&service, "Waiting on you").await.is_empty());
-    assert!(!run(&service, "Ready tasks")
-        .await
-        .contains(&"the work".to_string()));
-
-    // Finishing the last question makes the work ready again, with no other
-    // change to it.
-    set(&service, &theirs, json!({ "status": "done" })).await;
-    assert!(run(&service, "Ready tasks")
-        .await
-        .contains(&"the work".to_string()));
-    let released = service.get_node(&work).await?.unwrap();
-    assert_eq!(released.properties["task"]["status"], "open");
     Ok(())
 }
 
-/// What a cancelled question does is what the existing blocker rule says: a
-/// cancelled blocker no longer blocks, so the stopped task is ready again.
+/// When one answer holds up several items, a separate question task takes
+/// `needs_input` with `waiting_on` the person who owes the answer and `blocks`
+/// the stalled items. Those items stay off "Ready issues" until the question
+/// is finished or cancelled.
 #[tokio::test]
-async fn a_cancelled_question_no_longer_blocks() -> Result<()> {
+async fn a_separate_question_task_in_needs_input_blocks_multiple_items() -> Result<()> {
     let (service, _tmp) = test_service_with_removed_queues().await?;
     let me = service.get_local_person().await?.unwrap().id;
+    let project = create(&service, "software-project", "Core", json!({})).await;
 
-    let work = ready_task(&service, "the work", json!({})).await;
-    let question = ready_task(&service, "Should we?", json!({})).await;
-    assign(&service, &me, &question).await;
+    let work = create(&service, "issue", "the work", json!({})).await;
+    create_child(&service, &work, "checkbox", "- [ ] It works").await;
+    link(&service, &project, "tasks", &work).await;
+
+    let question = create(&service, "task", "Which format?", json!({})).await;
+    link(&service, &question, "waiting_on", &me).await;
+    set(&service, &question, json!({ "status": "needs_input" })).await;
     link(&service, &question, "blocks", &work).await;
-    assert!(run(&service, "Ready tasks")
-        .await
-        .iter()
-        .all(|t| t != "the work"));
 
-    set(&service, &question, json!({ "status": "cancelled" })).await;
+    assert_eq!(run(&service, "Waiting on you").await, ["Which format?"]);
+    assert!(!run(&service, "Ready issues")
+        .await
+        .contains(&"the work".to_string()));
+
+    set(&service, &question, json!({ "status": "done" })).await;
     assert!(run(&service, "Waiting on you").await.is_empty());
-    assert!(run(&service, "Ready tasks")
+    assert!(run(&service, "Ready issues")
         .await
         .contains(&"the work".to_string()));
     Ok(())
 }
 
-/// A task assigned to the reader that blocks nothing is an ordinary task, not
-/// a question: "Waiting on you" is for what is holding something up.
+/// An open task assigned to the reader is not in "Waiting on you": only
+/// tasks in `needs_input` with `waiting_on` the reader are listed.
 #[tokio::test]
-async fn waiting_on_you_leaves_out_a_task_that_blocks_nothing() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
+async fn waiting_on_you_leaves_out_open_tasks_assigned_to_you() -> Result<()> {
+    let (service, _tmp) = test_service().await?;
     let me = service.get_local_person().await?.unwrap().id;
 
     let mine = ready_task(&service, "my own work", json!({})).await;

@@ -351,7 +351,17 @@ async fn an_issue_takes_its_own_statuses_and_a_task_refuses_them() -> Result<()>
     }
 
     // The task's statuses are an issue's too, and a value neither declares
-    // is refused on both.
+    // is refused on both. Link a waiting_on person so the Needs Input Play
+    // accepts the move to `needs_input`.
+    let person = h
+        .service
+        .create_node(Node::new(
+            "person".to_string(),
+            String::new(),
+            json!({ "person": { "first_name": "Anoop" } }),
+        ))
+        .await?;
+    h.link(&issue, "waiting_on", &person).await?;
     for status in TaskStatus::CORE {
         h.set_status(&issue, status.as_str())
             .await

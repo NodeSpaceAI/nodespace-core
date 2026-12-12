@@ -142,9 +142,9 @@ describe('savedQueriesData', () => {
       if (!m) throw new Error(`Could not parse the literal id of ${name} in core_queries.rs.`);
       return m[1];
     });
-    // The two boards and the four issue queues.
-    expect(ids).toHaveLength(6);
-    const targets = ['spec', 'decision', 'issue', 'issue', 'issue', 'issue'];
+    // The two boards, the four issue queues, and "Waiting on you" (task).
+    expect(ids).toHaveLength(7);
+    const targets = ['spec', 'decision', 'issue', 'issue', 'issue', 'issue', 'task'];
     mockQueryNodes.mockResolvedValue([
       ...ids.map((id, i) => makeQuery(id, `Seeded ${i}`, targets[i])),
       makeQuery('user-q', 'My issues', 'issue')
@@ -152,7 +152,7 @@ describe('savedQueriesData', () => {
 
     await savedQueriesData.loadSavedQueries();
 
-    expect(savedQueriesData.queries).toHaveLength(7);
+    expect(savedQueriesData.queries).toHaveLength(8);
     for (const [i, id] of ids.entries()) {
       expect(savedQueriesData.has(id), `seeded query ${id} is listed`).toBe(true);
       expect(savedQueriesData.forType(targets[i]).map((q) => q.id)).toContain(id);

@@ -21,6 +21,8 @@ pub enum IssueStatus {
     InProgress,
     /// Reviewed, with findings to fix.
     ChangesRequested,
+    /// Cannot go on without an answer from the person named in `waiting_on`.
+    NeedsInput,
     InReview,
     /// Passed review, waiting to land.
     ReadyToMerge,
@@ -38,10 +40,11 @@ impl IssueStatus {
     /// The core statuses, in the order of an issue's effective status field:
     /// each added status follows the task status it maps to. Every variant but
     /// the user-defined one.
-    pub const CORE: [Self; 7] = [
+    pub const CORE: [Self; 8] = [
         Self::Open,
         Self::InProgress,
         Self::ChangesRequested,
+        Self::NeedsInput,
         Self::InReview,
         Self::ReadyToMerge,
         Self::Done,
@@ -62,6 +65,7 @@ impl IssueStatus {
         match self {
             Self::Open => TaskStatus::Open.as_str(),
             Self::InProgress => TaskStatus::InProgress.as_str(),
+            Self::NeedsInput => TaskStatus::NeedsInput.as_str(),
             Self::InReview => TaskStatus::InReview.as_str(),
             Self::ChangesRequested => "changes_requested",
             Self::ReadyToMerge => "ready_to_merge",
@@ -79,6 +83,7 @@ impl IssueStatus {
             Self::ReadyToMerge => Some("Ready to Merge"),
             Self::Open
             | Self::InProgress
+            | Self::NeedsInput
             | Self::InReview
             | Self::Done
             | Self::Cancelled
@@ -94,6 +99,7 @@ impl IssueStatus {
         match self {
             Self::Open => TaskStatus::Open,
             Self::InProgress | Self::ChangesRequested => TaskStatus::InProgress,
+            Self::NeedsInput => TaskStatus::NeedsInput,
             Self::InReview | Self::ReadyToMerge => TaskStatus::InReview,
             Self::Done => TaskStatus::Done,
             Self::Cancelled => TaskStatus::Cancelled,
@@ -113,6 +119,7 @@ impl From<TaskStatus> for IssueStatus {
         match status {
             TaskStatus::Open => Self::Open,
             TaskStatus::InProgress => Self::InProgress,
+            TaskStatus::NeedsInput => Self::NeedsInput,
             TaskStatus::InReview => Self::InReview,
             TaskStatus::Done => Self::Done,
             TaskStatus::Cancelled => Self::Cancelled,
@@ -274,6 +281,7 @@ mod tests {
                 "open",
                 "in_progress",
                 "changes_requested",
+                "needs_input",
                 "in_review",
                 "ready_to_merge",
                 "done",
