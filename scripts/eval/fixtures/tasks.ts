@@ -881,7 +881,7 @@ const fixture: EvalFixture = {
   // for, or a distraction in, the next.
   groups: FIXTURES.map((s) => [s]),
   seedGroup(env: EvalEnv) {
-    seedWorkspace(env);
+    return Object.values(seedWorkspace(env)).map(bareId);
   },
   score: scoreTrajectory,
   graph: {

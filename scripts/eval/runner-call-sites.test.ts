@@ -11,11 +11,12 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runRep } from "./runner.ts";
 import type { EvalEnv } from "./env.ts";
+import { EnvironmentError } from "./preflight.ts";
 import type { EvalFixture, Scenario, ScenarioResult } from "./types.ts";
 
 let dir: string;
@@ -111,5 +112,52 @@ describe("runRep: a setup turn that established nothing excludes the scenarios a
     expect(setup.passed).toBe(false);
     expect(setup.excludedAsSetup).toBe(true);
     expect(next.excludedAsSetupFailed).toBe(true);
+  });
+});
+
+describe("runRep: a group's first turn waits for what its seed returned", () => {
+  /**
+   * A `nodespace` stand-in that answers `database list` with `db`, the database
+   * the embedding wait reads. Exits 1 for anything else.
+   */
+  function nsStub(db: string | null): string {
+    const bin = join(dir, `ns-stub-${Math.random().toString(36).slice(2)}`);
+    const list = db === null ? "" : JSON.stringify({ databases: [{ path: db, is_default: true }] });
+    writeFileSync(
+      bin,
+      `#!/bin/sh\ncase "$*" in *"database list"*) ${db === null ? "exit 1" : `echo '${list}'`} ;; *) exit 1 ;; esac\n`,
+    );
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+
+  function seeded(ids: string[]): EvalFixture {
+    return {
+      name: "seed-wait",
+      description: "runRep seed wait",
+      groups: [[NEXT]],
+      seedGroup: () => ids,
+      score: () => ({ passed: true }),
+    };
+  }
+
+  test("an embedded seed lets the turn run", () => {
+    const db = join(dir, "embedded.db");
+    const sql =
+      "CREATE TABLE embedding (node_id TEXT, stale INTEGER);" +
+      "INSERT INTO embedding VALUES ('n1',0);";
+    expect(Bun.spawnSync(["sqlite3", db, sql]).exitCode).toBe(0);
+    process.env.STUB_TURNS = JSON.stringify({ [NEXT.prompt]: GOOD });
+    const results = runRep(seeded(["n1"]), { ...env(), nsBin: nsStub(db) });
+    expect(results.map((r) => r.passed)).toEqual([true]);
+  });
+
+  test("a seed whose embeddings cannot be checked stops the rep before its turn", () => {
+    // An empty turn table: a turn that ran would come back as a send failure,
+    // not as this throw.
+    process.env.STUB_TURNS = "{}";
+    expect(() => runRep(seeded(["n1"]), { ...env(), nsBin: nsStub(null) })).toThrow(
+      EnvironmentError,
+    );
   });
 });

@@ -380,7 +380,10 @@ export interface EvalFixture {
    * Establish graph state for a group BEFORE its first turn runs.
    *
    * Called once per group, after its chat node exists and before any scenario
-   * in it is dispatched. Returns silently for groups that need nothing.
+   * in it is dispatched. Returns the bare ids of every node it created or
+   * reused, schemas included, and an empty list for a group that needs
+   * nothing: the runner waits until each of them is embedded before the first
+   * turn (`awaitSeededIndex`), so a turn's search finds what was seeded.
    *
    * WHY THIS EXISTS, since it is the one place the harness writes fixture data
    * rather than asserting on it. A scenario that tests resolving an INDIRECT
@@ -421,7 +424,7 @@ export interface EvalFixture {
    * once found nothing, did nothing, and every scenario scored against a
    * workspace missing its instance.
    */
-  seedGroup?(env: EvalEnv, group: ScenarioGroup): void;
+  seedGroup?(env: EvalEnv, group: ScenarioGroup): string[];
   /**
    * Score one scenario from its turns. `turns` excludes prior-context turns,
    * which the runner strips before calling this.

@@ -524,7 +524,7 @@ function runNs(env: EvalEnv, args: string[]): unknown {
  * pass^k measurement `--runs` exists to produce. Hence: query by type, create
  * what is missing, and reset what is already there.
  */
-function seedIncidents(env: EvalEnv): void {
+function seedIncidents(env: EvalEnv): string[] {
   const existing = runNs(env, ["schema", "list"]) as
     | { nodes?: Array<{ id?: string }> }
     | Array<{ id?: string }>
@@ -578,9 +578,11 @@ function seedIncidents(env: EvalEnv): void {
     ).map((n) => [(n?.content ?? "").toLowerCase(), n?.id ?? ""]),
   );
 
+  const seeded = [SEEDED_TYPE];
   for (const { title, onCall } of SEEDED_INCIDENTS) {
     const existing = present.get(title.toLowerCase());
     if (existing) {
+      seeded.push(existing.replace(/^nodespace:\/\//, ""));
       // Already seeded by an earlier rep. RESET it rather than skipping: 13's
       // scored turn sets `resolved: true`, and `updatedNode` scores off the
       // DIFF between the pre- and post-turn snapshots. Left as rep 1 finished
@@ -608,6 +610,7 @@ function seedIncidents(env: EvalEnv): void {
     ]) as { id?: string } | null;
     const id = created?.id;
     if (!id) throw new Error(`seeding '${title}' returned no id`);
+    seeded.push(id.replace(/^nodespace:\/\//, ""));
     runNs(env, [
       "node",
       "update",
@@ -618,6 +621,7 @@ function seedIncidents(env: EvalEnv): void {
       "resolved=false",
     ]);
   }
+  return seeded;
 }
 
 // ---------------------------------------------------------------------------
@@ -1683,7 +1687,7 @@ const fixture: EvalFixture = {
    * count against the turn under test.
    */
   seedGroup(env: EvalEnv, group: ScenarioGroup) {
-    if (group.some((s) => s.id === "13")) seedIncidents(env);
+    return group.some((s) => s.id === "13") ? seedIncidents(env) : [];
   },
   // Trajectory. No longer the score — the runner records this as
   // `ScenarioResult.trajectory` and scores `graph.scoreOutcome` instead.

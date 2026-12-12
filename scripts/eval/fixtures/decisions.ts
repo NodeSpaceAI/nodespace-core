@@ -31,7 +31,6 @@
 
 import type { EvalEnv } from "../env.ts";
 import { listedSchemaIds } from "../graph.ts";
-import { awaitSkillIndex } from "../preflight.ts";
 import type {
   EvalFixture,
   Scenario,
@@ -361,7 +360,7 @@ function listSchemaIds(env: EvalEnv): Set<string> {
  * two Kestrel Gateways and rep 3 with three. The name would stop resolving to a
  * single node, and the failures would read as model non-determinism.
  */
-function seedWorkspace(env: EvalEnv): void {
+function seedWorkspace(env: EvalEnv): string[] {
   const types = listSchemaIds(env);
   for (const type of SEEDED_TYPES) {
     if (types.has(type.id)) continue;
@@ -417,6 +416,7 @@ function seedWorkspace(env: EvalEnv): void {
     "--property",
     `name=${SEEDED_SPEC_TITLE}`,
   ]);
+  return [...SEEDED_TYPES.map((t) => t.id), id.replace(/^nodespace:\/\//, "")];
 }
 
 /**
@@ -465,8 +465,9 @@ const LINKED_SKILLS: Array<{ name: string; useFor: string; tools: string[] }> = 
 ];
 
 /**
- * Create `LINKED_TYPE` and the skills linked to it, then wait until the skills
- * are retrievable.
+ * Create `LINKED_TYPE` and the skills linked to it, and return their ids, so
+ * the runner waits until the skills are retrievable: a turn sent before their
+ * embeddings land would route to the built-ins and not be held.
  *
  * Idempotent, for the reason `seedWorkspace` is: a rep whose database was not
  * wiped must not end up with two of each skill.
@@ -482,7 +483,7 @@ const LINKED_SKILLS: Array<{ name: string; useFor: string; tools: string[] }> = 
  * A skill whose `applies_to` call failed is found by name on the next seed and
  * left unlinked. Its scenario then fails as not held, which names the cause.
  */
-function seedLinkedSkills(env: EvalEnv): void {
+function seedLinkedSkills(env: EvalEnv): string[] {
   if (!listSchemaIds(env).has(LINKED_TYPE)) {
     runNs(env, [
       "schema",
@@ -509,11 +510,16 @@ function seedLinkedSkills(env: EvalEnv): void {
   }
 
   const existing = runNs(env, ["node", "query", "--type", "skill", "--limit", "100"]) as {
-    nodes?: Array<{ content?: string }>;
+    nodes?: Array<{ content?: string; id?: string }>;
   } | null;
-  const present = new Set((existing?.nodes ?? []).map((n) => n?.content ?? ""));
+  const present = new Map((existing?.nodes ?? []).map((n) => [n?.content ?? "", n?.id ?? ""]));
+  const seeded = [LINKED_TYPE];
   for (const skill of LINKED_SKILLS) {
-    if (present.has(skill.name)) continue;
+    const reused = present.get(skill.name);
+    if (reused) {
+      seeded.push(reused.replace(/^nodespace:\/\//, ""));
+      continue;
+    }
     const created = runNs(env, [
       "node",
       "create",
@@ -528,6 +534,7 @@ function seedLinkedSkills(env: EvalEnv): void {
     ]) as { id?: string } | null;
     const id = created?.id?.replace(/^nodespace:\/\//, "");
     if (!id) throw new Error(`seeding skill '${skill.name}' returned no id`);
+    seeded.push(id);
     runNs(env, [
       "relationship",
       "create",
@@ -540,9 +547,7 @@ function seedLinkedSkills(env: EvalEnv): void {
     ]);
   }
 
-  // A skill is retrievable only once its embedding lands, on a ~30s debounce.
-  // A turn sent before that would route to the built-ins and not be held.
-  awaitSkillIndex(env);
+  return seeded;
 }
 
 const FIXTURES: DecisionScenario[] = [
@@ -1428,10 +1433,9 @@ const fixture: EvalFixture = {
   // the seeded spec are set back before each of them (see `seedWorkspace`).
   groups: FIXTURES.map((scenario) => [scenario]),
   seedGroup(env: EvalEnv, group) {
-    for (const seed of groupSeeds(group)) {
-      if (seed === "workspace") seedWorkspace(env);
-      else seedLinkedSkills(env);
-    }
+    return groupSeeds(group).flatMap((seed) =>
+      seed === "workspace" ? seedWorkspace(env) : seedLinkedSkills(env),
+    );
   },
   score(scenario, turns) {
     return assertFixture(scenario as DecisionScenario, turns);
