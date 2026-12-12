@@ -124,7 +124,8 @@ impl AcpSessions {
     }
 
     /// Removes the login links sessions left in the homes when their daemon
-    /// stopped. The daemon runs it once, when it starts, before any session.
+    /// stopped. The daemon's `main` runs it once, after its single-instance
+    /// lock and before any session.
     pub fn remove_leftover_logins(&self) {
         let login: Vec<String> = self
             .agents
