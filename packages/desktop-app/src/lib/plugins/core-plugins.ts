@@ -675,7 +675,7 @@ export const aiChatAcpNodePlugin: PluginDefinition = {
   description: 'External agent conversation node driven over the Agent Client Protocol',
   version: '1.0.0',
   viewer: {
-    lazyLoad: () => import('../components/viewers/ai-chat-acp-node-viewer.svelte'),
+    lazyLoad: () => import('../components/viewers/ai-chat-acp-live-viewer.svelte'),
     priority: 1
   }
 };

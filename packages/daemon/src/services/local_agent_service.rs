@@ -6527,6 +6527,7 @@ mod tests {
         >(None);
         let context = crate::SharedContext {
             pty_manager: Arc::new(nodespace_agent::pty::PtySessionManager::new()),
+            acp_sessions: Arc::new(crate::services::acp_sessions::AcpSessions::for_daemon()),
             model,
             has_model: false,
             scheduler: Arc::new(nodespace_core::services::EmbeddingScheduler::new()),

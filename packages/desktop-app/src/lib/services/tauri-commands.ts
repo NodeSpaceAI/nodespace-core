@@ -4,7 +4,7 @@
  * Node-CRUD operations were removed in C1a; use backendAdapter directly.
  */
 
-import type { AcpAgentInfo, LocalAgentStatus } from '$lib/types/agent-types';
+import type { LocalAgentStatus } from '$lib/types/agent-types';
 import { Channel, invoke } from '@tauri-apps/api/core';
 
 // ============================================================================
@@ -117,36 +117,6 @@ export async function getSystemRamGb(): Promise<number> {
 
 export async function ensureModelReady(modelId: string): Promise<boolean> {
   return invoke<boolean>('ensure_model_ready', { modelId });
-}
-
-// ============================================================================
-// ACP Commands — temporarily disabled
-// ============================================================================
-//
-// The ACP transport and Tauri command bridge were removed ahead of
-// the PTY-based agent rewrite (ADR-032). The wrappers below stay so callers
-// in the chat store / agent store don't need to be edited mid-transition,
-// but they no longer invoke any Tauri command. The follow-up PTY-UI issue
-// replaces these with real PTY-spawn commands.
-
-export async function acpListAgents(): Promise<AcpAgentInfo[]> {
-  return [];
-}
-
-export async function acpStartSession(_agentId: string): Promise<string> {
-  return `pty-session-pending-${Date.now()}`;
-}
-
-export async function acpSendMessage(_sessionId: string, _message: string): Promise<void> {
-  return;
-}
-
-export async function acpEndSession(_sessionId: string): Promise<void> {
-  return;
-}
-
-export async function acpRefreshAgents(): Promise<AcpAgentInfo[]> {
-  return [];
 }
 
 // ============================================================================
@@ -264,5 +234,100 @@ export interface CheckAvailabilityResult {
 
 export async function ptyCheckAgentAvailability(): Promise<CheckAvailabilityResult> {
   return invoke<CheckAvailabilityResult>('check_agent_availability');
+}
+
+// ============================================================================
+// ACP Session Commands
+// ============================================================================
+
+export interface AcpStartInput {
+  /** The `ai-chat-acp` node the session is for. */
+  nodeId: string;
+  /** Reopen the session the node's `sessionId` names; false starts a new one. */
+  resume: boolean;
+  projectId?: string | null;
+  taskId?: string | null;
+}
+
+export interface AcpStartResult {
+  sessionId: string;
+  workingDir: string;
+  resumed: boolean;
+}
+
+export interface AcpStatePermissionOption {
+  optionId: string;
+  name: string;
+  /** Only once-only options are sent. */
+  kind: 'allow_once' | 'reject_once';
+}
+
+export interface AcpStatePermissionRequest {
+  /** The daemon's request id, as text so it survives a JavaScript number. */
+  requestId: string;
+  toolCallId: string;
+  toolTitle: string;
+  toolKind: string;
+  options: AcpStatePermissionOption[];
+}
+
+/** One snapshot of a running session's live state. */
+export interface AcpSessionState {
+  running: boolean;
+  turnRunning: boolean;
+  pendingPermission: AcpStatePermissionRequest | null;
+  usage: { used: number; size: number } | null;
+  error: string | null;
+}
+
+export type AcpStateMessage = { kind: 'state'; state: AcpSessionState } | { kind: 'closed' };
+
+export interface AcpAgentAvailability {
+  agent: string;
+  name: string;
+  programFound: boolean;
+  loginFound: boolean;
+  notReady: string | null;
+}
+
+export async function acpStartSession(input: AcpStartInput): Promise<AcpStartResult> {
+  return invoke<AcpStartResult>('start_acp_session', { input });
+}
+
+export async function acpSendPrompt(nodeId: string, text: string): Promise<void> {
+  return invoke<void>('send_acp_prompt', { nodeId, text });
+}
+
+export async function acpCancelTurn(nodeId: string): Promise<void> {
+  return invoke<void>('cancel_acp_turn', { nodeId });
+}
+
+/** Answer with a once-only option, or as cancelled when `optionId` is null. */
+export async function acpAnswerPermission(
+  nodeId: string,
+  requestId: string,
+  optionId: string | null
+): Promise<void> {
+  return invoke<void>('answer_acp_permission', { nodeId, requestId, optionId });
+}
+
+export async function acpEndSession(nodeId: string): Promise<void> {
+  return invoke<void>('end_acp_session', { nodeId });
+}
+
+/** Stream the chat's session state; returns the id `acpStopStateStream` takes. */
+export async function acpStreamSession(
+  nodeId: string,
+  onState: Channel<AcpStateMessage>
+): Promise<string> {
+  return invoke<string>('stream_acp_session', { nodeId, onState });
+}
+
+export async function acpStopStateStream(streamId: string): Promise<void> {
+  return invoke<void>('stop_acp_state_stream', { streamId });
+}
+
+export async function acpCheckAgents(): Promise<AcpAgentAvailability[]> {
+  return invoke<AcpAgentAvailability[]>('check_acp_agents');
 }
 

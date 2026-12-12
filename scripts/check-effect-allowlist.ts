@@ -159,6 +159,12 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
       { drives: "DOM: scrolls the message list to the bottom" },
     ],
   },
+  {
+    file: `${L}components/viewers/ai-chat-acp-live-viewer.svelte`,
+    effects: [
+      { drives: "daemon: follows the chat's ACP session state stream, and stops following it on close" },
+    ],
+  },
   { file: `${L}components/viewers/ai-chat-header.svelte`, effects: [{ drives: "DOM: focuses and selects the title input while editing" }] },
   {
     file: `${L}components/viewers/ai-chat-native-node-viewer.svelte`,

@@ -20,7 +20,10 @@ import { FixtureAcpSession, FOUR_OPTION_REQUEST } from '../helpers/acp-session-f
 const CHAT_ID = 'acp-chat-1';
 const databaseSource = { type: 'database' as const, reason: 'test' };
 
-function seedChat(sessionStatus: 'active' | 'ended' = 'active'): void {
+function seedChat(
+  sessionStatus: 'active' | 'ended' = 'active',
+  sessionId: string | null = 'sess-1'
+): void {
   sharedNodeStore.setNode(
     {
       id: CHAT_ID,
@@ -33,7 +36,7 @@ function seedChat(sessionStatus: 'active' | 'ended' = 'active'): void {
       lifecycleStatus: 'active',
       agent: 'claude-code',
       sessionStatus,
-      sessionId: 'sess-1'
+      ...(sessionId ? { sessionId } : {})
     } as unknown as Node,
     databaseSource
   );
@@ -500,6 +503,31 @@ describe('AiChatAcpNodeViewer', () => {
       const ended = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
       await ended.findByRole('button', { name: 'Resume session' });
       expect(ended.queryByRole('button', { name: 'End session' })).toBeNull();
+    });
+
+    it('offers resume only for a chat that holds a session, and a new session when ended', async () => {
+      const session = new FixtureAcpSession();
+      seedChat('ended');
+      const stored = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      await stored.findByRole('button', { name: 'Resume session' });
+      await fireEvent.click(await stored.findByRole('button', { name: 'New session' }));
+      await waitFor(() => expect(session.started).toBe(1));
+      stored.unmount();
+
+      seedChat('ended', null);
+      const none = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      await none.findByRole('button', { name: 'New session' });
+      expect(none.queryByRole('button', { name: 'Resume session' })).toBeNull();
+    });
+
+    it('offers no end for an active chat whose agent is not running', async () => {
+      const session = new FixtureAcpSession();
+      session.running = false;
+      const { findByLabelText, queryByRole } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
+      await findByLabelText('Chat message input');
+      expect(queryByRole('button', { name: 'End session' })).toBeNull();
     });
 
     it('shows context usage as text', async () => {

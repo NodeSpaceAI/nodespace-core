@@ -61,6 +61,22 @@ describe('the text shipped to every agent', () => {
   });
 });
 
+describe('the context the daemon gives an ACP session', () => {
+  // The harness plugin's hooks do not run under an ACP agent, so the daemon
+  // appends the same shipped text to the session's system prompt.
+  const source = readFileSync(join(PACKAGE_ROOT, '../agent/src/acp/context.rs'), 'utf8');
+  const rustConstant = (name: string) =>
+    new RegExp(`pub const ${name}: &str = r##"([\\s\\S]*?)"##;`).exec(source)?.[1];
+
+  it('holds the orientation word for word', () => {
+    expect(rustConstant('ORIENTATION')).toBe(ORIENTATION);
+  });
+
+  it('holds the confirmation rules word for word', () => {
+    expect(rustConstant('CONSENT_RULES')).toBe(CONSENT_RULES);
+  });
+});
+
 describe('the instructions the MCP server sends on connect', () => {
   // A desktop chat reaches NodeSpace through the passthrough tool alone, and
   // these instructions are all it is told. They carry the plugins'

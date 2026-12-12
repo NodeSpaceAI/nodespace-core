@@ -39,6 +39,9 @@ use super::{
 pub struct SharedContext {
     /// PTY sessions are process-global — one manager backs all databases.
     pub pty_manager: Arc<PtySessionManager>,
+    /// ACP sessions are process-global too: a session is keyed by its chat's
+    /// node id, unique across databases.
+    pub acp_sessions: Arc<crate::services::acp_sessions::AcpSessions>,
     /// The embedding model, loaded once for the whole process and published over
     /// a watch channel so each database's embedding wiring can await it. Holds
     /// `None` until the background load completes; a closed channel means the
@@ -303,6 +306,7 @@ pub async fn build_shared_services(
     extensions.check()?;
 
     let pty_manager = Arc::new(PtySessionManager::new());
+    let acp_sessions = Arc::new(crate::services::acp_sessions::AcpSessions::for_daemon());
 
     // One embedding model backs every database. Determine the path now (cheap);
     // if absent, no task spawns and the channel stays closed so per-database
@@ -335,6 +339,7 @@ pub async fn build_shared_services(
         SharedServices {
             context: SharedContext {
                 pty_manager,
+                acp_sessions,
                 model: model_rx,
                 has_model,
                 subtree_gate_factory: Arc::new(OnceLock::new()),
@@ -590,7 +595,14 @@ pub async fn build_database_services(
         node_service.clone(),
         Arc::new(LocalModelSummarizer::new(shared.local_agent.clone())),
     )
+    .with_acp_sessions(shared.acp_sessions.clone())
     .with_serving_ended(shared.serving_ended.clone());
+    // No agent outlives the daemon that started it: a chat this database
+    // still shows `active` with no running session has ended.
+    tokio::spawn(crate::services::acp_sessions::recover_ended(
+        node_service.clone(),
+        shared.acp_sessions.clone(),
+    ));
 
     let import = ImportServiceImpl::new(node_service.clone());
     // The engine and model catalog come from the process-global
@@ -728,7 +740,14 @@ async fn build_unrouted_services(shared: &SharedContext) -> Result<DatabaseServi
         node_service.clone(),
         Arc::new(LocalModelSummarizer::new(shared.local_agent.clone())),
     )
+    .with_acp_sessions(shared.acp_sessions.clone())
     .with_serving_ended(shared.serving_ended.clone());
+    // No agent outlives the daemon that started it: a chat this database
+    // still shows `active` with no running session has ended.
+    tokio::spawn(crate::services::acp_sessions::recover_ended(
+        node_service.clone(),
+        shared.acp_sessions.clone(),
+    ));
     let import = ImportServiceImpl::new(node_service.clone());
     let local_agent = LocalAgentServiceImpl::new(
         shared.local_agent.clone(),

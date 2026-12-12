@@ -1921,6 +1921,7 @@ mod tests {
         let (_tx, model) = watch::channel::<Option<Arc<EmbeddingService>>>(None);
         SharedContext {
             pty_manager: Arc::new(PtySessionManager::new()),
+            acp_sessions: Arc::new(crate::services::acp_sessions::AcpSessions::for_daemon()),
             model,
             has_model: false,
             scheduler: Arc::new(EmbeddingScheduler::new()),

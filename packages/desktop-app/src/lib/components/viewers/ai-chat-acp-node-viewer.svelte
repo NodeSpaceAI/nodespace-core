@@ -156,7 +156,12 @@
       <p>AI chat is turned off. Turn it on in Settings, under Labs, to use this chat.</p>
     </div>
   {:else}
-    <AcpSessionBar status={sessionStatus} {agent} {session} />
+    <AcpSessionBar
+      status={sessionStatus}
+      {agent}
+      {session}
+      hasStoredSession={!!node?.sessionId}
+    />
 
     <div
       class="chat-viewer-messages"

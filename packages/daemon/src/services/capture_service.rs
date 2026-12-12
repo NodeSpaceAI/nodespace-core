@@ -234,7 +234,7 @@ async fn terminal_chat(
 ///
 /// It is a parameter so a test can hand back a version that has already been
 /// overtaken, which is the race this loop exists for.
-async fn write_at_current_version<F, Fut>(
+pub(crate) async fn write_at_current_version<F, Fut>(
     node_service: &Arc<CoreNodeService>,
     node_id: &str,
     properties: serde_json::Value,

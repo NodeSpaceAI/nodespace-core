@@ -32,6 +32,12 @@ use crate::nodespace::{
     ResizeRequest, ResizeResponse, SessionInfo, StreamOutputRequest, TerminateSessionRequest,
     TerminateSessionResponse, WriteInputRequest, WriteInputResponse,
 };
+use crate::nodespace::{
+    AcpAgentAvailability, AcpPermissionOption, AcpPermissionRequest, AcpSessionAck, AcpSessionRef,
+    AcpSessionState, AnswerAcpPermissionRequest, CheckAcpAgentsRequest, CheckAcpAgentsResponse,
+    SendAcpPromptRequest, StartAcpSessionRequest, StartAcpSessionResponse,
+};
+use crate::services::acp_sessions::{AcpSessions, AcpStart, LiveState};
 use crate::services::capture_service::{
     finalize_capture, CaptureConfig, CompletedSession, SessionSummarizer,
 };
@@ -47,6 +53,8 @@ pub struct AgentSessionHandler {
     /// on it: the PTY session set outlives the server's drain, and the drain
     /// waits for every open stream.
     serving_ended: CancellationToken,
+    /// The running ACP sessions, shared by every database's handler.
+    acp: Arc<AcpSessions>,
 }
 
 impl AgentSessionHandler {
@@ -60,7 +68,14 @@ impl AgentSessionHandler {
             node_service,
             summarizer,
             serving_ended: CancellationToken::new(),
+            acp: Arc::new(AcpSessions::for_daemon()),
         }
+    }
+
+    /// Serves `acp`, the daemon's one set of ACP sessions.
+    pub fn with_acp_sessions(mut self, acp: Arc<AcpSessions>) -> Self {
+        self.acp = acp;
+        self
     }
 
     /// Ends this handler's output streams when `serving_ended` is cancelled.
@@ -518,6 +533,193 @@ impl AgentSessionService for AgentSessionHandler {
         }))
     }
 
+    async fn start_acp_session(
+        &self,
+        request: Request<StartAcpSessionRequest>,
+    ) -> Result<Response<StartAcpSessionResponse>, Status> {
+        let this = self.route(&request).await?;
+        let database_id = crate::db_routing::routed_database_id(&request).await?;
+        let req = request.into_inner();
+        let task = match req.task_id.as_deref() {
+            Some(task_id) => Some(
+                this.node_service
+                    .get_node(task_id)
+                    .await
+                    .map_err(|e| Status::internal(format!("reading {task_id} failed: {e}")))?
+                    .ok_or_else(|| Status::not_found(format!("node not found: {task_id}")))?,
+            ),
+            None => None,
+        };
+        // The terminal chat's rules: the project's checkout, else a private
+        // folder, here one per chat so a reopened session runs where it ran.
+        let working_dir = match this
+            .launch_folder(req.project_id.as_deref(), None, task.as_ref())
+            .await?
+        {
+            Some(folder) => folder,
+            None => {
+                let folder = crate::nodespace_dir()
+                    .map_err(|e| {
+                        Status::internal(format!("resolving the NodeSpace home failed: {e}"))
+                    })?
+                    .join("agent-sessions")
+                    .join(acp_folder_name(&req.node_id).map_err(Status::invalid_argument)?);
+                std::fs::create_dir_all(&folder).map_err(|e| {
+                    Status::internal(format!("the session folder could not be made: {e}"))
+                })?;
+                folder
+            }
+        };
+        let project_id = match (&req.project_id, &task) {
+            (Some(project), _) => Some(project.clone()),
+            (None, Some(task)) => this.task_software_project(task).await?,
+            (None, None) => None,
+        };
+        let title_of = |id: &str| {
+            let node_service = this.node_service.clone();
+            let id = id.to_string();
+            async move {
+                node_service
+                    .get_node(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|n| (id, n.content))
+            }
+        };
+        let scope = nodespace_agent::acp::context::SessionScope {
+            project: match &project_id {
+                Some(id) => title_of(id).await,
+                None => None,
+            },
+            task: task.as_ref().map(|t| (t.id.clone(), t.content.clone())),
+        };
+        let manager = this.manager.clone();
+        let search_path = tokio::task::spawn_blocking(move || manager.agent_search_path())
+            .await
+            .map_err(|e| Status::internal(format!("agent detection task panicked: {e}")))?;
+        let started = this
+            .acp
+            .start(
+                &this.node_service,
+                AcpStart {
+                    node_id: req.node_id.clone(),
+                    resume: req.resume,
+                    working_dir,
+                    launch_env: session_environment(
+                        database_id,
+                        this.manager.daemon_socket(),
+                        req.task_id.as_deref().or(Some(req.node_id.as_str())),
+                    ),
+                    scope,
+                    search_path,
+                },
+            )
+            .await?;
+        Ok(Response::new(StartAcpSessionResponse {
+            session_id: started.session_id,
+            working_dir: started.working_dir.to_string_lossy().into_owned(),
+            resumed: started.resumed,
+        }))
+    }
+
+    async fn send_acp_prompt(
+        &self,
+        request: Request<SendAcpPromptRequest>,
+    ) -> Result<Response<AcpSessionAck>, Status> {
+        let req = request.into_inner();
+        self.acp.prompt(&req.node_id, &req.text).await?;
+        Ok(Response::new(AcpSessionAck {}))
+    }
+
+    async fn cancel_acp_turn(
+        &self,
+        request: Request<AcpSessionRef>,
+    ) -> Result<Response<AcpSessionAck>, Status> {
+        self.acp.cancel(&request.into_inner().node_id).await?;
+        Ok(Response::new(AcpSessionAck {}))
+    }
+
+    async fn answer_acp_permission(
+        &self,
+        request: Request<AnswerAcpPermissionRequest>,
+    ) -> Result<Response<AcpSessionAck>, Status> {
+        let req = request.into_inner();
+        self.acp
+            .answer(&req.node_id, req.request_id, req.option_id)
+            .await?;
+        Ok(Response::new(AcpSessionAck {}))
+    }
+
+    async fn end_acp_session(
+        &self,
+        request: Request<AcpSessionRef>,
+    ) -> Result<Response<AcpSessionAck>, Status> {
+        self.acp.end(&request.into_inner().node_id).await?;
+        Ok(Response::new(AcpSessionAck {}))
+    }
+
+    type StreamAcpSessionStream =
+        Pin<Box<dyn tokio_stream::Stream<Item = Result<AcpSessionState, Status>> + Send + 'static>>;
+
+    async fn stream_acp_session(
+        &self,
+        request: Request<AcpSessionRef>,
+    ) -> Result<Response<Self::StreamAcpSessionStream>, Status> {
+        let node_id = request.into_inner().node_id;
+        let Some(mut rx) = self.acp.watch(&node_id).await else {
+            let ended = acp_state(&LiveState::default());
+            return Ok(Response::new(Box::pin(tokio_stream::once(Ok(ended)))));
+        };
+        let serving_ended = self.serving_ended.clone();
+        let stream = async_stream::stream! {
+            loop {
+                let state = rx.borrow_and_update().clone();
+                let running = state.running;
+                yield Ok(acp_state(&state));
+                if !running {
+                    break;
+                }
+                tokio::select! {
+                    changed = rx.changed() => if changed.is_err() {
+                        yield Ok(acp_state(&LiveState::default()));
+                        break;
+                    },
+                    _ = serving_ended.cancelled() => break,
+                }
+            }
+        };
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn check_acp_agents(
+        &self,
+        _request: Request<CheckAcpAgentsRequest>,
+    ) -> Result<Response<CheckAcpAgentsResponse>, Status> {
+        let manager = self.manager.clone();
+        let search_path = tokio::task::spawn_blocking(move || manager.agent_search_path())
+            .await
+            .map_err(|e| Status::internal(format!("agent detection task panicked: {e}")))?;
+        let home = self.acp.person_home().unwrap_or_default();
+        let agents = self
+            .acp
+            .agents()
+            .iter()
+            .cloned()
+            .map(|agent| {
+                let availability = agent.availability(&search_path, &home);
+                AcpAgentAvailability {
+                    not_ready: agent.not_ready(&availability),
+                    agent: agent.id,
+                    name: agent.name,
+                    program_found: availability.program.is_some(),
+                    login_found: availability.login_found,
+                }
+            })
+            .collect();
+        Ok(Response::new(CheckAcpAgentsResponse { agents }))
+    }
+
     type StreamOutputStream =
         Pin<Box<dyn tokio_stream::Stream<Item = Result<OutputChunk, Status>> + Send + 'static>>;
 
@@ -737,7 +939,7 @@ fn agent_type_to_string(agent_type: AgentType) -> String {
 ///
 /// A value that is not known is left out, never set empty: the CLI reads an
 /// absent variable as "the default".
-fn session_environment(
+pub(crate) fn session_environment(
     database_id: Option<String>,
     daemon_socket: Option<&std::path::Path>,
     launched_for: Option<&str>,
@@ -756,6 +958,70 @@ fn session_environment(
         env.push((LAUNCHED_FOR_ENV_VAR.to_string(), launched_for.to_string()));
     }
     env
+}
+
+/// The private folder of the ACP chat `node_id`: its id, which must be a
+/// plain name.
+fn acp_folder_name(node_id: &str) -> Result<String, String> {
+    let plain = !node_id.is_empty()
+        && node_id.len() <= 64
+        && node_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if plain {
+        Ok(format!("acp-{node_id}"))
+    } else {
+        Err(format!("not a node id: {node_id}"))
+    }
+}
+
+/// A session's live state as the stream sends it.
+fn acp_state(state: &LiveState) -> AcpSessionState {
+    use nodespace_agent::acp::{PermissionOptionKind, ToolKind};
+    let kind = |kind: ToolKind| {
+        match kind {
+            ToolKind::Read => "read",
+            ToolKind::Edit => "edit",
+            ToolKind::Delete => "delete",
+            ToolKind::Move => "move",
+            ToolKind::Search => "search",
+            ToolKind::Execute => "execute",
+            ToolKind::Think => "think",
+            ToolKind::Fetch => "fetch",
+            ToolKind::SwitchMode => "switch_mode",
+            ToolKind::Other => "other",
+        }
+        .to_string()
+    };
+    AcpSessionState {
+        running: state.running,
+        turn_running: state.turn_running,
+        pending_permission: state
+            .pending_permission
+            .as_ref()
+            .map(|p| AcpPermissionRequest {
+                request_id: p.request,
+                tool_call_id: p.tool_call_id.clone(),
+                tool_title: p.title.clone(),
+                tool_kind: kind(p.kind),
+                options: p
+                    .options
+                    .iter()
+                    .map(|o| AcpPermissionOption {
+                        option_id: o.option_id.clone(),
+                        name: o.name.clone(),
+                        kind: match o.kind {
+                            PermissionOptionKind::AllowOnce => "allow_once",
+                            PermissionOptionKind::RejectOnce => "reject_once",
+                        }
+                        .to_string(),
+                    })
+                    .collect(),
+            }),
+        usage_used: state.usage.map(|(used, _)| used),
+        usage_size: state.usage.map(|(_, size)| size),
+        error: state.error.clone(),
+    }
 }
 
 /// Apply a resize to an already-located [`PtySession`].
