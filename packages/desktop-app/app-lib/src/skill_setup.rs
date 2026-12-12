@@ -1313,16 +1313,28 @@ pub(crate) fn parse_installer_output(
 }
 
 pub(crate) fn cli_warning(cli_on_path: bool) -> Option<String> {
+    cli_warning_for(cli_on_path, cfg!(windows))
+}
+
+/// [`cli_warning`] for a given platform. Windows has no install script or
+/// cask: the CLI is already in `~/.nodespace/bin` and only needs to be on the
+/// user `Path`, which Settings can add.
+fn cli_warning_for(cli_on_path: bool, windows: bool) -> Option<String> {
     if cli_on_path {
         return None;
     }
-    Some(
+    let warning = if windows {
+        "The `nodespace` CLI is not on your Path. \
+         Add it in Settings > Integrations (CLI PATH), \
+         or add %USERPROFILE%\\.nodespace\\bin to your user Path, \
+         then open a new terminal."
+    } else {
         "The `nodespace` CLI was not found on $PATH. \
          Install it with `curl -fsSL https://nodespace.ai/install.sh | sh`, \
          via the NodeSpace DMG, or `brew install --cask nodespaceai/nodespace/nodespace`, \
          then restart your terminal."
-            .to_string(),
-    )
+    };
+    Some(warning.to_string())
 }
 
 #[cfg(test)]
@@ -1579,7 +1591,7 @@ mod tests {
     /// an agent to do for the exact same underlying problem.
     #[test]
     fn cli_warning_mentions_install_script() {
-        let warning = cli_warning(false).expect("cli_warning(false) must return Some");
+        let warning = cli_warning_for(false, false).expect("cli_warning(false) must return Some");
         assert!(
             warning.contains("nodespace.ai/install.sh"),
             "expected the install.sh one-liner in the warning, got: {warning}"
@@ -1607,6 +1619,20 @@ mod tests {
         assert!(ok);
         assert!(ticks.load(std::sync::atomic::Ordering::SeqCst) >= 5);
         assert!(!run_blocking_bool(|| panic!("probe panicked")).await);
+    }
+
+    #[test]
+    fn cli_warning_on_windows_names_the_path_entry_not_unix_installers() {
+        let warning = cli_warning_for(false, true).expect("a warning when the CLI is missing");
+        assert!(
+            warning.contains(r"%USERPROFILE%\.nodespace\bin"),
+            "{warning}"
+        );
+        assert!(
+            !warning.contains("install.sh") && !warning.contains("brew"),
+            "{warning}"
+        );
+        assert!(cli_warning_for(true, true).is_none());
     }
 
     #[test]
