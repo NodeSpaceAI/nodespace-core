@@ -5,6 +5,7 @@
 // shelling, no cross-compile.
 import { describe, expect, test } from "bun:test";
 import { missingPrerequisites, TARGET, type PrereqFacts } from "./build-windows-quick";
+import { missingPrerequisiteList } from "./windows-build-prereqs";
 
 const ALL_PRESENT: PrereqFacts = {
   hasCargoXwin: true,
@@ -14,6 +15,29 @@ const ALL_PRESENT: PrereqFacts = {
   hasMakensis: true,
   installedRustTargets: [TARGET],
 };
+
+describe("missingPrerequisiteList", () => {
+  test("lists exactly the missing tools, each with an install command, in install order", () => {
+    const missing = missingPrerequisiteList({
+      ...ALL_PRESENT,
+      hasNinja: false,
+      installedRustTargets: ["aarch64-apple-darwin"],
+    });
+    expect(missing.map((p) => p.install?.join(" "))).toEqual([
+      "brew install ninja",
+      `rustup target add ${TARGET}`,
+    ]);
+  });
+
+  test("lists nothing when every prerequisite is present", () => {
+    expect(missingPrerequisiteList(ALL_PRESENT)).toEqual([]);
+  });
+
+  test("marks rustup itself as not installable by the setup command", () => {
+    const [rustup] = missingPrerequisiteList({ ...ALL_PRESENT, installedRustTargets: null });
+    expect(rustup.install).toBeNull();
+  });
+});
 
 describe("missingPrerequisites", () => {
   test("reports nothing when every prerequisite is present", () => {

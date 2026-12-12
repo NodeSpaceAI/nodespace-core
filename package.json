@@ -43,6 +43,7 @@
     "build:macos": "bun run scripts/build-macos.ts",
     "build:windows:quick": "bun run scripts/build-windows-quick.ts",
     "build:windows": "bun run scripts/build-windows.ts",
+    "setup:windows-build": "bun run scripts/setup-windows-build.ts",
     "skill:gen": "cargo run -q -p nodespace-cli --example gen_skill_md -- --write",
     "skill:check": "cargo run -q -p nodespace-cli --example gen_skill_md -- --check",
     "gen:types": "bun run scripts/gen-types.ts",
