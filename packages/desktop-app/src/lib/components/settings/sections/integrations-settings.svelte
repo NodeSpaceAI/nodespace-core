@@ -169,7 +169,7 @@
     try {
       await invoke('remove_from_path');
       status = await invoke<IntegrationStatus>('get_integrations_status');
-      pathFeedback = { ok: true, message: '~/.nodespace/bin removed from PATH in your shell profiles.' };
+      pathFeedback = { ok: true, message: '~/.nodespace/bin removed from your PATH.' };
     } catch (err) {
       pathFeedback = { ok: false, message: toError(err).message };
     } finally {
