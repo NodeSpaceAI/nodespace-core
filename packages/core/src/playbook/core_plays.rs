@@ -533,8 +533,7 @@ pub fn issue_pull_request_rules() -> serde_json::Value {
         "Refuse the change and say to record the pull request first",
         "This issue has no pull request recorded, so it cannot go to review or to merge. \
          Record the pull request on the issue first, with `nodespace node update <issue id> \
-         --property 'pull_request={\"title\":\"<title>\",\"url\":\"<pull request URL>\"}'`, \
-         then move the issue again. Nothing was changed, so \
+         --property pull_request=<pull request URL>`, then move the issue again. Nothing was changed, so \
          do not retry the same change.",
     )])
 }

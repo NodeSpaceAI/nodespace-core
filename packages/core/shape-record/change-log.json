@@ -802,7 +802,7 @@
       ],
       "area": "seeded_content",
       "class": "reconcile",
-      "summary": "The refusal message of the Play \"Require a pull request before an issue is reviewed\" gives the full `nodespace node update --property 'pull_request={\"title\":…,\"url\":…}'` command. A database that holds the old Play unedited has it replaced on open; a user who edited it keeps the edit and the shipped change is recorded for them to decide on.",
+      "summary": "The refusal message of the Play \"Require a pull request before an issue is reviewed\" gives the full `nodespace node update <issue id> --property pull_request=<pull request URL>` command. A database that holds the old Play unedited has it replaced on open; a user who edited it keeps the edit and the shipped change is recorded for them to decide on.",
       "userProducible": true,
       "seeded": {
         "aspect": "config",

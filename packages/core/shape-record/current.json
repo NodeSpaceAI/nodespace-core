@@ -3199,7 +3199,7 @@
       "tier": "system"
     },
     "68127907-e726-4e81-81bb-446c6565e03c": {
-      "configVersion": "6571cf1d133f10a92301ec68341fa65f900ab0c4f91c22674a9ccdfab00a7cc9",
+      "configVersion": "d05ea41b53e359d69c0cf82007c0b31ddb697d71a6bd611743547d633f86a9f5",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Require a pull request before an issue is reviewed",
       "nodeType": "play",

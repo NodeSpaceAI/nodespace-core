@@ -6490,10 +6490,7 @@ async fn node_property_sets_reads_and_clears_a_link() {
     };
     let err = node_run(
         &mut client,
-        create(vec![(
-            "website".into(),
-            serde_json::json!("acme.example"),
-        )]),
+        create(vec![("website".into(), serde_json::json!("acme.example"))]),
         true,
     )
     .await
