@@ -176,7 +176,8 @@ impl AgentSessionHandler {
 
     /// The project an ACP chat's session runs in: the one the start names,
     /// else the chat's stored `project` link. A resume runs where the session
-    /// ran, so it refuses a project other than the stored one.
+    /// ran, so it refuses a project other than the stored one, and any
+    /// project for a chat that has none.
     async fn acp_chat_project(
         &self,
         chat_id: &str,
@@ -197,6 +198,9 @@ impl AgentSessionHandler {
                     "the chat's session ran in project {stored}: a resume runs there, so start a new session to use {named}"
                 )))
             }
+            (Some(named), None) if resume => Err(Status::failed_precondition(format!(
+                "the chat's session ran in its private folder: a resume runs there, so start a new session to use project {named}"
+            ))),
             (Some(named), _) => Ok(Some(named.to_string())),
             (None, stored) => Ok(stored),
         }
@@ -1500,6 +1504,18 @@ mod tests {
         assert_eq!(place, (Some(project.id.clone()), Some(folder)));
         // The task's project is not stored as the chat's.
         assert_eq!(f.acp_place(&chat, None, false).await.unwrap(), (None, None));
+    }
+
+    #[tokio::test]
+    async fn an_acp_resume_of_a_chat_with_no_project_refuses_one() {
+        let f = Fixture::new().await;
+        let (project, _) = f.software_project("repo-a").await;
+        let chat = f.acp_chat().await;
+
+        let refused = f.acp_place(&chat, Some(&project), true).await.unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        // Nothing was stored: the chat still runs in its private folder.
+        assert_eq!(f.acp_place(&chat, None, true).await.unwrap(), (None, None));
     }
 
     #[tokio::test]
