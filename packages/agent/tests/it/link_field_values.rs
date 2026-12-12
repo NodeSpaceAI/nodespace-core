@@ -26,7 +26,7 @@ async fn make_executor() -> (GraphToolExecutor, TempDir) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_write_tools_take_a_link_and_refuse_a_bare_string() {
+async fn the_write_tools_take_a_link_and_refuse_a_string_that_is_not_a_url() {
     let (executor, _tmp) = make_executor().await;
     let schema = executor
         .execute(
@@ -74,12 +74,12 @@ async fn the_write_tools_take_a_link_and_refuse_a_bare_string() {
             json!({
                 "content": "Globex",
                 "node_type": "vendor",
-                "field_values": { "website": "https://globex.example" },
+                "field_values": { "website": "globex.example" },
             }),
         ),
         (
             "update_node",
-            json!({ "id": id, "field_values": { "website": "https://globex.example" } }),
+            json!({ "id": id, "field_values": { "website": "globex.example" } }),
         ),
     ] {
         let message = executor
@@ -92,4 +92,14 @@ async fn the_write_tools_take_a_link_and_refuse_a_bare_string() {
             "{tool}: {message}"
         );
     }
+
+    // A bare absolute URL is stored as a link titled by itself.
+    let bare = executor
+        .execute(
+            "update_node",
+            json!({ "id": id, "field_values": { "website": "https://globex.example" } }),
+        )
+        .await
+        .expect("update_node must run");
+    assert!(!bare.is_error, "{:?}", bare.result);
 }
