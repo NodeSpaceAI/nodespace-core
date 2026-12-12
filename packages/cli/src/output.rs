@@ -491,8 +491,40 @@ fn nested_clause(count: u64) -> String {
 }
 
 pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
+    print_node_list_limited(response, json, None)
+}
+
+/// The default number of results a query returns when `--limit` is 0.
+pub const DEFAULT_QUERY_LIMIT: u32 = 50;
+
+/// The most rows the daemon returns for one query, whatever `--limit` asks.
+pub const MAX_QUERY_LIMIT: u32 = 500;
+
+/// The note for a query whose result filled its limit, so more rows may
+/// exist. `limit` is the `--limit` given, 0 meaning the default.
+pub fn query_limit_note(returned: usize, limit: u32) -> Option<String> {
+    let effective = if limit == 0 {
+        DEFAULT_QUERY_LIMIT
+    } else {
+        limit.min(MAX_QUERY_LIMIT)
+    };
+    (returned == effective as usize).then(|| {
+        format!(
+            "The query returned as many results as its limit ({effective}) allows; more may \
+             exist. Raise it with --limit."
+        )
+    })
+}
+
+/// [`print_node_list`] with a note, when given, that the result may be cut by
+/// its limit: a `limit_note` key in JSON, a trailing line otherwise.
+pub fn print_node_list_limited(
+    response: &NodeListResponse,
+    json: bool,
+    limit_note: Option<String>,
+) -> Result<()> {
     if json {
-        let value = json!({
+        let mut value = json!({
             "count": response.count,
             "collection_id": response.collection_id,
             "nodes": response
@@ -508,6 +540,10 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
                 })
                 .collect::<Vec<_>>(),
         });
+        if let Some(note) = &limit_note {
+            value["limit_reached"] = json!(true);
+            value["limit_note"] = json!(note);
+        }
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
@@ -528,6 +564,9 @@ pub fn print_node_list(response: &NodeListResponse, json: bool) -> Result<()> {
             write_match_context(out, context)?;
         }
         write_node_content(out, node)?;
+    }
+    if let Some(note) = &limit_note {
+        writeln!(out, "\n{note}")?;
     }
     Ok(())
 }
@@ -1906,6 +1945,15 @@ fn merge_outcome_line(response: &MergeNodesResponse) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn query_limit_note_fires_only_when_the_limit_is_filled() {
+        assert!(super::query_limit_note(50, 0).is_some_and(|n| n.contains("--limit")));
+        assert!(super::query_limit_note(49, 0).is_none());
+        assert!(super::query_limit_note(10, 10).is_some_and(|n| n.contains("(10)")));
+        assert!(super::query_limit_note(3, 10).is_none());
+        assert!(super::query_limit_note(500, 1000).is_some_and(|n| n.contains("(500)")));
+    }
+
     use super::*;
     use nodespace_daemon::nodespace::CloseSkill;
 

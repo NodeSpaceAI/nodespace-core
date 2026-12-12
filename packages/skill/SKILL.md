@@ -193,8 +193,8 @@ you fetched. Attach one with `nodespace relationship create --from <skill-id>
 --type attached_to --to <node-id>`; `relationship delete` with the same
 arguments detaches it.
 
-**Comments on a node** are kept apart from its content: `references/cli.md`
-(*Comments on a node*) has the commands.
+**Comments on a node** are read with `nodespace node get <id> --comments`, not
+`comment list`: `references/cli.md` (*Comments on a node*) has the commands.
 
 **Noticing that your work moved.** Keep the `version` of the read you work
 from. `nodespace node get <id> --version-only`, with the same `--follow`,
