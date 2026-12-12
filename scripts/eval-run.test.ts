@@ -1,0 +1,301 @@
+// Covers `bun run eval` (scripts/eval-run.ts) with no daemon and no model: the
+// argument rules, the model and disk refusals, the order of lock, daemon and
+// cleanup, and the queue behind another holder of the machine slot.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  EMBEDDING_FILE,
+  EVAL_RUNS,
+  ABORT_NOTE,
+  isolationRefusal,
+  machineSlotRefusal,
+  MODEL_FILES,
+  modelRefusal,
+  modelStatusRefusal,
+  parseArgs,
+  preflightRefusals,
+  purgeHome,
+  reapStale,
+  runEvalCommand,
+  servedDbPath,
+  suiteCommand,
+  type EvalArgs,
+  type Plan,
+  type RunDeps,
+} from "./eval-run";
+import { acquireGateLock, MODEL_HOLD_CAP_MS, MODEL_WAIT_CAP_MS, type GateLock, type LockRead } from "./gate-lock";
+import { MIN_FREE_GIB } from "./gate-disk";
+
+const MODEL = "gemma-4-e4b-q4km";
+
+describe("parseArgs", () => {
+  test("takes a suite, a label and a selection", () => {
+    const a = parseArgs(["routing", "mine", "--only", "a,b"]) as EvalArgs;
+    expect(a).toMatchObject({ suite: "routing", label: "mine", only: "a,b" });
+  });
+
+  test("refuses an unknown suite, a fixed flag and --only with --baseline", () => {
+    expect(parseArgs(["nope"])).toContain('unknown suite "nope"');
+    expect(parseArgs(["routing", "--runs", "5"])).toContain("fixed by this command");
+    expect(parseArgs(["routing", "--only", "a", "--baseline", "b.json"])).toContain("not comparable");
+  });
+});
+
+describe("modelRefusal", () => {
+  const has = (...files: string[]) => (p: string) => files.some((f) => p.endsWith(f));
+
+  test("names the download command when the chat model is absent, and does not download", () => {
+    const msg = modelRefusal(MODEL, "/m", has(EMBEDDING_FILE))!;
+    expect(msg).toContain(MODEL_FILES[MODEL].file);
+    expect(msg).toContain(`nodespace model load ${MODEL}`);
+    expect(msg).toContain("live daemon");
+    expect(msg).toContain("never downloads");
+  });
+
+  test("names the embedding download when that model is absent", () => {
+    expect(modelRefusal(MODEL, "/m", has(MODEL_FILES[MODEL].file), () => MODEL_FILES[MODEL].bytes)).toContain("bun run download:models");
+  });
+
+  test("refuses a chat model file of the wrong size as corrupt, without redownloading it", () => {
+    const msg = modelRefusal(MODEL, "/m", has(MODEL_FILES[MODEL].file, EMBEDDING_FILE), () => 12)!;
+    expect(msg).toContain("partial or corrupt");
+    expect(msg).toContain("never downloads");
+  });
+
+  test("passes when both files are present, and for a remote model", () => {
+    const right = () => MODEL_FILES[MODEL].bytes;
+    expect(modelRefusal(MODEL, "/m", has(MODEL_FILES[MODEL].file, EMBEDDING_FILE), right)).toBeNull();
+    expect(modelRefusal("openai-compat:x:y", "/m", () => false)).toBeNull();
+  });
+});
+
+describe("preflightRefusals", () => {
+  const base = { model: MODEL, modelsDir: "/m", binaries: { daemon: "/d", cli: "/c" }, exists: () => true, sizeOf: () => MODEL_FILES[MODEL].bytes };
+
+  test("refuses when free disk is below the merge gate's limit", () => {
+    const out = preflightRefusals({ ...base, free: MIN_FREE_GIB - 1 });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain(`needs at least ${MIN_FREE_GIB}`);
+  });
+
+  test("passes with room, the models and the binaries", () => {
+    expect(preflightRefusals({ ...base, free: MIN_FREE_GIB + 5 })).toEqual([]);
+  });
+
+  test("refuses a missing binary with the build command", () => {
+    const out = preflightRefusals({ ...base, free: 100, exists: (p) => p !== "/d" });
+    expect(out[0]).toContain("cargo build --release");
+  });
+});
+
+describe("machineSlotRefusal", () => {
+  const held = (pid: number): LockRead =>
+    ({ state: "held", holder: { pid, host: hostname(), user: "u", cwd: "/x", startedAt: 0 } }) as unknown as LockRead;
+
+  test("refuses while a live process holds the machine slot", () => {
+    expect(machineSlotRefusal(() => held(42), () => true)).toContain("pid 42");
+  });
+
+  test("passes when the slot is absent or its holder is dead", () => {
+    expect(machineSlotRefusal(() => ({ state: "absent" }))).toBeNull();
+    expect(machineSlotRefusal(() => held(42), () => false)).toBeNull();
+  });
+});
+
+describe("modelStatusRefusal", () => {
+  const list = (status: string) => JSON.stringify({ models: [{ id: MODEL, status: { status } }] });
+
+  test("passes a ready or loaded model", () => {
+    expect(modelStatusRefusal(list("ready"), MODEL)).toBeNull();
+    expect(modelStatusRefusal(list("loaded"), MODEL)).toBeNull();
+  });
+
+  test("refuses any other status and names the live-daemon fix", () => {
+    const msg = modelStatusRefusal(list("not_downloaded"), MODEL)!;
+    expect(msg).toContain("not_downloaded");
+    expect(msg).toContain(`nodespace model load ${MODEL}`);
+    expect(modelStatusRefusal("garbage", MODEL)).toContain("unknown");
+  });
+});
+
+describe("reapStale", () => {
+  test("removes the scratch home an earlier run recorded and the record itself", () => {
+    const base = mkdtempSync(join(tmpdir(), "eval-reap-"));
+    const active = join(base, "active");
+    const home = "/tmp/ns-eval-reaptest";
+    mkdirSync(home, { recursive: true });
+    writeFileSync(active, home);
+    try {
+      reapStale(active);
+      expect(existsSync(home)).toBe(false);
+      expect(existsSync(active)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("leaves a recorded path outside the eval scratch prefix alone", () => {
+    const base = mkdtempSync(join(tmpdir(), "eval-reap-"));
+    const active = join(base, "active");
+    writeFileSync(active, base);
+    reapStale(active);
+    expect(existsSync(base)).toBe(true);
+    rmSync(base, { recursive: true, force: true });
+  });
+});
+
+describe("hold limits", () => {
+  test("the gate waits for the model lock longer than an eval may hold it", () => {
+    expect(MODEL_WAIT_CAP_MS).toBeGreaterThan(MODEL_HOLD_CAP_MS);
+  });
+});
+
+describe("isolation", () => {
+  test("reads the last served_db_path and refuses one outside the home", () => {
+    const log = "served_db_path=/Users/x/.nodespace/database/nodespace.db\nserved_db_path=/tmp/ns-eval-1/database/nodespace.db";
+    expect(servedDbPath(log)).toBe("/tmp/ns-eval-1/database/nodespace.db");
+    expect(isolationRefusal(servedDbPath(log), "/tmp/ns-eval-1")).toBeNull();
+    expect(isolationRefusal("/Users/x/.nodespace/database/nodespace.db", "/tmp/ns-eval-1")).toContain("outside");
+    expect(isolationRefusal(null, "/tmp/ns-eval-1")).toContain("never logged");
+  });
+
+  test("a purge keeps the log and pid file and removes the rest", () => {
+    const d = mkdtempSync(join(tmpdir(), "eval-purge-"));
+    try {
+      for (const f of ["daemon.log", "daemon.pid", "databases.toml"]) writeFileSync(join(d, f), "x");
+      purgeHome(d);
+      expect(readdirSync(d).sort()).toEqual(["daemon.log", "daemon.pid"]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("suiteCommand", () => {
+  test("runs three reps with the restart hook, and passes a selection through", () => {
+    const plan: Plan = { args: { suite: "agent", label: "l", only: "a" }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+    const cmd = suiteCommand(plan, "/tmp/h");
+    expect(cmd.join(" ")).toContain("agent-matrix.ts l");
+    expect(cmd[cmd.indexOf("--runs") + 1]).toBe(String(EVAL_RUNS));
+    expect(cmd[cmd.indexOf("--between-runs") + 1]).toContain("--restart /tmp/h");
+    expect(cmd.slice(cmd.indexOf("--only"))).toEqual(["--only", "a"]);
+  });
+});
+
+describe("runEvalCommand", () => {
+  const plan: Plan = { args: { suite: "routing", label: "l" }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+  let events: string[];
+
+  function deps(over: Partial<RunDeps> = {}): RunDeps {
+    return {
+      refusals: () => [],
+      machineHeld: () => null,
+      reapStale: () => events.push("reap"),
+      acquire: async () => {
+        events.push("acquire");
+        return { held: true, release: () => events.push("release") };
+      },
+      makeHome: () => "/tmp/h",
+      start: () => {
+        events.push("start");
+        return { home: "/tmp/h", socket: "/tmp/h/s", log: "/tmp/h/l" };
+      },
+      stop: () => events.push("stop"),
+      cleanHome: () => events.push("clean"),
+      runSuite: async () => {
+        events.push("run");
+        return 0;
+      },
+      log: () => {},
+      ...over,
+    };
+  }
+
+  beforeEach(() => {
+    events = [];
+  });
+
+  test("takes the slot before the daemon and releases both after the suite", async () => {
+    expect(await runEvalCommand(plan, deps())).toBe(0);
+    expect(events).toEqual(["acquire", "reap", "start", "run", "stop", "clean", "release"]);
+  });
+
+  test("a refusal starts nothing and takes no slot", async () => {
+    expect(await runEvalCommand(plan, deps({ refusals: () => ["no"] }))).toBe(2);
+    expect(events).toEqual([]);
+  });
+
+  test("a held machine slot starts nothing and takes no model lock", async () => {
+    expect(await runEvalCommand(plan, deps({ machineHeld: () => "machine busy" }))).toBe(2);
+    expect(events).toEqual([]);
+  });
+
+  test("a machine slot taken during the model-lock wait refuses before the daemon starts", async () => {
+    let calls = 0;
+    const code = await runEvalCommand(plan, deps({ machineHeld: () => (++calls > 1 ? "machine busy" : null) }));
+    expect(code).toBe(2);
+    expect(events).toEqual(["acquire", "release"]);
+  });
+
+  test("a model lock that stays busy refuses instead of running", async () => {
+    const code = await runEvalCommand(plan, deps({ acquire: async () => ({ held: false, release: () => events.push("release") }) }));
+    expect(code).toBe(2);
+    expect(events).toEqual([]);
+  });
+
+  test("an aborted run says a retry reruns all three reps from a fresh home", async () => {
+    const lines: string[] = [];
+    await runEvalCommand(plan, deps({ runSuite: async () => 2, log: (l) => lines.push(l) }));
+    expect(lines).toContain(ABORT_NOTE);
+    expect(ABORT_NOTE).toContain("all three reps");
+    expect(ABORT_NOTE).toContain("fresh scratch home");
+  });
+
+  test("stops the daemon and releases the slot when the suite throws", async () => {
+    const code = await runEvalCommand(plan, deps({ runSuite: async () => { throw new Error("boom"); } }));
+    expect(code).toBe(2);
+    expect(events).toEqual(["acquire", "reap", "start", "stop", "clean", "release"]);
+  });
+
+  test("stops the daemon when the daemon fails to start", async () => {
+    await runEvalCommand(plan, deps({ start: () => { throw new Error("no socket"); } }));
+    expect(events).toEqual(["acquire", "reap", "stop", "clean", "release"]);
+  });
+
+  test("returns the suite's exit code", async () => {
+    expect(await runEvalCommand(plan, deps({ runSuite: async () => 1 }))).toBe(1);
+  });
+});
+
+describe("the machine slot queue", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "eval-slot-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("an eval waits behind the holder, prints who holds it, then runs", async () => {
+    const lockPath = join(dir, "machine.lock");
+    const holder = await acquireGateLock({ lockPath, what: "merge gate", pid: 111, isAlive: () => true, sleep: async () => {} });
+    expect(holder.held).toBe(true);
+
+    const lines: string[] = [];
+    let waits = 0;
+    const waiter: GateLock = await acquireGateLock({
+      lockPath,
+      what: "agent eval run",
+      pid: 222,
+      isAlive: () => true,
+      log: (m) => lines.push(m),
+      sleep: async () => {
+        if (++waits === 2) holder.release();
+      },
+    });
+    expect(waiter.held).toBe(true);
+    expect(lines.join("\n")).toContain("111");
+    waiter.release();
+  });
+});

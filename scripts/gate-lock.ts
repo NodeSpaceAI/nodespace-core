@@ -113,6 +113,25 @@ export const MACHINE_LOCK_PATH = join(SHARED_LOCK_DIR, "machine.lock");
 /** What the machine slot serializes, for its waiting messages. */
 export const MACHINE_SLOT_WHAT = "heavy run (merge gate or test:changed Rust tier)";
 
+/**
+ * The model lock: one chat model on the GPU at a time. Only an agent eval run
+ * (scripts/eval-run.ts) and the merge gate's seam-test stage take it, so a
+ * CPU-heavy test run never waits behind an eval, which does not take the
+ * machine slot. An eval refuses to start while the machine slot is held, and
+ * holds the model lock for at most MODEL_HOLD_CAP_MS; the gate's seam-test
+ * stage waits for it longer than that, so it does not fail behind an eval.
+ */
+export const MODEL_LOCK_PATH = join(SHARED_LOCK_DIR, "model.lock");
+
+/** What the model lock serializes, for its waiting messages. */
+export const MODEL_SLOT_WHAT = "chat model on the GPU (agent eval or merge-gate seam tests)";
+
+/** The longest an eval run holds the model lock before it is stopped. */
+export const MODEL_HOLD_CAP_MS = 2 * 60 * 60 * 1000;
+
+/** How long the gate's seam-test stage waits for the model lock: a full eval hold plus a margin. */
+export const MODEL_WAIT_CAP_MS = MODEL_HOLD_CAP_MS + 30 * 60 * 1000;
+
 export interface LockHolder {
   pid: number;
   /** Epoch ms when the holder acquired the lock. */
