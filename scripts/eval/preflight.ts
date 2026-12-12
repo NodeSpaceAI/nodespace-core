@@ -455,6 +455,13 @@ export function awaitSkillIndex(
  * is never waited for. A row that used up its retries stays stale, so the wait
  * times out on it rather than scoring against a record search cannot find.
  *
+ * A created node is marked before the create returns, but an update marks its
+ * root from a background task (`update_node` in core), so a seed that changes
+ * the embedded text of a reused node may be probed before the mark lands and
+ * pass on the old vector. The seeds reset only properties their types do not
+ * embed, so none hits this today; a seed that rewrites embedded text should
+ * create a new node instead.
+ *
  * `null` rather than 0 on failure, so an unreadable database keeps the wait
  * going instead of passing it, as `embeddedSkillCount` does for the skills.
  */
