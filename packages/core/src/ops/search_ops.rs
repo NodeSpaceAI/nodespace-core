@@ -473,8 +473,8 @@ fn keyword_match_score(text: &str, query_lower: &str) -> Option<f64> {
     }
 }
 
-/// Keyword (title/content substring) retrieval for human-facing search, limited to
-/// root nodes.
+/// Keyword (title/content substring) retrieval for human-facing search, returning
+/// root nodes: a match in a child node's text returns its root.
 ///
 /// Runs two store queries rather than one because `NodeQuery`'s
 /// `title_contains` and `content_contains` are AND-chained into a single
@@ -505,8 +505,9 @@ async fn title_match_nodes(
         return Ok(Vec::new());
     }
 
-    // Child nodes are dropped after the store query, so the window is the widest the
-    // store allows: a term common in body paragraphs must not crowd out its roots.
+    // Child hits are lifted to roots after the store query, so the window is the
+    // widest the store allows: a term common in body paragraphs must not crowd out
+    // its roots.
     let per_query_limit = ENUMERATE_PAGE_CAP;
     let node_types = filters
         .and_then(|f| f.node_types.as_ref())
@@ -546,22 +547,27 @@ async fn title_match_nodes(
                 candidates.append(&mut matched);
             }
         }
+
+        // A body child never has the filtered type, so the type-pushed queries
+        // above cannot reach it; the content query runs once more across types
+        // and its hits are lifted to their roots, which the filters then judge.
+        if node_types.is_some() && !by_title {
+            let mut matched = node_service
+                .query_nodes_simple(base())
+                .await
+                .map_err(|e| OpsError::Internal(format!("Failed to run title search: {}", e)))?;
+            candidates.append(&mut matched);
+        }
     }
 
-    let type_chains = resolve_type_chains_for_filters(node_service, &candidates, filters).await?;
-
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut scored: Vec<(Node, f64)> = Vec::new();
+    // Score every candidate by its own text, then lift a child hit to its root: a
+    // body paragraph is part of its root's text and the root is what a person
+    // opens, so a word found only in a body returns the issue, task or spec that
+    // holds it. Embeddings exist for roots only, so the semantic half is limited
+    // the same way. A root keeps the best score among its own and its children's.
+    let mut best: HashMap<String, (Node, f64)> = HashMap::new();
+    let mut root_of: HashMap<String, Option<Node>> = HashMap::new();
     for node in candidates {
-        if !seen.insert(node.id.clone()) {
-            continue;
-        }
-        if let Some(f) = filters {
-            let chain = chain_for_type(&type_chains, &node.node_type);
-            if !f.matches(&node.node_type, &node.properties, &chain) {
-                continue;
-            }
-        }
         let title_score = node
             .title
             .as_deref()
@@ -584,30 +590,48 @@ async fn title_match_nodes(
             // again the sole way to reach this arm.
             (None, None) => STEM_FALLBACK_SCORE,
         };
-        scored.push((node, score));
-    }
-
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    // Only roots are listed. A body paragraph that happens to contain the query is
-    // part of its root's text, and the root is what a person opens; embeddings
-    // exist for roots only, so the semantic half is already limited the same way.
-    // Walked best-first and stopped at `limit`, so a query that mostly matches
-    // child nodes costs no more parent lookups than the list needs.
-    let mut roots: Vec<(Node, f64)> = Vec::new();
-    for (node, score) in scored {
-        if roots.len() >= limit {
-            break;
-        }
-        let is_root = node_service
+        let root = if node_service
             .is_root_node(&node.id)
             .await
-            .map_err(|e| OpsError::Internal(format!("Failed to check search result: {}", e)))?;
-        if is_root {
-            roots.push((node, score));
+            .map_err(|e| OpsError::Internal(format!("Failed to check search result: {}", e)))?
+        {
+            Some(node)
+        } else {
+            let root_id = node_service.get_root_id(&node.id).await.map_err(|e| {
+                OpsError::Internal(format!("Failed to find search result root: {}", e))
+            })?;
+            match root_of.get(&root_id) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let loaded = node_service.get_node(&root_id).await.map_err(|e| {
+                        OpsError::Internal(format!("Failed to load search result root: {}", e))
+                    })?;
+                    root_of.insert(root_id, loaded.clone());
+                    loaded
+                }
+            }
+        };
+        let Some(root) = root else { continue };
+        match best.get_mut(&root.id) {
+            Some(entry) => entry.1 = entry.1.max(score),
+            None => {
+                best.insert(root.id.clone(), (root, score));
+            }
         }
     }
-    Ok(roots)
+
+    let mut scored: Vec<(Node, f64)> = best.into_values().collect();
+    if let Some(f) = filters {
+        let nodes: Vec<Node> = scored.iter().map(|(n, _)| n.clone()).collect();
+        let type_chains = resolve_type_chains_for_filters(node_service, &nodes, Some(f)).await?;
+        scored.retain(|(node, _)| {
+            let chain = chain_for_type(&type_chains, &node.node_type);
+            f.matches(&node.node_type, &node.properties, &chain)
+        });
+    }
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    scored.truncate(limit);
+    Ok(scored)
 }
 
 // ============================================================================
@@ -1131,6 +1155,60 @@ mod tests {
 
         assert!(ids.contains(&root.as_str()), "{ids:?}");
         assert!(!ids.contains(&child.as_str()), "{ids:?}");
+    }
+
+    #[tokio::test]
+    async fn a_word_found_only_in_a_body_returns_its_root() {
+        use crate::services::{CreateNodeParams, InsertPositionOwned};
+        let (svc, _tmp) = exclusion_fixture().await;
+        let make = |node_type: &str, content: &str, parent_id: Option<String>| CreateNodeParams {
+            id: None,
+            node_type: node_type.to_string(),
+            content: content.to_string(),
+            parent_id,
+            position: InsertPositionOwned::End,
+            properties: serde_json::json!({}),
+            lifecycle_status: None,
+        };
+        let root = svc
+            .create_node_with_parent(make("text", "Quarterly plan", None))
+            .await
+            .unwrap();
+        let child = svc
+            .create_node_with_parent(make("text", "zebracrossing wording", Some(root.clone())))
+            .await
+            .unwrap();
+        let other = svc
+            .create_node_with_parent(make("text", "Unrelated", None))
+            .await
+            .unwrap();
+
+        let hits = title_match_nodes(&svc, "zebracrossing", 10, None, false)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = hits.iter().map(|(n, _)| n.id.as_str()).collect();
+        assert_eq!(ids, vec![root.as_str()], "{ids:?}");
+        assert!(!ids.contains(&child.as_str()) && !ids.contains(&other.as_str()));
+
+        // A type filter judges the root, not the body child that matched.
+        let filters = SearchNodeFilters {
+            node_types: Some(vec!["text".to_string()]),
+            ..Default::default()
+        };
+        let hits = title_match_nodes(&svc, "zebracrossing", 10, Some(&filters), false)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0.id, root);
+
+        let filters = SearchNodeFilters {
+            node_types: Some(vec!["task".to_string()]),
+            ..Default::default()
+        };
+        let hits = title_match_nodes(&svc, "zebracrossing", 10, Some(&filters), false)
+            .await
+            .unwrap();
+        assert!(hits.is_empty());
     }
 
     #[tokio::test]
