@@ -1,19 +1,21 @@
 //! Saved queries that ship with the product (ADR-092 §8, ADR-094).
 //!
-//! Two list specs and decisions by status, and four are queues of work:
-//! "Ready issues", the issues that can be picked up, and "Awaiting review",
-//! "Changes requested" and "Ready to merge", which follow an issue through
-//! review. The queues are written against `issue`, which is the only scope
-//! that sees its own statuses (ADR-098 §6). A queue is not a type: it is an
-//! ordinary saved query, and the procedure for working it is a skill attached
-//! to the query node (ADR-094 §1 and §3).
+//! Two list specs and decisions by status, one lists the tasks waiting on the
+//! person reading the database ("Waiting on you"), and four are queues of
+//! issue work: "Ready issues", the issues that can be picked up, and "Awaiting
+//! review", "Changes requested" and "Ready to merge", which follow an issue
+//! through review. The issue queues are written against `issue`, which is the
+//! only scope that sees its own statuses (ADR-098 §6); "Waiting on you" is
+//! written against `task`, so it holds both plain tasks and issues in
+//! `needs_input` waiting on the current person. A queue is not a type: it is
+//! an ordinary saved query, and the procedure for working it is a skill
+//! attached to the query node (ADR-094 §1 and §3).
 //!
 //! Every seeded query is a view a person works from, and a person and every
-//! agent pick up issues from the same "Ready issues" list. A list only a
-//! procedure reads ("what is waiting on me?") is not seeded: the rule or skill
-//! that needs it carries its filter and runs it as an ordinary filtered search
-//! ([A list only a procedure reads is a filter the procedure
-//! carries](nodespace://99380563-5ed3-55e6-b71b-ce6865fadb6a)).
+//! agent work from the same lists. A list only a procedure reads is not
+//! seeded: the rule or skill that needs it carries its filter and runs it as
+//! an ordinary filtered search ([A list only a procedure reads is a filter the
+//! procedure carries](nodespace://99380563-5ed3-55e6-b71b-ce6865fadb6a)).
 //!
 //! Core queries are one of the seed tables (ADR-086 §10): each is a
 //! [`NodeTemplate`] reconciled by its fixed id on every open, like a core
@@ -41,6 +43,8 @@ pub const AWAITING_REVIEW_QUERY_ID: &str = "3eff80e8-9672-4896-ac0b-76a169062511
 pub const CHANGES_REQUESTED_QUERY_ID: &str = "6a1f0c52-8b47-4d3e-9a15-c2e07d4b8f13";
 /// Node id of the "Ready to merge" queue.
 pub const READY_TO_MERGE_QUERY_ID: &str = "e47b9d20-35a6-4c81-b0f2-91d8a65c3e74";
+/// Node id of the "Waiting on you" queue.
+pub const WAITING_ON_YOU_QUERY_ID: &str = "4b8e2f91-6c3a-4d75-9a21-8e5c1f3b7d04";
 
 /// The id of every saved query that ships with the product: the core query
 /// table, in the order the queries are seeded.
@@ -51,6 +55,7 @@ pub const CORE_QUERY_IDS: &[&str] = &[
     AWAITING_REVIEW_QUERY_ID,
     CHANGES_REQUESTED_QUERY_ID,
     READY_TO_MERGE_QUERY_ID,
+    WAITING_ON_YOU_QUERY_ID,
 ];
 
 /// A saved query as shipped: `fields` over a definition with nothing set.
@@ -143,6 +148,30 @@ fn ready_issues() -> NodeTemplate {
     )
 }
 
+/// The tasks and issues in `needs_input` that wait on the person reading the
+/// database, most urgent first, then oldest first. Written against `task`, so
+/// an issue in `needs_input` is listed beside a plain task
+/// ([Waiting on a person is a task status](nodespace://c9c30620-1bd3-4c01-a13e-6785681e8d4b)).
+fn waiting_on_you() -> NodeTemplate {
+    seeded_query(
+        WAITING_ON_YOU_QUERY_ID,
+        "Waiting on you",
+        json!({
+            "target_type": CoreNodeType::Task.as_str(),
+            "filters": [
+                { "type": "property", "operator": "equals", "property": "status", "value": "needs_input" },
+                {
+                    "type": "relationship",
+                    "operator": "equals",
+                    "path": [crate::models::TASK_WAITING_ON],
+                    "anchor": "current_person"
+                }
+            ],
+            "sorting": by_priority_then_age(),
+        }),
+    )
+}
+
 /// Most urgent first, then oldest first. `priority` ascending is urgency
 /// order, not alphabetical, and a task with no priority sorts ahead of the
 /// scale (`Priority::ABSENT_RANK`).
@@ -187,6 +216,7 @@ pub fn core_query_templates() -> Vec<NodeTemplate> {
             CoreNodeType::Issue,
             "ready_to_merge",
         ),
+        waiting_on_you(),
     ]
 }
 
@@ -228,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_set_is_the_two_boards_and_the_four_issue_queues() {
+    fn the_seeded_set_is_the_two_boards_the_four_issue_queues_and_waiting_on_you() {
         let seeded: Vec<(String, String)> = core_query_templates()
             .into_iter()
             .map(|t| {
@@ -245,12 +275,13 @@ mod tests {
             ("Awaiting review", "issue"),
             ("Changes requested", "issue"),
             ("Ready to merge", "issue"),
+            ("Waiting on you", "task"),
         ]
         .iter()
         .map(|(title, target)| (title.to_string(), target.to_string()))
         .collect();
         assert_eq!(seeded, expected);
-        assert_eq!(CORE_QUERY_IDS.len(), 6);
+        assert_eq!(CORE_QUERY_IDS.len(), 7);
     }
 
     #[test]

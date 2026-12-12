@@ -344,6 +344,7 @@ fn task_status_field() -> SchemaField {
         core_values: Some(vec![
             EnumValue::new("open".to_string(), "Open".to_string()),
             EnumValue::new("in_progress".to_string(), "In Progress".to_string()),
+            EnumValue::new("needs_input".to_string(), "Needs Input".to_string()),
             EnumValue::new("in_review".to_string(), "In Review".to_string()),
             EnumValue::new("done".to_string(), "Done".to_string()),
             EnumValue::new("cancelled".to_string(), "Cancelled".to_string()),
@@ -355,11 +356,12 @@ fn task_status_field() -> SchemaField {
         default: Some(serde_json::json!("open")),
         description: Some(
             "Current workflow state of the task: open (not started), in_progress \
-             (actively being worked), in_review (the work is finished and waiting \
-             on review, typically an open pull request), done (completed), or \
-             cancelled (abandoned, not completed). Drives board columns and \
-             completion rollups — a task counts toward \"done\" totals only when \
-             this equals done."
+             (actively being worked), needs_input (cannot go on without an answer \
+             from the person named in waiting_on), in_review (the work is finished \
+             and waiting on review, typically an open pull request), done \
+             (completed), or cancelled (abandoned, not completed). Drives board \
+             columns and completion rollups — a task counts toward \"done\" totals \
+             only when this equals done."
                 .to_string(),
         ),
         item_type: None,
@@ -394,11 +396,12 @@ fn issue_status_field() -> SchemaField {
     );
     field.description = Some(
         "Current workflow state of the issue. A task's statuses (open, in_progress, \
-         in_review, done, cancelled) and two of its own: changes_requested (reviewed, \
-         with findings to fix; reads as in_progress on a task) and ready_to_merge \
-         (passed review, waiting to land; reads as in_review on a task). The flow is \
-         open, in_progress, in_review, back to changes_requested or on to \
-         ready_to_merge, then done, which means the change landed."
+         needs_input, in_review, done, cancelled) and two of its own: changes_requested \
+         (reviewed, with findings to fix; reads as in_progress on a task) and \
+         ready_to_merge (passed review, waiting to land; reads as in_review on a task). \
+         The flow is open, in_progress, in_review, back to changes_requested or on to \
+         ready_to_merge, then done, which means the change landed; needs_input pauses \
+         work while waiting on the person named in waiting_on."
             .to_string(),
     );
     field
@@ -620,6 +623,22 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     reverse_cardinality: RelationshipCardinality::Many,
                     edge_fields: None,
                     description: Some("The task(s) this task duplicates".to_string()),
+                },
+                SchemaRelationship {
+                    name: crate::models::TASK_WAITING_ON.to_string(),
+                    target_type: Some("person".to_string()),
+                    direction: RelationshipDirection::Out,
+                    cardinality: RelationshipCardinality::One,
+                    required: None,
+                    reverse_name: crate::models::TASK_AWAITED_BY.to_string(),
+                    reverse_cardinality: RelationshipCardinality::Many,
+                    edge_fields: None,
+                    description: Some(
+                        "The person whose answer this task cannot go on without. Names one \
+                         person: naming another replaces them. Distinct from assignee, who \
+                         does the work."
+                            .to_string(),
+                    ),
                 },
             ],
             title_template: None,
@@ -3426,13 +3445,13 @@ mod tests {
     }
 
     #[test]
-    fn test_task_declares_self_referential_link_relationships() {
+    fn test_task_declares_link_and_waiting_on_relationships() {
         let schemas = get_core_schemas();
         let task = schemas.iter().find(|s| s.envelope.id == "task").unwrap();
 
-        // Exactly these three — an accidental fourth declaration
+        // Exactly these four — an accidental fifth declaration
         // on task should trip a test rather than ride along unnoticed.
-        assert_eq!(task.relationships.len(), 3);
+        assert_eq!(task.relationships.len(), 4);
 
         // Every one of these is task→task, Many/Many, and optional on both ends.
         for (name, reverse_name) in [
@@ -3457,6 +3476,19 @@ mod tests {
             assert!(rel.required.is_none(), "{name} must be optional");
             assert!(rel.edge_fields.is_none());
         }
+
+        let waiting = task
+            .relationships
+            .iter()
+            .find(|r| r.name == crate::models::TASK_WAITING_ON)
+            .expect("task declares waiting_on");
+        assert_eq!(waiting.target_type.as_deref(), Some("person"));
+        assert_eq!(waiting.direction, RelationshipDirection::Out);
+        assert_eq!(waiting.cardinality, RelationshipCardinality::One);
+        assert_eq!(waiting.reverse_name, crate::models::TASK_AWAITED_BY);
+        assert_eq!(waiting.reverse_cardinality, RelationshipCardinality::Many);
+        assert!(waiting.required.is_none());
+        assert!(waiting.edge_fields.is_none());
     }
 
     /// ADR-092 §1: the two types carry exactly these fields, and each
@@ -3545,12 +3577,13 @@ mod tests {
     /// cardinalities and reverse names.
     #[test]
     fn the_model_relationships_have_the_decided_shape() {
-        use RelationshipCardinality::Many;
+        use RelationshipCardinality::{Many, One};
 
         let schemas = get_core_schemas();
         for (declared_on, name, target, cardinality, reverse_name, reverse_cardinality) in [
             ("spec", "issues", "issue", Many, "spec", Many),
             ("spec", "decisions", "decision", Many, "specs", Many),
+            ("task", "waiting_on", "person", One, "awaited_by", Many),
             ("issue", "decisions", "decision", Many, "issues", Many),
             (
                 "decision",
@@ -3593,7 +3626,7 @@ mod tests {
                 .len()
         };
         assert_eq!(count("spec"), 2);
-        assert_eq!(count("task"), 3);
+        assert_eq!(count("task"), 4);
         assert_eq!(count("issue"), 1);
         assert_eq!(count("decision"), 1);
     }
@@ -3790,9 +3823,9 @@ mod tests {
         );
     }
 
-    /// ADR-092 §5: the five core task statuses, in workflow order.
+    /// Six core task statuses, in workflow order.
     #[test]
-    fn task_status_has_five_core_values_in_order() {
+    fn task_status_has_six_core_values_in_order() {
         let schemas = get_core_schemas();
         let task = schemas.iter().find(|s| s.envelope.id == "task").unwrap();
         let values: Vec<&str> = task
@@ -3806,7 +3839,14 @@ mod tests {
             .collect();
         assert_eq!(
             values,
-            ["open", "in_progress", "in_review", "done", "cancelled"]
+            [
+                "open",
+                "in_progress",
+                "needs_input",
+                "in_review",
+                "done",
+                "cancelled"
+            ]
         );
     }
 

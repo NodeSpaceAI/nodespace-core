@@ -493,9 +493,9 @@ pub struct SetStatusArgs {
     /// Task node ID.
     pub id: String,
     /// New status. Must be one of the values the `task` schema's `status`
-    /// field declares — the built-ins (open, in_progress, in_review,
-    /// done, cancelled) plus any added since. An invalid value is rejected with the
-    /// current list.
+    /// field declares — the built-ins (open, in_progress, needs_input,
+    /// in_review, done, cancelled) plus any added since. An invalid value is
+    /// rejected with the current list.
     pub status: String,
     /// The task version you read. Sets the status only if the task is still
     /// at it; otherwise nothing is written and the current version is

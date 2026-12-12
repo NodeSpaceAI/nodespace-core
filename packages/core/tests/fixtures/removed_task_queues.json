@@ -53,20 +53,5 @@
       { "field": "priority", "direction": "asc" },
       { "field": "created_at", "direction": "asc" }
     ]
-  },
-  "Waiting on you": {
-    "target_type": "task",
-    "filters": [
-      { "type": "property", "operator": "equals", "property": "status", "value": "open" },
-      { "type": "relationship", "operator": "equals", "path": ["assignee"], "anchor": "current_person" },
-      {
-        "type": "related", "operator": "exists", "path": ["blocks"],
-        "filter": { "type": "property", "operator": "exists", "property": "status" }
-      }
-    ],
-    "sorting": [
-      { "field": "priority", "direction": "asc" },
-      { "field": "created_at", "direction": "asc" }
-    ]
   }
 }

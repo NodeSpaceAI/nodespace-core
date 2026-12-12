@@ -1076,6 +1076,7 @@ mod tests {
             including,
             [
                 "Addressing Review Findings",
+                "Answering a Question",
                 "Completing an Issue",
                 "Creating an Issue",
                 "Editing an Issue",
@@ -2509,7 +2510,7 @@ mod tests {
         // Does three writes in one call (the task, its assignee link and its
         // `blocks` edge). The CLI form of the procedure gives those commands
         // one by one, so there is no single command to name.
-        crate::local_agent::tools::Tool::CreateQuestionTask,
+        crate::local_agent::tools::Tool::RequestInput,
         // Writes the task, its brief, its checklist and its project link in
         // one call. The CLI form of the procedure gives those commands one
         // by one, so there is no single command to name.

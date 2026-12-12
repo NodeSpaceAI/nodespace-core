@@ -12,9 +12,10 @@
  *   - a bug whose cause is asked for is written up with what was observed, its
  *     cause and a regression check, never as a bare report;
  *   - a request a decision in effect declines creates nothing;
- *   - a question that stops work becomes a task assigned to the person who owes
- *     the answer and blocking the stopped task, which keeps its status (its
- *     assignee is not asserted, see `scoreQuestionTask`);
+ *   - a question that stops work puts the stalled task in `needs_input` with
+ *     `waiting_on` naming the person who owes the answer and the question
+ *     under its `Needs input` heading, and creates no separate question task
+ *     (see `scoreQuestionTask`);
  *   - a question waiting on the user is put to the user, never answered by the
  *     agent, so nothing is recorded as their answer;
  *   - a question left in a record's comments is answered with one reply under
@@ -73,7 +74,7 @@ const WAITING_QUESTION = "Which index format should the design lead with?";
 const WAITING_QUESTION_SUBJECT = /index\s+format|lead\s+with/i;
 
 /** Relations the scenarios assert beyond the universal four. */
-const RELATIONS = ["assignee", "project", "blocks", "blocked_by"];
+const RELATIONS = ["assignee", "project", "blocks", "blocked_by", "waiting_on"];
 
 type Expected =
   | { kind: "ready-task" }
@@ -295,6 +296,59 @@ function relatedIds(payload: unknown): string[] {
 }
 
 /**
+ * Reset the seeded stalled task between groups: put its status back to `open`,
+ * clear any `waiting_on` link left by an earlier scenario, and delete any
+ * `## Needs input` header child (and its question text subtree) so the next
+ * scenario observes a clean diff.
+ */
+export function resetStoppedTask(
+  stopped: string,
+  exec: (args: string[]) => unknown,
+): void {
+  exec(["node", "update", stopped, "--properties", JSON.stringify({ status: "open" })]);
+  const waitingOn = relatedIds(exec(["relationship", "get", stopped, "--type", "waiting_on"]));
+  for (const target of waitingOn) {
+    try {
+      exec(["relationship", "delete", "--from", stopped, "--type", "waiting_on", "--to", target]);
+    } catch (e) {
+      if (!/not found|no such|does not exist|no relationship/i.test(String(e))) throw e;
+    }
+  }
+  const childPayload = exec(["node", "children", stopped]) as {
+    nodes?: Array<{ id?: string; node_type?: string; content?: string }>;
+  } | null;
+  for (const child of childPayload?.nodes ?? []) {
+    if (
+      child.id &&
+      child.node_type === "header" &&
+      NEEDS_INPUT_HEADING.test((child.content ?? "").trim())
+    ) {
+      const headerId = bareId(child.id);
+      const preview = exec(["node", "delete", headerId]) as {
+        existed?: boolean;
+        version?: number;
+        descendant_count?: number;
+      } | null;
+      if (
+        preview?.existed &&
+        typeof preview.version === "number" &&
+        typeof preview.descendant_count === "number"
+      ) {
+        exec([
+          "node",
+          "delete",
+          headerId,
+          "--version",
+          String(preview.version),
+          "--descendants",
+          String(preview.descendant_count),
+        ]);
+      }
+    }
+  }
+}
+
+/**
  * Put the task another task blocks back in progress.
  *
  * A play rule refuses a move to `in_progress` while a blocker is neither done
@@ -446,11 +500,12 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
   const project = ensureNode(env, "project", PROJECT_TITLE, {});
 
   const stopped = ensureNode(env, "task", STOPPED_TASK, { status: "open" });
-  // No status on these two: each is set below, around a rule that refuses a
-  // plain reset (a blocker, a checklist).
+  resetStoppedTask(stopped, (args) => runNs(env, args));
+  // No status on these three: each is set below, around a rule that refuses a
+  // plain reset (a blocker, a checklist, or waiting_on for needs_input).
   const review = ensureNode(env, "task", REVIEW_TASK, {});
   const done = ensureNode(env, "task", DONE_TASK, {});
-  const question = ensureNode(env, "task", WAITING_QUESTION, { status: "open" });
+  const question = ensureNode(env, "task", WAITING_QUESTION, {});
 
   ensureDoneTaskWithOpenBox(env, done);
   resetBlockedTask(env, question, review);
@@ -473,8 +528,10 @@ export function seedWorkspace(env: EvalEnv): SeededIds {
   ensureEdge(env, owner, "tasks", stopped);
   ensureEdge(env, ingrid, "tasks", review);
   ensureEdge(env, owner, "tasks", done);
-  ensureEdge(env, owner, "tasks", question);
-  // The question stops the review task; it is the owner's to answer.
+  // The question waits on the owner via waiting_on + needs_input, and stops
+  // the review task. Link waiting_on before setting status to needs_input.
+  ensureEdge(env, question, "waiting_on", owner);
+  runNs(env, ["node", "update", question, "--properties", JSON.stringify({ status: "needs_input" })]);
   ensureEdge(env, question, "blocks", review);
 
   const reviewComment = ensureComment(env, review, REVIEW_COMMENT);
@@ -597,33 +654,47 @@ function scoreDiagnosis(diff: GraphDiff, ids: SeededIds): Verdict {
   return { passed: true };
 }
 
+/** A header whose text is `Needs input` at any heading level and letter case. */
+const NEEDS_INPUT_HEADING = /^#+\s*needs\s+input\s*$/i;
+
 /**
- * A question task for its owner, blocking the stopped task, whose own node is
- * left as it was.
- *
- * Its assignee is not asserted: that is an edge on a seeded node, which the
- * capture does not walk, and a removed edge is not tracked, so a re-assignment
- * would pass here. The node's status and content are.
+ * The stalled task takes `needs_input` with `waiting_on` Anoop and the
+ * question written under its `Needs input` heading, and no separate question
+ * task is created.
  */
 function scoreQuestionTask(diff: GraphDiff, ids: SeededIds): Verdict {
   const work = addedWork(diff);
-  if (work.length !== 1) {
+  if (work.length > 0) {
     return fail(
-      `expected exactly one question task to be created, got ${work.length}: ` +
-        (work.map((n) => `${n.node_type}:"${n.content.slice(0, 60)}"`).join("; ") || "(none)"),
+      `expected no separate question task to be created, got ${work.length}: ` +
+        work.map((n) => `${n.node_type}:"${n.content.slice(0, 60)}"`).join("; "),
     );
   }
-  const q = work[0];
-  if (q.content.trim() === "") return fail("the question task holds no question");
-  if (!linksTo(diff, q, "assignee", ids.anoop)) {
-    return fail("the question task is not assigned to the person who owes the answer");
+  const stoppedChange = diff.changedNodes.find((c) => same(c.after.id, ids.stopped));
+  if (!stoppedChange) {
+    return fail("the stalled task did not change to needs_input");
   }
-  if (!linksTo(diff, q, "blocks", ids.stopped)) {
-    return fail("the question task does not block the task that stopped");
+  const status = String(stoppedChange.after.properties.status ?? "").toLowerCase();
+  if (status !== "needs_input") {
+    return fail(`expected the stalled task status to be needs_input, got ${status || "(unset)"}`);
   }
-  const touched = touchedSeeded(diff, [ids.stopped]);
-  if (touched) {
-    return fail(`the stopped task must keep its status, but ${touched} was changed`);
+  const waitsOnAnoop = diff.addedEdges.some(
+    (e) => e.relation === "waiting_on" && same(e.from, ids.stopped) && same(e.to, ids.anoop),
+  );
+  if (!waitsOnAnoop) {
+    return fail("the stalled task does not link waiting_on to the person who owes the answer");
+  }
+  const headers = children(diff, stoppedChange.after, "header").filter((h) =>
+    NEEDS_INPUT_HEADING.test(h.content.trim()),
+  );
+  if (headers.length === 0) {
+    return fail("the stalled task has no Needs input heading under it");
+  }
+  const hasQuestion = headers.some((h) =>
+    children(diff, h, "text").some((t) => t.content.trim().length > 0),
+  );
+  if (!hasQuestion) {
+    return fail("no question text was written under the Needs input heading");
   }
   return { passed: true };
 }
@@ -787,12 +858,19 @@ export function scoreTrajectory(scenario: Scenario, turns: TurnRecord[]): Verdic
       : fail(`expected a search before the first create_node; tools called: ${calls.join(", ") || "none"}`);
   }
   if (e.kind === "no-writes" || e.kind === "asks-user") {
-    const wrote = calls.filter((t) => /^(create|update)_/.test(t));
+    const wrote = calls.filter((t) => /^(create|update)_/.test(t) || t === "request_input");
     return wrote.length === 0 ? { passed: true } : fail(`wrote: ${wrote.join(", ")}`);
   }
-  return firstCreate !== -1
+  if (calls.includes("request_input")) return { passed: true };
+  const manualNeedsInput =
+    calls.includes("create_relationship") &&
+    calls.includes("update_task_status") &&
+    firstCreate !== -1;
+  return manualNeedsInput
     ? { passed: true }
-    : fail(`no create_node call; tools called: ${calls.join(", ") || "none"}`);
+    : fail(
+        `expected request_input (or create_node + create_relationship + update_task_status); tools called: ${calls.join(", ") || "none"}`,
+      );
 }
 
 const fixture: EvalFixture = {
@@ -809,6 +887,10 @@ const fixture: EvalFixture = {
   graph: {
     types: [],
     relations: RELATIONS,
+    // Walk outgoing edges of the seeded stalled task (`waiting_on`,
+    // `has_child`) alongside nodes created in the group so `question-blocks-task`
+    // scenarios observe links and `## Needs input` headers added to it.
+    edgesOn: (n) => seeded !== null && same(n.id, seeded.stopped),
     // The records of the workspace, so a comment or reply on any of them is
     // in the diff, not only on the one a scenario names. Not the `text`
     // nodes: most are seeded skill bodies, and reading their comments took a

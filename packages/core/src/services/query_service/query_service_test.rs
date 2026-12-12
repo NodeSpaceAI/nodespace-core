@@ -2113,12 +2113,19 @@ mod tests {
     /// Any enum sorts by its declared order, not only `priority`: a task's
     /// `status` comes back in the order its schema declares the values,
     /// where a text sort gives `cancelled, done, in_progress, in_review,
-    /// open`. A limit cuts by that order, in SQL.
+    /// needs_input, open`. A limit cuts by that order, in SQL.
     #[tokio::test]
     async fn test_sort_by_status_follows_the_declared_order() {
         let (query_service, node_service, _temp) = create_test_services().await;
 
-        for status in ["done", "open", "cancelled", "in_review", "in_progress"] {
+        for status in [
+            "done",
+            "open",
+            "needs_input",
+            "cancelled",
+            "in_review",
+            "in_progress",
+        ] {
             let node = CreateNodeParams {
                 id: None,
                 node_type: "task".to_string(),
@@ -2160,7 +2167,14 @@ mod tests {
             }
         };
 
-        let declared = ["open", "in_progress", "in_review", "done", "cancelled"];
+        let declared = [
+            "open",
+            "in_progress",
+            "needs_input",
+            "in_review",
+            "done",
+            "cancelled",
+        ];
         assert_eq!(statuses(SortDirection::Ascending, None).await, declared);
         assert_eq!(
             statuses(SortDirection::Ascending, Some(3)).await,

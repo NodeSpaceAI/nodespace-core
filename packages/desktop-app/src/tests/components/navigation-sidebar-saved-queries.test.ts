@@ -110,12 +110,14 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
       ['3eff80e8-9672-4896-ac0b-76a169062511', 'Awaiting review', 'issue'],
       ['6a1f0c52-8b47-4d3e-9a15-c2e07d4b8f13', 'Changes requested', 'issue'],
       ['e47b9d20-35a6-4c81-b0f2-91d8a65c3e74', 'Ready to merge', 'issue'],
+      ['4b8e2f91-6c3a-4d75-9a21-8e5c1f3b7d04', 'Waiting on you', 'task'],
       ['user-q', 'My issues', 'issue']
     ]);
     backend.schemas = [
       makeSchema('spec', 'Spec', true),
       makeSchema('decision', 'Decision', true),
-      makeSchema('issue', 'Issue', true)
+      makeSchema('issue', 'Issue', true),
+      makeSchema('task', 'Task', true)
     ];
 
     const { container } = render(NavigationSidebar);
@@ -131,7 +133,9 @@ describe('NavigationSidebar — saved queries under Types and Views', () => {
         'Changes requested',
         'My issues',
         'Ready issues',
-        'Ready to merge'
+        'Ready to merge',
+        'Task',
+        'Waiting on you'
       ])
     );
   });

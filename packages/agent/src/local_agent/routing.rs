@@ -1246,7 +1246,7 @@ pub fn skill_can_put_a_question(candidate: &SkillCandidate) -> bool {
     candidate
         .tools
         .iter()
-        .any(|t| Tool::from_name(t) == Some(Tool::CreateQuestionTask))
+        .any(|t| Tool::from_name(t) == Some(Tool::RequestInput))
 }
 
 /// Whether a request asks for new work as a whole: a new feature or a new
@@ -3864,7 +3864,7 @@ mod tests {
                     procedure(
                         "Answering a Question",
                         0.97,
-                        &["create_question_task", "search_nodes"],
+                        &["request_input", "search_nodes"],
                     ),
                 ],
             ),
@@ -3882,7 +3882,7 @@ mod tests {
             ]
         );
         let judged = select_candidates(ranked);
-        assert!(stage2_permitted_names(&judged).contains("create_question_task"));
+        assert!(stage2_permitted_names(&judged).contains("request_input"));
         assert_eq!(
             searches.asked(),
             [
@@ -4023,11 +4023,7 @@ mod tests {
             ),
             (
                 QUESTION_RETRIEVAL_QUERY,
-                vec![procedure(
-                    "Answering a Question",
-                    0.97,
-                    &["create_question_task"],
-                )],
+                vec![procedure("Answering a Question", 0.97, &["request_input"])],
             ),
         ]);
         let ranked = searches.run(query).await.unwrap();
@@ -4047,7 +4043,7 @@ mod tests {
         let searches = Searches::new(vec![(
             query,
             vec![
-                procedure("Answering a Question", 0.902, &["create_question_task"]),
+                procedure("Answering a Question", 0.902, &["request_input"]),
                 candidate("Play Workflow State", 0.883, &["get_workflow_state"]),
             ],
         )]);
@@ -4076,7 +4072,7 @@ mod tests {
                 QUESTION_RETRIEVAL_QUERY,
                 vec![
                     procedure("Asking the User", 0.95, &["route_clarify"]),
-                    candidate("Questions", 0.94, &["create_question_task"]),
+                    candidate("Questions", 0.94, &["request_input"]),
                 ],
             ),
         ]);

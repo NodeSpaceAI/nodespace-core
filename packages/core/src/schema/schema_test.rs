@@ -4378,7 +4378,14 @@ async fn test_add_field_values_appends_to_extensible_core_field() {
         .collect();
     assert_eq!(
         core_values,
-        vec!["open", "in_progress", "in_review", "done", "cancelled"]
+        vec![
+            "open",
+            "in_progress",
+            "needs_input",
+            "in_review",
+            "done",
+            "cancelled"
+        ]
     );
 }
 

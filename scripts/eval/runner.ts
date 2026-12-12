@@ -1153,6 +1153,25 @@ export function withSetupFailure(
  * Throws `EnvironmentError` if the daemon dies mid-rep; the caller decides
  * whether that voids the whole run (it does — see `runEval`).
  */
+/**
+ * Build the `edgesFor` predicate for a before- or after-turn graph snapshot.
+ *
+ * Walks nodes created earlier in this group, any pre-seeded nodes the fixture
+ * opts in via `graph.edgesOn`, and (on the after-turn pass, when `beforeNodes`
+ * is supplied) any node newly created during this turn.
+ */
+export function edgeWalkPredicate(
+  groupNodeIds: ReadonlySet<string>,
+  edgesOn?: (n: SnapshotNode) => boolean,
+  beforeNodes?: readonly SnapshotNode[],
+): (n: SnapshotNode) => boolean {
+  const beforeIds = beforeNodes ? new Set(beforeNodes.map((p) => p.id)) : null;
+  return (n: SnapshotNode) =>
+    groupNodeIds.has(n.id) ||
+    (edgesOn?.(n) ?? false) ||
+    (beforeIds !== null && !beforeIds.has(n.id));
+}
+
 export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
   const results: ScenarioResult[] = [];
 
@@ -1330,7 +1349,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
           : first;
       };
 
-      const before = capture((n) => groupNodeIds.has(n.id));
+      const before = capture(edgeWalkPredicate(groupNodeIds, fixture.graph?.edgesOn));
 
       const scored = turn(chatId, scenario.prompt);
 
@@ -1371,8 +1390,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
       // be the alternative, but it would lose the create-and-link-in-one-turn
       // case above, which is a legitimate shape.
       const after = capture(
-        (n) =>
-          groupNodeIds.has(n.id) || !before?.nodes.some((p) => p.id === n.id),
+        edgeWalkPredicate(groupNodeIds, fixture.graph?.edgesOn, before?.nodes),
       );
       for (const n of after?.nodes ?? []) {
         if (!before?.nodes.some((p) => p.id === n.id)) groupNodeIds.add(n.id);

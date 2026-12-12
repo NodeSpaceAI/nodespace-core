@@ -57,6 +57,9 @@ pub const ISSUE_PULL_REQUEST_PLAY_ID: &str = "68127907-e726-4e81-81bb-446c6565e0
 /// Node id of the issue assignment Play.
 pub const ISSUE_ASSIGNMENT_PLAY_ID: &str = "89fb15bf-3d72-4df6-a718-8f733221c5a5";
 
+/// Node id of the task needs-input Play.
+pub const TASK_NEEDS_INPUT_PLAY_ID: &str = "7f4e9c21-8b3d-4a65-9e12-5c3a8d1f4b06";
+
 /// The id of every Play that ships with the product: the core play table, in
 /// the order the plays are seeded.
 pub const CORE_PLAY_IDS: &[&str] = &[
@@ -72,6 +75,7 @@ pub const CORE_PLAY_IDS: &[&str] = &[
     ISSUE_PROJECT_PLAY_ID,
     ISSUE_PULL_REQUEST_PLAY_ID,
     ISSUE_ASSIGNMENT_PLAY_ID,
+    TASK_NEEDS_INPUT_PLAY_ID,
 ];
 
 /// When a task's parent is finished by its sub-tasks (ADR-079 §8). Two
@@ -629,6 +633,45 @@ pub fn task_spec_rules() -> serde_json::Value {
     )])
 }
 
+/// Refuse to mark a task `needs_input` when it names nobody in `waiting_on`.
+///
+/// Applies to every task and subtype (`issue` included), on both status changes
+/// and creation. Taking `needs_input` is not starting the work: an unapproved
+/// spec or an unfinished blocker does not block it, and naming nobody in
+/// `waiting_on` is the one reason the move is refused
+/// ([Waiting on a person is a task status](nodespace://c9c30620-1bd3-4c01-a13e-6785681e8d4b)).
+pub fn task_needs_input_rules() -> serde_json::Value {
+    let change = reject_change(
+        "reject-needs-input-without-waiting-on",
+        "Refuse to move a task to needs_input while it names nobody in waiting_on",
+        "task",
+        "status",
+        json!([
+            {
+                "expr": "node.status == 'needs_input'",
+                "description": "The task is being moved to needs_input",
+            },
+            {
+                "expr": "!has(node.waiting_on)",
+                "description": "The task names nobody in waiting_on",
+            },
+        ]),
+        "Refuse the change and say to link waiting_on to a person first",
+        "This task cannot take needs_input without naming who owes the answer. Link the \
+         task to a person with waiting_on first, then move it to needs_input. Nothing was \
+         changed, so do not retry the same change.",
+    );
+    let creation = on_creation(
+        &change,
+        "reject-creating-a-task-in-needs-input-without-waiting-on",
+        "Refuse to create a task in needs_input when it names nobody in waiting_on",
+        "This task was not created: it cannot be created in needs_input unless a person is \
+         linked through waiting_on in the same create. Create it as open and link waiting_on \
+         first, or link waiting_on as you create it.",
+    );
+    json!([change, creation])
+}
+
 /// Refuse to start a task while something blocking it is unfinished.
 ///
 /// Applies to every task, with or without a spec. Uses the
@@ -1015,6 +1058,13 @@ pub fn core_play_templates() -> Vec<NodeTemplate> {
             issue_assignment_rules(),
             false,
         ),
+        seeded_play(
+            TASK_NEEDS_INPUT_PLAY_ID,
+            "Require a person to wait on before a task needs input",
+            "Rejects moving a task to needs_input, or creating one in needs_input, while it \
+             names nobody in waiting_on. Applies to every task and issue.",
+            task_needs_input_rules(),
+        ),
     ]
 }
 
@@ -1060,6 +1110,7 @@ mod tests {
             (task_spec_rules(), 1),
             (issue_findings_rules(), 3),
             (issue_assignment_rules(), 1),
+            (task_needs_input_rules(), 2),
         ] {
             let props = json!({ "play": { "rules": rules } });
             let rules = parse_rules_from_properties(&props).expect("shipped rules must parse");
@@ -1303,6 +1354,7 @@ mod tests {
                 "e7c3b95a-4d12-4a68-b0f4-6a1d9c2e8f35",
                 "68127907-e726-4e81-81bb-446c6565e03c",
                 "89fb15bf-3d72-4df6-a718-8f733221c5a5",
+                "7f4e9c21-8b3d-4a65-9e12-5c3a8d1f4b06",
             ]
         );
         let unique: std::collections::HashSet<_> = CORE_PLAY_IDS.iter().collect();

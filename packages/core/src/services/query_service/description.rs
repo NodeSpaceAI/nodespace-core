@@ -728,14 +728,6 @@ mod tests {
                  and that have no node through blocks where status is set. {by_priority}"
             )
         );
-        assert_eq!(
-            sentence("Waiting on you"),
-            format!(
-                "Lists tasks whose status is open, \
-                 that are connected through assignee to the current person, \
-                 and that have a node through blocks where status is set. {by_priority}"
-            )
-        );
     }
 
     #[test]
@@ -744,6 +736,14 @@ mod tests {
             let text = described(template.root_properties);
             assert!(text.starts_with("Lists "), "{}: {text}", template.title);
             assert!(text.ends_with('.'), "{}: {text}", template.title);
+            if template.title == "Waiting on you" {
+                assert_eq!(
+                    text,
+                    "Lists tasks whose status is needs_input, \
+                     and that are connected through waiting_on to the current person. \
+                     Sorted by priority, then created_at."
+                );
+            }
         }
     }
 }

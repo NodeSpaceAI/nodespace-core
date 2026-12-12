@@ -253,23 +253,30 @@ struct UpdateTaskStatusParams {
     pub version: Option<i64>,
 }
 
-/// Parameters for the create_question_task tool
+/// Parameters for the request_input tool
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreateQuestionTaskParams {
-    /// The question itself, as the task's title.
+struct RequestInputParams {
+    /// The question, specific enough to answer without a conversation.
     #[serde(alias = "content", alias = "title")]
     pub question: String,
     /// The person who owes the answer: their id, or their full name.
-    #[serde(alias = "owner_id", alias = "person_id", alias = "assignee_id")]
-    pub owner: String,
-    /// The task that cannot go on until the answer: its id, or its exact title.
     #[serde(
+        alias = "owner",
+        alias = "owner_id",
+        alias = "person_id",
+        alias = "waiting_on_id"
+    )]
+    pub waiting_on: String,
+    /// The stalled task or issue that cannot go on until the answer: its id, or
+    /// its exact title.
+    #[serde(
+        alias = "stopped_task",
         alias = "stopped_task_id",
         alias = "task_id",
         alias = "blocked_task_id"
     )]
-    pub stopped_task: String,
+    pub task: String,
 }
 
 /// Parameters for the create_task tool
@@ -3604,15 +3611,17 @@ async fn resolve_node_reference(
     }
 }
 
-fn def_create_question_task() -> ToolDefinition {
+fn def_request_input() -> ToolDefinition {
     ToolDefinition {
-        name: "create_question_task".into(),
-        description: "Put a question down for a person so that a task waits for their answer. \
-             One call creates a task that holds the question, assigns it to the person who \
-             owes the answer, makes it block the stopped task, and puts it in the stopped \
-             task's project. The stopped task keeps its status and its assignee. Use it when \
-             work cannot go on until someone else answers. Name the person and the task by \
-             id or exact title; no search is needed first."
+        name: "request_input".into(),
+        description: "Mark a stalled task or issue as waiting on a person's answer. One call \
+             writes the question under the task's '## Needs input' heading (creating the heading \
+             if absent), links waiting_on to the person who owes the answer (replacing any \
+             previous waiting_on person while leaving assignee unchanged), and sets the task's \
+             status to needs_input. Use it when one task cannot go on until someone else answers \
+             (or cannot answer now); do not create a separate question task unless one answer \
+             holds up several items. Name the person and the task by id or exact title; no search \
+             is needed first."
             .into(),
         parameters_schema: json!({
             "type": "object",
@@ -3620,21 +3629,21 @@ fn def_create_question_task() -> ToolDefinition {
                 "question": {
                     "type": "string",
                     "description": "The question, specific enough to answer without a \
-                         conversation. It becomes the task's title."
+                         conversation. Written as text under the task's '## Needs input' heading."
                 },
-                "owner": {
+                "waiting_on": {
                     "type": "string",
                     "description": "The person who owes the answer: their ID, or their full \
                          name as it is stored."
                 },
-                "stopped_task": {
+                "task": {
                     "type": "string",
-                    "description": "The task that cannot go on until the answer: its ID, or \
-                         its exact title. A title that matches more than one task is \
+                    "description": "The stalled task or issue that cannot go on until the answer: \
+                         its ID, or its exact title. A title that matches more than one task is \
                          refused with the candidates' ids."
                 }
             },
-            "required": ["question", "owner", "stopped_task"]
+            "required": ["question", "waiting_on", "task"]
         }),
     }
 }
@@ -3829,7 +3838,7 @@ pub enum Tool {
     RunQuery,
     GetNodeContext,
     DeleteRelationship,
-    CreateQuestionTask,
+    RequestInput,
     CreateTask,
     AddComment,
     ReplyToComment,
@@ -3874,7 +3883,7 @@ impl Tool {
         Tool::RunQuery,
         Tool::GetNodeContext,
         Tool::DeleteRelationship,
-        Tool::CreateQuestionTask,
+        Tool::RequestInput,
         Tool::CreateTask,
         Tool::AddComment,
         Tool::ReplyToComment,
@@ -3923,8 +3932,8 @@ impl Tool {
                 Tool::UpdatePlay => Tool::RunQuery,
                 Tool::RunQuery => Tool::GetNodeContext,
                 Tool::GetNodeContext => Tool::DeleteRelationship,
-                Tool::DeleteRelationship => Tool::CreateQuestionTask,
-                Tool::CreateQuestionTask => Tool::CreateTask,
+                Tool::DeleteRelationship => Tool::RequestInput,
+                Tool::RequestInput => Tool::CreateTask,
                 Tool::CreateTask => Tool::AddComment,
                 Tool::AddComment => Tool::ReplyToComment,
                 Tool::ReplyToComment => Tool::EditComment,
@@ -3983,7 +3992,7 @@ impl Tool {
                 Tool::RunQuery => 23,
                 Tool::GetNodeContext => 24,
                 Tool::DeleteRelationship => 25,
-                Tool::CreateQuestionTask => 26,
+                Tool::RequestInput => 26,
                 Tool::CreateTask => 27,
                 Tool::AddComment => 28,
                 Tool::ReplyToComment => 29,
@@ -4029,7 +4038,7 @@ impl Tool {
             Tool::RunQuery => "run_query",
             Tool::GetNodeContext => "get_node_context",
             Tool::DeleteRelationship => "delete_relationship",
-            Tool::CreateQuestionTask => "create_question_task",
+            Tool::RequestInput => "request_input",
             Tool::CreateTask => "create_task",
             Tool::AddComment => "add_comment",
             Tool::ReplyToComment => "reply_to_comment",
@@ -4071,7 +4080,7 @@ impl Tool {
             Tool::RunQuery => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a9618",
             Tool::GetNodeContext => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a9619",
             Tool::DeleteRelationship => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961a",
-            Tool::CreateQuestionTask => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961b",
+            Tool::RequestInput => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961b",
             Tool::CreateTask => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961c",
             Tool::AddComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961d",
             Tool::ReplyToComment => "b47d2f60-1c95-4e38-a7d1-0f5e8c3a961e",
@@ -4118,9 +4127,10 @@ impl Tool {
             Tool::RunQuery => Some("nodespace query run"),
             Tool::GetNodeContext => Some("nodespace node get"),
             Tool::DeleteRelationship => Some("nodespace relationship delete"),
-            // The CLI does it as the three commands the skill teaches: create
-            // the task, assign it, and make it block the stopped task.
-            Tool::CreateQuestionTask => None,
+            // The CLI does it as the commands the skill teaches: add the Needs
+            // input heading and question under the task, link waiting_on, and
+            // set the task's status to needs_input.
+            Tool::RequestInput => None,
             // The CLI does it as the commands the skill teaches: create the
             // task, then each paragraph of its brief and each checklist item
             // under it, then link it from its project.
@@ -4176,7 +4186,7 @@ impl Tool {
             Tool::RunQuery => def_run_query(),
             Tool::GetNodeContext => def_get_node_context(),
             Tool::DeleteRelationship => def_delete_relationship(),
-            Tool::CreateQuestionTask => def_create_question_task(),
+            Tool::RequestInput => def_request_input(),
             Tool::CreateTask => def_create_task(),
             Tool::AddComment => def_add_comment(),
             Tool::ReplyToComment => def_reply_to_comment(),
@@ -4219,7 +4229,7 @@ impl Tool {
             Tool::RunQuery => "saved query run",
             Tool::GetNodeContext => "node context lookup",
             Tool::DeleteRelationship => "relationship removal",
-            Tool::CreateQuestionTask => "question task creation",
+            Tool::RequestInput => "input request",
             Tool::CreateTask => "task creation",
             Tool::AddComment => "comment",
             Tool::ReplyToComment => "comment reply",
@@ -4306,8 +4316,8 @@ impl Tool {
             | Tool::CreateNodesFromMarkdown
             | Tool::DeleteNode
             | Tool::MergeConflict
-            // A repeat is a second question task for the same question.
-            | Tool::CreateQuestionTask
+            // A repeat writes a second copy of the same question under Needs input.
+            | Tool::RequestInput
             // A repeat is a second task with the same brief and checklist.
             | Tool::CreateTask
             // A repeat is a second comment, or a second reply, with the same
@@ -4335,7 +4345,7 @@ impl Tool {
             | Tool::UpdateNode
             | Tool::UpdateTaskStatus
             | Tool::UpdatePlay
-            | Tool::CreateQuestionTask
+            | Tool::RequestInput
             | Tool::CreateTask
             | Tool::AddComment
             | Tool::ReplyToComment
@@ -4387,7 +4397,7 @@ impl Tool {
             Tool::CreateNode
             | Tool::CreateNodesFromMarkdown
             | Tool::CreateSchema
-            | Tool::CreateQuestionTask
+            | Tool::RequestInput
             | Tool::CreateTask
             | Tool::AddComment
             | Tool::ReplyToComment => true,
@@ -4477,8 +4487,9 @@ impl Tool {
             // Removes one link and leaves both records as they were; the
             // same link is put back with one create_relationship call.
             Tool::DeleteRelationship | Tool::UpdateRelationship => false,
-            // Adds a task and its links; the stopped task is left as it was.
-            Tool::CreateQuestionTask => false,
+            // Writes the question under Needs input, links waiting_on, and
+            // sets status to needs_input without removing user content.
+            Tool::RequestInput => false,
             // Adds a task, its brief and checklist, and a link from its project.
             Tool::CreateTask => false,
         }
@@ -4532,7 +4543,7 @@ impl Tool {
             | Tool::UpdatePlay
             | Tool::DeleteRelationship
             | Tool::UpdateRelationship
-            | Tool::CreateQuestionTask
+            | Tool::RequestInput
             | Tool::CreateTask
             | Tool::AddComment
             | Tool::ReplyToComment
@@ -4586,7 +4597,7 @@ impl Tool {
             | Tool::GetNodeContext
             | Tool::DeleteRelationship
             | Tool::UpdateRelationship
-            | Tool::CreateQuestionTask
+            | Tool::RequestInput
             | Tool::CreateTask
             | Tool::AddComment
             | Tool::ReplyToComment
@@ -4636,8 +4647,8 @@ impl Tool {
             Tool::RunQuery => None,
             // Take node ids, and name relationships, not types.
             Tool::GetNodeContext | Tool::DeleteRelationship | Tool::UpdateRelationship => None,
-            // Takes ids and always makes a task.
-            Tool::CreateQuestionTask => None,
+            // Takes ids and acts on a task or issue.
+            Tool::RequestInput => None,
             // Its own `node_type` is task or issue, a closed pair, not a
             // type the call names out of the types in scope.
             Tool::CreateTask => None,
@@ -4692,8 +4703,8 @@ impl Tool {
             | Tool::DismissConflict
             | Tool::AdoptExistingConflict
             | Tool::MergeConflict => None,
-            // Creates a task of its own; it changes no existing node's type.
-            Tool::CreateQuestionTask => None,
+            // Acts on a task or issue and never changes its type.
+            Tool::RequestInput => None,
             Tool::CreateTask => None,
             // Write a comment, never the node it is on, so the node's type
             // has nothing to hold. delete_comment has its own score bar and
@@ -6887,21 +6898,23 @@ impl GraphToolExecutor {
         ))
     }
 
-    /// Put a question down for a person: a task holding the question, assigned
-    /// to them, blocking the stopped task, in the stopped task's project.
+    /// Mark a stalled task or issue as `needs_input` waiting on a person:
+    /// writes the question under a `## Needs input` heading on the task
+    /// (reusing an existing heading if present), links `waiting_on` to the
+    /// person (replacing any previous one and keeping `assignee` unchanged),
+    /// and sets the task's status to `needs_input`.
     ///
-    /// Both ends are read and checked before anything is written, so a bad id
-    /// refuses with nothing created. A link that then fails removes the task it
-    /// just made, so the call leaves the graph as it found it or as asked.
-    async fn exec_create_question_task(
+    /// Both ends are read and checked before anything is written, so a bad or
+    /// ambiguous id or title leaves the graph untouched.
+    async fn exec_request_input(
         &self,
         tool_call_id: &str,
         args: Value,
     ) -> Result<ToolResult, ToolError> {
-        use nodespace_core::models::CoreNodeType;
+        use nodespace_core::models::{CoreNodeType, TaskStatus, TASK_WAITING_ON};
 
-        const TOOL: &str = "create_question_task";
-        let params: CreateQuestionTaskParams =
+        const TOOL: &str = "request_input";
+        let params: RequestInputParams =
             serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
                 tool: TOOL.to_string(),
                 reason: e.to_string(),
@@ -6919,72 +6932,149 @@ impl GraphToolExecutor {
         let ns = self.node_service()?;
         // Each end must exist and be the kind of node its argument names,
         // checked before anything is written.
-        let owner_id = resolve_node_reference(
+        let person_id = resolve_node_reference(
             &ns,
             TOOL,
-            &params.owner,
-            "owner",
+            &params.waiting_on,
+            "waiting_on",
             CoreNodeType::Person,
             "person",
         )
         .await?;
-        let stopped_id = resolve_node_reference(
-            &ns,
-            TOOL,
-            &params.stopped_task,
-            "stopped_task",
-            CoreNodeType::Task,
-            "task",
-        )
-        .await?;
+        let task_id =
+            resolve_node_reference(&ns, TOOL, &params.task, "task", CoreNodeType::Task, "task")
+                .await?;
 
-        // The stopped task's project, read before writing: the project is the
-        // node that holds the stopped task through `tasks`, and a task has at
-        // most one. A task with none is simply not put in one; a read that
-        // fails is refused, since nothing is written yet and "no project"
-        // must not stand for "could not tell".
-        let project_id = {
-            let related = rel_ops::get_related_nodes(
-                &ns,
-                rel_ops::GetRelatedInput {
-                    node_id: stopped_id.clone(),
-                    relationship_name: "tasks".to_string(),
-                    direction: "in".to_string(),
-                },
-            )
+        // Snapshot any prior `waiting_on` person before writing so a later
+        // failure (such as a Play refusal or version conflict) can restore it.
+        let previous_waiting_on = ns
+            .get_related_nodes(&task_id, TASK_WAITING_ON, "out")
             .await
-            .map_err(|e| ops_error_to_tool(e, TOOL))?
-            .related_nodes;
-            let mut found = None;
-            for node in &related {
-                let (Some(id), Some(node_type)) = (
-                    node.get("id").and_then(Value::as_str),
-                    node.get("nodeType")
-                        .or_else(|| node.get("type"))
-                        .and_then(Value::as_str),
-                ) else {
-                    continue;
-                };
-                let is_project = CoreNodeType::Project.is_exactly(node_type)
-                    || ns
-                        .type_is_a(node_type, CoreNodeType::Project)
-                        .await
-                        .unwrap_or(false);
-                if is_project {
-                    found = Some(id.to_string());
-                    break;
-                }
-            }
-            found
+            .map_err(|e| {
+                ToolError::ExecutionFailed(format!("{TOOL} failed reading waiting_on: {e}"))
+            })?
+            .into_iter()
+            .find(nodespace_core::governance::participates)
+            .map(|node| node.id);
+
+        // Reuse an existing participating direct `## Needs input` header child
+        // (any heading level, any letter case), or create one under the stalled task.
+        let children = ns.get_children(&task_id).await.map_err(|e| {
+            ToolError::ExecutionFailed(format!("{TOOL} failed reading children: {e}"))
+        })?;
+        let existing_header = children.into_iter().find(|child| {
+            nodespace_core::governance::participates(child)
+                && CoreNodeType::Header.is_exactly(&child.node_type)
+                && child
+                    .content
+                    .trim_start_matches('#')
+                    .trim()
+                    .eq_ignore_ascii_case("needs input")
+        });
+        let (header_id, created_header) = match existing_header {
+            Some(header) => (header.id, false),
+            None => (
+                node_ops::create_node(
+                    &ns,
+                    node_ops::CreateNodeInput {
+                        id: None,
+                        node_type: CoreNodeType::Header.as_str().to_string(),
+                        content: "## Needs input".to_string(),
+                        parent_id: Some(task_id.clone()),
+                        position: nodespace_core::services::InsertPositionOwned::End,
+                        properties: json!({}),
+                        collections: Vec::new(),
+                        collection_ids: Vec::new(),
+                        lifecycle_status: None,
+                        relationships: Vec::new(),
+                    },
+                )
+                .await
+                .map_err(|e| ops_error_to_tool(e, TOOL))?
+                .node_id,
+                true,
+            ),
         };
 
-        let created = node_ops::create_node(
+        // Roll back whatever this call created so a failed link or refused
+        // status move never leaves orphaned nodes or stray `waiting_on` links
+        // silently behind. If any cleanup call fails, report the partial state.
+        let rollback = |step: &'static str,
+                        cause: String,
+                        node_to_delete: Option<String>,
+                        revert_waiting_on: bool| {
+            let ns = ns.clone();
+            let task_id = task_id.clone();
+            let person_id = person_id.clone();
+            let previous_waiting_on = previous_waiting_on.clone();
+            async move {
+                let mut leftover = Vec::new();
+                if revert_waiting_on {
+                    let reverted = match previous_waiting_on {
+                        Some(ref prev) if prev == &person_id => true,
+                        Some(ref prev) => rel_ops::create_relationship(
+                            &ns,
+                            rel_ops::CreateRelInput {
+                                source_id: task_id.clone(),
+                                relationship_name: TASK_WAITING_ON.to_string(),
+                                target_id: prev.clone(),
+                                edge_data: None,
+                            },
+                        )
+                        .await
+                        .is_ok(),
+                        None => rel_ops::delete_relationship(
+                            &ns,
+                            rel_ops::DeleteRelInput {
+                                source_id: task_id.clone(),
+                                relationship_name: TASK_WAITING_ON.to_string(),
+                                target_id: person_id.clone(),
+                            },
+                        )
+                        .await
+                        .is_ok(),
+                    };
+                    if !reverted {
+                        leftover.push(format!(
+                            "waiting_on on {} still points to {}",
+                            node_uri(&task_id),
+                            node_uri(&person_id)
+                        ));
+                    }
+                }
+                if let Some(node_id) = node_to_delete {
+                    let removed = node_ops::delete_node(
+                        &ns,
+                        node_ops::DeleteNodeInput {
+                            node_id: node_id.clone(),
+                            version: None,
+                        },
+                    )
+                    .await
+                    .is_ok();
+                    if !removed {
+                        leftover.push(format!(
+                            "created node {} remains in the graph",
+                            node_uri(&node_id)
+                        ));
+                    }
+                }
+                let state = if leftover.is_empty() {
+                    "Nothing was changed.".to_string()
+                } else {
+                    format!("Partial write remains: {}.", leftover.join("; "))
+                };
+                ToolError::ExecutionFailed(format!("{TOOL} failed while {step}: {cause}. {state}"))
+            }
+        };
+
+        let question_node_id = match node_ops::create_node(
             &ns,
             node_ops::CreateNodeInput {
                 id: None,
-                node_type: CoreNodeType::Task.as_str().to_string(),
+                node_type: CoreNodeType::Text.as_str().to_string(),
                 content: question,
-                parent_id: None,
+                parent_id: Some(header_id.clone()),
                 position: nodespace_core::services::InsertPositionOwned::End,
                 properties: json!({}),
                 collections: Vec::new(),
@@ -6994,76 +7084,90 @@ impl GraphToolExecutor {
             },
         )
         .await
-        .map_err(|e| ops_error_to_tool(e, TOOL))?;
-        let question_id = created.node_id;
-
-        let mut links: Vec<(String, &'static str, String, &'static str)> = vec![
-            (
-                owner_id.clone(),
-                "tasks",
-                question_id.clone(),
-                "assigning it",
-            ),
-            (
-                question_id.clone(),
-                "blocks",
-                stopped_id.clone(),
-                "making it block the stopped task",
-            ),
-        ];
-        if let Some(project) = &project_id {
-            links.push((
-                project.clone(),
-                "tasks",
-                question_id.clone(),
-                "putting it in the project",
-            ));
-        }
-        for (source_id, relationship_name, target_id, step) in links {
-            let linked = rel_ops::create_relationship(
-                &ns,
-                rel_ops::CreateRelInput {
-                    source_id,
-                    relationship_name: relationship_name.to_string(),
-                    target_id,
-                    edge_data: None,
-                },
-            )
-            .await;
-            if let Err(e) = linked {
-                let removed = node_ops::delete_node(
-                    &ns,
-                    node_ops::DeleteNodeInput {
-                        node_id: question_id.clone(),
-                        version: None,
-                    },
-                )
-                .await
-                .is_ok();
-                let state = if removed {
-                    "Nothing was created.".to_string()
-                } else {
-                    format!(
-                        "The question task {} was created but is not linked as asked; remove \
-                         it with delete_node before trying again.",
-                        node_uri(&question_id)
-                    )
-                };
-                return Err(ToolError::ExecutionFailed(format!(
-                    "{TOOL} failed while {step}: {e}. {state}"
-                )));
+        {
+            Ok(out) => out.node_id,
+            Err(e) => {
+                let to_delete = created_header.then(|| header_id.clone());
+                return Err(
+                    rollback("writing the question", e.to_string(), to_delete, false).await,
+                );
             }
+        };
+
+        let node_to_delete = if created_header {
+            Some(header_id.clone())
+        } else {
+            Some(question_node_id.clone())
+        };
+
+        // Link `waiting_on` before moving to `needs_input` so the needs-input
+        // Play sees the person who owes the answer. Cardinality One replaces
+        // any previous `waiting_on` person while leaving `assignee` unchanged.
+        if let Err(e) = rel_ops::create_relationship(
+            &ns,
+            rel_ops::CreateRelInput {
+                source_id: task_id.clone(),
+                relationship_name: TASK_WAITING_ON.to_string(),
+                target_id: person_id.clone(),
+                edge_data: None,
+            },
+        )
+        .await
+        {
+            return Err(rollback("linking waiting_on", e.to_string(), node_to_delete, false).await);
+        }
+
+        let current_version = match ns.get_node(&task_id).await {
+            Ok(Some(node)) => node.version,
+            Ok(None) => {
+                return Err(rollback(
+                    "reading the task before status update",
+                    format!("task '{task_id}' disappeared"),
+                    node_to_delete,
+                    true,
+                )
+                .await);
+            }
+            Err(e) => {
+                return Err(rollback(
+                    "reading the task before status update",
+                    e.to_string(),
+                    node_to_delete,
+                    true,
+                )
+                .await);
+            }
+        };
+
+        if let Err(e) = node_ops::update_node(
+            &ns,
+            node_ops::UpdateNodeInput {
+                node_id: task_id.clone(),
+                version: Some(current_version),
+                properties: Some(json!({ "status": TaskStatus::NeedsInput.as_str() })),
+                ..Default::default()
+            },
+        )
+        .await
+        {
+            return Err(rollback(
+                "setting status to needs_input",
+                e.to_string(),
+                node_to_delete,
+                true,
+            )
+            .await);
         }
 
         Ok(ok_result(
             tool_call_id,
             TOOL,
             json!({
-                "id": node_uri(&question_id),
-                "assigned_to": node_uri(&owner_id),
-                "blocks": node_uri(&stopped_id),
-                "project": project_id.as_deref().map(node_uri),
-                "created": true,
+                "id": node_uri(&task_id),
+                "status": TaskStatus::NeedsInput.as_str(),
+                "waiting_on": node_uri(&person_id),
+                "header_id": node_uri(&header_id),
+                "question_id": node_uri(&question_node_id),
             }),
         ))
     }
@@ -8528,7 +8632,7 @@ impl AgentToolExecutor for GraphToolExecutor {
             Tool::RunQuery => self.exec_run_query(&tool_call_id, args).await,
             Tool::GetNodeContext => self.exec_get_node_context(&tool_call_id, args).await,
             Tool::DeleteRelationship => self.exec_delete_relationship(&tool_call_id, args).await,
-            Tool::CreateQuestionTask => self.exec_create_question_task(&tool_call_id, args).await,
+            Tool::RequestInput => self.exec_request_input(&tool_call_id, args).await,
             Tool::CreateTask => self.exec_create_task(&tool_call_id, args).await,
             Tool::AddComment => self.exec_add_comment(&tool_call_id, args).await,
             Tool::ReplyToComment => self.exec_reply_to_comment(&tool_call_id, args).await,

@@ -77,7 +77,9 @@ pub use nodespace_types::{
 
 // The vocabularies of the task and project fields: each type's own status,
 // an issue's (a task's and two more), and the priority scale they share.
-pub use nodespace_types::{IssueStatus, Priority, ProjectStatus, TaskStatus};
+pub use nodespace_types::{
+    IssueStatus, Priority, ProjectStatus, TaskStatus, TASK_AWAITED_BY, TASK_WAITING_ON,
+};
 
 // The closed status vocabularies of the spec and decision types.
 pub use nodespace_types::{DecisionStatus, SpecStatus};

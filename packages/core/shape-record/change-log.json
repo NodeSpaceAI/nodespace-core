@@ -724,6 +724,58 @@
         "affectedData": "Every `comment-reply` node and its `has_child` edge from its comment; the `has_child` edge of any other child of a comment, which 0.3.17 allowed; the `comment-reply` schema node and its type's rows in the type-ancestry and structural-rule tables; the `comment` schema's structure, declaration rows and structural-rule rows. The `title` of each node the step makes a root, where it has none. No reply's id, content, properties, version, times or author links change, a comment's other child keeps its content and its subtree, and no other node is touched.",
         "transformation": "Upgrade step 3 takes each reply out from under its comment, links it `reply_to` that comment, dated when the reply was written, and makes it a `comment`; it fails, leaving the database as it was, when a reply is under no comment. Any other child of a comment is moved to the root with its subtree, since a comment now takes no children. Each node it makes a root that has no title is titled by its text without markdown, as any write that makes a node a root titles it. The step then deletes the `comment-reply` schema and its type's rows, rewrites the `comment` schema's structure and declarations to this build's (its `comment_on` no longer required alone, its new `reply_to`), raising the schema's version, and records the `comment` type as a root with no children."
       }
+    },
+    {
+      "id": "task-needs-input-status",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "schemas.issue.fields.status",
+        "schemas.task.fields.status",
+        "schemas.task.relationships.waiting_on->person/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core task schema gains the core status value `needs_input` (inherited by `issue`, which reads it as `needs_input` at task scope, with both status descriptions updated) and declares the `waiting_on` relationship to one person (reverse `awaited_by`, cardinality one so naming another replaces them). Opening a database creates only the core schemas it lacks and never rewrites an existing schema's core enum values, descriptions or relationship declarations, so an existing database needs upgrade step 3 to take up the new core status and relationship.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The stored `status` field of the core `task` and `issue` schema nodes (preserving any `userValues`, deduplicating `needs_input` if a user had added it) and the relationship declarations of the core `task` schema node. No user task, issue or link is changed or removed.",
+        "transformation": "Upgrade step 3 updates the stored `task` schema's `status` coreValues and description, inserts the `waiting_on` declaration row on the `task` schema where missing, updates the stored `issue` schema's `status` description to match this build, and raises each modified schema node's version."
+      }
+    },
+    {
+      "id": "task-needs-input-play-seeded",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "seeded.7f4e9c21-8b3d-4a65-9e12-5c3a8d1f4b06"
+      ],
+      "area": "seeded_content",
+      "class": "additive",
+      "summary": "The Play \"Require a person to wait on before a task needs input\" ships: rejects moving a task or issue to `needs_input`, or creating one in `needs_input`, while it names nobody in `waiting_on`. A database that holds no such Play gets it created on open; a user can edit or switch it off, and the edit is kept.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": false,
+        "mustNotWaitForDecision": false
+      }
+    },
+    {
+      "id": "waiting-on-you-query-seeded",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "seeded.4b8e2f91-6c3a-4d75-9a21-8e5c1f3b7d04"
+      ],
+      "area": "seeded_content",
+      "class": "additive",
+      "summary": "The saved query \"Waiting on you\" ships: lists every task or issue in `needs_input` whose `waiting_on` names the current person, most urgent first, then oldest first. The built-in skill Answering a Question is attached to it. A database that holds no such query gets it created on open; a user can edit it, and the edit is kept.",
+      "userProducible": true,
+      "seeded": {
+        "aspect": "config",
+        "editedUsersAffected": false,
+        "mustNotWaitForDecision": false
+      }
     }
   ]
 }

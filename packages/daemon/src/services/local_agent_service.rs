@@ -3084,7 +3084,7 @@ fn write_summary_arg(tool: &str) -> Option<&'static [&'static str]> {
         "update_schema" => Some(&["schema_id"]),
         "create_nodes_from_markdown" => Some(&["markdown"]),
         // The question is what a repeat would put down a second time.
-        "create_question_task" => Some(&["question", "content", "title"]),
+        "request_input" => Some(&["question", "content", "title"]),
         // The title is what a repeat would create a second copy of.
         "create_task" => Some(&["title", "content", "name"]),
         // The text is what a repeat would add a second time.
@@ -3833,27 +3833,28 @@ fn terse_write_fact(w: &CompletedWrite) -> Option<String> {
             fact.push('.');
             Some(fact)
         }
-        "create_question_task" => {
+        "request_input" => {
             let id = w.node_id.as_deref()?;
             let named = |keys: &[&str]| {
                 keys.iter()
                     .find_map(|key| args.get(*key).and_then(|v| v.as_str()))
             };
             Some(
-                match (
-                    named(&["owner", "owner_id", "person_id", "assignee_id"]),
-                    named(&[
-                        "stopped_task",
-                        "stopped_task_id",
-                        "task_id",
-                        "blocked_task_id",
-                    ]),
-                ) {
-                    (Some(owner), Some(stopped)) => format!(
-                        "Fact: question task {id} was created, assigned to {owner} and blocking \
-                     task {stopped}."
+                match named(&[
+                    "waiting_on",
+                    "waiting_on_id",
+                    "owner",
+                    "owner_id",
+                    "person_id",
+                ]) {
+                    Some(person) => format!(
+                        "Fact: task {id} was marked needs_input waiting on {person} with the \
+                         question written under its Needs input heading."
                     ),
-                    _ => format!("Fact: question task {id} was created."),
+                    None => format!(
+                        "Fact: task {id} was marked needs_input with the question written under \
+                         its Needs input heading."
+                    ),
                 },
             )
         }

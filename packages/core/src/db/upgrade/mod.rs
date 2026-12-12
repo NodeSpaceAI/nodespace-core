@@ -1838,6 +1838,153 @@ mod tests {
         assert_eq!(under_comment, 0);
     }
 
+    /// Upgrade step 3 adds `needs_input` to the stored `task` schema's
+    /// `status.coreValues`, declares `waiting_on`, updates `issue.status`'s
+    /// description, preserves existing `userValues` (such as `backlog`),
+    /// deduplicates `needs_input` if a user had already added it, and is
+    /// idempotent on a second run.
+    #[tokio::test]
+    async fn step_three_adds_needs_input_preserving_user_values_and_deduplicating() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _fixture) = newest_fixture(&dir);
+        {
+            let conn = connect(&path).await;
+            let raw: String = conn
+                .query("SELECT properties FROM node WHERE id = 'task'", ())
+                .await
+                .unwrap()
+                .next()
+                .await
+                .unwrap()
+                .expect("task schema")
+                .get(0)
+                .unwrap();
+            let mut props: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let status = props["fields"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|f| f["name"] == "status")
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            status.insert(
+                "userValues".to_string(),
+                serde_json::json!([
+                    { "value": "backlog", "label": "Backlog" },
+                    { "value": "needs_input", "label": "Waiting" }
+                ]),
+            );
+            conn.execute(
+                "UPDATE node SET properties = ?1 WHERE id = 'task'",
+                libsql::params![serde_json::to_string(&props).unwrap()],
+            )
+            .await
+            .unwrap();
+        }
+
+        let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+        let upgrade = upgrade_if_needed(&path, &settings)
+            .await
+            .unwrap()
+            .expect("the database is upgraded");
+        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+
+        let conn = connect(&path).await;
+        let task_raw: String = conn
+            .query("SELECT properties FROM node WHERE id = 'task'", ())
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .expect("task schema")
+            .get(0)
+            .unwrap();
+        let task_props: serde_json::Value = serde_json::from_str(&task_raw).unwrap();
+        let status = task_props["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "status")
+            .unwrap();
+        let core_values: Vec<&str> = status["coreValues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["value"].as_str())
+            .collect();
+        assert_eq!(
+            core_values,
+            [
+                "open",
+                "in_progress",
+                "needs_input",
+                "in_review",
+                "done",
+                "cancelled"
+            ]
+        );
+        let user_values: Vec<&str> = status["userValues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["value"].as_str())
+            .collect();
+        assert_eq!(
+            user_values,
+            ["backlog"],
+            "backlog must be preserved while duplicate needs_input is removed"
+        );
+
+        let waiting_on_row = conn
+            .query(
+                "SELECT out_node, reverse_relationship_type FROM relationship \
+                 WHERE in_node = 'task' AND relationship_type = 'waiting_on'",
+                (),
+            )
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .expect("waiting_on declaration on task");
+        assert_eq!(waiting_on_row.get::<String>(0).unwrap(), "person");
+        assert_eq!(waiting_on_row.get::<String>(1).unwrap(), "awaited_by");
+
+        let issue_raw: String = conn
+            .query("SELECT properties FROM node WHERE id = 'issue'", ())
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .expect("issue schema")
+            .get(0)
+            .unwrap();
+        let issue_props: serde_json::Value = serde_json::from_str(&issue_raw).unwrap();
+        let issue_status = issue_props["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "status")
+            .unwrap();
+        assert!(
+            issue_status["description"]
+                .as_str()
+                .unwrap()
+                .contains("needs_input"),
+            "issue status description must be updated"
+        );
+
+        let tx = conn.transaction().await.unwrap();
+        assert_eq!(
+            (STEPS[0].run)(&tx).await.unwrap(),
+            0,
+            "step 3 must be idempotent"
+        );
+    }
+
     async fn title_of(conn: &libsql::Connection, id: &str) -> Option<String> {
         conn.query("SELECT title FROM node WHERE id = ?1", libsql::params![id])
             .await

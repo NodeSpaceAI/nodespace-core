@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "7ca1b1ca9ed61a99a57da27baca417a9989a70d2f348b522c5d4dee7f7a0b4ff",
+  "hash": "0522011738ecd4b97062cbcbdced4528bce7ba0501515bf13f4dfe289351018f",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -1810,7 +1810,7 @@
             }
           ],
           "default": "open",
-          "description": "Current workflow state of the issue. A task's statuses (open, in_progress, in_review, done, cancelled) and two of its own: changes_requested (reviewed, with findings to fix; reads as in_progress on a task) and ready_to_merge (passed review, waiting to land; reads as in_review on a task). The flow is open, in_progress, in_review, back to changes_requested or on to ready_to_merge, then done, which means the change landed.",
+          "description": "Current workflow state of the issue. A task's statuses (open, in_progress, needs_input, in_review, done, cancelled) and two of its own: changes_requested (reviewed, with findings to fix; reads as in_progress on a task) and ready_to_merge (passed review, waiting to land; reads as in_review on a task). The flow is open, in_progress, in_review, back to changes_requested or on to ready_to_merge, then done, which means the change landed; needs_input pauses work while waiting on the person named in waiting_on.",
           "extensible": true,
           "friendlyName": "Status",
           "indexed": true,
@@ -2535,6 +2535,10 @@
               "value": "in_progress"
             },
             {
+              "label": "Needs Input",
+              "value": "needs_input"
+            },
+            {
               "label": "In Review",
               "value": "in_review"
             },
@@ -2548,7 +2552,7 @@
             }
           ],
           "default": "open",
-          "description": "Current workflow state of the task: open (not started), in_progress (actively being worked), in_review (the work is finished and waiting on review, typically an open pull request), done (completed), or cancelled (abandoned, not completed). Drives board columns and completion rollups — a task counts toward \"done\" totals only when this equals done.",
+          "description": "Current workflow state of the task: open (not started), in_progress (actively being worked), needs_input (cannot go on without an answer from the person named in waiting_on), in_review (the work is finished and waiting on review, typically an open pull request), done (completed), or cancelled (abandoned, not completed). Drives board columns and completion rollups — a task counts toward \"done\" totals only when this equals done.",
           "extensible": true,
           "friendlyName": "Status",
           "indexed": true,
@@ -2588,6 +2592,15 @@
           "reverseCardinality": "many",
           "reverseName": "related_from",
           "targetType": "task"
+        },
+        "waiting_on->person/out": {
+          "cardinality": "one",
+          "description": "The person whose answer this task cannot go on without. Names one person: naming another replaces them. Distinct from assignee, who does the work.",
+          "direction": "out",
+          "name": "waiting_on",
+          "reverseCardinality": "many",
+          "reverseName": "awaited_by",
+          "targetType": "person"
         }
       },
       "schemaVersion": 1
@@ -3154,6 +3167,13 @@
       "nodeType": "query",
       "tier": "system"
     },
+    "4b8e2f91-6c3a-4d75-9a21-8e5c1f3b7d04": {
+      "configVersion": "afdb8fccb35b8a424d484a2b8cb70c1690a903bb935ad51bbc940d4247018221",
+      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "key": "Waiting on you",
+      "nodeType": "query",
+      "tier": "system"
+    },
     "54159daf-f37d-47f9-a337-bf644d1f0db2": {
       "configVersion": "f8155692e288694543cb9660a57dc97ae8d89994fb05a5e628480a70836902a7",
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -3180,6 +3200,13 @@
       "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "key": "Changes requested",
       "nodeType": "query",
+      "tier": "system"
+    },
+    "7f4e9c21-8b3d-4a65-9e12-5c3a8d1f4b06": {
+      "configVersion": "195b6d7ffb6e2007372b6fcbe12cb96119d240ce246a6a3f205792e7bff84fab",
+      "guidanceVersion": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "key": "Require a person to wait on before a task needs input",
+      "nodeType": "play",
       "tier": "system"
     },
     "89fb15bf-3d72-4df6-a718-8f733221c5a5": {
