@@ -14,6 +14,10 @@
  *
  * ## Prerequisites (one-time)
  *
+ *   bun run setup:windows-build  # installs whatever below is missing
+ *
+ * The tools it installs, for reference:
+ *
  *   brew install llvm            # clang-cl, the cross-compiler cargo-xwin uses
  *   brew install lld             # lld-link -- split out of the llvm formula
  *                                 # (see the llvm-prereq check below)
@@ -64,8 +68,16 @@
 import { $ } from 'bun';
 import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  TARGET,
+  describeMissing,
+  missingPrerequisiteList,
+  type PrereqFacts,
+} from './windows-build-prereqs';
 
-export const TARGET = 'x86_64-pc-windows-msvc';
+export type { PrereqFacts };
+
+export { TARGET };
 const WORKSPACE_ROOT = join(import.meta.dir, '..');
 const DESKTOP_APP_DIR = join(WORKSPACE_ROOT, 'packages', 'desktop-app');
 const BIN_DIR = join(DESKTOP_APP_DIR, 'src-tauri', 'binaries');
@@ -106,78 +118,13 @@ async function llvmBinDir(): Promise<string | null> {
   }
 }
 
-/** Raw facts `checkPrerequisites` probes for -- kept separate from the pure
- * problem-list logic below (`missingPrerequisites`) so that logic is
- * testable with synthetic input, without shelling out to `which`/`brew`/
- * `rustup` in a test run. */
-export interface PrereqFacts {
-  hasCargoXwin: boolean;
-  hasLlvm: boolean;
-  hasLldLink: boolean;
-  hasNinja: boolean;
-  hasMakensis: boolean;
-  /** `null` means rustup itself isn't installed/runnable, which is a
-   * different problem than "installed but missing the target". */
-  installedRustTargets: string[] | null;
-}
-
 /**
  * Actionable problem descriptions for every missing prerequisite in
- * `facts`, empty when all are present. Pure -- see `checkPrerequisites` for
+ * `facts`, empty when all are present. Pure -- see `probePrerequisites` for
  * the actual `which`/`brew`/`rustup` probing this consumes.
  */
 export function missingPrerequisites(facts: PrereqFacts): string[] {
-  const problems: string[] = [];
-
-  if (!facts.hasCargoXwin) {
-    problems.push(
-      'cargo-xwin is not installed.\n' + '    Install with: cargo install --locked cargo-xwin',
-    );
-  }
-
-  if (!facts.hasLlvm) {
-    problems.push(
-      'llvm (clang-cl) is not installed, or not installed via Homebrew.\n' +
-        '    Install with: brew install llvm',
-    );
-  }
-
-  // lld-link: Homebrew's llvm formula no longer bundles LLD ("LLD and LLDB
-  // are now provided in separate formulae" per `brew info llvm`) -- it must
-  // be installed on its own, and cargo-xwin's linker step (-fuse-ld=lld-link)
-  // needs it on PATH.
-  if (!facts.hasLldLink) {
-    problems.push('lld-link is not installed.\n' + '    Install with: brew install lld');
-  }
-
-  // ninja: llama-cpp-sys-2's build.rs sets CMAKE_GENERATOR=Ninja
-  // unconditionally when cross-compiling (see this script's module doc) --
-  // there is no fallback to Unix Makefiles, so a configure with no ninja on
-  // PATH fails immediately with "CMake was unable to find a build program".
-  if (!facts.hasNinja) {
-    problems.push('ninja is not installed.\n' + '    Install with: brew install ninja');
-  }
-
-  // makensis: Tauri's NSIS bundler shells out to `makensis` to actually
-  // produce the installer .exe from the compiled binary -- the Rust build
-  // can succeed completely and this still fails at the very last step
-  // ("failed to run command makensis.exe: No such file or directory") if
-  // it's missing. Homebrew's formula for it is named `makensis`, not
-  // `nsis` (the NSIS project's own name) -- easy to search for the wrong
-  // thing.
-  if (!facts.hasMakensis) {
-    problems.push('makensis (NSIS) is not installed.\n' + '    Install with: brew install makensis');
-  }
-
-  if (facts.installedRustTargets === null) {
-    problems.push('rustup is not installed or not on PATH.\n' + '    Install from: https://rustup.rs');
-  } else if (!facts.installedRustTargets.includes(TARGET)) {
-    problems.push(
-      `Rust target ${TARGET} is not installed.\n` + `    Install with: rustup target add ${TARGET}`,
-    );
-  }
-
-  return problems;
+  return missingPrerequisiteList(facts).map(describeMissing);
 }
 
 interface PrereqResult {
@@ -185,9 +132,8 @@ interface PrereqResult {
   llvmBin: string | null;
 }
 
-async function checkPrerequisites(): Promise<PrereqResult> {
-  const llvmBin = await llvmBinDir();
-
+/** Probes the machine for each prerequisite. */
+export async function probePrerequisites(): Promise<PrereqFacts> {
   let installedRustTargets: string[] | null = null;
   try {
     const output = await $`rustup target list --installed`.quiet().text();
@@ -196,19 +142,27 @@ async function checkPrerequisites(): Promise<PrereqResult> {
     installedRustTargets = null;
   }
 
-  const problems = missingPrerequisites({
+  return {
     hasCargoXwin: await commandExists('cargo-xwin'),
-    hasLlvm: llvmBin !== null,
+    hasLlvm: (await llvmBinDir()) !== null,
     hasLldLink: await commandExists('lld-link'),
     hasNinja: await commandExists('ninja'),
     hasMakensis: await commandExists('makensis'),
     installedRustTargets,
-  });
+  };
+}
+
+async function checkPrerequisites(): Promise<PrereqResult> {
+  const llvmBin = await llvmBinDir();
+  const problems = missingPrerequisites(await probePrerequisites());
 
   if (problems.length > 0) {
     console.error('error: missing prerequisites for `bun run build:windows:quick`:\n');
     for (const problem of problems) console.error(`  - ${problem}\n`);
-    console.error('See the local-builds development doc for the full prerequisite list.');
+    console.error(
+      'Install the missing tools with: bun run setup:windows-build\n' +
+        '(the build itself never installs anything; installing needs your confirmation).',
+    );
     return { ok: false, llvmBin };
   }
 
