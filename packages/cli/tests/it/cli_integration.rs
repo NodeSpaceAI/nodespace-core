@@ -6492,12 +6492,12 @@ async fn node_property_sets_reads_and_clears_a_link() {
         &mut client,
         create(vec![(
             "website".into(),
-            serde_json::json!("https://acme.example"),
+            serde_json::json!("acme.example"),
         )]),
         true,
     )
     .await
-    .expect_err("a bare URL is not a link");
+    .expect_err("a string that is not an absolute URL is not a link");
     assert!(
         format!("{err:?}").contains("Link field 'website'"),
         "unexpected error: {err:?}"
