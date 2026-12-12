@@ -308,10 +308,11 @@ async fn own_path_entry_present(home: &Path) -> bool {
     }
 }
 
-/// Whether `nodespace` resolves on a shell PATH approximated by
-/// [`skill_setup::check_cli_on_path`] (the system PATH plus the usual
-/// per-user bin directories, not the user's own rc files). Runs the CLI, so it
-/// is kept off the async worker threads.
+/// Whether `nodespace` resolves where [`skill_setup::check_cli_on_path`]
+/// looks: on macOS and Linux the system PATH plus the usual per-user bin
+/// directories (not the user's own rc files), on Windows the machine and user
+/// `Path` in the registry. The probe blocks, so it is kept off the async
+/// worker threads.
 async fn cli_resolves_on_path() -> bool {
     skill_setup::check_cli_on_path_async().await
 }
@@ -375,7 +376,8 @@ pub async fn get_skill_setup_status(
 }
 
 /// Remove the NodeSpace PATH export from every rc file it may have been
-/// written to, or on Windows the CLI directory from the user `Path`. Updates the `path_configured` flag in config.json.
+/// written to, or on Windows the CLI directory from the user `Path`. Updates
+/// the `path_configured` flag in config.json.
 #[tauri::command]
 pub async fn remove_from_path() -> Result<(), String> {
     let home = dirs::home_dir().ok_or("Could not determine home directory")?;

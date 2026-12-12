@@ -342,7 +342,8 @@ pub fn check_cli_on_path() -> bool {
 }
 
 /// [`check_cli_on_path`] on the blocking thread pool, for callers on an async
-/// task: the two subprocess spawns must not hold a runtime worker thread.
+/// task: its subprocess spawns (macOS, Linux) or registry reads (Windows) must
+/// not hold a runtime worker thread.
 pub async fn check_cli_on_path_async() -> bool {
     run_blocking_bool(check_cli_on_path).await
 }

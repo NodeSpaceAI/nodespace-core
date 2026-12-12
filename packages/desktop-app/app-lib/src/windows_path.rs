@@ -113,7 +113,7 @@ mod registry {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ,
@@ -140,49 +140,41 @@ mod registry {
         let name = wide("Path");
         let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
         let mut kind: REG_VALUE_TYPE = 0;
+        // The first read gives the size when the value does not fit; a value
+        // that grows between two reads (another program writing it) is read
+        // again at its new size.
         let mut bytes: u32 = 0;
-        // SAFETY: the key and value names are NUL-terminated UTF-16 buffers
-        // that outlive the call, and a null data pointer asks for the size.
-        let status = unsafe {
-            RegGetValueW(
-                root,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                flags,
-                &mut kind,
-                std::ptr::null_mut(),
-                &mut bytes,
-            )
-        };
-        if status == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
+        for _ in 0..3 {
+            let mut buffer = vec![0u16; (bytes as usize).div_ceil(2) + 1];
+            let mut size = (buffer.len() * 2) as u32;
+            // SAFETY: the key and value names are NUL-terminated UTF-16
+            // buffers and `buffer` holds `size` bytes; all outlive the call.
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    subkey.as_ptr(),
+                    name.as_ptr(),
+                    flags,
+                    &mut kind,
+                    buffer.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => {
+                    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                    return Ok(Some((String::from_utf16_lossy(&buffer[..len]), kind)));
+                }
+                ERROR_FILE_NOT_FOUND => return Ok(None),
+                ERROR_MORE_DATA => bytes = size,
+                _ => {
+                    return Err(format!(
+                        "Could not read Path from the registry (error {status})"
+                    ))
+                }
+            }
         }
-        if status != ERROR_SUCCESS {
-            return Err(format!(
-                "Could not read Path from the registry (error {status})"
-            ));
-        }
-        let mut buffer = vec![0u16; (bytes as usize).div_ceil(2) + 1];
-        let mut bytes = (buffer.len() * 2) as u32;
-        // SAFETY: `buffer` holds `bytes` bytes and outlives the call.
-        let status = unsafe {
-            RegGetValueW(
-                root,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                flags,
-                &mut kind,
-                buffer.as_mut_ptr().cast(),
-                &mut bytes,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(format!(
-                "Could not read Path from the registry (error {status})"
-            ));
-        }
-        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-        Ok(Some((String::from_utf16_lossy(&buffer[..len]), kind)))
+        Err("Could not read Path from the registry: it kept changing while read".to_string())
     }
 
     /// `value` with its `%NAME%` references expanded from this process's
