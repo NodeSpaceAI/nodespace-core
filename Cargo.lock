@@ -3608,6 +3608,8 @@ dependencies = [
  "plist",
  "regex",
  "serde_json",
+ "serde_yaml_ng",
+ "sha2",
  "shell-words",
  "tempfile",
  "tokio",

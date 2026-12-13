@@ -673,3 +673,28 @@ fn cli_prints_the_workspace_version_the_skill_is_stamped_with() {
         "the CLI version must be the workspace version"
     );
 }
+
+/// The skill the MCP server serves tells a client that makes only web links
+/// clickable to name a node by its title and raw `nodespace://<full id>` in
+/// code formatting.
+#[test]
+fn skill_md_names_a_node_by_a_copyable_id_where_only_web_links_are_clickable() {
+    let skill = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../skill/SKILL.md"),
+    )
+    .expect("read SKILL.md");
+    assert!(
+        skill.contains("Where only web links are clickable")
+            && skill.contains("its raw `nodespace://<full id>` in code formatting"),
+        "SKILL.md must say how to name a node where only web links are clickable"
+    );
+}
+
+/// The MCP `INSTRUCTIONS` carry the same rule for a desktop chat client.
+#[test]
+fn mcp_instructions_name_a_node_by_a_copyable_id() {
+    let instructions = nodespace_cli::commands::mcp::INSTRUCTIONS;
+    assert!(instructions.contains("makes only web links clickable"));
+    assert!(instructions
+        .contains("its title followed by its raw `nodespace://<full id>` in code formatting"));
+}

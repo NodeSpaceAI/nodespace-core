@@ -104,6 +104,10 @@ use tokio::process::Command as ChildCommand;
 /// negotiate.
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+/// The MCP Skills extension (SEP-2640) this server declares, so a client that
+/// supports it offers the bundled NodeSpace skill beside the passthrough tool.
+const SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
+
 /// The one tool this server exposes. `pub` so `packages/skill/SKILL.md`'s
 /// "Reaching NodeSpace" section (its MCP passthrough entry) can be tested against this
 /// value directly (`packages/cli/tests/it/skill_md_generation.rs`) rather than a
@@ -133,6 +137,10 @@ NodeSpace is a knowledge graph on this machine that holds the user's work: the p
 ## Skills in the graph: list them first
 
 No skill list is given to you, so read it yourself. Your first call to the tool in a conversation is `skill list`: it prints every skill in the graph with what it is for. Before work that one of them covers, fetch it and follow it: `skill get <id>` with the id the list shows, `skill get "<title>"` by its exact title when you have no id, or `skill find "<what you are about to do>"` when you are not sure which applies. Create, change or delete nothing in NodeSpace until you have done so, and do not guess at a command from its name: the types, fields and procedures here are this workspace's own.
+
+## Naming a node to the user
+
+A chat client such as this one makes only web links clickable, so a `nodespace://` link would show as plain text. Name a node by its title followed by its raw `nodespace://<full id>` in code formatting, for the user to copy: Login times out `nodespace://4f2a9c1e-7b3d-4e8a-9c21-5d6f0a1b2c3d`. A command takes the plain id, never the link.
 
 ## Confirmation rules
 
@@ -649,6 +657,24 @@ async fn handle_message(line: &str, exe: &Path, sock: &Path) -> Option<Value> {
                 &format!("Internal error: passthrough tool schema failed validation: {msg}"),
             ),
         }),
+        "skills/list" => id.map(|id| success_response(id, skills_list_result())),
+        "skills/get" => {
+            let id = id?;
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            Some(match skills_get_result(&params) {
+                Ok(result) => success_response(id, result),
+                Err(msg) => error_response(id, -32602, &msg),
+            })
+        }
+        "resources/list" => id.map(|id| success_response(id, resources_list_result())),
+        "resources/read" => {
+            let id = id?;
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            Some(match resources_read_result(&params) {
+                Ok(result) => success_response(id, result),
+                Err(msg) => error_response(id, -32602, &msg),
+            })
+        }
         "tools/call" => {
             let id = id?;
             let params = request.get("params").cloned().unwrap_or(Value::Null);
@@ -685,10 +711,166 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
 fn initialize_result() -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {"tools": {}},
+        "capabilities": {
+            "tools": {},
+            "resources": {},
+            "extensions": {(SKILLS_EXTENSION): {}},
+        },
         "serverInfo": {"name": "nodespace", "version": env!("CARGO_PKG_VERSION")},
         "instructions": INSTRUCTIONS,
     })
+}
+
+/// The bundled `nodespace` skill as the MCP Skills extension serves it: its
+/// `SKILL.md` and every file under `references/`, read from the staged skill
+/// build the coding agents install from, so the two cannot drift.
+struct ServedSkill {
+    frontmatter: Value,
+    /// `(uri, bytes)` of each file, `SKILL.md` first.
+    files: Vec<(String, Vec<u8>)>,
+}
+
+/// URI prefix of every file of the served skill.
+const SKILL_URI_PREFIX: &str = "skill://nodespace/";
+
+fn collect_reference_files(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = read.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let rel = format!("{rel}/{name}");
+        if path.is_dir() {
+            collect_reference_files(&path, &rel, out);
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            // A text resource is served as text, so a file that is not UTF-8
+            // is left out rather than altered.
+            if std::str::from_utf8(&bytes).is_ok() {
+                out.push((format!("{SKILL_URI_PREFIX}{rel}"), bytes));
+            }
+        }
+    }
+}
+
+/// The YAML front matter of a `SKILL.md`, as JSON.
+fn parse_frontmatter(markdown: &str) -> Option<Value> {
+    let rest = markdown.strip_prefix("---\n")?;
+    let end = rest.find("\n---")?;
+    serde_yaml_ng::from_str::<Value>(&rest[..end]).ok()
+}
+
+/// Loads the skill from `root`, the staged skill directory. `None` when there
+/// is no `SKILL.md` with front matter there, such as a build with no staged
+/// skill.
+fn load_served_skill(root: &Path) -> Option<ServedSkill> {
+    let skill_md = std::fs::read(root.join("SKILL.md")).ok()?;
+    let frontmatter = parse_frontmatter(std::str::from_utf8(&skill_md).ok()?)?;
+    let mut files = vec![(format!("{SKILL_URI_PREFIX}SKILL.md"), skill_md)];
+    collect_reference_files(&root.join("references"), "references", &mut files);
+    Some(ServedSkill { frontmatter, files })
+}
+
+fn served_skill() -> Option<ServedSkill> {
+    load_served_skill(&super::skill::bundled_skill_root()?)
+}
+
+fn skill_entry(skill: &ServedSkill) -> Value {
+    use sha2::{Digest, Sha256};
+    let resources: Vec<Value> = skill
+        .files
+        .iter()
+        .map(|(uri, bytes)| {
+            let digest: String = Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            json!({"uri": uri, "digest": format!("sha256:{digest}"), "size": bytes.len()})
+        })
+        .collect();
+    json!({
+        "uri": format!("{SKILL_URI_PREFIX}SKILL.md"),
+        "frontmatter": skill.frontmatter,
+        "resources": resources,
+    })
+}
+
+fn skills_list_result_for(skill: Option<&ServedSkill>) -> Value {
+    let skills: Vec<Value> = skill.map(skill_entry).into_iter().collect();
+    json!({"resultType": "complete", "skills": skills})
+}
+
+fn skills_list_result() -> Value {
+    skills_list_result_for(served_skill().as_ref())
+}
+
+fn skills_get_result_for(skill: Option<&ServedSkill>, params: &Value) -> Result<Value, String> {
+    let uri = params
+        .get("uri")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Invalid params: skills/get needs a string `uri`".to_string())?;
+    match skill {
+        Some(skill) if uri == format!("{SKILL_URI_PREFIX}SKILL.md") => {
+            Ok(json!({"resultType": "complete", "skill": skill_entry(skill)}))
+        }
+        _ => Err(format!("Invalid params: unknown skill {uri}")),
+    }
+}
+
+fn skills_get_result(params: &Value) -> Result<Value, String> {
+    skills_get_result_for(served_skill().as_ref(), params)
+}
+
+fn resource_mime(uri: &str) -> &'static str {
+    if uri.ends_with(".md") {
+        "text/markdown"
+    } else {
+        "text/plain"
+    }
+}
+
+fn resources_list_result_for(skill: Option<&ServedSkill>) -> Value {
+    let resources: Vec<Value> = skill
+        .map(|s| {
+            s.files
+                .iter()
+                .map(|(uri, _)| {
+                    json!({
+                        "uri": uri,
+                        "name": uri.trim_start_matches(SKILL_URI_PREFIX),
+                        "mimeType": resource_mime(uri),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"resources": resources})
+}
+
+fn resources_list_result() -> Value {
+    resources_list_result_for(served_skill().as_ref())
+}
+
+fn resources_read_result_for(skill: Option<&ServedSkill>, params: &Value) -> Result<Value, String> {
+    let uri = params
+        .get("uri")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Invalid params: resources/read needs a string `uri`".to_string())?;
+    let bytes = skill
+        .and_then(|s| s.files.iter().find(|(u, _)| u == uri))
+        .map(|(_, b)| b)
+        .ok_or_else(|| format!("Invalid params: unknown resource {uri}"))?;
+    let text = String::from_utf8(bytes.clone()).map_err(|e| e.to_string())?;
+    Ok(json!({"contents": [{"uri": uri, "mimeType": resource_mime(uri), "text": text}]}))
+}
+
+fn resources_read_result(params: &Value) -> Result<Value, String> {
+    resources_read_result_for(served_skill().as_ref(), params)
 }
 
 /// Builds the `tools/list` response, running the tool's `inputSchema`
@@ -2042,7 +2224,7 @@ mod tests {
     #[tokio::test]
     async fn handle_message_unknown_method_is_method_not_found() {
         let response = handle_message(
-            r#"{"jsonrpc":"2.0","id":7,"method":"resources/list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"method":"prompts/list","params":{}}"#,
             Path::new("/bin/true"),
             Path::new("/tmp/daemon.sock"),
         )
@@ -2179,5 +2361,104 @@ mod process_tests {
         let result = run_child(Path::new("/bin/cat"), &[], Duration::from_secs(5)).await;
         assert_eq!(result["isError"], false);
         assert_eq!(result["content"][0]["text"], "");
+    }
+
+    fn staged_skill(dir: &Path) {
+        std::fs::create_dir_all(dir.join("references/nested")).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: nodespace\ndescription: Use NodeSpace.\nmetadata:\n  skill_digest: abc\n---\n# Body\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("references/cli.md"), "# CLI\n").unwrap();
+        std::fs::write(dir.join("references/nested/more.md"), "more").unwrap();
+    }
+
+    #[test]
+    fn the_server_declares_the_skills_extension_and_the_resources_capability() {
+        let result = initialize_result();
+        assert!(result["capabilities"]["extensions"][SKILLS_EXTENSION].is_object());
+        assert!(result["capabilities"]["resources"].is_object());
+        assert_eq!(result["capabilities"]["tools"], json!({}));
+    }
+
+    #[test]
+    fn skills_list_names_the_skill_with_each_files_uri_digest_and_size() {
+        let dir = tempfile::tempdir().unwrap();
+        staged_skill(dir.path());
+        let skill = load_served_skill(dir.path()).unwrap();
+        let list = skills_list_result_for(Some(&skill));
+        let entry = &list["skills"][0];
+        assert_eq!(entry["uri"], "skill://nodespace/SKILL.md");
+        assert_eq!(entry["frontmatter"]["name"], "nodespace");
+        assert_eq!(entry["frontmatter"]["metadata"]["skill_digest"], "abc");
+        let resources = entry["resources"].as_array().unwrap();
+        let uris: Vec<&str> = resources
+            .iter()
+            .map(|r| r["uri"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            uris,
+            [
+                "skill://nodespace/SKILL.md",
+                "skill://nodespace/references/cli.md",
+                "skill://nodespace/references/nested/more.md",
+            ]
+        );
+        // sha256("# CLI\n")
+        let cli = &resources[1];
+        assert_eq!(cli["size"], 6);
+        let digest = cli["digest"].as_str().unwrap();
+        assert!(
+            digest.starts_with("sha256:") && digest.len() == 7 + 64,
+            "{digest}"
+        );
+        assert_ne!(resources[0]["digest"], cli["digest"]);
+    }
+
+    #[test]
+    fn resources_read_returns_each_file_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        staged_skill(dir.path());
+        let skill = load_served_skill(dir.path()).unwrap();
+        for (uri, rel) in [
+            ("skill://nodespace/SKILL.md", "SKILL.md"),
+            ("skill://nodespace/references/cli.md", "references/cli.md"),
+            (
+                "skill://nodespace/references/nested/more.md",
+                "references/nested/more.md",
+            ),
+        ] {
+            let read = resources_read_result_for(Some(&skill), &json!({"uri": uri})).unwrap();
+            assert_eq!(
+                read["contents"][0]["text"].as_str().unwrap().as_bytes(),
+                std::fs::read(dir.path().join(rel)).unwrap().as_slice()
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_skill_or_resource_is_an_invalid_params_error_and_no_skill_lists_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        staged_skill(dir.path());
+        let skill = load_served_skill(dir.path()).unwrap();
+        let params = json!({"uri": "skill://other/SKILL.md"});
+        assert!(skills_get_result_for(Some(&skill), &params).is_err());
+        assert!(resources_read_result_for(Some(&skill), &params).is_err());
+        assert!(
+            skills_get_result_for(None, &json!({"uri": "skill://nodespace/SKILL.md"})).is_err()
+        );
+        assert_eq!(skills_list_result_for(None)["skills"], json!([]));
+        assert!(
+            skills_get_result_for(Some(&skill), &json!({"uri": "skill://nodespace/SKILL.md"}))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_skill_with_no_front_matter_is_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("SKILL.md"), "# no front matter").unwrap();
+        assert!(load_served_skill(dir.path()).is_none());
     }
 }

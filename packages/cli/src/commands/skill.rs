@@ -1372,6 +1372,31 @@ fn compiled_installer_beside(exe: &Path) -> Option<Installer> {
     installer_in_dir(&bundle_dir)
 }
 
+/// The staged skill the desktop app and the installer ship (`SKILL.md` with its
+/// front matter, and `references/`): the `skill/` directory beside the running
+/// executable or in an app bundle's resources. A debug build also reads the
+/// directory `bun run build:skill` stages in the source checkout. `None` when
+/// no skill is staged.
+pub(crate) fn bundled_skill_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut dirs = exe_dirs(&exe);
+    if let Some(bundle_dir) =
+        recorded_bundle_exe(&exe).and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        dirs.push(bundle_dir);
+    }
+    let found = dirs
+        .iter()
+        .flat_map(|dir| resource_root_candidates(dir))
+        .find(|root| root.join("SKILL.md").exists());
+    if found.is_some() || !cfg!(debug_assertions) {
+        return found;
+    }
+    let staged =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop-app/src-tauri/resources/skill");
+    staged.join("SKILL.md").exists().then_some(staged)
+}
+
 /// The not-found message: the directories searched on this machine and what
 /// to do. `source_script` is the dev-checkout script path, mentioned only
 /// when it exists or in a debug build -- never a build-time path in release.

@@ -817,3 +817,116 @@ async fn mcp_install_status_uninstall_round_trip_needs_no_daemon() {
         String::from_utf8_lossy(&status_after_uninstall.stdout)
     );
 }
+
+/// With a skill staged beside the executable (as an install lays it down), the
+/// real server declares the skills extension, lists the skill with each file's
+/// digest and size, serves each file byte for byte, and refuses an unknown uri
+/// with -32602. The passthrough tool is unchanged.
+#[tokio::test]
+async fn mcp_serves_the_staged_skill_through_the_skills_extension() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(bin_dir.join("skill/references")).unwrap();
+    let exe = bin_dir.join("nodespace");
+    std::fs::copy(env!("CARGO_BIN_EXE_nodespace"), &exe).expect("copy the binary");
+    let skill_md = "---\nname: nodespace\ndescription: Use NodeSpace.\n---\n# Skill\n\nName a node by its title and its raw `nodespace://<full id>` in code formatting.\n";
+    let cli_md = "# CLI reference\n";
+    std::fs::write(bin_dir.join("skill/SKILL.md"), skill_md).unwrap();
+    std::fs::write(bin_dir.join("skill/references/cli.md"), cli_md).unwrap();
+
+    let home = isolated_home();
+    let mut command = Command::new(&exe);
+    command
+        .arg("--socket")
+        .arg(dir.path().join("no-such-daemon.sock"))
+        .arg("mcp")
+        .env("HOME", home.path())
+        .env_remove("NODESPACE_HOME")
+        .env_remove("NODESPACE_DATABASE");
+    let mut child = spawn_server(command);
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let init = send_and_read(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+    )
+    .await;
+    assert!(
+        init["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/skills"].is_object()
+    );
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+
+    let list = send_and_read(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "skills/list", "params": {}}),
+    )
+    .await;
+    let skills = list["result"]["skills"].as_array().expect("skills");
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0]["uri"], "skill://nodespace/SKILL.md");
+    assert_eq!(skills[0]["frontmatter"]["name"], "nodespace");
+    for (resource, bytes) in skills[0]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([skill_md, cli_md])
+    {
+        let hex: String = Sha256::digest(bytes.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(resource["digest"], format!("sha256:{hex}"));
+        assert_eq!(resource["size"], bytes.len());
+        let read = send_and_read(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": resource["uri"]}}),
+        )
+        .await;
+        assert_eq!(read["result"]["contents"][0]["text"], bytes);
+    }
+
+    let get = send_and_read(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc": "2.0", "id": 4, "method": "skills/get", "params": {"uri": "skill://nodespace/SKILL.md"}}),
+    )
+    .await;
+    assert_eq!(get["result"]["skill"]["uri"], "skill://nodespace/SKILL.md");
+    let text = send_and_read(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "skill://nodespace/SKILL.md"}}),
+    )
+    .await;
+    assert!(text["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("raw `nodespace://<full id>`"));
+
+    for method in ["skills/get", "resources/read"] {
+        let unknown = send_and_read(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc": "2.0", "id": 6, "method": method, "params": {"uri": "skill://nope/SKILL.md"}}),
+        )
+        .await;
+        assert_eq!(unknown["error"]["code"], -32602, "{method}");
+    }
+
+    let tools = send_and_read(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": {}}),
+    )
+    .await;
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+
+    drop(stdin);
+    wait_for_clean_exit(child).await;
+}
