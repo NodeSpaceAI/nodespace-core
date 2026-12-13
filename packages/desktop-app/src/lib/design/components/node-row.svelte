@@ -128,8 +128,10 @@
 
   <!-- Node viewer with stable component references - all nodes use plugin registry -->
   {#if loadedNodeComponent}
-    <!-- Keyed on the id: the component takes this row's RowNode once, at mount (rowNodeFor) -->
-    {#key `${id}-${row.nodeType}`}
+    <!-- Keyed on the id, not the type: the component takes this row's RowNode once, at mount
+         (rowNodeFor), and every core type is the same component, so a type change keeps
+         the textarea mounted. -->
+    {#key id}
       {@const NodeComponent = loadedNodeComponent as typeof BaseNode}
       <NodeComponent
         nodeId={id}
@@ -156,7 +158,7 @@
         ? node.title
         : (pluginRegistry.getTitleTemplate(node.nodeType) ?? '')
       : undefined}
-    {#key `${id}-${node.nodeType}`}
+    {#key id}
       <BaseNode
         nodeId={id}
         nodeType={node.nodeType}

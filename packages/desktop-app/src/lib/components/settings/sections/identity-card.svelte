@@ -111,7 +111,7 @@
 
   // Settings renders inside a pane's tab (`settings-pane.svelte` under a
   // `type: 'settings'` tab in pane-content.svelte), so the same `paneId`
-  // context every node component reads (e.g. task-node.svelte) is set by
+  // context every node component reads (e.g. node-surface.svelte) is set by
   // an ancestor here too — this is the pane the "Edit identity" link was
   // clicked from, not necessarily the currently-active one.
   const sourcePaneId = getContext<string>('paneId') ?? DEFAULT_PANE_ID;
@@ -123,7 +123,7 @@
   );
 
   /** Open the local person node — same click-vs-modifier convention as
-   *  task-node.svelte's "Open" button and node-row.svelte's openEntity:
+   *  node-surface.svelte's "Open" button and node-row.svelte's openEntity:
    *  a plain click opens it in the other pane (splitting one if needed),
    *  Cmd/Ctrl+click opens a new tab in this pane instead. */
   function openIdentity(event: MouseEvent) {

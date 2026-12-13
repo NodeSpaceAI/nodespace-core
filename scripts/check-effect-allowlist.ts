@@ -178,24 +178,28 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
   },
   { file: `${L}components/viewers/query-node-viewer.svelte`, effects: [{ drives: PIN }] },
   {
-    file: `${L}design/components/code-block-node.svelte`,
+    file: `${L}design/components/code-block-extras.svelte`,
     effects: [
-      { drives: "DOM: sets the mermaid diagram container's innerHTML" },
       { drives: "DOM: sets the mermaid preview container's innerHTML" },
       { drives: "async render subsystem (CodeBlockRenderer: syntax highlighting, mermaid), which keeps the result in its own state" },
       { drives: "async render subsystem and its debounce timer: renders or clears the mermaid preview while editing" },
       { drives: "document listener: a click handler that closes the language dropdown, removed on cleanup" },
     ],
   },
+  {
+    file: `${L}design/components/code-block-view.svelte`,
+    effects: [{ drives: "DOM: sets the mermaid diagram container's innerHTML" }],
+  },
   { file: `${L}design/components/node-ref-inline.svelte`, effects: [{ drives: PIN }] },
   {
-    file: `${L}design/components/table-node.svelte`,
+    file: `${L}design/components/table-extras.svelte`,
     effects: [{ drives: "DOM: sets the editing textarea's height to the table view's height" }],
   },
   {
     file: `${L}design/components/textarea-controller.svelte.ts`,
     effects: [
       { drives: "DOM: creates the textarea controller (a plain, non-reactive variable) and shows the node in the element when it appears, and destroys it when the element goes away or the component unmounts" },
+      { drives: "DOM: tells the textarea controller the node's type when it changes while the textarea stays mounted" },
       { drives: "DOM: pushes store content into the textarea while its node is not in an edit session in its pane" },
     ],
   },

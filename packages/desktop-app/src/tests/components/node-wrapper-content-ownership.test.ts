@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import HeaderNode from '../../lib/design/components/header-node.svelte';
+import HeaderNode from '../../lib/design/components/node-surface.svelte';
 import { focusManager } from '../../lib/services/focus-manager.svelte';
 import { DEFAULT_PANE_ID } from '../../lib/stores/navigation.svelte';
 import { changeStoredNode, seedStoredNode } from '../helpers/test-helpers';

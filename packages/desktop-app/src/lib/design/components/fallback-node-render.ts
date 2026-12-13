@@ -33,7 +33,7 @@ export function extractFallbackDisplayContent(
   nodeType: string
 ): string | undefined {
   if (isA(nodeType, 'code-block')) {
-    // Strip code fence markers for view mode (matches code-block-node.svelte logic)
+    // Strip code fence markers for view mode (matches the code-block adapter in node-surface-adapters.svelte.ts)
     // Replace ```language with empty, keep content, replace closing ``` with newline
     return content.replace(/^```\w*/, '').replace(/```$/, '\n');
   }

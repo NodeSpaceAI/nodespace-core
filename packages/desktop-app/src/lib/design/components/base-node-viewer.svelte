@@ -566,17 +566,15 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       }
 
       // Set cursor position using FocusManager (single source of truth)
-      // For inherited type nodes (Enter key on typed node), use focusNodeFromInheritedType
-      // which sets pattern state to 'inherited' (reverts to text only if the plugin's canRevert allows).
-      // This is different from pattern-detected type conversions which CAN revert.
+      // A node that Enter created with its parent's type is 'inherited': it reverts to
+      // text only if the plugin's canRevert allows, unlike a pattern-detected conversion.
       if (newNodeCursorPosition !== undefined && !focusOriginalNode) {
-        if (!isA(nodeType, 'text')) {
-          // Non-text inherited nodes: Use inherited-type signal (pattern state = 'inherited')
-          focusManager.focusNodeFromInheritedType(newNodeId, newNodeCursorPosition, paneId);
-        } else {
-          // Text nodes: Use regular editing node
-          focusManager.focusNodeAtPosition(newNodeId, newNodeCursorPosition, paneId);
-        }
+        focusManager.focusNodeAtPosition(
+          newNodeId,
+          newNodeCursorPosition,
+          paneId,
+          isA(nodeType, 'text') ? undefined : 'inherited'
+        );
       }
 
       // Handle HTML formatting conversion if needed
@@ -892,12 +890,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       const promotionParentId = nodeId;
       tick().then(() => {
         // Set editing state BEFORE store update
-        focusManager.focusNodeFromTypeConversion(
-          promotedNode.id,
-          cursorPosition,
-          paneId,
-          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
-        );
+        keepEditing(promotedNode.id, cursorPosition);
 
         // Add to shared store with persistence enabled
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
@@ -919,12 +912,12 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
   }
 
   /**
-   * Whether giving `rowId` the type `newNodeType` replaces its row's component, and with it
-   * the textarea: a row is keyed on its node type. Read before the type is written. A
-   * placeholder row has no stored node and reads as text.
+   * Keep `rowId` in session through a type change, with the caret at `position`. A change
+   * that rewrites the node's text (`content`) shows the new text in the same textarea.
    */
-  function replacesRowComponent(rowId: string, newNodeType: string): boolean {
-    return (sharedNodeStore.getNode(rowId)?.nodeType ?? 'text') !== newNodeType;
+  function keepEditing(rowId: string, position: number, content?: string): void {
+    if (content !== undefined) focusManager.replaceDraft(rowId, paneId, content);
+    focusManager.focusNodeAtPosition(rowId, position, paneId);
   }
 
   /**
@@ -1001,12 +994,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       tick().then(() => {
         // Set editing state so the promoted component sees focus on mount (deferred:
         // a synchronous focus write runs during the render flush and also throws).
-        focusManager.focusNodeFromTypeConversion(
-          promotedNode.id,
-          cursorPosition,
-          paneId,
-          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
-        );
+        keepEditing(promotedNode.id, cursorPosition, cleanedContent ?? '');
 
         // Add to store and trigger persistence
         sharedNodeStore.setNode(promotedNode, { type: 'viewer', viewerId }, false);
@@ -1030,12 +1018,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       // through nodeManager.updateNodeContent/updateNodeType, which internally
       // `if (!node) return` when node.id was promoted/removed since the event fired.
       tick().then(() => {
-        focusManager.focusNodeFromTypeConversion(
-          rowId,
-          cursorPosition,
-          paneId,
-          replacesRowComponent(rowId, newNodeType)
-        );
+        keepEditing(rowId, cursorPosition, cleanedContent);
 
         // Update content if cleanedContent is provided (e.g., from contentTemplate)
         if (cleanedContent !== undefined) {
@@ -1106,12 +1089,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
         // Set editing state so the promoted component sees focus on mount.
         // Deferred with the store writes — a synchronous focus write here runs during
         // the keystroke's render flush and also throws state_unsafe_mutation.
-        focusManager.focusNodeFromTypeConversion(
-          promotedNode.id,
-          cursorPosition,
-          paneId,
-          replacesRowComponent(promotedNode.id, promotedNode.nodeType)
-        );
+        keepEditing(promotedNode.id, cursorPosition);
 
         // Add to store and trigger persistence
         // Note: domain events handles parent-child relationship via edge:created events
@@ -1146,12 +1124,7 @@ import { canHaveChild, isA } from '$lib/types/core-node-types';
       // (which would log "Cannot update non-existent node"), and the custom-entity flow.
       tick().then(() => {
         if (!sharedNodeStore.hasNode(rowId)) return;
-        focusManager.focusNodeFromTypeConversion(
-          rowId,
-          cursorPosition,
-          paneId,
-          replacesRowComponent(rowId, newNodeType)
-        );
+        keepEditing(rowId, cursorPosition, contentTemplate);
         sharedNodeStore.updateNode(rowId, updatePayload, { type: 'viewer', viewerId });
       });
     }

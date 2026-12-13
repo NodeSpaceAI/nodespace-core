@@ -1,6 +1,6 @@
 <!--
   BaseNode stand-in with a real textarea, for tests that drive keyboard handling in a
-  `*Node` wrapper (quote-block-node.svelte, ordered-list-node.svelte). It mirrors the
+  node surface (node-surface.svelte, for a quote-block or ordered-list). It mirrors the
   real controller's relevant contract: an `input` event on the textarea calls
   `onContentChanged` with its value. Both the textarea and a view element carry the
   real `node__content` class, so a wrapper's styles for it apply, and the view shows

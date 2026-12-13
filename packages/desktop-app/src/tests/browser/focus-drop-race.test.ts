@@ -111,7 +111,7 @@ describe('a textarea mounted for an edit session is focused when it is initializ
   });
 
   it('applies an Enter-created node caret synchronously', () => {
-    focusManager.focusNodeFromInheritedType('test-node', 0, 'default');
+    focusManager.focusNodeAtPosition('test-node', 0, 'default', 'inherited');
 
     makeController(textarea).initialize('');
 

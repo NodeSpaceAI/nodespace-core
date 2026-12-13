@@ -59,13 +59,13 @@ describe('a textarea writes only its own edit session', () => {
     textareaA.dispatchEvent(new Event('input', { bubbles: true }));
 
     // While A's mention request is in flight, the session moves to node B.
-    focusManager.focusNodeFromTypeConversion('node-b', 3, DEFAULT_PANE_ID, false);
+    focusManager.focusNodeAtPosition('node-b', 3, DEFAULT_PANE_ID);
 
     controllerA.insertNodeReference('new-node-id', 'New Node');
 
     const session = focusManager.session;
     expect(session?.nodeId).toBe('node-b');
-    expect(session?.caret).toEqual({ type: 'node-type-conversion', position: 3 });
+    expect(session?.caret).toEqual({ type: 'absolute', position: 3 });
     expect(session?.draft).toBeNull();
   });
 

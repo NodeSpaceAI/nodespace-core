@@ -525,11 +525,10 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       type(ta, '# ');
 
       await waitFor(() => expect(typeOf(A)).toBe('header'));
-      // The row's component is replaced; its new textarea takes the session.
+      // The row keeps its textarea; only the chrome around it changes.
       const hta = await waitFor(() => {
         const el = textareaFor(host as HTMLElement, A);
-        expect(el).toBeTruthy();
-        expect(el).not.toBe(ta);
+        expect(el).toBe(ta);
         return el as HTMLTextAreaElement;
       });
       expect(focusManager.editingNodeId).toBe(A);

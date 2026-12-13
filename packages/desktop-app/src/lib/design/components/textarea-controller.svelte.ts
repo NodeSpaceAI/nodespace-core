@@ -239,7 +239,7 @@ export class TextareaController implements EditSurface {
        * - 'user': User created node (patterns can be detected)
        * - 'pattern': Node created via pattern detection (can revert to text)
        * - 'inherited': Node inherits type from parent (reverts only if the plugin's canRevert allows)
-       * If not provided, inferred from the caret request of the node's edit session
+       * If not provided, inferred from the creation source of the node's edit session
        */
       creationSource?: NodeCreationSource
     ) {
@@ -251,34 +251,20 @@ export class TextareaController implements EditSurface {
       // Store config getter - reads on-demand instead of via $effect
       this.getConfig = getConfig;
 
-      // The creation source follows the caret request that opened or retargeted this
-      // node's session: an Enter that inherits the parent's type, or a conversion.
-      const cursorType = focusManager.sessionFor(nodeId, paneId)?.caret?.type;
-      const isTypeConversion = cursorType === 'node-type-conversion';
-      const isInheritedType = cursorType === 'inherited-type';
+      // The creation source follows how the node's session opened: a node that Enter
+      // created with its parent's type is 'inherited'; any other starts as 'user'.
+      const effectiveSource: NodeCreationSource =
+        creationSource ??
+        (focusManager.sessionFor(nodeId, paneId)?.creationSource === 'inherited' &&
+        !isA(nodeType, 'text')
+          ? 'inherited'
+          : 'user');
 
-      // Determine creation source:
-      // - 'inherited': Enter key on typed node (reverts only if the plugin's canRevert allows)
-      // - 'pattern': Pattern detection conversion (can revert)
-      // - 'user': Default (patterns can be detected)
-      let effectiveSource: NodeCreationSource;
-      if (creationSource) {
-        effectiveSource = creationSource;
-      } else if (isInheritedType && !isA(nodeType, 'text')) {
-        effectiveSource = 'inherited';
-      } else if (isTypeConversion && !isA(nodeType, 'text')) {
-        effectiveSource = 'pattern';
-      } else {
-        effectiveSource = 'user';
-      }
-
-      // For pattern-detected and inherited nodes, lookup the plugin to respect its canRevert setting
-      // This fixes bugs where:
-      // 1. Inherited task nodes would revert to text on first keystroke (legacy canRevert fallback)
-      // 2. Pattern-detected nodes (e.g., quote-block) couldn't revert because plugin wasn't set
+      // An inherited or pattern-created node looks up its plugin to respect its canRevert
+      // setting: an inherited task must not revert to text on its first keystroke.
       const plugin =
-        (effectiveSource === 'inherited' || effectiveSource === 'pattern')
-          ? pluginRegistry.getPlugin(nodeType) ?? undefined
+        effectiveSource === 'inherited' || effectiveSource === 'pattern'
+          ? (pluginRegistry.getPlugin(nodeType) ?? undefined)
           : undefined;
 
       this.patternState = new PatternState(effectiveSource, plugin);
@@ -344,8 +330,8 @@ export class TextareaController implements EditSurface {
       const session = focusManager.attachSurface(this.nodeId, this.paneId, this, content);
 
       // A non-text node whose content matches its type's pattern can revert to text when
-      // the pattern is deleted. A conversion already set the pattern state at construction.
-      if (!isA(this.nodeType, 'text') && session?.caret?.type !== 'node-type-conversion') {
+      // the pattern is deleted.
+      if (!isA(this.nodeType, 'text')) {
         const detection = pluginRegistry.detectPatternInContent(shown);
         if (detection && detection.config.targetNodeType === this.nodeType) {
           this.patternState.setPluginPatternExists(detection.plugin);
@@ -385,8 +371,6 @@ export class TextareaController implements EditSurface {
             this.enterFromArrowNavigation(caret.direction, caret.pixelOffset);
             break;
           case 'absolute':
-          case 'node-type-conversion':
-          case 'inherited-type':
             this.focus();
             this.setCursorPosition(caret.position);
             break;
@@ -408,7 +392,9 @@ export class TextareaController implements EditSurface {
     public showDraft(): void {
       const session = focusManager.sessionFor(this.nodeId, this.paneId);
       if (!session || session.surface !== this || session.draft === null) return;
-      this.element.value = session.draft;
+      // Writing the value clears the textarea's native undo history, so text that is
+      // already shown is left alone.
+      if (this.element.value !== session.draft) this.element.value = session.draft;
       this.adjustHeight();
       if (session.selection) {
         this.element.setSelectionRange(
@@ -453,8 +439,20 @@ export class TextareaController implements EditSurface {
       );
     }
 
+    /**
+     * The node's type changed while this textarea stays mounted (a conversion from a
+     * pattern, a slash command or the type menu). A pattern conversion has set the type
+     * already; any other brings the pattern state in line with it.
+     */
     public updateNodeType(newNodeType: string): void {
+      if (newNodeType === this.nodeType) return;
       this.nodeType = newNodeType;
+      if (isA(newNodeType, 'text')) {
+        this.patternState.resetToUser();
+        return;
+      }
+      const plugin = pluginRegistry.getPlugin(newNodeType);
+      if (plugin) this.patternState.recordPluginPatternMatch(plugin);
     }
 
     public prepareForArrowNavigation(): void {
@@ -1238,7 +1236,7 @@ export function createTextareaController(
    * - 'user': User-created node, patterns can be detected and can revert
    * - 'pattern': Created via pattern detection, can revert to text
    * - 'inherited': Inherited type from parent (Enter key), reverts only if the plugin's canRevert allows
-   * If not provided, inferred from the caret request of the node's edit session
+   * If not provided, inferred from the creation source of the node's edit session
    */
   creationSource?: NodeCreationSource
 ): TextareaControllerState {
@@ -1282,6 +1280,12 @@ export function createTextareaController(
     if (controller && content !== undefined && !inSession) {
       untrack(() => controller?.updateContent(content));
     }
+  });
+
+  // A type change keeps the textarea and its controller; the controller learns the new type.
+  $effect(() => {
+    const nodeType = getNodeType();
+    untrack(() => controller?.updateNodeType(nodeType));
   });
 
   // Config changes need no effect: the controller stores a getConfig getter and

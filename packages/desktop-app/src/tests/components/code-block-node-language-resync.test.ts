@@ -1,5 +1,5 @@
 /**
- * Mounts the real code-block-node.svelte and drives the language-resync bug directly.
+ * Mounts the real node-surface.svelte and drives the language-resync bug directly.
  *
  * `language` used to be a one-time `$state<string>(parseLanguage(content))` — it never
  * re-derived when the stored `content` changed for a reason other than the
@@ -36,7 +36,7 @@ vi.mock('$lib/services/mermaid-render', () => ({
   renderMermaid: vi.fn().mockResolvedValue(null)
 }));
 
-import CodeBlockNode from '$lib/design/components/code-block-node.svelte';
+import CodeBlockNode from '$lib/design/components/node-surface.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { changeStoredNode, seedStoredNode } from '../helpers/test-helpers';
 

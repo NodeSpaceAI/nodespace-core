@@ -12,8 +12,8 @@
  * A caret request (`CursorPosition`) is part of the session. The textarea that shows the
  * session applies it once, when it mounts or, for a textarea already mounted, when the
  * request is made, and turns it into the session's selection. A textarea that mounts
- * later for the same session (a remount when the row's component changes) restores that
- * selection. Only the surface attached to the session can close it: when the person
+ * later for the same session (a remount when the row's component is replaced) restores
+ * that selection. Only the surface attached to the session can close it: when the person
  * leaves the textarea, or when the textarea is removed and no other textarea took the
  * session over in the same DOM update.
  *
@@ -21,17 +21,14 @@
  */
 
 import { onRemoteNodeApplied } from './remote-node-events';
+import type { NodeCreationSource } from '$lib/state/pattern-state.svelte';
 
 /** Where the caret goes when a session opens or is retargeted. */
 export type CursorPosition =
   | { type: 'default'; skipSyntax?: boolean }
   | { type: 'absolute'; position: number }
   | { type: 'arrow-navigation'; direction: 'up' | 'down'; pixelOffset: number }
-  | { type: 'line-column'; line: number; skipSyntax?: boolean }
-  /** A type conversion: the node becomes the converted type with the caret kept. */
-  | { type: 'node-type-conversion'; position: number }
-  /** A node created by Enter that inherits its parent's type. */
-  | { type: 'inherited-type'; position: number };
+  | { type: 'line-column'; line: number; skipSyntax?: boolean };
 
 export interface EditSelection {
   start: number;
@@ -59,11 +56,22 @@ export class EditSession {
   caret = $state<CursorPosition | null>(null);
   /** The textarea showing the session, or null between a remount's removal and mount. */
   surface: EditSurface | null = null;
+  /**
+   * How the node came to be, when that decides how its pattern syntax reverts: a node
+   * that Enter created with its parent's type is `inherited`. Null for any other.
+   */
+  readonly creationSource: NodeCreationSource | null;
 
-  constructor(nodeId: string, paneId: string, caret: CursorPosition | null) {
+  constructor(
+    nodeId: string,
+    paneId: string,
+    caret: CursorPosition | null,
+    creationSource: NodeCreationSource | null = null
+  ) {
     this.nodeId = nodeId;
     this.paneId = paneId;
     this.caret = caret;
+    this.creationSource = creationSource;
   }
 
   is(nodeId: string, paneId: string): boolean {
@@ -87,14 +95,19 @@ let _session = $state<EditSession | null>(null);
  * Open a session on (nodeId, paneId) with a caret request, or retarget the open one.
  * A retarget of a mounted, attached textarea is applied to it at once.
  */
-function openSession(nodeId: string, paneId: string, caret: CursorPosition): void {
+function openSession(
+  nodeId: string,
+  paneId: string,
+  caret: CursorPosition,
+  creationSource: NodeCreationSource | null = null
+): void {
   const current = _session;
   if (current && current.is(nodeId, paneId)) {
     current.caret = caret;
     current.surface?.applySessionPlacement();
     return;
   }
-  _session = new EditSession(nodeId, paneId, caret);
+  _session = new EditSession(nodeId, paneId, caret, creationSource);
 }
 
 export const focusManager = {
@@ -133,8 +146,31 @@ export const focusManager = {
     }
   },
 
-  focusNodeAtPosition(nodeId: string, position: number, paneId: string): void {
-    openSession(nodeId, paneId, { type: 'absolute', position });
+  /**
+   * Focus a node with the caret at `position`. `creationSource` names a node created
+   * with its parent's type, for the pattern state of its textarea.
+   */
+  focusNodeAtPosition(
+    nodeId: string,
+    position: number,
+    paneId: string,
+    creationSource?: NodeCreationSource
+  ): void {
+    openSession(nodeId, paneId, { type: 'absolute', position }, creationSource ?? null);
+  },
+
+  /**
+   * Replace the text of the session on (nodeId, paneId) with `content`, which becomes its
+   * base too, and show it in the attached textarea: a type conversion that rewrites the
+   * node's text keeps the same textarea. Does nothing without a draft to replace.
+   */
+  replaceDraft(nodeId: string, paneId: string, content: string): void {
+    const session = _session;
+    if (!session || !session.is(nodeId, paneId) || session.draft === null) return;
+    session.base = content;
+    session.draft = content;
+    session.selection = null;
+    session.surface?.showDraft();
   },
 
   focusNodeAtLine(nodeId: string, paneId: string, line?: number, skipSyntax?: boolean): void {
@@ -153,38 +189,6 @@ export const focusManager = {
     paneId: string
   ): void {
     openSession(nodeId, paneId, { type: 'arrow-navigation', direction, pixelOffset });
-  },
-
-  /**
-   * Keep a node in session across a type conversion, with the caret at `position`.
-   *
-   * When the conversion replaces the row's component (`surfaceReplaced`, the node type
-   * changes), the old textarea is detached before it is removed, so its blur does not
-   * close the session, and the draft is dropped so the textarea that mounts takes the
-   * converted content from the store. Otherwise the mounted textarea is retargeted.
-   */
-  focusNodeFromTypeConversion(
-    nodeId: string,
-    position: number,
-    paneId: string,
-    surfaceReplaced: boolean
-  ): void {
-    const caret: CursorPosition = { type: 'node-type-conversion', position };
-    const current = _session;
-    if (surfaceReplaced && current && current.is(nodeId, paneId)) {
-      current.surface = null;
-      current.draft = null;
-      current.base = null;
-      current.selection = null;
-      current.caret = caret;
-      return;
-    }
-    openSession(nodeId, paneId, caret);
-  },
-
-  /** Focus a node that Enter created with its parent's type, the caret at `position`. */
-  focusNodeFromInheritedType(nodeId: string, position: number, paneId: string): void {
-    openSession(nodeId, paneId, { type: 'inherited-type', position });
   },
 
   /**
