@@ -98,6 +98,8 @@ export type SessionState = {
   journalName: string | null
   /** Whether NodeSpace launched this session, whose journal the daemon reads and removes. */
   isLaunched: boolean
+  /** The note that the installed `SKILL.md` is out of date, read once at start; absent in a state saved before it existed. */
+  staleSkillNote?: string | null
 }
 
 export type NodespaceSession = {
@@ -145,6 +147,8 @@ const CLI_TIMEOUT_MS = 5000
  * commands before it answer as they usually do.
  */
 const LIST_TIMEOUT_MS = 15_000
+/** `nodespace skill status` starts the installer twice, so it waits longer than a plain command. */
+const STATUS_TIMEOUT_MS = 10_000
 export const DEFAULT_WATCH_INTERVAL_SECONDS = 60
 const MAX_LISTED_CHARS = 240
 const MAX_NOTE_ENTRIES = 20
@@ -350,6 +354,24 @@ function projectFilter(id: string): string[] {
   ]
 }
 
+// The two copies of this function (here and in the Claude Code plugin's hooks
+// module) are run against one table of cases by `skill-out-of-date.test.ts`.
+// <out-of-date-note>
+/**
+ * The note for a session whose harness has an installed `SKILL.md` that
+ * differs from the shipped bundle: `status` is what `nodespace skill status`
+ * printed, where the CLI marks such a copy as `⚠ <harness>: out of date`.
+ * `null` when the copy is current, absent, or the harness is not named.
+ */
+function outOfDateNote(status: string, harness: string): string | null {
+  const prefix = `⚠ ${harness}: out of date`
+
+  return status.split('\n').some(line => line.trim().startsWith(prefix))
+    ? 'The installed NodeSpace skill (SKILL.md) is out of date. Run `nodespace skill install` to update it; nothing here changes it.'
+    : null
+}
+// </out-of-date-note>
+
 /**
  * Every skill is listed, however many the graph holds: skills are found, not
  * preloaded, so one left off the list is one the agent never learns of.
@@ -358,6 +380,7 @@ function projectFilter(id: string): string[] {
 export function buildSection(
   project: { id: string; title: string },
   skills: readonly Skill[] | { cause: string },
+  staleSkillNote: string | null = null,
 ): string {
   const listed = 'cause' in skills ? null : skills
 
@@ -388,6 +411,10 @@ export function buildSection(
   ]
 
   lines.push('This list is read again on each prompt. A change to it is also named in a note in the conversation.')
+
+  if (staleSkillNote) {
+    lines.push('', staleSkillNote)
+  }
 
   return lines.join('\n')
 }
@@ -811,6 +838,8 @@ export function createSession(
   host: Host,
   watchIntervalMs = DEFAULT_WATCH_INTERVAL_SECONDS * 1000,
   restored?: SessionState,
+  /** The harness's name as `nodespace skill status` prints it: `codex`, `pi`, `opencode`, `antigravity`. */
+  harness = '',
 ): NodespaceSession {
   let database = restored?.database ?? null
   /** Whether the CLI and the daemon answered at start. */
@@ -831,6 +860,8 @@ export function createSession(
   let journalName = restored?.journalName ?? null
   /** Whether NodeSpace launched this session. */
   let isLaunched = restored?.isLaunched ?? false
+  /** Read once at start: whether the installed `SKILL.md` is out of date. */
+  let staleSkillNote = restored?.staleSkillNote ?? null
 
   /**
    * Runs one command. A harness reports a command it stopped at the timeout
@@ -963,7 +994,7 @@ export function createSession(
     }
 
     for (const skill of list(isRecord(parsed.attached_skills) ? parsed.attached_skills.skills : [])) {
-      add('skill', skill, entry => text(entry.modified_at))
+      add('skill', skill, entry => text(entry.digest) || text(entry.modified_at))
     }
 
     return {
@@ -1213,6 +1244,7 @@ export function createSession(
       opening,
       journalName,
       isLaunched,
+      staleSkillNote,
     }),
 
     start: (cwd, options) =>
@@ -1228,6 +1260,7 @@ export function createSession(
         lastCheckedAt = 0
         blocked = null
         opening = null
+        staleSkillNote = null
         journalName = SESSION_ID.test(options.sessionId) ? options.sessionId : null
         isLaunched = false
 
@@ -1245,6 +1278,13 @@ export function createSession(
         }
 
         isReached = true
+
+        // The installed skill is read once, and only noted: nothing here updates it.
+        if (harness !== '') {
+          const status = await run(['nodespace', 'skill', 'status'], undefined, STATUS_TIMEOUT_MS)
+
+          staleSkillNote = status.ok ? outOfDateNote(status.stdout, harness) : null
+        }
 
         // A journal a crashed session left under this id is not this one's.
         await endJournal()
@@ -1276,7 +1316,7 @@ export function createSession(
         project = found
         skills = 'cause' in listed ? [] : listed.skills
         listVersion = 'cause' in listed ? '' : listed.version
-        section = buildSection(found, 'cause' in listed ? listed : skills)
+        section = buildSection(found, 'cause' in listed ? listed : skills, staleSkillNote)
 
         return { kind: 'project', text: `NodeSpace: ${clean(found.title, 60)}` }
       }),
@@ -1325,7 +1365,7 @@ export function createSession(
 
         skills = listed.skills
         listVersion = listed.version || listVersion
-        section = buildSection(project, skills)
+        section = buildSection(project, skills, staleSkillNote)
 
         return joined(note)
       }),

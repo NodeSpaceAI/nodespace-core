@@ -112,7 +112,7 @@ async function handle(payload: Record<string, unknown>, answer: (output: Record<
   const loaded = await load(path)
   const saved = loaded?.saved ?? null
   const before = loaded?.raw ?? null
-  const session: NodespaceSession = createSession(host, watchIntervalMs(), saved?.session)
+  const session: NodespaceSession = createSession(host, watchIntervalMs(), saved?.session, 'antigravity')
   let pendingNote = saved?.pendingNote ?? null
 
   /**

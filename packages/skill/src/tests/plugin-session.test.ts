@@ -37,6 +37,10 @@ type World = {
   /** Files by path: the journals the CLI keeps. A path in `unreadable` throws. */
   files: Record<string, string>;
   unreadable: string[];
+  /** The skills attached to the item, as `node get` returns them. */
+  attached: Skill[];
+  /** What `nodespace skill status` prints: a line per harness that has the skill. */
+  skillStatus: string;
 };
 
 const HOME = '/home/u';
@@ -82,6 +86,8 @@ function world(over: Partial<World> = {}): World {
     isItemDeleted: false,
     files: {},
     unreadable: [],
+    attached: [],
+    skillStatus: '✓ codex: present\n',
     ...over,
   };
 }
@@ -109,6 +115,7 @@ function answer(w: World, argv: readonly string[]): Ran {
   if (!w.isDaemonUp) return failed('Could not connect to nodespaced');
   if (args[0] === 'diagnostics') return ok({ errors: [], databases: [{ name: 'Other', is_default: false }, { name: 'main-db', is_default: true }] });
   if (args[0] === 'query') return ok({ nodes: w.project ? [w.project] : [], count: w.project ? 1 : 0 });
+  if (args[0] === 'skill' && args[1] === 'status') return ok(w.skillStatus);
   if (args[0] === 'skill') return ok({ provenance: 'graph-fetched', version: w.listVersion, skills: w.skills });
   if (args[0] === 'session' && args[1] === 'report-harness-session') return ok({ node_id: w.chatNode });
   if (args[0] === 'journal' && args[1] === 'end') return ok('');
@@ -130,7 +137,7 @@ function answer(w: World, argv: readonly string[]): Ran {
     return ok({
       node: { ...w.item, children: w.body },
       paths: [{ path: w.pathName, count: w.governing.length, nodes: w.governing }],
-      attached_skills: { skills: [] },
+      attached_skills: { skills: w.attached },
       version: w.contextVersion,
     });
   }
@@ -308,6 +315,51 @@ describe('a session, whichever harness it runs in', () => {
 
     expect(section.split('\n')).toContain(`(the skill list could not be read: ${cause}. \`nodespace skill list\` lists it)`);
     expect(section).not.toContain('holds no skills');
+  });
+
+  describe('when the installed SKILL.md may be out of date', () => {
+    const OUT_OF_DATE = '⚠ codex: out of date (run `nodespace skill install` to update)\n';
+    const NOTE = 'The installed NodeSpace skill (SKILL.md) is out of date. Run `nodespace skill install` to update it; nothing here changes it.';
+
+    it('adds a note to the section, on each prompt too, and runs only the status command', async () => {
+      const w = world({ skillStatus: OUT_OF_DATE });
+      const session = createSession(hostOf(w), undefined, undefined, 'codex');
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+      expect(session.section()!.split('\n')).toContain(NOTE);
+
+      await session.prompt();
+
+      expect(session.section()!.split('\n')).toContain(NOTE);
+      expect(commands(w).filter(c => c.includes('skill install'))).toEqual([]);
+      expect(commands(w).filter(c => c.startsWith('skill status'))).toHaveLength(1);
+    });
+
+    it('keeps the note in a state saved and restored between events', async () => {
+      const first = createSession(hostOf(world({ skillStatus: OUT_OF_DATE })), undefined, undefined, 'codex');
+      await first.start('/work/widgets', { sessionId: 'ses_1' });
+      const restored = createSession(hostOf(world()), undefined, first.snapshot(), 'codex');
+      await restored.prompt();
+
+      expect(restored.section()!.split('\n')).toContain(NOTE);
+    });
+
+    it('says nothing when the copy is current, when the harness has none, or when status fails', async () => {
+      for (const skillStatus of ['✓ codex: present\n', '✓ pi: present\n', '']) {
+        const session = createSession(hostOf(world({ skillStatus })), undefined, undefined, 'codex');
+        await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+        expect(session.section()).not.toContain('out of date');
+      }
+
+      const w = world();
+      const host = hostOf(w);
+      host.run = async argv => (argv.includes('status') ? { code: 1, stdout: '', stderr: 'boom' } : answer(w, argv));
+      const session = createSession(host, undefined, undefined, 'codex');
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+
+      expect(session.section()).not.toContain('out of date');
+    });
   });
 
   it('waits longer for the skill list at start than for the other commands', async () => {
@@ -640,6 +692,23 @@ describe('a session, whichever harness it runs in', () => {
       w.item = { id: 't1', version, title, properties: { status } };
       w.contextVersion = `c${version}`;
     }
+
+    // A step of an attached skill edited mid-turn leaves the skill's own `modified_at` as it was:
+    // the digest is what moves, and the note names the skill.
+    it('names an attached skill whose steps changed, though its modified_at did not', async () => {
+      const w = world({ attached: [skill('s2', 'Reviewing a change', undefined, 'd-one')] });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      await session.afterTool(CONTEXT_READ, '');
+
+      w.attached = [skill('s2', 'Reviewing a change', undefined, 'd-two')];
+      w.contextVersion = 'c1b';
+      w.now += 61_000;
+      const verdict = await session.beforeTool();
+
+      expect(verdict).toMatchObject({ note: expect.stringContaining('- changed: skill "Reviewing a change"') });
+      expect((verdict as { note: string }).note).not.toContain('its context changed');
+    });
 
     // A coordinating session reads an issue before it starts an agent on it. The agent and a
     // reviewer then make the normal moves of the workflow, none of which is a reason to stop.
