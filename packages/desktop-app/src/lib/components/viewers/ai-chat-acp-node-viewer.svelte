@@ -178,6 +178,7 @@
       {session}
       hasStoredSession={!!node?.sessionId}
       project={session?.project ?? null}
+      task={session?.task ?? null}
     />
 
     {#if choosingProject && session?.chooseLaunch}

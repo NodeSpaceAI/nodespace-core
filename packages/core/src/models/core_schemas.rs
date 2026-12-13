@@ -1463,7 +1463,8 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
         // `session_id` (the agent's own id for the session) never leaves the
         // machine. Its `project` link names the software project whose
         // checkout every session of the chat runs in, so a reopened session
-        // runs where it ran.
+        // runs where it ran. Its `task` link names the task every session of
+        // the chat works on.
         SchemaNode {
             envelope: envelope("ai-chat-acp", "AI Chat (ACP)"),
             extends: Some("ai-chat".to_string()),
@@ -1525,6 +1526,20 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                 edge_fields: None,
                 description: Some(
                     "The software project whose checkout this chat's sessions run in".to_string(),
+                ),
+            },
+            SchemaRelationship {
+                name: nodespace_types::AI_CHAT_ACP_TASK.to_string(),
+                target_type: Some("task".to_string()),
+                direction: RelationshipDirection::Out,
+                cardinality: RelationshipCardinality::One,
+                required: None,
+                reverse_name: "acp_chats".to_string(),
+                reverse_cardinality: RelationshipCardinality::Many,
+                edge_fields: None,
+                description: Some(
+                    "The task this chat's sessions work on, named in every session's context"
+                        .to_string(),
                 ),
             }],
             title_template: None,
@@ -3975,13 +3990,20 @@ mod tests {
         assert_eq!(field_names(acp), ["session_status", "session_id"]);
         // One project per chat, so every session of the chat runs in the
         // same checkout.
-        assert_eq!(acp.relationships.len(), 1);
+        assert_eq!(acp.relationships.len(), 2);
         let project = &acp.relationships[0];
         assert_eq!(project.name, nodespace_types::AI_CHAT_ACP_PROJECT);
         assert_eq!(project.target_type.as_deref(), Some("software-project"));
         assert_eq!(project.direction, RelationshipDirection::Out);
         assert_eq!(project.cardinality, RelationshipCardinality::One);
         assert_eq!(project.reverse_name, "acp_chats");
+        // One task per chat, so every session of the chat names the same one.
+        let task = &acp.relationships[1];
+        assert_eq!(task.name, nodespace_types::AI_CHAT_ACP_TASK);
+        assert_eq!(task.target_type.as_deref(), Some("task"));
+        assert_eq!(task.direction, RelationshipDirection::Out);
+        assert_eq!(task.cardinality, RelationshipCardinality::One);
+        assert_eq!(task.reverse_name, "acp_chats");
 
         for subtype in [native, pty, acp] {
             assert_eq!(

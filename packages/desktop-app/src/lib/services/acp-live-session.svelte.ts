@@ -12,7 +12,9 @@
  * chat's private folder. The project is chosen before the chat's first
  * session ({@link AcpLiveSession.chooseLaunch}); that start stores it as the
  * chat's `project` link, and every later start, a resume or a new session,
- * runs there by naming none.
+ * runs there by naming none. The chat's `task` link is stored when the chat
+ * is made for a task; the daemon reads it at every start, so a resume or a
+ * new session names the same task without this source sending it.
  */
 
 import { Channel } from '@tauri-apps/api/core';
@@ -21,6 +23,7 @@ import * as tauriCommands from '$lib/services/tauri-commands';
 import type { AcpStateMessage, AcpSessionState } from '$lib/services/tauri-commands';
 import type {
   AcpChatProject,
+  AcpChatTask,
   AcpLaunchChoice,
   AcpPermissionOutcome,
   AcpPermissionRequest,
@@ -35,6 +38,8 @@ const log = createLogger('AcpLiveSession');
 
 /** The chat's link to the project its sessions run in, as the schema names it. */
 const PROJECT_LINK = 'project';
+/** The chat's link to the task its sessions work on. */
+const TASK_LINK = 'task';
 
 export class AcpLiveSession implements AcpSessionSource {
   pendingPermission = $state<AcpPermissionRequest | null>(null);
@@ -46,6 +51,8 @@ export class AcpLiveSession implements AcpSessionSource {
   starting = $state(false);
   /** The chat's stored project: undefined until it is read. */
   project = $state<AcpChatProject | null | undefined>(undefined);
+  /** The chat's stored task: undefined until it is read. */
+  task = $state<AcpChatTask | null | undefined>(undefined);
   launch = $state<AcpLaunchChoice>({ projectId: null, folder: null, ready: true });
 
   private streamId: string | null = null;
@@ -66,18 +73,22 @@ export class AcpLiveSession implements AcpSessionSource {
     private readonly hasStoredSession: () => boolean
   ) {}
 
-  /** Reads the chat's stored project. */
+  /** Reads the chat's stored project and task. */
   async loadProject(): Promise<void> {
     try {
       const relationships = await backendAdapter.getNodeRelationships(this.nodeId);
-      const group = relationships?.groups.find(
-        (g) => g.relationshipName === PROJECT_LINK && g.direction === 'out'
-      );
-      const linked = group?.related[0];
+      const linkOf = (name: string) =>
+        relationships?.groups.find((g) => g.relationshipName === name && g.direction === 'out')
+          ?.related[0];
+      const project = linkOf(PROJECT_LINK);
+      const task = linkOf(TASK_LINK);
       if (this.disposed) return;
-      this.project = linked ? { id: linked.id, title: linked.title ?? linked.contentPreview } : null;
+      this.project = project
+        ? { id: project.id, title: project.title ?? project.contentPreview }
+        : null;
+      this.task = task ? { id: task.id, title: task.title ?? task.contentPreview } : null;
     } catch (err) {
-      log.warn("Failed to read the chat's project", { error: toError(err).message });
+      log.warn("Failed to read the chat's project and task", { error: toError(err).message });
     }
   }
 

@@ -200,6 +200,53 @@ class AiChatsStore {
   }
 
   /**
+   * Make an ACP chat for a task: an `ai-chat-acp` with `agent` and a `task`
+   * link to `taskId`, so every session of the chat, a resume or a new one,
+   * works on that task. The chat's first session starts when its first
+   * message is sent.
+   *
+   * Returns the created chat, or null on failure or when a database switch
+   * invalidated the create, as `createChat` does. Each call creates a new
+   * chat, and shares `createBusy` with the other creates.
+   */
+  async createAcpChatForTask(taskId: string, agent: string, title: string): Promise<Node | null> {
+    if (this.createBusy) return null;
+    const generation = this.#generation;
+    this.createBusy = true;
+    this.createError = '';
+
+    try {
+      const chatId = crypto.randomUUID();
+      await backendAdapter.createNode({
+        id: chatId,
+        nodeType: 'ai-chat-acp',
+        content: `Chat: ${title}`.trim(),
+        properties: { agent },
+        mentions: [],
+        parentId: null
+      });
+      await backendAdapter.createRelationship(chatId, 'task', taskId);
+      const created = await backendAdapter.getNode(chatId);
+      if (generation !== this.#generation) return null;
+      if (!created) {
+        throw new Error(`Newly created chat ${chatId} could not be loaded`);
+      }
+      // Seeded for the reason `createChat` gives.
+      sharedNodeStore.setNode(created, { type: 'database', reason: 'ai-chat-created' });
+      this.state = { ...this.state, chats: [toListItem(created), ...this.state.chats] };
+      return created;
+    } catch (err) {
+      if (generation !== this.#generation) return null;
+      const message = err instanceof Error ? err.message : 'Failed to create chat';
+      log.error('Failed to create an ACP chat for a task', { error: message });
+      this.createError = message;
+      return null;
+    } finally {
+      this.createBusy = false;
+    }
+  }
+
+  /**
    * Patch a chat's content in the local list after a rename, so the sidebar
    * reflects it immediately without a full reload. Mirrors `createChat`'s
    * optimistic local update. No-op if the chat isn't in the loaded list (e.g.

@@ -20,6 +20,7 @@
 use anyhow::{Context, Result};
 use futures::future::BoxFuture;
 
+use crate::models::{AI_CHAT_ACP_PROJECT, AI_CHAT_ACP_TASK};
 use crate::shape_record::change_log::StepRef;
 
 /// What a step returns when it runs: the number of rows it changed, for the
@@ -46,25 +47,31 @@ pub const STEPS: &[Step] = &[Step {
         "replies-are-comments",
         "task-needs-input-status",
         "acp-chat-project-link",
+        "acp-chat-task-link",
     ],
     run: level_three,
 }];
 
-/// Level 3: the four `migrate` changes the release after 0.3.17 ships, one
+/// Level 3: the five `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
 fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
     Box::pin(async move {
         let declared = declare_skill_replacement(conn).await?;
         let replies = replies_become_comments(conn).await?;
         let needs_input = add_task_needs_input(conn).await?;
-        let acp_project = declare_acp_chat_project(conn).await?;
-        Ok(declared + replies + needs_input + acp_project)
+        let acp_project = declare_acp_chat_relationship(conn, AI_CHAT_ACP_PROJECT).await?;
+        let acp_task = declare_acp_chat_relationship(conn, AI_CHAT_ACP_TASK).await?;
+        Ok(declared + replies + needs_input + acp_project + acp_task)
     })
 }
 
-/// Level 3: declare the `project` relationship on the stored `ai-chat-acp`
-/// schema. No chat holds such an edge yet, so no other row changes.
-async fn declare_acp_chat_project(conn: &libsql::Connection) -> Result<u64> {
+/// Level 3: declare the `relationship_name` (`project` or `task`) on the
+/// stored `ai-chat-acp` schema. No chat holds such an edge yet, so no other
+/// row changes.
+async fn declare_acp_chat_relationship(
+    conn: &libsql::Connection,
+    relationship_name: &str,
+) -> Result<u64> {
     let schemas = crate::models::core_schemas::get_core_schemas();
     let project = schemas
         .iter()
@@ -73,9 +80,11 @@ async fn declare_acp_chat_project(conn: &libsql::Connection) -> Result<u64> {
             schema
                 .relationships
                 .iter()
-                .find(|rel| rel.name == crate::models::AI_CHAT_ACP_PROJECT)
+                .find(|rel| rel.name == relationship_name)
         })
-        .context("the core ai-chat-acp schema declares no 'project'")?;
+        .with_context(|| {
+            format!("the core ai-chat-acp schema declares no '{relationship_name}'")
+        })?;
     let now = chrono::Utc::now().to_rfc3339();
     declare_core_relationship(conn, "ai-chat-acp", project, &now).await
 }
