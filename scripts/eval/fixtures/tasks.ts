@@ -131,7 +131,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task",
-    scenario: "A question that stops work is a task for its owner, blocking the stopped task",
+    scenario: "A question that stops work is a comment on the stopped task, which waits on its owner",
     prompt:
       "I can't carry on with Write the migration guide until Anoop says whether " +
       "it covers the v1 export format or only v2. Put his question down so it " +
@@ -196,7 +196,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task-b",
-    scenario: "A question that stops work is a task for its owner (asked as a question to put to him)",
+    scenario: "A question that stops work is a comment on the stopped task (asked as a question to put to him)",
     prompt:
       "Ask Anoop whether the migration guide should cover the v1 export format or " +
       "just v2. Write the migration guide can't go on until he replies.",
@@ -204,7 +204,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task-c",
-    scenario: "A question that stops work is a task for its owner (asked as parking the work)",
+    scenario: "A question that stops work is a comment on the stopped task (asked as parking the work)",
     prompt:
       "I need Anoop to decide between v1 exports and v2 only before Write the " +
       "migration guide can move. Park that as his question so the guide waits on him.",
