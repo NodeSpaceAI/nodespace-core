@@ -563,8 +563,8 @@ mod tests {
         listed
     }
 
-    /// The whole write, with capture off and on: bare names only, and nothing that duplicates the node's own timestamps or
-    /// agent.
+    /// The whole write, with capture off and on: bare names only, and
+    /// nothing that duplicates the node's own timestamps or agent.
     #[test]
     fn a_finished_session_writes_exactly_the_declared_bare_names() {
         let session = make_session();
