@@ -1985,6 +1985,132 @@ mod tests {
         );
     }
 
+    /// Upgrade step 3 declares the `project` and `task` relationships on the
+    /// stored `ai-chat-acp` schema and raises that schema node's version; a
+    /// second run changes nothing, adds no duplicate declarations, and leaves
+    /// the version unchanged.
+    #[tokio::test]
+    async fn step_three_declares_acp_chat_project_and_task_links() {
+        use crate::models::schema::{
+            RelationshipCardinality, RelationshipDirection, SchemaRelationship,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _fixture) = newest_fixture(&dir);
+        let version_before = schema_version(&path, "ai-chat-acp").await;
+
+        {
+            let conn = connect(&path).await;
+            let existing: i64 = conn
+                .query(
+                    "SELECT COUNT(*) FROM relationship \
+                     WHERE in_node = 'ai-chat-acp' AND relationship_type IN ('project', 'task')",
+                    (),
+                )
+                .await
+                .unwrap()
+                .next()
+                .await
+                .unwrap()
+                .unwrap()
+                .get(0)
+                .unwrap();
+            assert_eq!(
+                existing, 0,
+                "fixture ai-chat-acp schema must lack project and task declarations before step 3"
+            );
+        }
+
+        let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+        let upgrade = upgrade_if_needed(&path, &settings)
+            .await
+            .unwrap()
+            .expect("the database is upgraded");
+        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+
+        let version_after = schema_version(&path, "ai-chat-acp").await;
+        assert!(
+            version_after > version_before,
+            "ai-chat-acp schema version must rise when declarations are added"
+        );
+
+        let conn = connect(&path).await;
+        async fn read_acp_declarations(
+            conn: &libsql::Connection,
+        ) -> Vec<(String, String, String, String)> {
+            let mut rows = conn
+                .query(
+                    "SELECT relationship_type, out_node, reverse_relationship_type, properties \
+                     FROM relationship \
+                     WHERE in_node = 'ai-chat-acp' AND relationship_type IN ('project', 'task') \
+                     ORDER BY relationship_type",
+                    (),
+                )
+                .await
+                .unwrap();
+            let mut declarations = Vec::new();
+            while let Some(row) = rows.next().await.unwrap() {
+                declarations.push((
+                    row.get::<String>(0).unwrap(),
+                    row.get::<String>(1).unwrap(),
+                    row.get::<String>(2).unwrap(),
+                    row.get::<String>(3).unwrap(),
+                ));
+            }
+            declarations
+        }
+
+        let declarations = read_acp_declarations(&conn).await;
+        assert_eq!(declarations.len(), 2);
+
+        let (name, out_node, reverse, props_raw) = &declarations[0];
+        assert_eq!(name, "project");
+        assert_eq!(out_node, "software-project");
+        assert_eq!(reverse, "acp_chats");
+        let project_rel: SchemaRelationship = serde_json::from_str(props_raw).unwrap();
+        assert_eq!(project_rel.name, "project");
+        assert_eq!(project_rel.target_type.as_deref(), Some("software-project"));
+        assert_eq!(project_rel.direction, RelationshipDirection::Out);
+        assert_eq!(project_rel.cardinality, RelationshipCardinality::One);
+        assert_eq!(project_rel.reverse_name, "acp_chats");
+        assert_eq!(
+            project_rel.reverse_cardinality,
+            RelationshipCardinality::Many
+        );
+
+        let (name, out_node, reverse, props_raw) = &declarations[1];
+        assert_eq!(name, "task");
+        assert_eq!(out_node, "task");
+        assert_eq!(reverse, "acp_chats");
+        let task_rel: SchemaRelationship = serde_json::from_str(props_raw).unwrap();
+        assert_eq!(task_rel.name, "task");
+        assert_eq!(task_rel.target_type.as_deref(), Some("task"));
+        assert_eq!(task_rel.direction, RelationshipDirection::Out);
+        assert_eq!(task_rel.cardinality, RelationshipCardinality::One);
+        assert_eq!(task_rel.reverse_name, "acp_chats");
+        assert_eq!(task_rel.reverse_cardinality, RelationshipCardinality::Many);
+
+        let tx = conn.transaction().await.unwrap();
+        assert_eq!(
+            (STEPS[0].run)(&tx).await.unwrap(),
+            0,
+            "running step 3 a second time must change no rows"
+        );
+        tx.commit().await.unwrap();
+
+        let declarations_after_rerun = read_acp_declarations(&conn).await;
+        assert_eq!(
+            declarations_after_rerun.len(),
+            2,
+            "running step 3 a second time must add no duplicate declarations"
+        );
+        assert_eq!(
+            schema_version(&path, "ai-chat-acp").await,
+            version_after,
+            "running step 3 a second time must not raise ai-chat-acp version again"
+        );
+    }
+
     async fn title_of(conn: &libsql::Connection, id: &str) -> Option<String> {
         conn.query("SELECT title FROM node WHERE id = ?1", libsql::params![id])
             .await
