@@ -109,13 +109,13 @@ function gitLines(args: string[], cwd: string): string[] {
 }
 
 /**
- * Files changed on the current branch relative to `baseRef` (defaulting to the
- * merge-base with `origin/main`), including uncommitted and untracked files.
- * Uses `--no-renames` so both sides of a rename are checked.
+ * Files changed on the current branch relative to the merge-base with
+ * `baseRef` (defaulting to `origin/main`), including uncommitted and untracked
+ * files. Uses `--no-renames` so both sides of a rename are checked.
  */
-export function changedBranchFiles(baseRef?: string, cwd: string = REPO_ROOT): string[] {
-  const base = baseRef ?? gitLines(["merge-base", "origin/main", "HEAD"], cwd)[0];
-  if (!base) throw new Error("could not determine merge-base with origin/main");
+export function changedBranchFiles(baseRef: string = "origin/main", cwd: string = REPO_ROOT): string[] {
+  const base = gitLines(["merge-base", baseRef, "HEAD"], cwd)[0];
+  if (!base) throw new Error(`could not determine merge-base with ${baseRef}`);
   const committed = gitLines(["diff", "--name-only", "--no-renames", base, "HEAD"], cwd);
   const uncommitted = gitLines(["diff", "--name-only", "--no-renames", "HEAD"], cwd);
   const untracked = gitLines(["ls-files", "--others", "--exclude-standard"], cwd);

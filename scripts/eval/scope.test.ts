@@ -5,11 +5,13 @@
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
 // bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUITES } from "../eval-run";
 import { REPO_ROOT } from "./env";
-import { ALL_SUITES, EVAL_PATH_RULES, reachesLocalAgent, suitesForPaths, type EvalSuite } from "./scope";
+import { ALL_SUITES, changedBranchFiles, EVAL_PATH_RULES, reachesLocalAgent, suitesForPaths, type EvalSuite } from "./scope";
 
 describe("ALL_SUITES and EVAL_PATH_RULES integrity", () => {
   test("matches the exact set of suites declared in scripts/eval-run.ts", () => {
@@ -100,5 +102,54 @@ describe("suitesForPaths", () => {
   test("an empty file list reaches no suite", () => {
     expect(suitesForPaths([])).toEqual([]);
     expect(reachesLocalAgent([])).toBe(false);
+  });
+});
+
+describe("changedBranchFiles", () => {
+  function git(cwd: string, ...args: string[]): string {
+    const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+    return (r.stdout ?? "").trim();
+  }
+
+  test("diffs from merge-base even when baseRef is passed explicitly, ignoring later commits on the base branch", () => {
+    const repo = mkdtempSync(join(tmpdir(), "eval-scope-git-"));
+    try {
+      git(repo, "init", "-b", "main");
+      git(repo, "config", "user.email", "test@example.com");
+      git(repo, "config", "user.name", "Test");
+
+      writeFileSync(join(repo, "base.txt"), "initial\n");
+      git(repo, "add", "base.txt");
+      git(repo, "commit", "-m", "initial");
+      const forkSha = git(repo, "rev-parse", "HEAD");
+
+      // Fork a feature branch and commit a non-agent change.
+      git(repo, "checkout", "-b", "feature");
+      writeFileSync(join(repo, "branch.txt"), "from branch\n");
+      git(repo, "add", "branch.txt");
+      git(repo, "commit", "-m", "branch change");
+
+      // Advance main after the fork with an unrelated local-agent commit.
+      git(repo, "checkout", "main");
+      mkdirSync(join(repo, "packages/agent/src/local_agent"), { recursive: true });
+      writeFileSync(join(repo, "packages/agent/src/local_agent/routing.rs"), "// landed on main\n");
+      git(repo, "add", "packages/agent/src/local_agent/routing.rs");
+      git(repo, "commit", "-m", "unrelated main change");
+
+      // Return to feature, add an uncommitted modification and an untracked file.
+      git(repo, "checkout", "feature");
+      writeFileSync(join(repo, "base.txt"), "modified uncommitted\n");
+      writeFileSync(join(repo, "untracked.txt"), "new untracked\n");
+
+      const fromBranchRef = changedBranchFiles("main", repo).sort();
+      expect(fromBranchRef).toEqual(["base.txt", "branch.txt", "untracked.txt"]);
+      expect(suitesForPaths(fromBranchRef)).toEqual([]);
+
+      // Passing the exact ancestor SHA produces the same result.
+      expect(changedBranchFiles(forkSha, repo).sort()).toEqual(["base.txt", "branch.txt", "untracked.txt"]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

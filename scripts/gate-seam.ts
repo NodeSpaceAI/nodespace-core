@@ -35,13 +35,15 @@ export const MODEL_SEAM_TESTS = [
 ] as const;
 
 /**
- * Seam test files and Tauri command handlers whose own edits must still run
- * `MODEL_SEAM_TESTS` even when no local-agent eval suite path changed.
+ * Seam test files, Tauri command handlers, and the seam stage runner itself
+ * whose own edits must still run `MODEL_SEAM_TESTS` even when no local-agent
+ * eval suite path changed.
  */
 export const MODEL_SEAM_TEST_FILES: readonly string[] = [
   "packages/desktop-app/app-lib/tests/it/ai_chat_send_to_idle_test.rs",
   "packages/desktop-app/app-lib/tests/it/model_download_terminal_state_test.rs",
   "packages/desktop-app/app-lib/src/commands/chat_models.rs",
+  "scripts/gate-seam.ts",
 ];
 
 export interface SeamPlan {
