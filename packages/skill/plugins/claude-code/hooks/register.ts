@@ -598,7 +598,7 @@ async function current($: Engine): Promise<NodespaceSession> {
   const isNew = !held || held.stale === 'clear'
 
   if (isNew) {
-    await update($, watch, () => ({ item: null, lastCheckedAt: 0, blocked: null }))
+    await update($, watch, () => ({ item: null, lastCheckedAt: 0, blocked: null, merging: [] }))
     await nameSession($)
   }
 
@@ -1072,6 +1072,37 @@ function endedStatus(item: NodespaceItem): string | null {
   return typeof status === 'string' && ENDED_STATUSES.includes(status) ? status : null
 }
 
+/**
+ * The pull requests a shell line queues for merging: `bun run merge <number>`
+ * without `--dry-run`. A rough reading of the shell, as `nodespaceInvocations` is.
+ */
+export function mergedPullRequests(line: string): number[] {
+  const found: number[] = []
+
+  for (const segment of line.split(/[;&|\n]+/)) {
+    const match = /(?:^|\s)bun\s+run\s+merge\s+#?(\d+)(?=\s|$)/.exec(segment)
+
+    if (match && !/(?:^|\s)--dry-run(?:\s|$)/.test(segment)) {
+      found.push(Number(match[1]))
+    }
+  }
+
+  return found
+}
+
+/**
+ * Whether the item is the one a merge this session ran lands: its pull request
+ * is one of `merging`. The merge sets the item done and records its commit
+ * from a process that may belong to another session's queue round, so the
+ * journal does not hold that write.
+ */
+function isOwnMerge(item: NodespaceItem, merging: readonly number[]): boolean {
+  const pullRequest = parse(item.fields.pull_request ?? '')
+  const url = isRecord(pullRequest) ? pullRequest.url : null
+
+  return typeof url === 'string' && merging.some(pr => url.endsWith(`/pull/${pr}`))
+}
+
 /** Someone else changed the item, and it is still wanted: a note, and the work goes on. */
 function changedNote(before: NodespaceItem, now: NodespaceItem, parts: readonly string[]): string {
   return [
@@ -1225,6 +1256,13 @@ async function checkItem($: Engine, database: string | null, held: NodespaceWatc
     }
 
     const ended = endedStatus(now)
+
+    // The merge this session ran landed the item's pull request and set it done.
+    if (ended === 'done' && isOwnMerge(now, (await read($, watch)).merging ?? [])) {
+      await update($, watch, kept => ({ ...kept, item: now }))
+
+      return null
+    }
 
     // Only an item that has just become one nobody wants any more stops the
     // session: an edit to one that was already done or cancelled when last
@@ -1535,6 +1573,14 @@ export const register: Register = (on, options) => {
     }
 
     if (line !== null) {
+      const merged = mergedPullRequests(line)
+
+      if (merged.length > 0) {
+        await quietly(undefined, async () => {
+          await update($, watch, kept => ({ ...kept, merging: [...new Set([...(kept.merging ?? []), ...merged])] }))
+        })
+      }
+
       await quietly(undefined, async () => {
         const held = await read($, session)
 

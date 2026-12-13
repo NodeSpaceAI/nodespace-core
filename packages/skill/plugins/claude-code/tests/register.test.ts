@@ -1549,6 +1549,35 @@ describe('what stops the session: the item finished, cancelled or deleted, by a 
     })
   }
 
+  for (const [name, line, isOwn] of [
+    ['a merge the session ran', 'bun run merge 77', true],
+    ['a dry run of the merge', 'bun run merge 77 --dry-run', false],
+    ['a merge of another pull request', 'bun run merge 78', false],
+  ] as const) {
+    test(`the item landing done after ${name} ${isOwn ? 'does not stop' : 'still stops'} the session`, async ($, on) => {
+      const pullRequest = { title: 'Add the gauge', url: 'https://github.com/o/r/pull/77' }
+      const w = world()
+      const { clock } = host(on, w)
+
+      w.item = { id: 't1', version: 3, title: 'Add the gauge', properties: { status: 'ready_to_merge', pull_request: pullRequest } }
+      await $.session.start(START)
+      await $.tool.call(bash('nodespace node get t1'))
+      await $.tool.call(bash(line))
+
+      w.item = { id: 't1', version: 4, title: 'Add the gauge', properties: { status: 'done', pull_request: pullRequest } }
+      w.contextVersion = 'c4'
+      await clock.advance(60_000)
+
+      const next = await $.tool.call(bash('ls'))
+
+      if (isOwn) {
+        expect(next.deny).toBeUndefined()
+      } else {
+        expect(next.deny).toContain('(t1) is now done')
+      }
+    })
+  }
+
   test('a cancellation after a note about an earlier change still stops the session', async ($, on) => {
     const w = world()
     const { clock } = host(on, w)

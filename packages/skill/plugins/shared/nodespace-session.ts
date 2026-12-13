@@ -100,6 +100,8 @@ export type SessionState = {
   isLaunched: boolean
   /** The note that the installed `SKILL.md` is out of date, read once at start; absent in a state saved before it existed. */
   staleSkillNote?: string | null
+  /** Pull requests this session ran `bun run merge` for; absent in a state saved before it existed. */
+  merging?: number[]
 }
 
 export type NodespaceSession = {
@@ -796,6 +798,37 @@ function isDeleted(stdout: string, id: string): boolean {
   return isRecord(parsed) && parsed.error === 'not_found' && text(parsed.node_id) === id
 }
 
+/**
+ * The pull requests a shell line queues for merging: `bun run merge <number>`
+ * without `--dry-run`. A rough reading of the shell, as `nodespaceInvocations` is.
+ */
+export function mergedPullRequests(line: string): number[] {
+  const found: number[] = []
+
+  for (const segment of line.split(/[;&|\n]+/)) {
+    const match = /(?:^|\s)bun\s+run\s+merge\s+#?(\d+)(?=\s|$)/.exec(segment)
+
+    if (match && !/(?:^|\s)--dry-run(?:\s|$)/.test(segment)) {
+      found.push(Number(match[1]))
+    }
+  }
+
+  return found
+}
+
+/**
+ * Whether the item is the one a merge this session ran lands: its pull request
+ * is one of `merging`. The merge sets the item done and records its commit
+ * from a process that may belong to another session's queue round, so the
+ * journal does not hold that write.
+ */
+function isOwnMerge(item: Item, merging: readonly number[]): boolean {
+  const pullRequest = parse(item.fields.pull_request ?? '')
+  const url = isRecord(pullRequest) ? pullRequest.url : null
+
+  return typeof url === 'string' && merging.some(pr => url.endsWith(`/pull/${pr}`))
+}
+
 /** The statuses of an item nobody wants any more: work on it stops. */
 const ENDED_STATUSES = ['done', 'cancelled']
 
@@ -862,6 +895,8 @@ export function createSession(
   let isLaunched = restored?.isLaunched ?? false
   /** Read once at start: whether the installed `SKILL.md` is out of date. */
   let staleSkillNote = restored?.staleSkillNote ?? null
+  /** Pull requests this session ran `bun run merge` for. */
+  let merging = restored?.merging ?? []
 
   /**
    * Runs one command. A harness reports a command it stopped at the timeout
@@ -1186,6 +1221,10 @@ export function createSession(
       // seen does not stop it again. A claim, a review, a finding or an edit is
       // the workflow moving, and a stale read cannot harm it: a write at the
       // version read is refused.
+      if (ended === 'done' && isOwnMerge(now, merging)) {
+        return null
+      }
+
       if (ended === null || ended === endedStatus(held)) {
         return { note: changedNote(held, now, partChanges(held, now, own)) }
       }
@@ -1245,6 +1284,7 @@ export function createSession(
       journalName,
       isLaunched,
       staleSkillNote,
+      merging,
     }),
 
     start: (cwd, options) =>
@@ -1261,6 +1301,8 @@ export function createSession(
         blocked = null
         opening = null
         staleSkillNote = null
+        merging = []
+        merging = []
         journalName = SESSION_ID.test(options.sessionId) ? options.sessionId : null
         isLaunched = false
 
@@ -1404,6 +1446,8 @@ export function createSession(
         if (!isReached || shellLine === null) {
           return
         }
+
+        merging = [...new Set([...merging, ...mergedPullRequests(shellLine)])]
 
         const invocations = nodespaceInvocations(shellLine)
 

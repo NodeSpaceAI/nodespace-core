@@ -77,6 +77,8 @@ export type NodespaceWatch = {
   lastCheckedAt: number
   /** Why tool calls are refused; cleared when the user next speaks. */
   blocked: string | null
+  /** Pull requests this session ran `bun run merge` for. */
+  merging?: number[]
 }
 
 declare module 'claude-code' {
