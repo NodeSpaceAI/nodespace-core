@@ -1,7 +1,7 @@
 /**
  * Table node: detection, rendered display mode, focus/blur switch and round-trip.
  *
- * Mounts the real table-node.svelte with the real BaseNode. Display mode (not
+ * Mounts the real node-surface.svelte with the real BaseNode. Display mode (not
  * editing) must render a <table> with inline formatting in cells; focusing the
  * node must swap to the markdown source in a textarea, and the content must stay
  * byte-identical through the switch.
@@ -9,7 +9,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import TableNode from '$lib/design/components/table-node.svelte';
+import TableNode from '$lib/design/components/node-surface.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { changeStoredNode, seedStoredNode } from '../helpers/test-helpers';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';

@@ -10,7 +10,7 @@ vi.mock('$lib/design/components/base-node.svelte', async () => {
   return await import('../fixtures/fake-base-node-textarea.svelte');
 });
 
-import QuoteBlockNode from '$lib/design/components/quote-block-node.svelte';
+import QuoteBlockNode from '$lib/design/components/node-surface.svelte';
 import { insertQuoteLineBreak } from '$lib/types/quote-block-node';
 import { seedStoredNode } from '../helpers/test-helpers';
 

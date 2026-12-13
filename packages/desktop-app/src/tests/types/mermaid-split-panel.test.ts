@@ -2,7 +2,7 @@
  * Tests for Mermaid split-panel edit mode logic
  *
  * Tests the debounce behavior and language-gating that controls the
- * live preview in code-block-node.svelte. The component logic is tested
+ * live preview in code-block-extras.svelte. The component logic is tested
  * directly (not via component mount) since Svelte $effect runes require
  * a browser environment. Tests focus on the observable contract.
  */

@@ -54,8 +54,9 @@ describe('focusManager edit session', () => {
         direction: 'down',
         pixelOffset: 120
       });
-      focusManager.focusNodeFromInheritedType('c', 3, 'p');
-      expect(focusManager.cursorPosition).toEqual({ type: 'inherited-type', position: 3 });
+      focusManager.focusNodeAtPosition('c', 3, 'p', 'inherited');
+      expect(focusManager.cursorPosition).toEqual({ type: 'absolute', position: 3 });
+      expect(focusManager.session?.creationSource).toBe('inherited');
     });
 
     it('retargets an open session and applies the request to its attached textarea at once', () => {
@@ -86,41 +87,36 @@ describe('focusManager edit session', () => {
   });
 
   describe('a type conversion', () => {
-    it('that replaces the row component detaches the textarea and drops the draft', () => {
-      focusManager.focusNode('a', 'p');
-      const old = surface();
-      focusManager.attachSurface('a', 'p', old, '# hi');
-      focusManager.recordEdit(old, '# hi', sel(4));
-
-      focusManager.focusNodeFromTypeConversion('a', 4, 'p', true);
-
-      const session = focusManager.session;
-      expect(session?.surface).toBeNull();
-      expect(session?.draft).toBeNull();
-      expect(session?.caret).toEqual({ type: 'node-type-conversion', position: 4 });
-      expect(old.placements).toBe(0);
-
-      // The detached textarea's blur, fired as it is removed, does not end the session.
-      focusManager.closeFromSurface(old);
-      expect(focusManager.session).toBe(session);
-
-      // The replacement takes the converted content from the store.
-      const replacement = surface();
-      focusManager.attachSurface('a', 'p', replacement, 'hi');
-      expect(session?.draft).toBe('hi');
-      expect(session?.base).toBe('hi');
-    });
-
-    it('that keeps the row component retargets the mounted textarea', () => {
+    it('keeps the attached textarea and retargets its caret', () => {
       focusManager.focusNode('a', 'p');
       const s = surface();
       focusManager.attachSurface('a', 'p', s, 'text');
 
-      focusManager.focusNodeFromTypeConversion('a', 2, 'p', false);
+      focusManager.focusNodeAtPosition('a', 2, 'p');
 
       expect(focusManager.session?.surface).toBe(s);
       expect(focusManager.session?.draft).toBe('text');
       expect(s.placements).toBe(1);
+    });
+
+    it('that rewrites the text replaces the draft and the base and shows it', () => {
+      focusManager.focusNode('a', 'p');
+      const s = surface();
+      focusManager.attachSurface('a', 'p', s, '- [ ] ');
+      focusManager.recordEdit(s, '- [ ] ', sel(6));
+
+      focusManager.replaceDraft('a', 'p', '');
+
+      expect(focusManager.session?.draft).toBe('');
+      expect(focusManager.session?.base).toBe('');
+      expect(focusManager.session?.hasUnsavedDraft).toBe(false);
+      expect(s.shown).toBe(1);
+    });
+
+    it('does not replace the draft of a session that has none', () => {
+      focusManager.focusNode('a', 'p');
+      focusManager.replaceDraft('a', 'p', 'x');
+      expect(focusManager.session?.draft).toBeNull();
     });
   });
 

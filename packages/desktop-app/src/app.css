@@ -675,7 +675,7 @@
  * Code Block Node Styles
  *
  * CRITICAL: These styles MUST be in app.css (not in component) because:
- * - code-block-node.svelte is lazy-loaded via plugin registry
+ * - node-surface.svelte is lazy-loaded via plugin registry
  * - Child code-blocks may render before the component is loaded
  * - :global() styles only work when the containing component is loaded
  *

@@ -1,0 +1,478 @@
+/* header */
+  /* Header wrapper - width handled by parent .node-content-wrapper flex rule */
+  /* No additional styles needed - flex: 1 applied by parent */
+
+  /* Header-specific typography and icon positioning, from the heading type-scale
+     tokens in app.css. H4–H6 share heading-4. */
+  .header-h1 {
+    --font-size: var(--heading-1-size);
+    --line-height: var(--heading-1-lh);
+    --icon-vertical-position: calc(0.25rem + (var(--font-size) * var(--line-height) / 2));
+  }
+
+  .header-h1 .node__content {
+    font-size: var(--heading-1-size);
+    font-weight: 600;
+    line-height: var(--heading-1-lh);
+  }
+
+  .header-h2 {
+    --font-size: var(--heading-2-size);
+    --line-height: var(--heading-2-lh);
+    --icon-vertical-position: calc(0.25rem + (var(--font-size) * var(--line-height) / 2));
+  }
+
+  .header-h2 .node__content {
+    font-size: var(--heading-2-size);
+    font-weight: 600;
+    line-height: var(--heading-2-lh);
+  }
+
+  .header-h3 {
+    --font-size: var(--heading-3-size);
+    --line-height: var(--heading-3-lh);
+    --icon-vertical-position: calc(0.25rem + (var(--font-size) * var(--line-height) / 2));
+  }
+
+  .header-h3 .node__content {
+    font-size: var(--heading-3-size);
+    font-weight: 600;
+    line-height: var(--heading-3-lh);
+  }
+
+  .header-h4,
+  .header-h5,
+  .header-h6 {
+    --font-size: var(--heading-4-size);
+    --line-height: var(--heading-4-lh);
+    --icon-vertical-position: calc(0.25rem + (var(--font-size) * var(--line-height) / 2));
+  }
+
+  .header-h4 .node__content,
+  .header-h5 .node__content,
+  .header-h6 .node__content {
+    font-size: var(--heading-4-size);
+    font-weight: 600;
+    line-height: var(--heading-4-lh);
+  }
+
+  /* Ensure empty headers hold their level's full line height. `1lh` resolves against
+     .node__content's own line-height (set per level above); --font-size/--line-height
+     would not, because base-node's .node resets them to body values in between.
+     The editing textarea always matches :empty (its value is a property, not child
+     text), so this is also every heading's edit-mode floor — keep the selector as is. */
+  .header-h1 .node__content:empty,
+  .header-h2 .node__content:empty,
+  .header-h3 .node__content:empty,
+  .header-h4 .node__content:empty,
+  .header-h5 .node__content:empty,
+  .header-h6 .node__content:empty {
+    min-height: 1lh;
+  }
+
+/* task */
+  /* Task node wrapper - position relative for absolute button positioning */
+  .task-node-wrapper {
+    position: relative;
+    /* width: 100% handled by parent .node-content-wrapper flex child rule */
+  }
+
+  /* Completed task styling following design system */
+  .task-completed {
+    text-decoration: line-through;
+  }
+
+  /* Apply completed styling to the content specifically */
+  .task-completed .node__content {
+    text-decoration: line-through;
+    opacity: 0.7;
+  }
+
+  /* Open button (top-right, appears on hover) */
+  .task-open-button {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    background: hsl(var(--background));
+    border: 1px solid hsl(var(--border));
+    color: hsl(var(--foreground));
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    opacity: 0;
+    text-transform: lowercase;
+    z-index: 5; /* Below popovers (1001) but above node content */
+  }
+
+  /* Show button on hover, but hide while actively typing */
+  .task-node-wrapper:hover:not(.typing) .task-open-button {
+    opacity: 1;
+  }
+
+  /* Hover state for better feedback */
+  .task-open-button:hover {
+    background: hsl(var(--muted));
+  }
+
+/* checkbox */
+  .checkbox-node-wrapper {
+    position: relative;
+  }
+
+  /* Strike-through text when checked, matching task-completed pattern */
+  .checkbox-node-wrapper.checked .node__content {
+    text-decoration: line-through;
+    opacity: 0.6;
+  }
+
+/* date */
+  .date-node-viewer {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .date-icon {
+    display: flex;
+    align-items: center;
+    margin-top: 0.125rem; /* Align with text baseline */
+    flex-shrink: 0;
+  }
+
+/* quote-block */
+  /* Quote block wrapper */
+  .quote-block-node-wrapper {
+    position: relative;
+    /* width: 100% handled by parent .node-content-wrapper flex child rule */
+  }
+
+  /* Apply quote styling to the content area only (BaseNode wraps it) */
+  .quote-block-node-wrapper .node__content {
+    background: hsl(var(--muted));
+    padding-left: 0.5rem;
+    border-radius: var(--radius);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 4px solid hsl(var(--primary)); /* Straight vertical line */
+    position: relative;
+    line-height: 1.6;
+    white-space: pre-wrap;
+  }
+
+/* ordered-list */
+  /* Ordered list wrapper */
+  .ordered-list-node-wrapper {
+    position: relative;
+    /* width: 100% handled by parent .node-content-wrapper flex child rule */
+  }
+
+  /* The view sets the numbers and the hang of wrapped lines (numberedLines in ViewModeRenderer) */
+  .ordered-list-node-wrapper .node__content {
+    display: block;
+    position: relative;
+    white-space: pre-wrap;
+    font-variant-numeric: tabular-nums; /* Use monospaced numbers for consistent alignment */
+  }
+
+/* query */
+	/* Query node wrapper - position relative for absolute button positioning */
+	.query-node-wrapper {
+		position: relative;
+		/* width: 100% handled by parent .node-content-wrapper flex child rule */
+	}
+
+	/* Open button (top-right, appears on hover) */
+	.query-open-button {
+		position: absolute;
+		top: 0.25rem;
+		right: 0.25rem;
+		background: hsl(var(--background));
+		border: 1px solid hsl(var(--border));
+		color: hsl(var(--foreground));
+		padding: 0.25rem 0.5rem;
+		border-radius: 0.25rem;
+		font-size: 0.75rem;
+		cursor: pointer;
+		opacity: 0;
+		text-transform: lowercase;
+		z-index: 5; /* Below popovers (1001) but above node content */
+	}
+
+	/* Show button on hover, but hide while actively typing */
+	.query-node-wrapper:hover:not(.typing) .query-open-button {
+		opacity: 1;
+	}
+
+	/* Hover state for better feedback */
+	.query-open-button:hover {
+		background: hsl(var(--muted));
+	}
+
+/* table */
+  .table-node-wrapper {
+    width: 100%;
+  }
+
+  /* Padding inside view content area to preserve visual spacing */
+  .table-node-wrapper .node__content--view {
+    padding-block: 0.25rem;
+  }
+
+  .table-node-wrapper table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  .table-node-wrapper th {
+    background: hsl(var(--muted));
+    font-weight: 600;
+    padding: 0.375rem 0.75rem;
+    border-bottom: 2px solid hsl(var(--border));
+    text-align: left;
+  }
+
+  .table-node-wrapper td {
+    padding: 0.375rem 0.75rem;
+    border-bottom: 1px solid hsl(var(--border));
+  }
+
+  /* No outer borders, no vertical lines - clean minimal design */
+  .table-node-wrapper tr:last-child td {
+    border-bottom: none;
+  }
+
+/* horizontal-line */
+  .horizontal-line-node-wrapper {
+    position: relative;
+  }
+
+  /* In view mode, show a horizontal rule via CSS on the content area */
+  .horizontal-line-node-wrapper.viewing .node__content {
+    color: transparent;
+    position: relative;
+    min-height: 1.5rem;
+    user-select: none;
+  }
+
+  .horizontal-line-node-wrapper.viewing .node__content::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+    background: hsl(var(--border));
+    pointer-events: none;
+  }
+
+/* code-block */
+  /* Code block wrapper - icon outside, content with background */
+  /* CRITICAL: Use  to prevent Svelte scoping issues during HMR/navigation */
+  /* Scoped styles can be removed from DOM when component unmounts, breaking child code-blocks */
+  .code-block-node-wrapper {
+    position: relative;
+    /* width: 100% handled by parent .node-content-wrapper flex child rule */
+  }
+
+  /* Apply muted background to the content area only (BaseNode wraps it) */
+  .code-block-node-wrapper .node__content {
+    background: hsl(var(--muted));
+    padding: 0.25rem;
+    border-radius: var(--radius);
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    padding-right: 10rem; /* Space for buttons */
+  }
+
+  /* Language selector button (top-right, appears on hover) */
+  .code-block-node-wrapper .code-language-button {
+    position: absolute;
+    top: 0.5rem;
+    right: 3.9375rem;
+    background: hsl(var(--background));
+    border: 1px solid hsl(var(--border));
+    color: hsl(var(--foreground));
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s ease !important;
+    width: 8rem;
+    box-sizing: border-box;
+    text-align: left;
+  }
+
+  /* Show language button on hover */
+  .code-block-node-wrapper:hover .code-language-button {
+    opacity: 1;
+  }
+
+  /* Language dropdown menu */
+  .code-language-dropdown {
+    position: absolute;
+    top: 2rem;
+    right: 3.9375rem;
+    background: hsl(var(--background));
+    border: 1px solid hsl(var(--border));
+    border-radius: 0.25rem;
+    width: 8rem;
+    max-height: 10.5rem;
+    overflow-y: auto;
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    z-index: 10;
+    box-sizing: border-box;
+  }
+
+  /* Language option in dropdown */
+  .language-option {
+    padding: 0.5rem 0.75rem;
+    cursor: pointer;
+    font-size: 0.75rem;
+    color: hsl(var(--foreground));
+    border: none;
+    border-bottom: 1px solid hsl(var(--border));
+    background: transparent;
+    text-align: left;
+    width: 100%;
+    display: block;
+  }
+
+  .language-option:last-child {
+    border-bottom: none;
+  }
+
+  .language-option:hover {
+    background: hsl(var(--muted));
+  }
+
+  .language-option.selected {
+    background: hsl(var(--muted));
+    font-weight: 600;
+  }
+
+  /* Copy button (top-right, appears on hover) */
+  .code-block-node-wrapper .code-copy-button {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    background: hsl(var(--background));
+    border: 1px solid hsl(var(--border));
+    color: hsl(var(--foreground));
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s ease !important;
+    text-transform: lowercase;
+  }
+
+  /* Show copy button on hover */
+  .code-block-node-wrapper:hover .code-copy-button {
+    opacity: 1;
+  }
+
+  /* Copied state - green background with success color */
+  .code-block-node-wrapper .code-copy-button.copied {
+    opacity: 1;
+    background: hsl(var(--success));
+    color: hsl(var(--success-foreground));
+    border-color: hsl(var(--success));
+  }
+
+  /* Syntax highlighted code */
+  .code-block-node-wrapper .highlighted-code {
+    white-space: pre;
+    overflow-x: auto;
+  }
+
+  .code-block-node-wrapper .code-line {
+    min-height: 1.5em;
+  }
+
+  /* Mermaid diagram output */
+  .code-block-node-wrapper .mermaid-output {
+    padding: 0.5rem 0;
+    overflow-x: auto;
+  }
+
+  .code-block-node-wrapper .mermaid-output svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  /* Mermaid error state */
+  .code-block-node-wrapper .mermaid-error {
+    color: hsl(var(--destructive));
+    font-size: 0.8125rem;
+    padding: 0.5rem;
+    border: 1px solid hsl(var(--destructive) / 30%);
+    border-radius: var(--radius);
+    background: hsl(var(--destructive) / 5%);
+  }
+
+  /* Loading state */
+  .code-block-node-wrapper .code-loading {
+    color: hsl(var(--muted-foreground));
+    font-style: italic;
+    font-size: 0.8125rem;
+  }
+
+  /* Mermaid split-panel edit mode */
+  .code-block-node-wrapper.mermaid-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto;
+    align-items: start;
+  }
+
+  /* Left half: textarea (BaseNode renders this naturally as first child) */
+  .code-block-node-wrapper.mermaid-split .node-content-wrapper {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  /* Right half: live preview panel */
+  .mermaid-split-preview {
+    grid-column: 2;
+    grid-row: 1;
+    background: hsl(var(--muted));
+    border-left: 1px solid hsl(var(--border));
+    border-radius: 0 var(--radius) var(--radius) 0;
+    padding: 0.25rem 0.5rem;
+    min-height: 3rem;
+    overflow-x: auto;
+    align-self: stretch;
+  }
+
+  /* Buttons must span full grid when in split mode */
+  .code-block-node-wrapper.mermaid-split .code-language-button,
+  .code-block-node-wrapper.mermaid-split .code-copy-button {
+    grid-column: 1 / -1;
+  }
+
+  /* Dropdown must be in normal positioning context */
+  .code-language-dropdown {
+    grid-column: 1 / -1;
+  }
+
+  /* Responsive: stack vertically in narrow containers */
+  @media (max-width: 480px) {
+    .code-block-node-wrapper.mermaid-split {
+      grid-template-columns: 1fr;
+    }
+
+    .mermaid-split-preview {
+      grid-column: 1;
+      grid-row: 2;
+      border-left: none;
+      border-top: 1px solid hsl(var(--border));
+      border-radius: 0 0 var(--radius) var(--radius);
+    }
+  }

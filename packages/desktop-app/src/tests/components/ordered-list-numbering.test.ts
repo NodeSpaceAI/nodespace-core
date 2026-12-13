@@ -10,7 +10,7 @@ vi.mock('$lib/design/components/base-node.svelte', async () => {
   return await import('../fixtures/fake-base-node-textarea.svelte');
 });
 
-import OrderedListNode from '$lib/design/components/ordered-list-node.svelte';
+import OrderedListNode from '$lib/design/components/node-surface.svelte';
 import {
   insertOrderedListLineBreak,
   numberOrderedListLines,

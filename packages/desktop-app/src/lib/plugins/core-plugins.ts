@@ -43,7 +43,7 @@ export const textNodePlugin: PluginDefinition = {
   },
   // No viewer - text nodes use BaseNodeViewer (default)
   node: {
-    lazyLoad: () => import('../design/components/text-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -99,7 +99,7 @@ export const headerNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/header-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -200,7 +200,7 @@ export const taskNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/task-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   // TaskNodeViewer for task-specific UI
@@ -239,7 +239,7 @@ export const issueNodePlugin: PluginDefinition = {
   // "Issue" is what a user calls the thing, and it is edited inline too.
   entityNoun: true,
   node: {
-    lazyLoad: () => import('../design/components/issue-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   viewer: {
@@ -289,7 +289,7 @@ export const checkboxNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/checkbox-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -308,7 +308,7 @@ export const dateNodePlugin: PluginDefinition = {
     slashCommands: [], // No slash commands - date nodes exist implicitly
   },
   node: {
-    lazyLoad: () => import('../design/components/date-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   viewer: {
@@ -358,7 +358,7 @@ export const codeBlockNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/code-block-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -399,7 +399,7 @@ export const quoteBlockNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/quote-block-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -440,7 +440,7 @@ export const orderedListNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/ordered-list-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -477,7 +477,7 @@ export const horizontalLineNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/horizontal-line-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -515,7 +515,7 @@ export const tableNodePlugin: PluginDefinition = {
     ],
   },
   node: {
-    lazyLoad: () => import('../design/components/table-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -539,7 +539,7 @@ export const queryNodePlugin: PluginDefinition = {
     slashCommands: [],
   },
   node: {
-    lazyLoad: () => import('../design/components/query-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {
@@ -704,7 +704,7 @@ export const personNodePlugin: PluginDefinition = {
   // render as read-only entity rows). See PluginDefinition.entityNoun's doc comment.
   entityNoun: true,
   node: {
-    lazyLoad: () => import('../design/components/person-node.svelte'),
+    lazyLoad: () => import('../design/components/node-surface.svelte'),
     priority: 1
   },
   reference: {

@@ -103,7 +103,7 @@
 
   // IDs of nodes loaded for this view.
   // TableView calls sharedNodeStore.getNode(id) per row inside its reactive template,
-  // which is how task-node.svelte achieves live reactivity — the lookup happens inside
+  // which is how node-surface.svelte achieves live reactivity — the lookup happens inside
   // the Svelte component's tracked context, not in a pre-computed $derived array.
   let loadedNodeIds = $state<string[]>([]);
   // Query results routinely live under UNRELATED parent documents — they are

@@ -1,6 +1,6 @@
 <!--
   Minimal BaseNode stand-in for tests that mount a `*Node` wrapper component
-  (e.g. code-block-node.svelte) without dragging in the real BaseNode's Tauri-backed
+  (e.g. node-surface.svelte) without dragging in the real BaseNode's Tauri-backed
   services, autocomplete, slash commands and calendar UI — none of that is under
   test here. See pane-content-reconnect-hydration.test.ts for the established
   precedent of stubbing sibling `.svelte` components with `vi.mock`; this fixture

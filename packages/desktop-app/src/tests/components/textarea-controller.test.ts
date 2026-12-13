@@ -352,24 +352,60 @@ describe('TextareaController', () => {
       expect(eventCalls.nodeTypeConversionDetected?.[0]?.newNodeType).toBe('header');
     });
 
+    describe('a type change on the live textarea', () => {
+      const input = async (value: string) => {
+        element.value = value;
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      };
+
+      it('lets a deleted pattern revert a node that became a header', async () => {
+        controller.initialize('');
+        controller.updateNodeType('header');
+
+        await input('plain text, no header syntax');
+
+        expect(
+          eventCalls.nodeTypeConversionDetected?.some((d) => d.newNodeType === 'text')
+        ).toBe(true);
+      });
+
+      it('stops a node that went back to text from reverting, and detects patterns again', async () => {
+        const patternState = (controller as unknown as { patternState: { canRevert: boolean } })
+          .patternState;
+        controller.initialize('');
+        await input('# ');
+        expect(patternState.canRevert).toBe(true);
+
+        controller.updateNodeType('text');
+        expect(patternState.canRevert).toBe(false);
+
+        const conversions = () => eventCalls.nodeTypeConversionDetected ?? [];
+        eventCalls.nodeTypeConversionDetected = [];
+        await input('plain text, no header syntax');
+        expect(conversions()).toEqual([]);
+        await input('## ');
+        expect(conversions()[0]?.newNodeType).toBe('header');
+      });
+    });
+
     describe('creation-source inference is scoped to the mounting node', () => {
-      // focusManager.cursorPosition is a single module-level signal (not per-node).
-      // focusNodeFromInheritedType/focusNodeFromTypeConversion set it right before the
-      // target node's component mounts, but nothing guarantees no OTHER node's
-      // TextareaController constructs in between (e.g. an unrelated node re-mounting
-      // in the same reactive flush). A constructor that read the signal without
-      // checking it was actually meant for *this* nodeId would let that unrelated node
-      // wrongly infer 'inherited'/'pattern' creation source - and, for node types whose
-      // plugin has pattern.canRevert: true (header, quote-block, ...), wrongly become
-      // revertible even though it was never actually created via inheritance/pattern
-      // detection itself.
+      // The edit session is a single module-level value (not per-node). Enter's
+      // focusNodeAtPosition(..., 'inherited') opens it right before the new node's
+      // component mounts, but nothing guarantees no OTHER node's TextareaController
+      // constructs in between (e.g. an unrelated node re-mounting in the same reactive
+      // flush). A constructor that read the session without checking it was actually
+      // meant for *this* nodeId would let that unrelated node wrongly infer the
+      // 'inherited' creation source - and, for node types whose plugin has
+      // pattern.canRevert: true (header, quote-block, ...), wrongly become revertible
+      // even though it was never created by inheritance.
       afterEach(() => {
         focusManager.clearEditing();
       });
 
-      it('does not grant revert capability to a node the pending signal was not meant for', async () => {
-        // Signal is pending for a DIFFERENT node than the one about to construct.
-        focusManager.focusNodeFromInheritedType('some-other-node-id', 0, DEFAULT_PANE_ID);
+      it('does not grant revert capability to a node the open session was not meant for', async () => {
+        // The session is open for a DIFFERENT node than the one about to construct.
+        focusManager.focusNodeAtPosition('some-other-node-id', 0, DEFAULT_PANE_ID, 'inherited');
 
         controller.destroy();
         controller = new TextareaController(
@@ -382,11 +418,11 @@ describe('TextareaController', () => {
         // Empty initial content - deliberately does NOT already contain header syntax,
         // so initialize()'s separate "content already matches own pattern" upgrade path
         // (a legitimate, unrelated way to gain canRevert) never fires here. This isolates
-        // the creation-source-via-signal path under test.
+        // the creation-source-via-session path under test.
         controller.initialize('');
 
         // Type non-matching content - if this node had (wrongly) inherited canRevert
-        // from the other node's pending signal, this would revert it to text.
+        // from the other node's session, this would revert it to text.
         element.value = 'plain text, no header syntax';
         element.dispatchEvent(new Event('input', { bubbles: true }));
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -396,9 +432,9 @@ describe('TextareaController', () => {
         ).not.toBe(true);
       });
 
-      it('still grants revert capability when the signal is actually meant for this node', async () => {
-        // Same scenario, but the pending signal correctly targets the node under construction.
-        focusManager.focusNodeFromInheritedType('header-node-b', 0, DEFAULT_PANE_ID);
+      it('still grants revert capability when the session is actually meant for this node', async () => {
+        // Same scenario, but the session correctly targets the node under construction.
+        focusManager.focusNodeAtPosition('header-node-b', 0, DEFAULT_PANE_ID, 'inherited');
 
         controller.destroy();
         controller = new TextareaController(
@@ -431,14 +467,14 @@ describe('TextareaController', () => {
       };
 
       it("does not take another node's caret request", () => {
-        focusManager.focusNodeFromInheritedType('some-other-node-id', 0, DEFAULT_PANE_ID);
+        focusManager.focusNodeAtPosition('some-other-node-id', 0, DEFAULT_PANE_ID, 'inherited');
         remount('unrelated-node');
 
         controller.initialize('Hello');
 
         expect(element.value).toBe('Hello');
         expect(focusManager.session?.surface).toBeNull();
-        expect(focusManager.session?.caret).toEqual({ type: 'inherited-type', position: 0 });
+        expect(focusManager.session?.caret).toEqual({ type: 'absolute', position: 0 });
       });
 
       it('applies its own caret request once and records it as the selection', () => {
