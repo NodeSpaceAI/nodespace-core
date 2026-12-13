@@ -275,18 +275,16 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
     // The re-trigger call setNode() makes for 'child' must be the SECOND
     // call recorded by the spy (the first is the initial viewer-sourced
     // create above) and must use a `viewer` source — never `database`. A
-    // `database` source is what `decideRemoteUpdate` treats as a foreign
-    // write to skip while the node is actively edited, which is exactly the
-    // defect this test guards: it silently dropped the CREATE and left the
-    // node's own bookkeeping falsely marked as persisted (see the assertion
-    // below).
+    // `database` source is taken as the daemon's own report of the node,
+    // which is exactly the defect this test guards: the CREATE is not
+    // rescheduled and the node's own bookkeeping is marked persisted (see the
+    // assertion below).
     const reTriggerCalls = setNodeSpy.mock.calls.filter((call) => call[0].id === 'child');
     expect(reTriggerCalls.length).toBeGreaterThanOrEqual(1);
     const lastReTrigger = reTriggerCalls[reTriggerCalls.length - 1];
     expect(lastReTrigger[1].type).toBe('viewer');
-    // And it must have actually been APPLIED (not declined) — the whole
-    // point of using a `viewer` source is that `decideRemoteUpdate` never
-    // declines it, so setNode's return value must reflect that.
+    // And it must have actually been APPLIED — a `viewer` source is always
+    // applied, so setNode's return value must reflect that.
     const lastReTriggerIndex = setNodeSpy.mock.calls.indexOf(lastReTrigger);
     expect(setNodeSpy.mock.results[lastReTriggerIndex].value).toBe(true);
 
@@ -365,8 +363,7 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
     focusManager.focusNode('child', 'default');
 
     // Force the re-trigger to be declined. `viewerSource` makes this
-    // unreachable today (decideRemoteUpdate always applies a `viewer`
-    // source), but the caller must never report success — or fall through
+    // unreachable today (a `viewer` source is always applied), but the caller must never report success — or fall through
     // to the already-persisted MOVE path — if this ever changes.
     vi.spyOn(sharedNodeStore, 'setNode').mockReturnValue(false);
 
@@ -404,25 +401,22 @@ describe('setNode: a re-triggered write to a focused/pending node must use a vie
     conflictNotifications.dismissAll();
   });
 
-  it('a `database`-sourced re-trigger on a focused, pending, unpersisted node is declined and falsely marks it persisted (documents the defect a `viewer` source avoids)', () => {
+  it('a `database`-sourced re-trigger on a focused, pending, unpersisted node is taken as the daemon\'s and marks it persisted (the defect a `viewer` source avoids)', () => {
     const node = makeNode('child');
     sharedNodeStore.setNode(node, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
     expect(sharedNodeStore.hasPendingSave('child')).toBe(true);
     expect(sharedNodeStore.isNodePersisted('child')).toBe(false);
 
-    const applied = sharedNodeStore.setNode(
+    sharedNodeStore.setNode(
       { ...node, insertPosition: { type: 'end' } } as typeof node & {
         insertPosition?: { type: string };
       },
       { type: 'database', reason: 'outdent-node' }
     );
 
-    // This is the exact defect: a local user action mislabelled as a
-    // `database` source is declined by the skip-while-editing guard, and the
-    // guard's decline path marks the node as persisted anyway (correct for a
-    // genuine foreign write, wrong for re-triggering one's own CREATE).
-    expect(applied).toBe(false);
+    // A local user action mislabelled as a `database` source is taken as the daemon's own
+    // report of the node, so the node counts as persisted although its CREATE has not run.
     expect(sharedNodeStore.isNodePersisted('child')).toBe(true);
   });
 

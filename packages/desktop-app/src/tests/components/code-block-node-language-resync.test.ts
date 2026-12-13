@@ -4,7 +4,7 @@
  * `language` used to be a one-time `$state<string>(parseLanguage(content))` — it never
  * re-derived when the stored `content` changed for a reason other than the
  * local language dropdown, most importantly a remote/database-sourced update applied
- * while this window wasn't the active editor (see remote-update-policy.ts). Worse,
+ * while this window wasn't the active editor (see shared-node-store.svelte.ts). Worse,
  * `handleContentChange` re-injects that stale `language` into the fence on every local
  * edit, silently reverting a collaborator's real language change and persisting the
  * regression.
@@ -66,7 +66,7 @@ describe('CodeBlockNode language resync', () => {
     expect(getByText('python')).toBeTruthy();
 
     // A remote, database-sourced update landing on the bindable `content` prop —
-    // exactly how sharedNodeStore/remote-update-policy pushes a change into an
+    // exactly how sharedNodeStore pushes a change into an
     // unfocused node, not through handleContentChange.
     changeStoredNode(NODE_ID, { content: '```rust\nfn main() {}\n```' });
     await settle();

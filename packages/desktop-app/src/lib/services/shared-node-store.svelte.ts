@@ -27,7 +27,16 @@ import { createLogger } from '$lib/utils/logger';
 import { hasPendingEdgeWrite, movesAheadOfWrite } from './pending-operations';
 import { beginRead, changedSince, endRead, stampChange } from './event-catch-up';
 import { onDaemonReconnect } from './daemon-status';
-import { focusManager } from './focus-manager.svelte';
+import { NodeEviction } from './node-eviction';
+import {
+  SimplePersistenceCoordinator as PersistenceCoordinator,
+  OperationCancelledError
+} from './persistence-coordinator';
+import { NodeState, type Patch } from './node-state';
+import { TypedWriteQueue, type PendingTypedWrite, type TypedNodeType } from './typed-write-queue';
+
+export type { TypedNodeType };
+import { reportRemoteNodeApplied } from './remote-node-events';
 import type { Node } from '$lib/types';
 import type { NodeReference } from '$lib/types/node';
 import type {
@@ -64,7 +73,6 @@ import {
   type ConflictNotification
 } from '$lib/stores/conflict-notifications.svelte';
 import { normalizeNodeData, mergeProperties, promoteTypedFields } from './node-normalize';
-import { decideRemoteUpdate, shouldSkipStaleAiChatUpdate } from './remote-update-policy';
 import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
 import { isA, isExactly } from '$lib/types/core-node-types';
 
@@ -96,706 +104,9 @@ export const STORE_CLEARED_SOURCE = Object.freeze({
   reason: 'store-cleared'
 } as const);
 
-/** Source reported for each node `restore()` puts back from a snapshot. */
-export const STORE_RESTORED_SOURCE = Object.freeze({
-  type: 'database',
-  reason: 'store-restored'
-} as const);
-
 /** Whether a subscription notification reports a node evicted by `clearAll()`. */
 export function isStoreEviction(source: UpdateSource): boolean {
   return source.type === 'database' && source.reason === STORE_CLEARED_SOURCE.reason;
-}
-
-// ============================================================================
-// Simple Debounce Utility
-// ============================================================================
-
-interface PendingOperation {
-  nodeId: string;
-  operation: () => Promise<void>;
-  timeoutId: ReturnType<typeof setTimeout>;
-  promise: Promise<void>;
-  resolve: () => void;
-  reject: (error: Error) => void;
-  /** Still waiting on its debounce timer (not yet started). */
-  debounced: boolean;
-  /** See `PersistOptions.collapseKey`. */
-  collapseKey?: string;
-}
-
-const coordLog = createLogger('PersistenceCoordinator');
-
-export interface PersistOptions {
-  mode: 'immediate' | 'debounce';
-  dependencies?: Array<string | (() => Promise<void>)>;
-  /**
-   * Which later writes may replace this one while it waits (behind an
-   * in-flight write, or on its debounce timer).
-   *
-   * Omitted: the write re-reads everything it sends at execution time, so any
-   * later write may replace it — the keystroke collapse. With a key, only a
-   * later write with the same key replaces it; any other write is kept and runs
-   * after it, in order. A write carrying changes no later write will re-send
-   * gives itself a key no other write shares.
-   */
-  collapseKey?: string;
-}
-
-/** Pending operation to run after current execution completes */
-interface QueuedOperation {
-  operation: () => Promise<void>;
-  options: PersistOptions;
-  /** Persistence sequence of the `persist()` call that queued it. */
-  sequence: number;
-  resolve: () => void;
-  reject: (error: Error) => void;
-  /** The queued write's own completion promise, settled by resolve/reject above. */
-  promise: Promise<void>;
-}
-
-// Exported so tests can exercise the coordinator's supersede/settlement
-// behavior directly, without going through SharedNodeStore's full update
-// pipeline (backend RPC mocking, node-store bookkeeping, etc.).
-export class SimplePersistenceCoordinator {
-  private static instance: SimplePersistenceCoordinator | null = null;
-  private pendingOperations = new Map<string, PendingOperation>();
-  // In-flight operations, with the persistence sequence of the `persist()`
-  // call each one belongs to (see `executingSequence()`).
-  private executingOperations = new Map<string, number>();
-  // Writes waiting, in order, for the node's in-flight write to finish. A new
-  // write replaces the last one unless that one's collapse key forbids it (see
-  // `PersistOptions.collapseKey`), so a DELETE isn't overwritten by an UPDATE
-  // re-run and a burst of keystrokes still collapses to the latest edit.
-  private queuedOperations = new Map<string, QueuedOperation[]>();
-  private readonly DEBOUNCE_MS = 500;
-  private operationCounter = 0; // For tracking operation IDs
-
-  // Private: enforces the singleton. Exporting the class (for direct testing)
-  // would otherwise let external code `new` a second, uncoordinated instance
-  // whose maps are disjoint from the real one — defeating the per-node
-  // serial-writer guarantee. Always go through getInstance()/resetInstance().
-  private constructor() {}
-
-  static getInstance(): SimplePersistenceCoordinator {
-    if (!SimplePersistenceCoordinator.instance) {
-      SimplePersistenceCoordinator.instance = new SimplePersistenceCoordinator();
-    }
-    return SimplePersistenceCoordinator.instance;
-  }
-
-  /**
-   * Audited for the same defect class `cancelPending()` and the queued-
-   * operation overwrite had before they were fixed to settle a superseded
-   * write's promise before dropping it (see `OperationCancelledError`
-   * usage above): this drops the whole singleton — including any
-   * outstanding `pendingOperations`/`queuedOperations` entries and their
-   * live `setTimeout` timers — without settling their promises at all.
-   * Left as-is rather than applying the same fix here: every call site of
-   * `resetInstance()` (this one and `SharedNodeStore.resetInstance()`,
-   * which delegates to it) is test setup/teardown only — no production
-   * code path calls it. A caller awaiting a `persist()` handle across a
-   * `resetInstance()` call only happens today in a test that's actively
-   * tearing down its own fixture, where an unsettled promise is
-   * consequence-free (the test process/module state resets right after).
-   * If a real (non-test) call path is ever added, apply the same
-   * settle-before-drop fix used elsewhere in this class first.
-   */
-  static resetInstance(): void {
-    SimplePersistenceCoordinator.instance = null;
-  }
-
-  /**
-   * The persistence sequence: the number of the latest `persist()` call. Every
-   * write registered so far has a sequence at or below it.
-   */
-  sequence(): number {
-    return this.operationCounter;
-  }
-
-  /**
-   * Persistence sequence of the write executing for `nodeId`, or undefined
-   * when none is. A write's closure reads this for its own sequence.
-   */
-  executingSequence(nodeId: string): number | undefined {
-    return this.executingOperations.get(nodeId);
-  }
-
-  persist(
-    nodeId: string,
-    operation: () => Promise<void>,
-    options: PersistOptions = { mode: 'debounce' }
-  ): { promise: Promise<void> } {
-    const opId = ++this.operationCounter;
-    const shortNodeId = nodeId.substring(0, 8);
-
-    // Check if an operation is currently executing for this node
-    const isExecuting = this.executingOperations.has(nodeId);
-    const hasPending = this.pendingOperations.has(nodeId);
-
-    coordLog.debug(
-      `[op#${opId}] persist() called for ${shortNodeId}: mode=${options.mode}, ` +
-        `hasPending=${hasPending}, isExecuting=${isExecuting}`
-    );
-
-    // If an operation is already executing for this node, queue the new
-    // operation behind it. It runs immediately after the in-flight write's
-    // version confirmation lands (see the `finally` block below) — never
-    // re-debounced, never re-fired per RPC round-trip. This makes a
-    // conflict-with-self structurally impossible: the queued closure always
-    // re-reads the version only after the prior write's `localNode.version`
-    // write-back has happened.
-    if (isExecuting) {
-      // The new operation replaces the last queued one when that one allows
-      // it (see `PersistOptions.collapseKey`): a burst of keystrokes collapses
-      // to the single latest edit, while a write carrying changes of its own
-      // is kept and runs first.
-      //
-      // CRITICAL: Reject a replaced entry's promise before dropping it.
-      // Without this, a burst of keystrokes during an in-flight write leaves
-      // one never-settled promise per superseded queued edit — mirrors
-      // clearQueued's settlement rule.
-      const queue = this.queuedOperations.get(nodeId) ?? [];
-      const last = queue[queue.length - 1];
-      if (last && canReplace(last.options.collapseKey, options.collapseKey)) {
-        queue.pop();
-        last.reject(new OperationCancelledError('Superseded by a newer write'));
-      }
-      let queuedResolve: () => void = () => {};
-      let queuedReject: (error: Error) => void = () => {};
-      const queuedPromise = new Promise<void>((res, rej) => {
-        queuedResolve = res;
-        queuedReject = rej;
-      });
-      queue.push({
-        operation,
-        options,
-        sequence: opId,
-        resolve: queuedResolve,
-        reject: queuedReject,
-        promise: queuedPromise
-      });
-      this.queuedOperations.set(nodeId, queue);
-      // Also register a pendingOperations placeholder so flush/wait helpers
-      // (which only look at pendingOperations) see this node as outstanding
-      // even though its write is queued behind an in-flight RPC rather
-      // than sitting on a debounce timer. Its promise is the LAST queued
-      // write's, which settles only after every earlier one has run.
-      // `operation()` here does NOT force early execution — it just resolves
-      // once the coordinator's own finally-chain runs the queued write after
-      // confirmation lands. resolve/reject below are dead no-ops: real
-      // settlement flows through `promise` (== queuedPromise), settled via
-      // the queued entry's resolve/reject.
-      this.pendingOperations.set(nodeId, {
-        nodeId,
-        operation: () => queuedPromise,
-        resolve: () => {},
-        reject: () => {},
-        promise: queuedPromise,
-        timeoutId: setTimeout(() => {}, 0),
-        debounced: false
-      });
-      coordLog.debug(
-        `[op#${opId}] operation already executing for ${shortNodeId}, queued behind it (mode=${options.mode}, queued=${queue.length})`
-      );
-      return { promise: queuedPromise };
-    }
-
-    // An immediate write must not discard a debounced write still waiting on
-    // its timer (typically a content edit): each captures only its own
-    // changes, so cancelling it would lose the typed text. Nor may a write
-    // discard a debounced one its collapse key protects. Start the debounced
-    // write now instead; this write then queues behind it through the
-    // executing branch above, so both reach the server in order. A debounced
-    // write replacing another debounced write is the intended keystroke
-    // collapse and still cancels below.
-    const waiting = this.pendingOperations.get(nodeId);
-    if (
-      waiting?.debounced &&
-      (options.mode === 'immediate' || !canReplace(waiting.collapseKey, options.collapseKey))
-    ) {
-      coordLog.debug(
-        `[op#${opId}] promoting pending debounced write for ${shortNodeId} ahead of an immediate write`
-      );
-      clearTimeout(waiting.timeoutId);
-      waiting.debounced = false;
-      void waiting.operation();
-      return this.persist(nodeId, operation, options);
-    }
-
-    // Cancel existing pending operation for this node (only if not executing)
-    this.cancelPending(nodeId, opId);
-
-    let resolve: () => void = () => {};
-    let reject: (error: Error) => void = () => {};
-    const promise = new Promise<void>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-
-    const runOperation = async (
-      op: () => Promise<void>,
-      deps: Array<string | (() => Promise<void>)> | undefined,
-      sequence: number,
-      onDone: () => void,
-      onError: (error: Error) => void
-    ) => {
-      // Mark as executing
-      this.executingOperations.set(nodeId, sequence);
-      coordLog.debug(`[op#${opId}] executeOperation() starting for ${shortNodeId}`);
-
-      try {
-        // Wait for dependencies if any
-        if (deps) {
-          for (const dep of deps) {
-            try {
-              if (typeof dep === 'function') {
-                await dep();
-              } else {
-                // Wait for dependent node to finish
-                const pending = this.pendingOperations.get(dep);
-                if (pending) {
-                  await pending.promise;
-                }
-              }
-            } catch (depError) {
-              // The dependency (another node's persist operation, or this
-              // lambda dependency itself) failed or was cancelled — this
-              // operation's own `op()` below never even got a chance to
-              // run. Wrap it so every `.catch` site downstream can tell
-              // that apart from being personally cancelled — see
-              // `DependencyFailedError`'s doc comment for why that
-              // distinction matters (a raw propagated
-              // `OperationCancelledError` here would otherwise be
-              // misclassified by every `.catch(err => err instanceof
-              // OperationCancelledError ...)` site as "expected, ignore
-              // it," silently eating this write with nothing left to
-              // retry it).
-              const cause = depError instanceof Error ? depError : new Error(String(depError));
-              throw new DependencyFailedError(
-                typeof dep === 'function' ? '<function dependency>' : dep,
-                cause
-              );
-            }
-          }
-        }
-
-        await op();
-        // The daemon sends this window no event for its own writes, so a tree
-        // read in flight learns of one here and leaves the node's data as this
-        // write left it. Writes that change an edge stamp it themselves.
-        stampChange('node', nodeId);
-        coordLog.debug(`[op#${opId}] executeOperation() completed for ${shortNodeId}`);
-        onDone();
-      } catch (error) {
-        const err = error instanceof Error ? error : new Error(String(error));
-        coordLog.debug(`[op#${opId}] executeOperation() failed for ${shortNodeId}: ${err}`);
-        onError(err);
-      } finally {
-        this.pendingOperations.delete(nodeId);
-
-        // Check for a queued operation BEFORE handing over or clearing
-        // executingOperations so that hasPending() returns true with no gap.
-        // A WatchNodes setNode arriving between "execution done" and "queued
-        // op taking over" would otherwise see hasPending=false and clobber the
-        // optimistic store.
-        const queue = this.queuedOperations.get(nodeId);
-        const queued = queue?.shift();
-        if (queue && queued) {
-          if (queue.length === 0) this.queuedOperations.delete(nodeId);
-          // Re-register in pendingOperations immediately so hasPending() stays
-          // true until the queued write actually starts below. `promise` is
-          // the LAST queued write's completion promise (already registered at
-          // queue time) so waitForPersistence()/flush callers awaiting
-          // `pending.promise` block until every queued write has run, not
-          // resolve prematurely.
-          // resolve/reject below are dead no-ops: real settlement flows
-          // through each queued write's own promise, settled via
-          // runOperation's onDone/onError, which are queued.resolve/reject.
-          this.pendingOperations.set(nodeId, {
-            nodeId,
-            operation: () =>
-              runOperation(
-                queued.operation,
-                queued.options.dependencies,
-                queued.sequence,
-                queued.resolve,
-                queued.reject
-              ),
-            resolve: () => {},
-            reject: () => {},
-            promise: (queue[queue.length - 1] ?? queued).promise,
-            timeoutId: setTimeout(() => {}, 0),
-            debounced: false
-          });
-          coordLog.debug(
-            `[op#${opId}] queued operation taking over for ${shortNodeId} (mode=${queued.options.mode})`
-          );
-        }
-
-        if (queued) {
-          // Hand the executing marker straight to the queued write rather than
-          // clearing it until that write starts a microtask later. A
-          // `persist()` running in between (e.g. code awaiting this write's
-          // promise) would otherwise see the node idle, cancel the placeholder
-          // above and start a second write alongside the queued one. With the
-          // marker held, it queues behind the queued write instead.
-          this.executingOperations.set(nodeId, queued.sequence);
-          // Run the queued write now that this write's version confirmation
-          // has landed — deferred via microtask (not setTimeout/debounce) to
-          // avoid unbounded stack growth while still running as soon as
-          // possible after confirmation, never re-debounced.
-          void Promise.resolve().then(() => {
-            void runOperation(
-              queued.operation,
-              queued.options.dependencies,
-              queued.sequence,
-              queued.resolve,
-              queued.reject
-            );
-          });
-        } else {
-          this.executingOperations.delete(nodeId);
-        }
-      }
-    };
-
-    const executeOperation = () =>
-      runOperation(operation, options.dependencies, opId, resolve, reject);
-
-    if (options.mode === 'immediate') {
-      coordLog.debug(`[op#${opId}] scheduling IMMEDIATE for ${shortNodeId}`);
-      const pending: PendingOperation = {
-        nodeId,
-        // Store the wrapper that tracks executingOperations, not the raw operation
-        // This ensures flushAndWaitForNodes() properly tracks execution state
-        operation: executeOperation,
-        timeoutId: setTimeout(() => {}, 0),
-        debounced: false,
-        collapseKey: options.collapseKey,
-        promise,
-        resolve,
-        reject
-      };
-      this.pendingOperations.set(nodeId, pending);
-      executeOperation();
-    } else {
-      coordLog.debug(
-        `[op#${opId}] scheduling DEBOUNCED (${this.DEBOUNCE_MS}ms) for ${shortNodeId}`
-      );
-      const timeoutId = setTimeout(executeOperation, this.DEBOUNCE_MS);
-      const pending: PendingOperation = {
-        nodeId,
-        // Store the wrapper that tracks executingOperations, not the raw operation
-        // This ensures flushAndWaitForNodes() properly tracks execution state
-        operation: executeOperation,
-        timeoutId,
-        promise,
-        resolve,
-        reject,
-        debounced: true,
-        collapseKey: options.collapseKey
-      };
-      this.pendingOperations.set(nodeId, pending);
-    }
-
-    return { promise };
-  }
-
-  cancelPending(nodeId: string, opId?: number): void {
-    const pending = this.pendingOperations.get(nodeId);
-    if (pending) {
-      const shortNodeId = nodeId.substring(0, 8);
-      const isExecuting = this.executingOperations.has(nodeId);
-      coordLog.debug(
-        `[op#${opId ?? '?'}] cancelPending() for ${shortNodeId}: ` +
-          `isExecuting=${isExecuting} (cancel ${isExecuting ? 'INEFFECTIVE' : 'effective'})`
-      );
-      clearTimeout(pending.timeoutId);
-      if (!isExecuting) {
-        // Settle the superseded write's promise before dropping the entry —
-        // mirrors clearQueued's rule. Without this, a debounced write
-        // cancelled by a newer one (e.g. via a fresh persist() call or
-        // startBatch()) leaves pending.promise unsettled forever.
-        //
-        // Only when NOT executing: while a write is in flight, this entry's
-        // resolve/reject either belong to that real RPC (settling here would
-        // report a false "cancelled" to any awaiter, then get silently
-        // no-op'd when the real outcome lands — masking a genuine failure)
-        // or are the dead no-op placeholder for a write collapsed behind it
-        // (its real promise lives in queuedOperations, untouched here, and
-        // still runs and settles normally once the in-flight write's finally
-        // block dispatches it). Either way, settling is a no-op or a lie —
-        // leave it to the real completion path.
-        pending.reject(new OperationCancelledError('Superseded by a newer write'));
-      }
-      this.pendingOperations.delete(nodeId);
-    }
-  }
-
-  /**
-   * Clear any queued operation for a node (e.g., after OCC conflict to prevent stale retries)
-   *
-   * CRITICAL: Must settle the queued op's promise and drop its pendingOperations
-   * placeholder here. Both were registered at queue time (see `persist()`), and
-   * without this, discarding the queue entry mid-flight leaves that promise
-   * unsettled forever and hasPending(nodeId) stuck `true` — silently blocking
-   * database broadcasts for this node and hanging any flush/wait call on it.
-   */
-  clearQueued(nodeId: string): void {
-    const queue = this.queuedOperations.get(nodeId);
-    if (queue) {
-      coordLog.debug(
-        `Cleared ${queue.length} queued operation(s) for ${nodeId.substring(0, 8)} (OCC conflict)`
-      );
-      this.queuedOperations.delete(nodeId);
-      for (const queued of queue) {
-        queued.reject(
-          new OperationCancelledError('Queued write cancelled: prior write hit an OCC conflict')
-        );
-      }
-      const pending = this.pendingOperations.get(nodeId);
-      if (pending && queue.some((queued) => queued.promise === pending.promise)) {
-        this.pendingOperations.delete(nodeId);
-      }
-    }
-  }
-
-  isPending(nodeId: string): boolean {
-    return this.pendingOperations.has(nodeId);
-  }
-
-  isExecuting(nodeId: string): boolean {
-    return this.executingOperations.has(nodeId);
-  }
-
-  /**
-   * True only when a genuinely different write is queued behind this
-   * node's currently-executing one (see `persist()`'s `isExecuting` branch).
-   * Unlike `isPending`/`isExecuting`/`hasPending`, this is never true purely
-   * because of an operation's OWN bookkeeping — a write is never routed
-   * through the `isExecuting` queueing branch for itself, only a second,
-   * later `persist()` call for the same node arriving while it runs. Callers
-   * that need to distinguish "something else is genuinely queued" from "I'm
-   * reading my own not-yet-cleared state" (e.g. an OCC-conflict handler
-   * deciding whether a fallback resync is safe to apply) must use this
-   * instead of `hasPending()`/`isPending()`/`isExecuting()`, and must read it
-   * BEFORE calling `clearQueued()`, which erases the evidence this checks.
-   */
-  isQueued(nodeId: string): boolean {
-    return this.queuedOperations.has(nodeId);
-  }
-
-  /**
-   * Flush all pending operations immediately.
-   * Used on window close to prevent data loss.
-   *
-   * @returns Promise that resolves when all pending operations complete or timeout
-   */
-  async flushPending(): Promise<void> {
-    await this.flushAndWaitForNodes(Array.from(this.pendingOperations.keys()));
-  }
-
-  /**
-   * Wait for the given nodes' pending writes to settle without starting any
-   * debounced write early. See `settleNode` for how a replaced queued write
-   * is followed to its replacement.
-   *
-   * @returns Set of node IDs that failed to persist or timed out
-   */
-  async waitForPersistence(nodeIds: string[], timeoutMs = 5000): Promise<Set<string>> {
-    return this.settleNodes(nodeIds, timeoutMs, false);
-  }
-
-  /**
-   * Flush specific pending operations immediately and wait for completion.
-   *
-   * Unlike waitForPersistence, which waits out a debounced write's timer,
-   * this method starts debounced operations that haven't started yet.
-   *
-   * Use this when you need to ensure specific nodes are fully persisted
-   * before performing dependent operations (e.g., moveNode that references them).
-   *
-   * @param nodeIds - Node IDs to flush and wait for
-   * @param timeoutMs - Timeout in milliseconds (default 5000)
-   * @returns Set of node IDs that failed to persist
-   */
-  async flushAndWaitForNodes(nodeIds: string[], timeoutMs = 5000): Promise<Set<string>> {
-    return this.settleNodes(nodeIds, timeoutMs, true);
-  }
-
-  private async settleNodes(
-    nodeIds: string[],
-    timeoutMs: number,
-    startDebounced: boolean
-  ): Promise<Set<string>> {
-    const failed = new Set<string>();
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<'timeout'>((resolve) => {
-      timeoutId = setTimeout(() => resolve('timeout'), timeoutMs);
-    });
-
-    await Promise.all(
-      nodeIds.map(async (nodeId) => {
-        if (!(await this.settleNode(nodeId, timeout, startDebounced))) failed.add(nodeId);
-      })
-    );
-    clearTimeout(timeoutId);
-    return failed;
-  }
-
-  /**
-   * Wait for `nodeId`'s pending entry to settle, first starting its debounced
-   * write if `startDebounced` is set and it is still waiting. Returns false on
-   * failure or timeout.
-   *
-   * A queued write replaced during the wait rejects with
-   * `OperationCancelledError` while the node's in-flight write and the write
-   * that replaced it are still running. The entry is looked up again after
-   * every cancellation, so the wait follows the replacement instead of
-   * resolving early. A cancellation that leaves nothing pending dropped the
-   * write outright (e.g. `clearQueued()` after an OCC conflict), so it counts
-   * as a failure.
-   *
-   * Only a debounced write that has not started is run here. Every other
-   * entry is already running, or is the placeholder for a queued write that
-   * the in-flight write's `finally` block starts itself; running that one
-   * here too would execute it twice. The entry is never deleted here either:
-   * `runOperation`'s `finally` owns that, and a delete from here could remove
-   * the placeholder it registers for the next queued write.
-   */
-  private async settleNode(
-    nodeId: string,
-    timeout: Promise<'timeout'>,
-    startDebounced: boolean
-  ): Promise<boolean> {
-    let pending = this.pendingOperations.get(nodeId);
-    while (pending) {
-      if (startDebounced && pending.debounced && !this.executingOperations.has(nodeId)) {
-        clearTimeout(pending.timeoutId);
-        pending.debounced = false;
-        void pending.operation();
-      }
-      try {
-        const outcome = await Promise.race([pending.promise.then(() => 'done' as const), timeout]);
-        return outcome === 'done';
-      } catch (error) {
-        if (!(error instanceof OperationCancelledError)) return false;
-        // A replaced write leaves its replacement registered. No entry means
-        // the write was dropped; the same entry means nothing replaced it,
-        // and waiting on its rejected promise again would spin forever.
-        const next = this.pendingOperations.get(nodeId);
-        if (!next || next === pending) return false;
-        pending = next;
-      }
-    }
-    // Nothing was pending, so there was nothing to wait for.
-    return true;
-  }
-
-  getMetrics(): { pendingOperations: number } {
-    return { pendingOperations: this.pendingOperations.size };
-  }
-
-  /**
-   * Returns true when a persistence operation for this node is either
-   * pending (debounced and not yet fired), executing (in-flight RPC), or
-   * queued behind an executing one. Used by `SharedNodeStore.setNode()` to
-   * recognise "the user has unsaved local changes for this node" and skip
-   * a daemon-broadcast apply that would otherwise clobber them.
-   */
-  hasPending(nodeId: string): boolean {
-    return (
-      this.pendingOperations.has(nodeId) ||
-      this.executingOperations.has(nodeId) ||
-      this.queuedOperations.has(nodeId)
-    );
-  }
-
-  /**
-   * Flush ALL pending operations immediately and wait for completion.
-   *
-   * This is more aggressive than flushAndWaitForNodes - it ensures the entire
-   * pending operation queue is cleared before proceeding. Use this for structural
-   * operations like moveNode that may depend on edges created by any pending save.
-   *
-   * @param timeoutMs - Timeout in milliseconds (default 5000)
-   * @returns Set of node IDs that failed to persist
-   */
-  async flushAll(timeoutMs = 5000): Promise<Set<string>> {
-    // Include nodes that are mid-RPC (executingOperations) or that have a
-    // collapsed latest-wins write waiting behind one (queuedOperations), not
-    // just nodes with a debounce timer still pending. Otherwise a node whose
-    // write is in flight — with a serial-writer follow-up queued behind it —
-    // is invisible to this snapshot and flushAll() returns before either
-    // write actually lands.
-    const allNodeIds = new Set<string>([
-      ...this.pendingOperations.keys(),
-      ...this.executingOperations.keys(),
-      ...this.queuedOperations.keys()
-    ]);
-    if (allNodeIds.size === 0) {
-      return new Set();
-    }
-    return this.flushAndWaitForNodes(Array.from(allNodeIds), timeoutMs);
-  }
-}
-
-/**
- * Whether a later write with `nextKey` may replace a waiting write with
- * `waitingKey` — see `PersistOptions.collapseKey`.
- */
-function canReplace(waitingKey: string | undefined, nextKey: string | undefined): boolean {
-  return waitingKey === undefined || waitingKey === nextKey;
-}
-
-// All production call sites in this file go through this alias rather than
-// the class name directly — kept as-is (not worth a ~20-call-site rename) now
-// that SimplePersistenceCoordinator is separately exported for direct testing.
-const PersistenceCoordinator = SimplePersistenceCoordinator;
-
-// Simple error class for cancelled operations
-export class OperationCancelledError extends Error {
-  constructor(message = 'Operation cancelled') {
-    super(message);
-    this.name = 'OperationCancelledError';
-  }
-}
-
-/**
- * Thrown by `runOperation`'s dependency-wait loop (see `persist()`'s
- * `dependencies` option) when a dependency — another node's persist
- * operation, or an arbitrary lambda dependency — fails or is cancelled
- * before this operation's own `op()` ever runs.
- *
- * Deliberately NOT a subclass of `OperationCancelledError`, even though the
- * most common cause is a dependency being cancelled (whose promise rejects
- * with exactly that type): every `persist()` caller's `.catch(err => ...)`
- * treats `err instanceof OperationCancelledError` as "I was personally
- * cancelled — a newer write for the SAME node supersedes me, ignore this."
- * That's true when `cancelPending()`/`clearQueued()`/the queue-overwrite
- * path rejects THIS operation's own promise directly. It is NOT true here:
- * this operation was never itself cancelled, and nothing else is going to
- * retry its write — a DIFFERENT node it depended on didn't complete, so its
- * own backend RPC never even had a chance to fire. Without a distinct type,
- * a propagated dependency cancellation would be misclassified by every one
- * of those `.catch` sites as "expected, ignore it" and silently swallowed.
- *
- * `cause` preserves the original error (which may itself be an
- * `OperationCancelledError`, an OCC/version-conflict error, or any other
- * write failure) for callers that want to inspect it; `.catch` sites that
- * don't care can just treat any `DependencyFailedError` as a generic
- * failure to surface, the same way they already treat any other non-
- * cancellation error.
- */
-export class DependencyFailedError extends Error {
-  constructor(
-    public readonly dependencyId: string,
-    public readonly cause: Error
-  ) {
-    super(`Dependency "${dependencyId}" failed or was cancelled: ${cause.message}`);
-    this.name = 'DependencyFailedError';
-  }
 }
 
 // ============================================================================
@@ -826,33 +137,6 @@ interface Subscription {
   callCount: number;
 }
 
-/** Core node types with typed fields and a typed backend update. */
-export type TypedNodeType =
-  | 'task'
-  | 'issue'
-  | 'person'
-  | 'project'
-  | 'software-project'
-  | 'collection'
-  | 'spec'
-  | 'decision'
-  | 'skill'
-  | 'database-settings'
-  | 'query'
-  | 'play';
-
-/**
- * Typed fields staged for a node but not yet sent (see `updateTypedNode()`),
- * with the callbacks of every write that staged them — settled by whichever
- * write ends up sending the fields.
- */
-interface PendingTypedWrite {
-  nodeType: TypedNodeType;
-  /** Source of the latest staging write, for failure notifications. */
-  source: UpdateSource;
-  fields: Record<string, unknown>;
-  callbacks: Array<Pick<UpdateOptions, 'onPersistSuccess' | 'onPersistError'>>;
-}
 
 /** The typed skill fields a skill is found by, besides its name (`content`). */
 const SKILL_TEXT_FIELDS = ['useFor', 'notFor'];
@@ -924,6 +208,8 @@ const TYPED_UPDATERS: Record<
 interface ActiveBatch {
   nodeId: string;
   changes: Partial<Node>;
+  /** The pending patches the batch's changes were applied as; the commit's write carries them. */
+  patches: Patch[];
   batchId: string;
   createdAt: number;
   timeout: ReturnType<typeof setTimeout>;
@@ -942,11 +228,16 @@ export class SharedNodeStore {
 
   // Core node storage. SvelteMap tracks reads/writes at per-key granularity, so a mutation to
   // one node only invalidates $derived/$effect consumers that read that specific node.
-  // Private: every write goes through nodesSet/nodesDelete/nodesClear, which keep
+  // Private: every write goes through refresh/forget/forgetAll, which keep
   // `nodeTypes` holding the same keys (hasNode and getNodeType read it).
   private readonly nodes = new SvelteMap<string, Node>();
 
-  // Each stored node's type, kept beside `nodes` by nodesSet/nodesDelete/nodesClear. A type is
+  // The model behind `nodes`: each node as the daemon last confirmed it, and this client's
+  // unacknowledged patches (see `node-state.ts`). `nodes` holds the overlay of the two, so a
+  // reader sees confirmed state with pending edits applied, and `refresh` is the only writer.
+  private readonly state = new NodeState();
+
+  // Each stored node's type, kept beside `nodes` by refresh/forget/forgetAll. A type is
   // a string, so re-setting an unchanged one signals nothing: a reader of a node's type or
   // existence (hasNode) is not re-run when that node's content changes, as a reader of the
   // node itself is. A parent row lists its child rows through this (row-node-read.ts).
@@ -1007,9 +298,6 @@ export class SharedNodeStore {
   // Batch ID counter for unique batch identification
   private batchIdCounter = 0;
 
-  // Pending operations (optimistic updates)
-  private pendingUpdates = new Map<string, NodeUpdate[]>();
-
   // Performance metrics
   private metrics: StoreMetrics = {
     updateCount: 0,
@@ -1019,56 +307,13 @@ export class SharedNodeStore {
     rollbackCount: 0
   };
 
-  // Version tracking for optimistic concurrency
-  private versions = new Map<string, number>();
-
-  // Per-node, per-field write sequence counters for `updateTypedNode()`. See
-  // `bumpTypedFieldSeq()`'s doc comment for what this closes.
-  private typedFieldWriteSeq = new Map<string, Map<string, number>>();
-
-  // Typed fields written optimistically but not yet sent, per node, with the
-  // node type they belong to. Whichever write for the node runs next — typed,
-  // generic or batch — sends and clears the whole set first (see
-  // `sendPendingTypedFields()`), so a typed write superseded while queued
-  // in the coordinator doesn't lose its fields.
-  private pendingTypedFields = new Map<string, PendingTypedWrite>();
+  // Typed-field patches written optimistically and not yet sent, per node; see
+  // `typed-write-queue.ts`. Whichever write for the node runs next sends them first (see
+  // `sendPendingTypedFields()`).
+  private unsentTypedWrites = new TypedWriteQueue();
 
   // Source of collapse keys no other write shares — see `updateNode()`.
   private uniqueWriteKeyCounter = 0;
-
-  /**
-   * Bump the write-sequence number for a single typed field on a node.
-   * `updateTypedNode()` calls this once per field it writes, at
-   * optimistic-apply time.
-   *
-   * When a write's RPC resolves, it compares each field's CURRENT sequence
-   * with the one it recorded when it sent the field. If a newer write for the
-   * SAME field has landed since, the sequence moved on, and the older
-   * response must not apply its now-stale confirmed value over the newer
-   * optimistic one. The newer write's own RPC (queued behind — the
-   * coordinator serializes real RPCs per node) applies its value when it
-   * resolves, so the store still converges; this only closes the transient
-   * window where the wrong value would otherwise be visible.
-   *
-   * Field-scoped (not node-scoped) so a same-field race on `status` doesn't
-   * suppress an unrelated, non-racing field like `priority` from applying
-   * its own confirmed value.
-   */
-  private bumpTypedFieldSeq(nodeId: string, field: string): number {
-    let fields = this.typedFieldWriteSeq.get(nodeId);
-    if (!fields) {
-      fields = new Map();
-      this.typedFieldWriteSeq.set(nodeId, fields);
-    }
-    const next = (fields.get(field) ?? 0) + 1;
-    fields.set(field, next);
-    return next;
-  }
-
-  /** Current write-sequence number for a typed field. See `bumpTypedFieldSeq()`. */
-  private getTypedFieldSeq(nodeId: string, field: string): number {
-    return this.typedFieldWriteSeq.get(nodeId)?.get(field) ?? 0;
-  }
 
   // ------------------------------------------------------------------------
   // Reconnect staleness tracking
@@ -1092,351 +337,43 @@ export class SharedNodeStore {
   private reconnectGeneration = 0;
   private nodeGeneration = new Map<string, number>();
 
-  // ------------------------------------------------------------------------
-  // Reachability tracking & eviction (multi-tab memory)
-  //
-  // SharedNodeStore is a single global cache shared by every open tab/pane;
-  // nothing previously removed a node once loaded, so a long session that
-  // visits many documents accumulates all of them in memory forever. These
-  // members let `navigation.svelte.ts` push the current set of open tabs'
-  // document roots on every tab-state change (open, close, content change,
-  // session restore) so a cached node that no open tab/pane can reach any
-  // longer becomes eligible for eviction after a short inactivity window —
-  // not immediately, to avoid thrashing on quick tab switches or an
-  // accidental close-and-reopen.
-  //
-  // Reachability has two channels, either of which is sufficient:
-  //
-  // 1. STRUCTURAL: a node is reachable when walking its `structureTree`
-  //    ancestor chain reaches a node id present in `openDocumentRootIds`.
-  //    This reuses the parent index every viewer's tree-loading path already
-  //    populates (loadChildrenTree).
-  // 2. PINNED: a node is reachable when its id is in `pinnedNodeRefCounts`
-  //    (count > 0) — reported directly by a component that displays it
-  //    WITHOUT it being a structureTree descendant of any open tab's root.
-  //    This is the common case for anything that crosses the tree, not
-  //    follows it: a query/Kanban/table view's matched rows (they live under
-  //    unrelated parent documents, not as children of the query node), an
-  //    inline `[[wikilink]]`/mention reference (resolved via `ensureNode()`,
-  //    which never touches `structureTree`), a relation-field value, a
-  //    backlink. Channel 1 alone silently evicted these out from under a
-  //    still-open, still-rendering consumer — see `pinNodes`.
-  // ------------------------------------------------------------------------
+  // Reachability tracking and eviction live in `node-eviction.ts`. The store tells it which
+  // ids are cached, whether a node has a write pending, and what evicting one drops.
+  private readonly eviction = new NodeEviction({
+    cachedIds: () => this.nodes.keys(),
+    isCached: (nodeId) => this.nodes.has(nodeId),
+    hasPendingWrite: (nodeId) =>
+      PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId),
+    evict: (nodeId) => this.evictNode(nodeId),
+    openRootsChanged: (openRootIds) => this.discardClosedPlaceholders(openRootIds)
+  });
 
-  /** Root node ids of every currently open tab/pane, as last reported by
-   * `navigation.svelte.ts`. See `isReachable` and `hasOpenDocumentReport`. */
-  private openDocumentRootIds = new Set<string>();
-
-  /**
-   * True once `updateOpenDocumentRoots` has been called at least once.
-   * Distinguishes "no report yet" (eviction dormant — see `isReachable`)
-   * from "reported, and the open set happens to be empty" (e.g. every tab
-   * just closed) — both leave `openDocumentRootIds` empty, but only the
-   * latter is real information that nothing is reachable.
-   */
-  private hasOpenDocumentReport = false;
-
-  /** Owner id (one per pinning component instance) -> the node ids it is
-   * currently pinning reachable. See `pinNodes`. */
-  private pinnedByOwner = new Map<string, Set<string>>();
-
-  /** node id -> number of owners currently pinning it reachable. A node
-   * with a nonzero count here is reachable regardless of its structural
-   * position — see `isReachable`. Derived from `pinnedByOwner`, kept as a
-   * separate reverse index so a per-node reachability check is O(1) rather
-   * than a scan over every owner. */
-  private pinnedNodeRefCounts = new Map<string, number>();
-
-  /** nodeId -> scheduled eviction timer and the time it is due, for a node
-   * currently unreachable from every open tab/pane and waiting out
-   * `evictionInactivityMs`. */
-  private evictionTimers = new Map<
-    string,
-    { timer: ReturnType<typeof setTimeout>; dueAt: number }
-  >();
-
-  /**
-   * How long a node must stay unreachable from every open tab/pane before
-   * it is evicted. Long enough that ordinary quick tab-switching or an
-   * accidental close-and-reopen never trips it, short enough to reclaim
-   * memory well within a single working session. Overridable in tests via
-   * `__setEvictionInactivityMsForTesting` so eviction tests don't wait 30
-   * real seconds.
-   */
-  private evictionInactivityMs = 30_000;
-
-  /** Window within which due eviction candidates are handled together. See
-   * `attemptEviction`. */
-  private static readonly EVICTION_COALESCE_MS = 1_000;
-
-  /**
-   * Replace the set of open-tab/pane document roots and re-evaluate every
-   * cached node's reachability against it. Called by `navigation.svelte.ts`
-   * with the FULL current list (not a delta) on every tab-state mutation, so
-   * a node whose last open tab just closed drops out of reachability here,
-   * and a node reopened before its eviction timer fired has that timer
-   * cancelled by the same sweep. No-ops when the set is unchanged (the
-   * common case — most nav interactions, e.g. resizing a pane or switching
-   * the active tab, don't change which documents are open) to avoid sweeping
-   * every cached node on every such interaction.
-   */
+  /** Replace the set of open-tab/pane document roots; see `NodeEviction`. */
   updateOpenDocumentRoots(rootNodeIds: Iterable<string>): void {
-    const next = new Set(rootNodeIds);
-    const isFirstReport = !this.hasOpenDocumentReport;
-    this.hasOpenDocumentReport = true;
+    this.eviction.updateOpenDocumentRoots(rootNodeIds);
+  }
 
-    if (!isFirstReport && SharedNodeStore.setsEqual(next, this.openDocumentRootIds)) return;
-    this.openDocumentRootIds = next;
-    this.discardClosedPlaceholders(next);
-    this.reconcileEvictionCandidates();
+  /** Declare the node ids `ownerId` displays outside the tree; see `NodeEviction`. */
+  pinNodes(ownerId: string, nodeIds: Iterable<string>): void {
+    this.eviction.pinNodes(ownerId, nodeIds);
+  }
+
+  /** Remove every pin `ownerId` holds (component unmount). */
+  unpinAll(ownerId: string): void {
+    this.eviction.unpinAll(ownerId);
   }
 
   /**
    * An unsaved placeholder lives only for as long as a tab shows it: once one
    * has been open and no tab shows it any more, it is dropped silently.
    */
-  private discardClosedPlaceholders(openRootIds: Set<string>): void {
+  private discardClosedPlaceholders(openRootIds: ReadonlySet<string>): void {
     const closed: string[] = [];
     for (const [id, held] of this.unsavedPlaceholders) {
       if (openRootIds.has(id)) held.seenOpen = true;
       else if (held.seenOpen) closed.push(id);
     }
     for (const id of closed) this.discardUnsavedPlaceholder(id);
-  }
-
-  /**
-   * Declare the full set of node ids `ownerId` is currently displaying,
-   * OUTSIDE the structureTree-walk reachability model — e.g. a query/
-   * Kanban/table view's matched rows (which live under unrelated parent
-   * documents, not as children of the query node) or an inline
-   * `[[wikilink]]`/mention reference, relation-field value, or backlink
-   * (resolved via `getNode`/`ensureNode`, neither of which touches
-   * `structureTree`). A pinned node is reachable regardless of its
-   * structural position, for as long as ANY owner pins it.
-   *
-   * Replaces `ownerId`'s previous pin set wholesale (not a delta) — call
-   * again with the updated list on every change, and with an empty list (or
-   * `unpinAll`) once nothing is pinned / on unmount. Typical call site:
-   *
-   *   $effect(() => pinReachableNodes(ownerId, [id]));
-   *
-   * `$effect`'s automatic cleanup-before-rerun/unmount is what keeps a
-   * changing or ending pin set from leaking — see
-   * `$lib/utils/pin-node-reachability.ts`.
-   */
-  pinNodes(ownerId: string, nodeIds: Iterable<string>): void {
-    const next = new Set(nodeIds);
-    const previous = this.pinnedByOwner.get(ownerId);
-
-    if (previous && SharedNodeStore.setsEqual(next, previous)) return;
-
-    if (previous) {
-      for (const id of previous) {
-        if (!next.has(id)) this.decrementPinRefCount(id);
-      }
-    }
-    for (const id of next) {
-      if (!previous?.has(id)) this.incrementPinRefCount(id);
-    }
-
-    if (next.size === 0) {
-      this.pinnedByOwner.delete(ownerId);
-    } else {
-      this.pinnedByOwner.set(ownerId, next);
-    }
-
-    // A newly-pinned node may need its pending eviction cancelled; a
-    // newly-unpinned one (last owner released it) may need to be scheduled.
-    this.reconcileEvictionCandidates();
-  }
-
-  /** Remove every pin `ownerId` holds (component unmount). Equivalent to
-   * `pinNodes(ownerId, [])`. */
-  unpinAll(ownerId: string): void {
-    this.pinNodes(ownerId, []);
-  }
-
-  private incrementPinRefCount(nodeId: string): void {
-    this.pinnedNodeRefCounts.set(nodeId, (this.pinnedNodeRefCounts.get(nodeId) ?? 0) + 1);
-  }
-
-  private decrementPinRefCount(nodeId: string): void {
-    const count = this.pinnedNodeRefCounts.get(nodeId) ?? 0;
-    if (count <= 1) {
-      this.pinnedNodeRefCounts.delete(nodeId);
-    } else {
-      this.pinnedNodeRefCounts.set(nodeId, count - 1);
-    }
-  }
-
-  private static setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-    if (a.size !== b.size) return false;
-    for (const id of a) {
-      if (!b.has(id)) return false;
-    }
-    return true;
-  }
-
-  /**
-   * Sweep every currently-cached node: schedule eviction for one that just
-   * became unreachable (unless already scheduled), and cancel any pending
-   * eviction for one that just became reachable again.
-   */
-  private reconcileEvictionCandidates(): void {
-    const anchorAncestors = this.collectAnchorAncestors();
-    for (const nodeId of this.nodes.keys()) {
-      if (this.isReachable(nodeId, anchorAncestors)) {
-        this.cancelPendingEviction(nodeId);
-      } else if (!this.evictionTimers.has(nodeId)) {
-        this.scheduleEviction(nodeId);
-      }
-    }
-  }
-
-  /**
-   * True when `nodeId` is explicitly pinned (see `pinNodes`), or when
-   * `nodeId` — or an ancestor reached by walking `structureTree` parent
-   * edges — is the root document of a currently open tab/pane, or when
-   * `nodeId` is an ancestor of an open root or a pinned node (see
-   * `collectAnchorAncestors`).
-   *
-   * Before the first `updateOpenDocumentRoots` report (i.e. every caller
-   * that isn't `navigation.svelte.ts` — most unit tests included), the
-   * reachable-roots set is empty and this always returns true: eviction
-   * stays fully dormant until navigation actually starts reporting real tab
-   * state, rather than evicting nodes no caller ever declared "open".
-   */
-  private isReachable(nodeId: string, anchorAncestors: ReadonlySet<string>): boolean {
-    if (!this.hasOpenDocumentReport) return true;
-    if (this.pinnedNodeRefCounts.has(nodeId)) return true;
-    if (!structureTree) return true;
-    if (anchorAncestors.has(nodeId)) return true;
-
-    let current: string | null = nodeId;
-    const visited = new Set<string>();
-    while (current !== null) {
-      if (this.openDocumentRootIds.has(current)) return true;
-      if (visited.has(current)) return false; // defensive cycle guard
-      visited.add(current);
-      current = structureTree.getParent(current);
-    }
-    return false;
-  }
-
-  /**
-   * Every cached ancestor of an open tab/pane root or a pinned node. These
-   * stay cached even though no open view displays them: their edges are the
-   * only record of where a zoomed-in or pinned node sits in its document,
-   * which outdent (moving a top-level item to its root's parent) and
-   * navigation-ancestor resolution both read from `structureTree`. Keeping
-   * the chain costs one node per level, not the ancestors' other subtrees.
-   */
-  private collectAnchorAncestors(): Set<string> {
-    const ancestors = new Set<string>();
-    if (!structureTree) return ancestors;
-    const walkUp = (anchorId: string) => {
-      let current = structureTree.getParent(anchorId);
-      while (current !== null && !ancestors.has(current)) {
-        ancestors.add(current);
-        current = structureTree.getParent(current);
-      }
-    };
-    for (const rootId of this.openDocumentRootIds) walkUp(rootId);
-    for (const pinnedId of this.pinnedNodeRefCounts.keys()) walkUp(pinnedId);
-    return ancestors;
-  }
-
-  private scheduleEviction(nodeId: string): void {
-    const dueAt = performance.now() + this.evictionInactivityMs;
-    const timer = setTimeout(() => this.attemptEviction(nodeId), this.evictionInactivityMs);
-    this.evictionTimers.set(nodeId, { timer, dueAt });
-  }
-
-  private cancelPendingEviction(nodeId: string): void {
-    const entry = this.evictionTimers.get(nodeId);
-    if (entry !== undefined) {
-      clearTimeout(entry.timer);
-      this.evictionTimers.delete(nodeId);
-    }
-  }
-
-  /**
-   * Fires after a node has sat unreachable for `evictionInactivityMs`.
-   * Re-verifies both eviction constraints before actually dropping it, since
-   * either can have changed since the timer was scheduled:
-   *
-   * - Reachability: `updateOpenDocumentRoots` cancels this timer as soon as
-   *   a report makes the node reachable again, but re-checking here is a
-   *   cheap final guard against ordering surprises.
-   * - Pending write: never evict a node with an unflushed, in-flight, or
-   *   queued persistence operation (PersistenceCoordinator.hasPending), or
-   *   an uncommitted atomic batch (activeBatches) — losing an unsaved edit
-   *   is strictly worse than a delayed eviction. Re-schedule rather than
-   *   drop candidacy so a long-running write doesn't permanently pin the
-   *   node in memory once it finally settles.
-   *
-   * Closing a document schedules every one of its nodes in the same sweep,
-   * so their timers come due within moments of each other. The first to
-   * fire handles every candidate due within `EVICTION_COALESCE_MS` of it, in
-   * one `structureTree` batch, so a closed document costs one reactive tree
-   * update rather than one per node. Evicting a candidate that little early
-   * is harmless: each is still re-checked by `evictIfSettled`.
-   */
-  private attemptEviction(nodeId: string): void {
-    const firing = this.evictionTimers.get(nodeId);
-    this.evictionTimers.delete(nodeId);
-    const due = [nodeId];
-    if (firing) {
-      for (const [id, entry] of this.evictionTimers) {
-        if (entry.dueAt > firing.dueAt + SharedNodeStore.EVICTION_COALESCE_MS) continue;
-        clearTimeout(entry.timer);
-        this.evictionTimers.delete(id);
-        due.push(id);
-      }
-    }
-
-    const anchorAncestors = this.collectAnchorAncestors();
-    const evictDue = () => {
-      for (const id of due) this.evictIfSettled(id, anchorAncestors);
-    };
-    if (structureTree) {
-      structureTree.runBatch(evictDue);
-    } else {
-      evictDue();
-    }
-  }
-
-  private evictIfSettled(nodeId: string, anchorAncestors: ReadonlySet<string>): void {
-    if (!this.nodes.has(nodeId)) return; // deleted meanwhile
-    if (this.isReachable(nodeId, anchorAncestors)) return; // reopened — nothing to do
-
-    if (this.hasPendingWrite(nodeId) || this.hasCachedChildWithPendingWrite(nodeId)) {
-      this.scheduleEviction(nodeId);
-      return;
-    }
-
-    this.evictNode(nodeId);
-  }
-
-  private hasPendingWrite(nodeId: string): boolean {
-    return (
-      PersistenceCoordinator.getInstance().hasPending(nodeId) || this.activeBatches.has(nodeId)
-    );
-  }
-
-  /**
-   * Evicting a node drops its children's parent edges (see `evictNode`),
-   * and a child's pending CREATE resolves its parent from `structureTree`
-   * when it fires. So a parent stays cached until every cached child's
-   * write has settled; the child's own eviction is deferred the same way.
-   */
-  private hasCachedChildWithPendingWrite(nodeId: string): boolean {
-    if (!structureTree) return false;
-    // The `nodes.has` filter is defensive: eviction keeps the tree free of
-    // uncached children, but a tree edge can still arrive ahead of its node.
-    return structureTree
-      .getChildren(nodeId)
-      .some((childId) => this.nodes.has(childId) && this.hasPendingWrite(childId));
   }
 
   /**
@@ -1455,13 +392,10 @@ export class SharedNodeStore {
    */
   private evictNode(nodeId: string): void {
     structureTree?.removeNode(nodeId);
-    this.nodesDelete(nodeId);
-    this.versions.delete(nodeId);
-    this.pendingUpdates.delete(nodeId);
+    this.forget(nodeId);
     this.persistedNodeIds.delete(nodeId);
     this.unsavedPlaceholders.delete(nodeId);
-    this.typedFieldWriteSeq.delete(nodeId);
-    this.pendingTypedFields.delete(nodeId);
+    this.unsentTypedWrites.delete(nodeId);
     this.resyncingNodes.delete(nodeId);
     this.resyncQueued.delete(nodeId);
     this.inFlightEnsures.delete(nodeId);
@@ -1484,13 +418,13 @@ export class SharedNodeStore {
   /** Test-only: override the inactivity threshold so eviction tests don't
    * need to wait out the real 30-second production default. */
   __setEvictionInactivityMsForTesting(ms: number): void {
-    this.evictionInactivityMs = ms;
+    this.eviction.setInactivityMsForTesting(ms);
   }
 
   /** Test-only: number of nodes currently unreachable and waiting out their
    * inactivity window before eviction. */
   __getPendingEvictionCountForTesting(): number {
-    return this.evictionTimers.size;
+    return this.eviction.pendingCountForTesting();
   }
 
   /**
@@ -1529,13 +463,7 @@ export class SharedNodeStore {
   /**
    * Returns the version the next UpdateNode RPC would send for this node.
    *
-   * Before ADR-026's C5 extension, this also consulted a server-confirmed-version cache
-   * the skip-while-editing guard populated for a broadcast plausibly
-   * classified as this client's own echo. That classification no longer
-   * exists (the daemon suppresses echoes before they reach the frontend at
-   * all — see `remote-update-policy.ts`), so every database-sourced
-   * broadcast to an actively-edited node is now always treated as foreign:
-   * this simply reads the local node's own version.
+   * This is the confirmed version: the daemon's own, never one a local edit made.
    */
   computeOccVersionForUpdate(nodeId: string): number {
     return this.nodes.get(nodeId)?.version ?? 1;
@@ -1661,39 +589,125 @@ export class SharedNodeStore {
   // Core Node Operations
   // ========================================================================
 
-  private nodesSet(nodeId: string, node: Node): void {
-    // `SvelteMap.set()` only increments a key's reactive signal when the new
-    // value is a DIFFERENT reference than what's already stored (reference
-    // equality, not a deep comparison) — see svelte/src/reactivity/map.js.
-    // Several callers in this file mutate the CURRENT node object in place
-    // (e.g. `Object.assign(localNode, ...)`) and then re-set that same
-    // reference here, intending to "confirm" a value once a write's RPC
-    // resolves. Passed straight through, that re-set is a silent no-op for
-    // reactivity: every `$derived`/`$effect` consumer already holding that
-    // reference (from an earlier read) never re-runs, so a confirmed value
-    // that differs from what an in-between optimistic write showed never
-    // reaches the UI — exactly the "stale until remount" Kanban symptom this
-    // fixes. Always store a shallow-copied object so `set()` sees a genuine
-    // reference change and signals every consumer, regardless of whether the
-    // caller mutated in place or built a fresh object.
-    this.nodes.set(nodeId, { ...node });
-    this.nodeTypes.set(nodeId, node.nodeType);
-    // Any write — database broadcast, optimistic local edit, or a staleness
-    // refetch resolving — is fresh-as-of-now evidence for this node, so it no
-    // longer needs re-confirming against the current reconnect generation.
+  /**
+   * Write the overlay of `nodeId` (confirmed with its pending patches applied) into the
+   * reactive map, or remove the entry when the model holds nothing for it. The only writer
+   * of `nodes`/`nodeTypes`.
+   *
+   * `SvelteMap.set()` only signals a key's consumers when the new value is a different
+   * reference (see svelte/src/reactivity/map.js), so the overlay is always stored as a
+   * fresh object: a re-set that reuses the held reference would leave every `$derived`
+   * and `$effect` that already read it showing the value from before.
+   */
+  private refresh(nodeId: string): void {
+    const overlay = this.state.overlay(nodeId);
+    if (!overlay) {
+      this.nodes.delete(nodeId);
+      this.nodeTypes.delete(nodeId);
+      this.nodeGeneration.delete(nodeId);
+      return;
+    }
+    this.nodes.set(nodeId, { ...overlay });
+    this.nodeTypes.set(nodeId, overlay.nodeType);
+    // Any write — daemon event, optimistic local edit, or a staleness refetch
+    // resolving — is fresh-as-of-now evidence for this node, so it no longer needs
+    // re-confirming against the current reconnect generation.
     this.nodeGeneration.set(nodeId, this.reconnectGeneration);
   }
 
-  private nodesDelete(nodeId: string): void {
-    this.nodes.delete(nodeId);
-    this.nodeTypes.delete(nodeId);
-    this.nodeGeneration.delete(nodeId);
+  /** Forget a node: its confirmed value, its patches and its cached overlay. */
+  private forget(nodeId: string): void {
+    this.state.remove(nodeId);
+    this.refresh(nodeId);
   }
 
-  private nodesClear(): void {
+  private forgetAll(): void {
+    this.state.clear();
     this.nodes.clear();
     this.nodeTypes.clear();
     this.nodeGeneration.clear();
+  }
+
+  /**
+   * Take a node the daemon reported (a write's reply, a fetch, a tree load, a conflict
+   * payload, a daemon event) into confirmed state under the version rule of
+   * `NodeState.applyConfirmed`. Always applies unless the incoming version is lower than
+   * the confirmed one; whether the node is being edited plays no part. A field a pending
+   * patch also sets, which the daemon changed to a different value, raises one
+   * version-mismatch conflict notification per node.
+   *
+   * @param flagConflicts - false where the caller raises its own conflict notification
+   * @returns whether the node became the confirmed value
+   */
+  private applyDaemonNode(node: Node, flagConflicts = true): boolean {
+    const result = this.state.applyConfirmed(node);
+    if (!result.applied) return false;
+    if (flagConflicts && result.newer && result.conflictingFields.length > 0) {
+      log.debug(`Remote update conflicts with pending edits on ${node.id}`, {
+        fields: result.conflictingFields
+      });
+      this.flagVersionConflict(node.id);
+    }
+    this.refresh(node.id);
+    return true;
+  }
+
+  /** Raise the version-mismatch notification for a node, once while one is showing. */
+  private flagVersionConflict(nodeId: string): void {
+    const alreadyFlagged = conflictNotifications.notifications.some(
+      (n) => n.nodeId === nodeId && n.conflictType === 'version-mismatch'
+    );
+    if (!alreadyFlagged) {
+      conflictNotifications.add({
+        nodeId,
+        message: CONFLICT_MESSAGE['version-mismatch'],
+        conflictType: 'version-mismatch'
+      });
+    }
+  }
+
+  /**
+   * A write reached the daemon. Its reply (when it carries the node) becomes confirmed
+   * state, and the patches the write covered are dropped; a newer patch stays and
+   * keeps showing over the reply. Subscribers hear about it only when the daemon
+   * changed the title.
+   */
+  private acknowledge(
+    nodeId: string,
+    reply: Node | null | undefined,
+    covered: Patch[],
+    supersedesLocalOnly = true
+  ): void {
+    const before = this.nodes.get(nodeId);
+    if (reply && reply.id === nodeId) {
+      this.state.applyConfirmed(reply, supersedesLocalOnly);
+    } else {
+      // The write was accepted and the daemon sent no node back: what was sent is what
+      // it now holds, so the covered patches become confirmed state.
+      const sent = this.state.overlay(nodeId, covered);
+      if (sent) this.state.applyConfirmed(sent, false);
+    }
+    for (const patch of covered) this.state.dropPatch(nodeId, patch);
+    this.refresh(nodeId);
+    const after = this.nodes.get(nodeId);
+    if (after && before && after.title !== before.title) {
+      this.notifySubscribers(nodeId, after, { type: 'database', reason: 'write-acknowledged' });
+    }
+  }
+
+  /**
+   * The patches a create sends: every patch held when it reads the node, except the typed
+   * fields staged for their own typed update (a create does not carry those).
+   */
+  private createCoveredPatches(nodeId: string): Patch[] {
+    const staged = new Set(this.unsentTypedWrites.get(nodeId)?.patches ?? []);
+    return this.state.getPatches(nodeId).filter((patch) => !staged.has(patch));
+  }
+
+  /** A write failed or never ran: its patches go and readers see what remains. */
+  private dropPatches(nodeId: string, patches: Patch[]): void {
+    for (const patch of patches) this.state.dropPatch(nodeId, patch);
+    this.refresh(nodeId);
   }
 
   /**
@@ -2095,62 +1109,62 @@ export class SharedNodeStore {
         return;
       }
 
-      // Create update record
-      const update: NodeUpdate = {
-        nodeId,
-        changes,
-        source,
-        timestamp: Date.now(),
-        version: this.getNextVersion(nodeId),
-        previousVersion: this.versions.get(nodeId)
-      };
-
-      // Apply update optimistically.
-      // A flat `properties` patch is merged one level (so a partial write
-      // doesn't drop sibling keys) and its type-specific fields are promoted to
-      // the top level immediately — mirroring what the backend's
-      // `node_to_typed_value` does on the round-trip response. Without this,
-      // viewers reading top-level fields (e.g. ai-chat's `model`/`messages`)
-      // stay stale until the RPC resolves, making the UI appear to hang.
-      const mergedProperties = changes.properties
-        ? options.replaceProperties
-          ? changes.properties
-          : mergeProperties(existingNode.properties, changes.properties)
-        : existingNode.properties;
-      const promotedFields = changes.properties
-        ? promoteTypedFields(
-            changes.nodeType ?? existingNode.nodeType,
-            changes.properties,
-            mergedProperties
-          )
-        : {};
-      const updatedNode: Node = {
-        ...existingNode,
-        ...changes,
-        ...(changes.properties ? { properties: mergedProperties } : {}),
-        ...promotedFields,
-        modifiedAt: new Date().toISOString()
-      };
-
-      this.nodesSet(nodeId, updatedNode);
-      this.versions.set(nodeId, update.version!);
-
-      // Track pending update for potential rollback — but NOT for a
-      // computed-field write (e.g. `pushComputedTitle`'s title preview):
-      // `determinePersistenceBehavior` short-circuits skipPersistence writes
-      // (Priority 2, above the real persist block below), so this entry
-      // would never reach the success/failure cleanup that removes it —
-      // fired on every keystroke, that's an unbounded leak, not a rollback
-      // candidate. Every other skipPersistence write is comparatively rare
-      // (initial placeholders, database-sourced sets), so it's left as-is.
-      if (!options.isComputedField) {
-        if (!this.pendingUpdates.has(nodeId)) {
-          this.pendingUpdates.set(nodeId, []);
+      // A change the daemon reported (an event for a node already held, relayed as a
+      // partial update) is confirmed state, not an edit of this client's.
+      if (source.type === 'database' && !options.isComputedField) {
+        const base = this.state.getConfirmed(nodeId) ?? existingNode;
+        const mergedProps = changes.properties
+          ? options.replaceProperties
+            ? changes.properties
+            : mergeProperties(base.properties, changes.properties)
+          : base.properties;
+        const reported: Node = {
+          ...base,
+          ...changes,
+          ...(changes.properties ? { properties: mergedProps } : {}),
+          ...(changes.properties
+            ? promoteTypedFields(changes.nodeType ?? base.nodeType, changes.properties, mergedProps)
+            : {})
+        };
+        this.applyDaemonNode(reported);
+        const applied = this.nodes.get(nodeId) ?? reported;
+        this.notifySubscribers(nodeId, applied, source);
+        this.notifyRemoteApplied(reported);
+        this.metrics.updateCount++;
+        didUpdate = true;
+        if (this.determinePersistenceBehavior(source, options, changes).shouldMarkAsPersisted) {
+          this.persistedNodeIds.add(nodeId);
         }
-        this.pendingUpdates.get(nodeId)!.push(update);
+        return;
       }
 
-      // Notify subscribers
+      // Apply the edit optimistically as a pending patch. A flat `properties` patch is
+      // merged one level into whatever the properties are when read (so a partial write
+      // doesn't drop sibling keys, and a remote change to another key shows through), and
+      // its type-specific fields are promoted to the top level — mirroring what the
+      // backend's `node_to_typed_value` does on the round-trip response. Without this,
+      // viewers reading top-level fields (e.g. ai-chat's `model`/`messages`) stay stale
+      // until the RPC resolves, making the UI appear to hang.
+      //
+      // A write that nothing will acknowledge (a computed-field preview, skipped
+      // persistence) is a local-only patch: the next newer node the daemon reports for
+      // the id supersedes it.
+      const persistBehavior = this.determinePersistenceBehavior(source, options, changes);
+      const willWrite =
+        persistBehavior.shouldPersist &&
+        !options.isComputedField &&
+        (source.type !== 'viewer' ||
+          'content' in changes ||
+          (changes.nodeType !== undefined && changes.nodeType !== existingNode.nodeType) ||
+          'properties' in changes) &&
+        !this.activeBatches.has(nodeId);
+      const patch = this.state.addPatch(
+        nodeId,
+        { ...changes, modifiedAt: new Date().toISOString() },
+        { replaceProperties: options.replaceProperties, localOnly: !willWrite }
+      );
+      this.refresh(nodeId);
+      const updatedNode = this.nodes.get(nodeId)!;
       this.notifySubscribers(nodeId, updatedNode, source);
 
       log.debug(`Node updated: ${nodeId}, type: ${this.determineUpdateType(changes)}`);
@@ -2164,7 +1178,6 @@ export class SharedNodeStore {
       // - Structural changes persist immediately
       // - Content changes persist in debounced mode
       // This ensures hierarchy operations work while debouncing rapid typing
-      const persistBehavior = this.determinePersistenceBehavior(source, options, changes);
       if (persistBehavior.shouldPersist) {
         // All real nodes (even blank) should be persisted
         // FOREIGN KEY validation is handled by persistence coordinator dependencies
@@ -2290,7 +1303,7 @@ export class SharedNodeStore {
                   // stale too, so it does not send — and tells its caller so,
                   // since its own change never reached the server.
                   if ((await this.sendPendingTypedFields(nodeId)) === 'conflict') {
-                    this.rollbackUpdate(nodeId, update);
+                    this.dropPatches(nodeId, [patch]);
                     onPersistError?.(
                       new Error(`Update for node ${nodeId} skipped after a version conflict`)
                     );
@@ -2354,101 +1367,17 @@ export class SharedNodeStore {
                         : await backendAdapter.updateNode(nodeId, currentVersion, updatePayload);
                     if ('content' in updatePayload) this.notifyContentPersisted(nodeId);
 
-                    // Update local node with the backend's version AND typed
-                    // fields. `node_to_typed_value` (the backend's single
-                    // flattening authority) promotes type-specific fields —
-                    // ai-chat's `provider`/`model`, task's `status`/`priority`,
-                    // etc. — from the namespaced storage shape to genuinely
-                    // top-level fields on this response. `updatePayload` above
-                    // sends the UN-flattened `{ properties: {...} }` shape
-                    // (matching storage, not the wire contract), so viewers
-                    // reading those top-level fields directly (e.g.
-                    // AiChatNativeNodeViewer's `node?.provider`) never saw them
-                    // become defined until a later daemon broadcast happened
-                    // to re-hydrate the node via `setNode()`. Spread the
-                    // response's fields over the local node so every
-                    // type-specific top-level field is corrected immediately,
-                    // but skip any field (besides `version`) whose local value
-                    // has already moved on from `currentNode` — the pre-RPC
-                    // snapshot this write's request was actually built from —
-                    // UNLESS this write's own request is what's changing that
-                    // field. A user (or another in-flight write, e.g. a second
-                    // Kanban move on the same node fired before this RPC
-                    // resolved) may have changed a field this write never
-                    // touched while this request was in flight; blindly
-                    // `Object.assign`-ing the full response would stamp that
-                    // field back to this write's own stale pre-request value,
-                    // clobbering the newer one (mirrors the equivalent,
-                    // already-fixed clobber class in `updateTypedNode()`'s
-                    // success handler).
-                    const localNode = this.nodes.get(nodeId);
-                    if (localNode && updatedNodeFromBackend) {
-                      const oldVersion = localNode.version;
-                      const localContent = localNode.content;
-                      // Only take the backend's properties if it actually
-                      // returned some — some type-specific responses (e.g.
-                      // TaskNode, or a task-updater response for a
-                      // properties-only change it doesn't map) carry no
-                      // `properties` field at all, and `undefined` must never
-                      // clobber a defined local value.
-                      const localHasMovedOn =
-                        localNode.properties !== currentNode.properties &&
-                        JSON.stringify(localNode.properties) !==
-                          JSON.stringify(currentNode.properties);
-                      const localProperties =
-                        localHasMovedOn || updatedNodeFromBackend.properties === undefined
-                          ? localNode.properties
-                          : updatedNodeFromBackend.properties;
-                      const titleChanged =
-                        updatedNodeFromBackend.title !== undefined &&
-                        updatedNodeFromBackend.title !== localNode.title;
-                      // Scope the patch: every field in the response except
-                      // `content`/`properties` (handled above) and `version`
-                      // (always applied — every response's version is the
-                      // latest authoritative one, needed for the NEXT write's
-                      // OCC check regardless of which fields it touches),
-                      // applied only if this write's own request asked to
-                      // change it OR the local node's current value for that
-                      // field still matches the pre-RPC snapshot (nothing
-                      // else moved it on in the meantime).
-                      //
-                      // The `changedFields.includes(key)` branch always
-                      // applies THIS write's own response value for a field
-                      // it changed, even if something else has since moved
-                      // that field on further. That's safe only because
-                      // `PersistenceCoordinator` (`persist()` above) executes
-                      // at most one real RPC per node at a time — a second
-                      // write for the same node while this one is executing
-                      // is queued behind it and only starts once this
-                      // write's response has already been applied.
-                      // A future change that let two RPCs for the same node
-                      // race concurrently would need this branch to also
-                      // check the snapshot, not just field ownership.
-                      const scopedFields: Record<string, unknown> = {};
-                      const localRec = localNode as unknown as Record<string, unknown>;
-                      const currentRec = currentNode as unknown as Record<string, unknown>;
-                      for (const [key, value] of Object.entries(updatedNodeFromBackend)) {
-                        if (key === 'content' || key === 'properties' || key === 'version') {
-                          continue;
-                        }
-                        if (changedFields.includes(key) || localRec[key] === currentRec[key]) {
-                          scopedFields[key] = value;
-                        }
-                      }
-                      Object.assign(localNode, scopedFields, {
-                        content: localContent,
-                        properties: localProperties,
-                        version: updatedNodeFromBackend.version
-                      });
-                      this.nodesSet(nodeId, localNode);
-                      // Notify subscribers if title changed (e.g. title_template recomputed)
-                      if (titleChanged) {
-                        this.notifySubscribers(nodeId, localNode, source);
-                      }
-                      log.debug(
-                        `[UPDATE] ${shortNodeId}: success, version ${oldVersion} -> ${updatedNodeFromBackend.version}`
-                      );
-                    }
+                    // The reply is confirmed state: the backend's version and its typed
+                    // fields (`node_to_typed_value` promotes type-specific fields —
+                    // ai-chat's `provider`/`model`, task's `status`/`priority` — from the
+                    // namespaced storage shape to top-level fields on the reply, so
+                    // viewers reading them see them at once). This write's patch is
+                    // dropped; a patch a later write added keeps showing over the reply.
+                    const oldVersion = this.nodes.get(nodeId)?.version;
+                    this.acknowledge(nodeId, updatedNodeFromBackend, [patch]);
+                    log.debug(
+                      `[UPDATE] ${shortNodeId}: success, version ${oldVersion} -> ${updatedNodeFromBackend?.version}`
+                    );
                   } catch (updateError) {
                     // If UPDATE fails because node doesn't exist, try CREATE instead
                     // This handles cases where persistedNodeIds is out of sync (page reload, database reset)
@@ -2491,6 +1420,7 @@ export class SharedNodeStore {
                     );
                     return;
                   }
+                  const covered = this.createCoveredPatches(nodeId);
                   const updatePathCreateInput: import('$lib/services/backend-adapter').CreateNodeInput =
                     {
                       id: currentNode.id,
@@ -2504,23 +1434,14 @@ export class SharedNodeStore {
                   await this.persistCreate(updatePathCreateInput);
                   this.persistedNodeIds.add(nodeId); // Track as persisted
 
-                  // CRITICAL: Fetch the created node to get its version from backend
-                  // This prevents version conflicts on subsequent updates
+                  // The created node, with its version, is confirmed state; the patches
+                  // the create carried are acknowledged.
                   const createdNode = await backendAdapter.getNode(nodeId);
-                  if (createdNode) {
-                    const localNode = this.nodes.get(nodeId);
-                    if (localNode) {
-                      localNode.version = createdNode.version;
-                      this.nodesSet(nodeId, localNode); // Update local node with backend version
-                    }
-                  }
+                  this.acknowledge(nodeId, createdNode, covered);
                 }
 
                 // Typed fields staged while the node awaited its create go out now — see `sendPendingTypedFields()`.
                 await this.sendPendingTypedFields(nodeId);
-
-                // Mark update as persisted
-                this.markUpdatePersisted(nodeId, update);
                 onPersistSuccess?.();
               } catch (dbError) {
                 const error = dbError instanceof Error ? dbError : new Error(String(dbError));
@@ -2547,139 +1468,42 @@ export class SharedNodeStore {
                 // Always track errors in test environment for verification
                 this.trackErrorIfTesting(error);
 
-                // Rollback the optimistic update
-                this.rollbackUpdate(nodeId, update);
+                // The write failed: its patch goes, and readers see confirmed state
+                // with the patches that remain. No snapshot is read or compared.
+                this.dropPatches(nodeId, [patch]);
+                this.metrics.rollbackCount++;
 
-                // If this is an OCC error, hydrate from authoritative current_node and notify
                 if (occError) {
                   log.warn(
                     `OCC conflict for node ${nodeId}: ` +
                       `expected v${occError.conflictData.expected}, got v${occError.conflictData.actual}`
                   );
 
-                  // Capture BEFORE clearing: was a genuinely different write
-                  // (e.g. a second edit that arrived while this one was
-                  // executing) queued behind this one at the moment its OCC
-                  // conflict was detected? `clearQueued()` below unconditionally
-                  // cancels and removes it — necessary so it doesn't retry with
-                  // the now-stale version this failing write captured — but
-                  // that cancellation would otherwise erase the only evidence
-                  // that write ever existed by the time the fallback resync
-                  // below needs to know about it (see resyncNodeFromServer's
-                  // `directCallHadQueuedWrite` param doc).
-                  const hadQueuedWrite = PersistenceCoordinator.getInstance().isQueued(nodeId);
-                  // Clear queued operations to prevent stale-version retries
+                  // Writes queued behind the failing one would send the same stale
+                  // version; they are cancelled and their patches dropped with them.
                   PersistenceCoordinator.getInstance().clearQueued(nodeId);
 
-                  // Normalize before hydrating: this payload crosses the same
-                  // sync boundary as a `database`-sourced broadcast, so it gets
-                  // the same typed-field promotion. Without it a type-specific
-                  // node (ai-chat, task) would land in the store with its
-                  // fields still buried under `properties[<type>]` — e.g. an
-                  // ai-chat node with no top-level `status`/`messages`, which
-                  // strands the viewer's typing indicator after a conflict.
                   const currentNode = occError.conflictData.current_node
                     ? normalizeNodeData(occError.conflictData.current_node)
                     : null;
-                  // Route the hydration through the same staleness policy a
-                  // daemon broadcast gets. This path writes via `nodesSet`
-                  // rather than `setNode`, so without this check the two
-                  // writers into this store apply different policies and can
-                  // disagree about which snapshot wins — the conflict payload
-                  // could install a snapshot an already-applied broadcast had
-                  // superseded. `current_node` is normally the newest state
-                  // (the daemon fetches it at conflict time), so this skips
-                  // only in the genuine out-of-order case.
-                  // `hadQueuedWrite`, not a live `hasPending()` read, for the
-                  // same self-referential reason documented on the
-                  // `decideRemoteUpdate` call a few lines below: this fires
-                  // from inside the very write's own catch handler, before
-                  // its `executingOperations` entry has cleared.
-                  const hydrationIsStale =
-                    currentNode !== null &&
-                    shouldSkipStaleAiChatUpdate(
-                      currentNode,
-                      this.nodes.get(nodeId),
-                      { type: 'database', reason: 'occ-resync' },
-                      hadQueuedWrite
-                    );
-                  if (hydrationIsStale) {
-                    log.debug(
-                      `OCC hydration for ${nodeId} is older than local state — ` +
-                        `keeping local and resyncing`
-                    );
-                  }
 
-                  if (currentNode && !hydrationIsStale) {
-                    // This writes the conflict payload straight into the
-                    // store, same as a `database`-sourced broadcast, so it
-                    // must respect the same skip-while-editing guard
-                    // `setNode()`/`resyncNodeFromServer()` enforce
-                    // (`decideRemoteUpdate`). Without this, an OCC conflict
-                    // on a node the user is actively editing — where the
-                    // daemon's response happens to embed `current_node` —
-                    // would silently clobber the optimistic, actively-edited
-                    // content, exactly the class of bug already closed for the
-                    // fallback (`resyncNodeFromServer`) path.
-                    //
-                    // `hasPending` here is `hadQueuedWrite` (captured above,
-                    // BEFORE `clearQueued()` ran) rather than a live
-                    // `PersistenceCoordinator.hasPending()` read, for the same
-                    // reason `resyncNodeFromServer`'s direct call uses it (see
-                    // that method's `directCallHadQueuedWrite` param doc):
-                    // this fires from inside the very write's own catch
-                    // handler, before its `executingOperations` entry has
-                    // cleared, so a live `hasPending()` read here would just
-                    // see that same failing write's own not-yet-cleared
-                    // bookkeeping and treat it as "an edit is pending" every
-                    // time — self-referential and racy, not a signal of a
-                    // genuinely different in-flight write.
-                    const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
-                    const decision = decideRemoteUpdate(
-                      currentNode,
-                      this.nodes.get(nodeId),
-                      { type: 'database', reason: 'occ-resync' },
-                      { hasUnsavedDraft, hasPending: hadQueuedWrite }
-                    );
-
-                    if (decision.apply) {
-                      // Hydrate directly from the authoritative node returned by daemon
-                      this.nodesSet(nodeId, currentNode);
-                      this.versions.set(nodeId, currentNode.version ?? 1);
-                      this.persistedNodeIds.add(nodeId);
-                      this.pendingUpdates.delete(nodeId);
-                      this.notifySubscribers(nodeId, currentNode, {
+                  if (currentNode) {
+                    // The daemon's current node is confirmed state; the notification
+                    // below reports the conflict.
+                    this.applyDaemonNode(currentNode, false);
+                    this.persistedNodeIds.add(nodeId);
+                    const applied = this.nodes.get(nodeId);
+                    if (applied) {
+                      this.notifySubscribers(nodeId, applied, {
                         type: 'database',
                         reason: 'occ-resync'
                       });
-                      focusManager.acceptRemoteContent(nodeId, currentNode.content);
-                    } else {
-                      // Node is actively being edited — keep the local,
-                      // in-progress content and skip the clobber. The
-                      // conflict response fetch still proves the node exists
-                      // server-side, so mark it persisted the same way the
-                      // apply branch would; only the content/version
-                      // overwrite is skipped. This call site always raises
-                      // its own conflict notification unconditionally below
-                      // regardless of branch, so no separate notify here
-                      // (unlike `resyncNodeFromServer`'s skip branch, which
-                      // has no such external caller for its queued-follow-up
-                      // case).
-                      this.persistedNodeIds.add(nodeId);
-                      log.debug(
-                        `OCC direct hydration for ${nodeId} skipped — node is actively being edited (unsavedDraft=${hasUnsavedDraft})`
-                      );
                     }
+                    this.notifyRemoteApplied(currentNode);
                   } else {
-                    // Fallback: fetch from server if daemon didn't embed current_node
-                    this.resyncNodeFromServer(nodeId, false, hadQueuedWrite).catch(
-                      (resyncError) => {
-                        log.error(
-                          `Failed to resync after OCC error for node ${nodeId}:`,
-                          resyncError
-                        );
-                      }
-                    );
+                    this.resyncNodeFromServer(nodeId).catch((resyncError) => {
+                      log.error(`Failed to resync after OCC error for node ${nodeId}:`, resyncError);
+                    });
                   }
 
                   conflictNotifications.add({
@@ -2690,12 +1514,11 @@ export class SharedNodeStore {
                   occConflictAlreadyNotified = true;
                 } else if (playRuleRejectedError) {
                   // A synchronous invariant rule vetoed this write (ADR-060
-                  // §2). Nothing changed server-side — `rollbackUpdate()`
-                  // above already restores this write's own bookkeeping, and
+                  // §2). Nothing changed server-side — dropping this write's
+                  // patch above already shows the confirmed value again, and
                   // that alone is sufficient here (unlike OCC, there is no
                   // authoritative `current_node` to hydrate from, and none
-                  // is needed: the pre-write local state IS the correct
-                  // state). Only the toast differs from the generic
+                  // is needed: the confirmed state IS the correct state). Only the toast differs from the generic
                   // write-failure case: the rejecting rule's own
                   // author-supplied message, not a generic one.
                   log.warn(
@@ -2709,47 +1532,11 @@ export class SharedNodeStore {
                   });
                   occConflictAlreadyNotified = true;
                 } else if (onPersistError) {
-                  // Non-OCC failure (network error, validation error, daemon
-                  // offline, etc.): the optimistic write above never landed
-                  // server-side. `rollbackUpdate()` only rewinds bookkeeping
-                  // (metrics, the version counter, the pending-update list) —
-                  // `NodeUpdate` carries no previous-value snapshot, so it
-                  // cannot restore the field values `updateNode` already
-                  // applied to `this.nodes`.
-                  //
-                  // An earlier version of this fix called `resyncNodeFromServer`
-                  // here unconditionally — refetching the whole node from the
-                  // server to correct the divergence, the same authoritative
-                  // refetch the OCC fallback below uses. Review surfaced three
-                  // real problems specific to using that store-wide mechanism
-                  // for an arbitrary non-OCC failure (as opposed to its
-                  // original, narrower OCC-conflict use): a failed *create*
-                  // (server has nothing to return) leaves a permanent phantom
-                  // node with no correction possible; the skip-while-editing
-                  // guard it needs (see `resyncNodeFromServer`) has no
-                  // meaningful "hasPending" signal available to it (see that
-                  // method's own comment) and so can't tell this failing
-                  // write's optimistic content apart from a second, genuinely
-                  // different, still-in-flight write to the same node — and
-                  // can clobber the latter; and a resync skipped because the
-                  // node was actively focused has no retry, so a divergence
-                  // caught mid-edit can stay uncorrected indefinitely. All
-                  // three trace back to the same root cause: a full-node
-                  // server round-trip is the wrong grain of correction for
-                  // "one specific write, to one specific field, failed" — it
-                  // can only either replace everything or nothing, and
-                  // "everything" is exactly what creates the races above.
-                  //
-                  // `onPersistError` instead lets the *caller that made this
-                  // specific write* — which already knows exactly which
-                  // field(s) it changed and what the prior value was — make a
-                  // narrowly-scoped local correction (see kanban-view.svelte's
-                  // `moveCard`) with none of that: no server round-trip, no
-                  // guard needed, no reliance on a fetch racing an unrelated
-                  // write to the same node. Opt-in and additive: a caller that
-                  // doesn't pass it gets exactly the pre-existing behavior
-                  // (rollbackUpdate's bookkeeping + the write-failure
-                  // notification below), same as before this callback existed.
+                  // Non-OCC failure (network error, validation error, daemon offline,
+                  // etc.): the write never landed server-side. Dropping its patch
+                  // above already shows the confirmed value again; `onPersistError`
+                  // lets the caller that made this write correct its own state
+                  // (see kanban-view.svelte's `moveCard`) with no server round-trip.
                   onPersistError(error);
                 }
 
@@ -2769,7 +1556,9 @@ export class SharedNodeStore {
           // Handle cancellation errors (expected when operations are superseded)
           handle.promise.catch((err) => {
             if (err instanceof OperationCancelledError) {
-              // Operation was cancelled by a newer operation - this is expected
+              // A newer write replaced this one before it ran; its patch has nothing
+              // left to acknowledge, so it goes (a later patch sets the same fields).
+              this.dropPatches(nodeId, [patch]);
               return;
             }
             // An OCC error or a PlayRuleRejected error already raised its own
@@ -2818,8 +1607,8 @@ export class SharedNodeStore {
    * Set a node (create or replace).
    *
    * Returns whether the update was actually applied to the store. `false`
-   * means the skip-while-editing guard (or the stale ai-chat guard) declined
-   * the write — the caller must not treat that as success. Callers that
+   * means a daemon node was older than the confirmed one and was dropped — the caller
+   * must not treat that as success. Callers that
    * re-trigger a CREATE by re-calling `setNode` (indent/outdent's
    * not-yet-persisted optimization — see `reactive-node-service.svelte.ts`)
    * check this return value rather than assuming the re-trigger landed.
@@ -2836,94 +1625,41 @@ export class SharedNodeStore {
     const existingNode = this.nodes.get(node.id);
     const isHierarchyChange = !existingNode;
 
-    // Skip-while-editing guard, policy extracted to `remote-update-policy.ts`
-    // (`decideRemoteUpdate`). A daemon-broadcast event (source.type ===
-    // 'database') arriving for a node the user is actively editing — or has
-    // unsaved local changes for — would otherwise overwrite the optimistic
-    // store with the *older* server-confirmed state. The optimistic state is
-    // authoritative until persistence settles, so we keep the local content.
-    // Every such event is a genuine foreign write: the daemon suppresses this
-    // client's own write echoes before they ever reach here (ADR-026's C5 extension),
-    // so there is nothing left to classify.
-    //
-    // CRITICAL: do NOT call `this.nodes.set()` or mutate any property of a
-    // node inside the reactive Map. Either triggers Svelte re-renders that
-    // remount the textarea (the `{#if isEditing}` block in base-node.svelte)
-    // and reset selectionStart.
-    //
-    // `source.type === 'database'` is the contract for "this update came from
-    // the daemon's domain-event broadcast" — see UpdateSource in
-    // `$lib/types/update-protocol`. Local user actions use `'viewer'`. The
-    // guard relies on no other producer of `'database'` events bypassing the
-    // intended skip behavior; the only consumer today is
-    // `tauri-sync-listener`.
-    //
-    // Fixes typing corruption (chars dropped/replaced
-    // under sustained input as the optimistic store is clobbered by the
-    // daemon's own confirmation looped back through the WatchNodes stream).
-    //
-    // Compute the predicates once into locals: (a) `hasPending` does three
-    // Map lookups, and (b) the coordinator transitions a node between its
-    // pending/executing/queued maps, so reading it twice can return
-    // different answers — the log message would otherwise contradict the
-    // branch taken.
-    const hasUnsavedDraft = focusManager.hasUnsavedDraft(node.id);
-    const hasPending = PersistenceCoordinator.getInstance().hasPending(node.id);
+    const options: UpdateOptions = { skipPersistence };
+    const persistBehaviorForSet = this.determinePersistenceBehavior(source, options);
 
-    if (shouldSkipStaleAiChatUpdate(node, existingNode, source, hasPending)) {
-      log.debug(`setNode: skipping stale/racing ai-chat database update`, {
-        nodeId: node.id,
-        hasPending
-      });
-      return false;
-    }
-
-    const decision = decideRemoteUpdate(node, existingNode, source, { hasUnsavedDraft, hasPending });
-
-    if (!decision.apply) {
-      log.debug(
-        `setNode: skipping clobber of actively-edited node ${node.id} ` +
-          `(unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
-      );
-      if (decision.notifyConflict) {
-        // A foreign write to a node the user is actively editing. We skip
-        // the clobber to protect the optimistic text, but that must not be
-        // silent — raise a version-mismatch notification (deduped per node)
-        // so the conflict is visible.
-        const alreadyFlagged = conflictNotifications.notifications.some(
-          (n) => n.nodeId === node.id && n.conflictType === 'version-mismatch'
-        );
-        if (!alreadyFlagged) {
-          conflictNotifications.add({
-            nodeId: node.id,
-            message: CONFLICT_MESSAGE['version-mismatch'],
-            conflictType: 'version-mismatch'
-          });
-        }
+    if (source.type === 'database') {
+      // A node the daemon reported is confirmed state. It always applies unless its
+      // version is lower than the confirmed one: whether the node is being edited, or
+      // has a write in flight, plays no part. A field this client's pending patch also
+      // sets is surfaced as a conflict by `applyDaemonNode`, and keeps showing the
+      // pending value until the patch settles.
+      if (!this.applyDaemonNode(node)) {
+        log.debug(`setNode: dropped an older snapshot of ${node.id}`, {
+          incoming: node.version,
+          confirmed: this.state.getConfirmed(node.id)?.version
+        });
+        // A database event for a node already held implies it exists server-side.
+        if (existingNode) this.persistedNodeIds.add(node.id);
+        return false;
       }
-      // `persistedNodeIds.add` is safe here precisely because the guard
-      // only runs when `existingNode` is truthy — a database event for a
-      // node we've already seen implies the node IS persisted server-side.
-      // Do not remove the `existingNode` check thinking the add is
-      // unconditional bookkeeping; it is not.
-      this.persistedNodeIds.add(node.id);
-      // Do NOT touch this.nodes or notify subscribers — there is no
-      // observable change to the local view, and any reactive write here
-      // remounts the focused textarea.
-      return false;
+      this.notifySubscribers(node.id, this.nodes.get(node.id) ?? node, source);
+      this.notifyRemoteApplied(node);
+    } else {
+      // A local set: this client's own node (a create, or a whole-node replace) is an
+      // unacknowledged patch until the daemon confirms it.
+      const willWrite =
+        persistBehaviorForSet.shouldPersist && (source.type !== 'viewer' || isNewNode);
+      this.state.addPatch(node.id, { ...node }, { localOnly: !willWrite });
+      this.refresh(node.id);
+      this.notifySubscribers(node.id, this.nodes.get(node.id) ?? node, source);
     }
-
-    this.nodesSet(node.id, node);
-    this.versions.set(node.id, this.getNextVersion(node.id));
-    this.notifySubscribers(node.id, node, source);
-    this.offerToEditSession(node, source);
 
     if (isHierarchyChange) {
       log.debug(`Hierarchy change for node: ${node.id}`);
     }
 
-    // Determine persistence behavior using new explicit API
-    const options: UpdateOptions = { skipPersistence };
+
     const { shouldMarkAsPersisted } = this.determinePersistenceBehavior(source, options);
 
     // Mark as persisted if explicitly requested or loaded from backend
@@ -2975,9 +1711,13 @@ export class SharedNodeStore {
         const handle = PersistenceCoordinator.getInstance().persist(
           nodeId,
           async () => {
+            let covered: Patch[] = [];
             try {
               // CRITICAL: Read current node state at execution time, not capture time
               // This ensures we persist the latest content, not stale content from when persist() was called
+              // The write sends the node as it is now: it covers every patch held now
+              // (except typed fields staged for their own update).
+              covered = this.createCoveredPatches(nodeId);
               let currentNode = this.nodes.get(nodeId);
               if (!currentNode) {
                 log.warn(`Node ${nodeId} no longer exists in store, skipping persistence`);
@@ -3062,38 +1802,7 @@ export class SharedNodeStore {
                   // compare against the one snapshot (mirrors the identical
                   // invariant `updateNode()`'s own success handler relies
                   // on).
-                  const latestNode = this.nodes.get(nodeId);
-                  if (latestNode && updatedFromBackend) {
-                    const localContent = latestNode.content;
-                    // Only take the backend's properties if it actually
-                    // returned some — `undefined` must never clobber a
-                    // defined local value.
-                    const localHasMovedOn =
-                      latestNode.properties !== currentNode.properties &&
-                      JSON.stringify(latestNode.properties) !==
-                        JSON.stringify(currentNode.properties);
-                    const localProperties =
-                      localHasMovedOn || updatedFromBackend.properties === undefined
-                        ? latestNode.properties
-                        : updatedFromBackend.properties;
-                    const scopedFields: Record<string, unknown> = {};
-                    const localRec = latestNode as unknown as Record<string, unknown>;
-                    const currentRec = currentNode as unknown as Record<string, unknown>;
-                    for (const [key, value] of Object.entries(updatedFromBackend)) {
-                      if (key === 'content' || key === 'properties' || key === 'version') {
-                        continue;
-                      }
-                      if (localRec[key] === currentRec[key]) {
-                        scopedFields[key] = value;
-                      }
-                    }
-                    Object.assign(latestNode, scopedFields, {
-                      content: localContent,
-                      properties: localProperties,
-                      version: updatedFromBackend.version
-                    });
-                    this.nodesSet(nodeId, latestNode);
-                  }
+                  this.acknowledge(nodeId, updatedFromBackend, covered);
                 } catch (updateError) {
                   // If UPDATE fails because node doesn't exist, try CREATE instead
                   const errorMessage =
@@ -3161,16 +1870,7 @@ export class SharedNodeStore {
                 // CRITICAL: Fetch the created node to get its version from backend
                 // This prevents version conflicts on subsequent updates
                 const createdNode = await backendAdapter.getNode(nodeId);
-                if (createdNode) {
-                  // BUG FIX: Only update the VERSION, not the entire node!
-                  // The user may have continued typing while createNode was in flight.
-                  // We must preserve their local changes and only take the version from backend.
-                  const latestLocalNode = this.nodes.get(nodeId);
-                  if (latestLocalNode) {
-                    latestLocalNode.version = createdNode.version;
-                    this.nodesSet(nodeId, latestLocalNode);
-                  }
-                }
+                this.acknowledge(nodeId, createdNode, covered);
               }
               // Typed fields staged while the node awaited its create go out now — see `sendPendingTypedFields()`.
               await this.sendPendingTypedFields(nodeId);
@@ -3191,6 +1891,10 @@ export class SharedNodeStore {
 
               // Always track errors in test environment for verification
               this.trackErrorIfTesting(error);
+
+              // A node the daemon confirmed goes back to its confirmed value; a create
+              // that failed has none to go back to, so its patches stay.
+              if (this.state.getConfirmed(nodeId)) this.dropPatches(nodeId, covered);
 
               throw error; // Re-throw to mark operation as failed in coordinator
             }
@@ -3284,58 +1988,29 @@ export class SharedNodeStore {
     for (const node of normalizedNodes) {
       const existingNode = this.nodes.get(node.id);
 
-      // Computed once, ahead of both guards below (mirrors setNode's
-      // ordering): `shouldSkipStaleAiChatUpdate`'s equal-version case also
-      // needs it, not just `decideRemoteUpdate`.
-      const hasUnsavedDraft = focusManager.hasUnsavedDraft(node.id);
-      const hasPending = PersistenceCoordinator.getInstance().hasPending(node.id);
-
-      // Same guard as setNode: never overwrite an ai-chat node with a stale
-      // snapshot (older version, or same version with fewer messages, or
-      // same version while a local write is still in flight). These nodes
-      // come from a fresh tree load, so they carry current server versions —
-      // which is exactly what the guard compares on.
-      if (shouldSkipStaleAiChatUpdate(node, existingNode, source, hasPending)) {
-        log.debug(`batchSetNodes: skipping stale/racing ai-chat snapshot`, {
-          nodeId: node.id,
-          hasPending
-        });
-        continue;
-      }
-
-      // Same skip-while-editing guard/policy as setNode: a
-      // concurrent tree (re)load with a `database` source must NOT clobber a
-      // node the user is actively editing — `doLoadChildrenTree` passes a
-      // database source, so a reload for a parent whose child is mid-keystroke
-      // would overwrite the child's optimistic content.
-      const decision = decideRemoteUpdate(node, existingNode, source, { hasUnsavedDraft, hasPending });
-      if (!decision.apply) {
-        log.debug(
-          `batchSetNodes: skipping clobber of actively-edited node ${node.id} ` +
-            `(unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
-        );
-        // Every database-sourced event reaching here is a genuine foreign
-        // write (the daemon suppresses this client's own echoes before they
-        // arrive — ADR-026's C5 extension): leave the node's version alone so the next
-        // RPC uses our local version, conflicts, and surfaces the foreign
-        // change (preserves OCC). batchSetNodes does not raise conflict
-        // notifications (pre-existing behavior, unchanged here).
-        this.persistedNodeIds.add(node.id);
-        continue;
-      }
-
       const isHierarchyChange = !existingNode;
+
+      if (source.type === 'database') {
+        // Daemon data is confirmed state and applies under the version rule, whether or
+        // not the node is being edited (see setNode).
+        if (!this.applyDaemonNode(node)) {
+          if (existingNode) this.persistedNodeIds.add(node.id);
+          continue;
+        }
+        this.notifyRemoteApplied(node);
+      } else {
+        // `batchSetNodes` writes nothing to the daemon, so a node set here by a local
+        // source is a local-only patch.
+        this.state.addPatch(node.id, { ...node }, { localOnly: true });
+        this.refresh(node.id);
+      }
 
       if (isHierarchyChange) {
         hasHierarchyChanges = true;
       }
 
-      this.nodesSet(node.id, node);
-      this.versions.set(node.id, this.getNextVersion(node.id));
-
       // Defer notification - collect for batch
-      this.batchedNotifications.set(node.id, { node, source });
-      this.offerToEditSession(node, source);
+      this.batchedNotifications.set(node.id, { node: this.nodes.get(node.id) ?? node, source });
 
       // Determine persistence behavior
       const options: UpdateOptions = { skipPersistence };
@@ -3416,23 +2091,14 @@ export class SharedNodeStore {
     if (node) {
       // Capture what the optimistic removal is about to strip, so a backend refusal
       // (subtree-access-denied) can restore the node exactly as it was.
-      const removedVersion = this.versions.get(nodeId);
       const wasPersisted = this.persistedNodeIds.has(nodeId);
-      // Captured (not cloned) — safe to hand the same Map back on restore.
-      // `updateTypedNode()` is the only caller of `bumpTypedFieldSeq()`/
-      // `getTypedFieldSeq()`, and it no-ops whenever `this.nodes.get(nodeId)`
-      // is missing (see its own `existingNode` guard) — so nothing can touch
-      // this node's field-sequence map while it's optimistically deleted and
-      // not yet restored.
-      const removedTypedFieldSeq = this.typedFieldWriteSeq.get(nodeId);
+      const detached = this.state.detach(nodeId);
+      const unsentTyped = this.unsentTypedWrites.get(nodeId);
 
-      this.nodesDelete(nodeId);
-      this.versions.delete(nodeId);
-      this.pendingUpdates.delete(nodeId);
+      this.refresh(nodeId);
       this.persistedNodeIds.delete(nodeId); // Remove from tracking set
-      this.typedFieldWriteSeq.delete(nodeId);
-      this.pendingTypedFields.delete(nodeId);
-      this.cancelPendingEviction(nodeId); // Node is gone — nothing left to evict
+      this.unsentTypedWrites.delete(nodeId);
+      this.eviction.cancel(nodeId); // Node is gone — nothing left to evict
       this.notifySubscribers(nodeId, node, source);
       this.unsavedPlaceholders.delete(nodeId);
 
@@ -3491,23 +2157,12 @@ export class SharedNodeStore {
               // surface the refusal to the UI. Non-refusal errors keep today's
               // behavior (the removal stands, error re-thrown to the coordinator).
               if (isSubtreeAccessDenied(dbError)) {
-                this.nodesSet(nodeId, node);
-                if (removedVersion !== undefined) {
-                  this.versions.set(nodeId, removedVersion);
-                }
+                this.state.reattach(nodeId, detached);
+                this.refresh(nodeId);
                 if (wasPersisted) {
                   this.persistedNodeIds.add(nodeId);
                 }
-                // Restore the field-sequence map alongside `versions`/
-                // `persistedNodeIds` above — otherwise a refused delete would
-                // leave a resurrected node's per-field write-sequence
-                // counters silently reset to zero, which a future change
-                // elsewhere in `updateTypedNode()` could turn into a real
-                // same-field clobber (the exact class this file's
-                // `bumpTypedFieldSeq()`/`getTypedFieldSeq()` exist to prevent).
-                if (removedTypedFieldSeq !== undefined) {
-                  this.typedFieldWriteSeq.set(nodeId, removedTypedFieldSeq);
-                }
+                if (unsentTyped) this.unsentTypedWrites.set(nodeId, unsentTyped);
                 this.notifySubscribers(nodeId, node, source);
 
                 // Let the caller restore its own optimistic removal (view layer)
@@ -3613,60 +2268,60 @@ export class SharedNodeStore {
   private async sendPendingTypedFields(nodeId: string): Promise<'sent' | 'conflict'> {
     // Nothing staged is the common case for a generic or create closure.
     if (!this.persistedNodeIds.has(nodeId)) return 'sent';
-    const staged = this.pendingTypedFields.get(nodeId);
-    if (!staged || Object.keys(staged.fields).length === 0) return 'sent';
+    const staged = this.unsentTypedWrites.get(nodeId);
+    if (!staged || staged.patches.length === 0) return 'sent';
 
     // A move (indent/outdent) bumps the version server-side; sending before it
     // lands would conflict on a stale version.
     const moves = this.movesAhead(nodeId);
     if (moves) await moves;
 
-    // Re-read after the wait: fields staged meanwhile go in this same send.
-    const pending = this.pendingTypedFields.get(nodeId);
-    this.pendingTypedFields.delete(nodeId);
-    if (!pending || Object.keys(pending.fields).length === 0) return 'sent';
-    const payload = pending.fields;
-    const localBeforeSend = this.nodes.get(nodeId);
-    if (!localBeforeSend) return 'sent'; // Evicted or deleted — nothing to write for.
-
-    // Sequence numbers as of THIS send: a same-field write after this point
-    // bumps past them, and its value must win over this response.
-    const sentSeq: Record<string, number> = {};
-    for (const field of Object.keys(payload)) {
-      sentSeq[field] = this.getTypedFieldSeq(nodeId, field);
-    }
+    // Re-read after the wait: patches staged meanwhile go in this same send.
+    const pending = this.unsentTypedWrites.get(nodeId);
+    this.unsentTypedWrites.delete(nodeId);
+    if (!pending || pending.patches.length === 0) return 'sent';
+    // The patches also carry `modifiedAt` for readers; the typed update sends the fields.
+    const payload: Record<string, unknown> = Object.assign(
+      {},
+      ...pending.patches.map((patch) => {
+        const { modifiedAt: _modifiedAt, ...fields } = patch.changes;
+        return fields;
+      })
+    );
+    const base = this.state.getConfirmed(nodeId) ?? this.nodes.get(nodeId);
+    if (!base) return 'sent'; // Evicted or deleted — nothing to write for.
 
     try {
-      // Read version at EXECUTION time (not call time) to pick up any resync
-      // that occurred while this operation was queued.
-      const confirmed = (await sendTypedUpdate(
+      // The version read at EXECUTION time picks up any resync that occurred while
+      // this operation was queued.
+      const reply = (await sendTypedUpdate(
         pending.nodeType,
         nodeId,
-        localBeforeSend.version ?? 1,
+        base.version ?? 1,
         payload
       )) as unknown as Record<string, unknown> & { version: number };
 
-      const localNode = this.nodes.get(nodeId);
-      if (localNode && confirmed) {
-        // The coordinator serializes real RPCs per node, so this response's
-        // version is always the latest authoritative one.
-        localNode.version = confirmed.version;
-        // Apply only the fields this send carried, and only where no newer
-        // same-field write has landed since (see `bumpTypedFieldSeq()`).
-        const confirmedFields: Record<string, unknown> = {};
-        for (const field of Object.keys(payload)) {
-          if (this.getTypedFieldSeq(nodeId, field) === sentSeq[field]) {
-            confirmedFields[field] = confirmed[field];
-          }
-        }
-        // Read-only fields are the backend's alone, so the response is always
-        // the latest value: a write can change one (switching a play on clears
-        // its suspension), and this client's own writes are not echoed back.
+      // The reply is confirmed state: its version, the fields this send carried, and the
+      // read-only fields, which are the backend's alone (a write can change one —
+      // switching a play on clears its suspension — and this client's own writes are
+      // not echoed back). A patch a later write added stays and shows over the reply,
+      // so no write-order bookkeeping is needed.
+      if (reply) {
+        const confirmedFields: Record<string, unknown> = { version: reply.version };
+        for (const field of Object.keys(payload)) confirmedFields[field] = reply[field];
         for (const field of TYPED_CORE_FIELDS[pending.nodeType] ?? []) {
-          if (field.readOnly) confirmedFields[field.wire] = confirmed[field.wire];
+          if (field.readOnly) confirmedFields[field.wire] = reply[field.wire];
         }
-        Object.assign(localNode, confirmedFields);
-        this.nodesSet(nodeId, localNode);
+        // Built from the node held and the reply's typed fields only, so it does not
+        // supersede a local-only preview (the title) of a field the reply left out.
+        this.acknowledge(
+          nodeId,
+          { ...base, ...confirmedFields } as Node,
+          pending.patches,
+          false
+        );
+      } else {
+        this.acknowledge(nodeId, null, pending.patches, false);
       }
       for (const callbacks of pending.callbacks) callbacks.onPersistSuccess?.();
       return 'sent';
@@ -3715,6 +2370,8 @@ export class SharedNodeStore {
     // Always track errors in test environment for verification
     this.trackErrorIfTesting(error);
 
+    // The write failed: its patches go and readers see the confirmed value again.
+    this.dropPatches(nodeId, pending.patches);
     const nodeAfterFailure = this.nodes.get(nodeId);
     if (nodeAfterFailure) {
       this.notifySubscribers(nodeId, nodeAfterFailure, source);
@@ -3725,60 +2382,32 @@ export class SharedNodeStore {
         `OCC conflict for ${nodeType} node ${nodeId}: ` +
           `expected v${dbError.conflictData.expected}, got v${dbError.conflictData.actual}`
       );
-      // Read BEFORE clearQueued() erases it — see updateNode()'s OCC handler.
-      const hadQueuedWrite = PersistenceCoordinator.getInstance().isQueued(nodeId);
       PersistenceCoordinator.getInstance().clearQueued(nodeId);
-      // The queued write is gone and the node is being rehydrated from the
-      // server, so any typed fields staged since go with it — never sent, so
-      // their callers hear about it.
-      const dropped = this.pendingTypedFields.get(nodeId);
-      this.pendingTypedFields.delete(nodeId);
+      const dropped = this.unsentTypedWrites.get(nodeId);
+      this.unsentTypedWrites.delete(nodeId);
       if (dropped) {
+        this.dropPatches(nodeId, dropped.patches);
         const droppedError = new Error(
           `Typed ${nodeType} update for node ${nodeId} dropped after a version conflict`
         );
         for (const callbacks of dropped.callbacks) callbacks.onPersistError?.(droppedError);
       }
 
-      // Normalized like any sync-boundary node: the conflict payload is
-      // written straight into the store.
       const currentNode = dbError.conflictData.current_node
         ? normalizeNodeData(dbError.conflictData.current_node)
         : null;
       if (currentNode) {
-        // Respect the same skip-while-editing guard setNode()/
-        // resyncNodeFromServer() enforce (`decideRemoteUpdate`). `hasPending`
-        // is `hadQueuedWrite` (captured before clearQueued()) rather than a
-        // live `hasPending()` read, which from inside the failing write would
-        // just see its own not-yet-cleared bookkeeping.
-        const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
-        const decision = decideRemoteUpdate(
-          currentNode,
-          this.nodes.get(nodeId),
-          { type: 'database', reason: 'occ-resync' },
-          { hasUnsavedDraft, hasPending: hadQueuedWrite }
-        );
-
-        if (decision.apply) {
-          this.nodesSet(nodeId, currentNode);
-          this.versions.set(nodeId, currentNode.version ?? 1);
-          this.persistedNodeIds.add(nodeId);
-          this.pendingUpdates.delete(nodeId);
-          this.notifySubscribers(nodeId, currentNode, {
-            type: 'database',
-            reason: 'occ-resync'
-          });
-          focusManager.acceptRemoteContent(nodeId, currentNode.content);
-        } else {
-          // Actively edited — keep the local content. The conflict payload
-          // still proves the node exists server-side.
-          this.persistedNodeIds.add(nodeId);
-          log.debug(
-            `OCC direct hydration for ${nodeType} node ${nodeId} skipped — node is actively being edited (unsavedDraft=${hasUnsavedDraft})`
-          );
+        // The daemon's current node is confirmed state; the notification below
+        // reports the conflict.
+        this.applyDaemonNode(currentNode, false);
+        this.persistedNodeIds.add(nodeId);
+        const applied = this.nodes.get(nodeId);
+        if (applied) {
+          this.notifySubscribers(nodeId, applied, { type: 'database', reason: 'occ-resync' });
         }
+        this.notifyRemoteApplied(currentNode);
       } else {
-        this.resyncNodeFromServer(nodeId, false, hadQueuedWrite).catch((resyncError) => {
+        this.resyncNodeFromServer(nodeId).catch((resyncError) => {
           log.error(
             `Failed to resync after OCC error for ${nodeType} node ${nodeId}:`,
             resyncError
@@ -3969,7 +2598,7 @@ export class SharedNodeStore {
    * Core fields have exactly one home on a typed node — the top level — so
    * this is the only write path for them; `properties` carries extension
    * fields and goes through `updateNode()`. Applies the change optimistically
-   * and stages it in `pendingTypedFields`; `sendPendingTypedFields()` sends it.
+   * and queues it in `unsentTypedWrites`; `sendPendingTypedFields()` sends it.
    *
    * Two guarantees, both field-scoped:
    *
@@ -4024,29 +2653,23 @@ export class SharedNodeStore {
       return;
     }
 
-    const pending = this.pendingTypedFields.get(nodeId) ?? {
-      nodeType,
-      source,
-      fields: {},
-      callbacks: []
-    };
     const localChanges: Record<string, unknown> = {};
     for (const field of fields) {
-      pending.fields[field] = update[field];
       localChanges[field] = update[field] ?? undefined;
-      this.bumpTypedFieldSeq(nodeId, field);
     }
-    pending.source = source;
-    if (options.onPersistSuccess || options.onPersistError) {
-      pending.callbacks.push({
-        onPersistSuccess: options.onPersistSuccess,
-        onPersistError: options.onPersistError
-      });
-    }
-    this.pendingTypedFields.set(nodeId, pending);
+    this.unsentTypedWrites.stage(
+      nodeId,
+      nodeType,
+      source,
+      this.state.addPatch(nodeId, {
+        ...(localChanges as Partial<Node>),
+        modifiedAt: new Date().toISOString()
+      }),
+      { onPersistSuccess: options.onPersistSuccess, onPersistError: options.onPersistError }
+    );
 
-    const updatedNode = { ...existingNode, ...localChanges } as Node;
-    this.nodesSet(nodeId, updatedNode);
+    this.refresh(nodeId);
+    const updatedNode = this.nodes.get(nodeId)!;
     this.notifySubscribers(nodeId, updatedNode, source);
 
     // Not created yet: the create path sends the staged fields once it lands.
@@ -4109,11 +2732,8 @@ export class SharedNodeStore {
     this.databaseEpoch++;
     skillComparisons.clear();
     const evicted = [...this.nodes.values()];
-    this.nodesClear();
-    this.versions.clear();
-    this.pendingUpdates.clear();
-    this.typedFieldWriteSeq.clear();
-    this.pendingTypedFields.clear();
+    this.forgetAll();
+    this.unsentTypedWrites.clear();
     this.persistedNodeIds.clear();
     this.unsavedPlaceholders.clear();
     this.batchedNotifications.clear();
@@ -4122,14 +2742,7 @@ export class SharedNodeStore {
     this.appliedTreeReads.clear();
     this.resyncingNodes.clear();
     this.resyncQueued.clear();
-    for (const { timer } of this.evictionTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.evictionTimers.clear();
-    this.openDocumentRootIds.clear();
-    this.hasOpenDocumentReport = false;
-    this.pinnedByOwner.clear();
-    this.pinnedNodeRefCounts.clear();
+    this.eviction.reset();
     this.notifyAllSubscribers(evicted, STORE_CLEARED_SOURCE);
   }
 
@@ -4149,8 +2762,15 @@ export class SharedNodeStore {
   private applyMentionedIn(nodeId: string, mentionedIn: NodeReference[]): void {
     const existing = this.nodes.get(nodeId);
     if (!existing) return;
-    const updated = { ...existing, mentionedIn };
-    this.nodesSet(nodeId, updated);
+    // Backlinks come from the daemon: confirmed state when the node is confirmed, and
+    // otherwise (a node not created yet) a local-only patch.
+    const confirmed = this.state.getConfirmed(nodeId);
+    if (confirmed) this.applyDaemonNode({ ...confirmed, mentionedIn });
+    else {
+      this.state.addPatch(nodeId, { mentionedIn }, { localOnly: true });
+      this.refresh(nodeId);
+    }
+    const updated = this.nodes.get(nodeId) ?? { ...existing, mentionedIn };
     this.notifySubscribers(nodeId, updated, { type: 'database', reason: 'mention-refresh' });
   }
 
@@ -4471,9 +3091,12 @@ export class SharedNodeStore {
       return;
     }
 
-    this.nodesSet(nodeId, updated);
-    this.versions.set(nodeId, this.getNextVersion(nodeId));
-    this.notifySubscribers(nodeId, updated, source);
+    this.state.addPatch(nodeId, { ...changes, modifiedAt: updated.modifiedAt }, {
+      replaceProperties: options.replaceProperties,
+      localOnly: true
+    });
+    this.refresh(nodeId);
+    this.notifySubscribers(nodeId, this.nodes.get(nodeId) ?? updated, source);
   }
 
   /**
@@ -4625,80 +3248,19 @@ export class SharedNodeStore {
   // ========================================================================
 
   /**
-   * Rollback a pending update (e.g., if database write fails)
+   * Resync a node from the server — used after an OCC conflict whose payload did not
+   * carry the current node.
+   *
+   * The fetched node is confirmed state and applies under the version rule, whether or not
+   * the node is being edited; a pending patch keeps showing over it until it settles, so
+   * the fetch needs no comparison with what was held before it.
+   *
+   * Safe to call multiple times for the same node: only one fetch runs at a time, but a
+   * call that arrives while one is in flight is not dropped — it queues exactly one
+   * follow-up, run once the in-flight fetch settles, because that fetch may have been
+   * issued before the second failure's state existed.
    */
-  rollbackUpdate(nodeId: string, updateToRollback: NodeUpdate): void {
-    this.metrics.rollbackCount++;
-
-    const pending = this.pendingUpdates.get(nodeId);
-    if (!pending) return;
-
-    // Remove the failed update from pending
-    const index = pending.indexOf(updateToRollback);
-    if (index > -1) {
-      pending.splice(index, 1);
-    }
-
-    // Rollback to previous version
-    const previousVersion = updateToRollback.previousVersion;
-    if (previousVersion !== undefined) {
-      this.versions.set(nodeId, previousVersion);
-    }
-
-    // Notify subscribers about rollback
-    const currentNode = this.nodes.get(nodeId);
-    if (currentNode) {
-      this.notifySubscribers(nodeId, currentNode, updateToRollback.source);
-    }
-
-    log.debug(`Update rolled back for node: ${nodeId}`);
-  }
-
-  /**
-   * Resync a node from the server — used both after an OCC conflict and
-   * after a non-OCC write failure (see the write-failure recovery path in
-   * `updateNode()`).
-   *
-   * Implements a "server-wins" conflict resolution strategy:
-   * - Fetches the current server state and replaces the local node entirely
-   *   (unless the node is actively being edited — see the skip-while-editing
-   *   guard below)
-   * - User's pending edits are discarded in favor of server state
-   * - This ensures the node is no longer stuck after a version conflict or a
-   *   failed write
-   *
-   * Safe to call multiple times for the same node: only one fetch runs at a
-   * time, but a call that arrives while one is already in flight is not
-   * dropped — it queues exactly one follow-up, run once the in-flight fetch
-   * settles, so a second failure's correction is never silently lost.
-   *
-   * Future enhancement: Implement conflict merge UI
-   *
-   * @param directCallHadQueuedWrite - DIRECT-call callers only (see the
-   *   `hasPending` computation below for why this can't just be read live
-   *   inside this method): whether `PersistenceCoordinator.isQueued(nodeId)`
-   *   was true at the moment the caller detected its OCC conflict, captured
-   *   BEFORE it called `clearQueued(nodeId)` — which unconditionally cancels
-   *   and removes any queued write for this node (to stop a stale-version
-   *   retry of the FAILING write itself), and so would otherwise erase the
-   *   only evidence that a genuinely different second write was ever queued
-   *   here. Ignored for the queued-follow-up call (`_isQueuedFollowUp: true`),
-   *   which computes a live `hasPending()` read instead.
-   */
-  async resyncNodeFromServer(
-    nodeId: string,
-    _isQueuedFollowUp = false,
-    directCallHadQueuedWrite = false
-  ): Promise<void> {
-    // Idempotency guard: prevent concurrent resync operations on same node.
-    // A second caller while one is already in flight doesn't get dropped
-    // outright, though — it queues exactly one follow-up (single-slot,
-    // latest-wins). Without that follow-up, two failures landing close
-    // together for the same node — e.g. two rapid Kanban drags, or a drag
-    // plus a property edit, both failing during a short daemon outage —
-    // would silently drop the second correction: the in-flight fetch can
-    // easily have already been issued before the second failure's optimistic
-    // write even landed locally, so it isn't guaranteed to reflect it.
+  async resyncNodeFromServer(nodeId: string): Promise<void> {
     if (this.resyncingNodes.has(nodeId)) {
       log.debug(`Resync already in progress for node ${nodeId}, queuing a follow-up`);
       this.resyncQueued.add(nodeId);
@@ -4708,147 +3270,24 @@ export class SharedNodeStore {
     this.resyncingNodes.add(nodeId);
 
     try {
-      // ADR-053: capture the database generation before the daemon read.
+      // A fetch dispatched against the previous database must not land in the
+      // now-active store (see `currentEpoch()`).
       const epoch = this.databaseEpoch;
-      // Snapshot by VALUE, not by reference: several other write-success
-      // paths in this file (e.g. the `Object.assign(localNode, ...)` +
-      // `nodesSet(nodeId, localNode)` pattern used to apply a confirmed
-      // backend response) mutate the existing node object in place and then
-      // re-set the *same* reference — `this.nodes.get(nodeId)` afterward is
-      // `===` its pre-mutation self, so a reference check here would miss
-      // exactly the case it exists to catch. Serializing sidesteps that
-      // entirely: it only cares whether the data changed, never how.
-      const nodeBeforeFetch = this.nodes.get(nodeId);
-      const snapshotBeforeFetch = nodeBeforeFetch ? JSON.stringify(nodeBeforeFetch) : undefined;
       const serverNode = await backendAdapter.getNode(nodeId);
 
-      // The active database switched while this resync was in flight — the
-      // fetched row belongs to the previous database, so drop it.
       if (this.databaseEpoch !== epoch) return;
 
       if (serverNode) {
-        // A second, unrelated write for this same node (e.g. a Kanban drag
-        // to a different column, fired from another pane, anything) landed
-        // locally while we were fetching. Our fetch reflects state from
-        // *before* that write even happened, so applying it now would
-        // silently discard that write's optimistic value — it might go on
-        // to persist successfully moments later, which this resync has no
-        // way to know. Bail and let that write's own success/failure path
-        // (or its own resync, if it also fails) be the one to reconcile.
-        const currentSnapshot = JSON.stringify(this.nodes.get(nodeId));
-        if (currentSnapshot !== snapshotBeforeFetch) {
-          log.debug(
-            `resyncNodeFromServer: local node ${nodeId} changed while fetching — skipping to avoid clobbering a newer local write`
-          );
-          return;
-        }
-        // This writes the fetched row straight into the store, same as a
-        // `database`-sourced broadcast — so it must respect the same
-        // skip-while-editing guard `setNode()` enforces (`decideRemoteUpdate`).
-        // Without this check, a resync racing an in-progress edit (e.g. a
-        // debounced content persist that failed for an unrelated reason while
-        // the user kept typing) would silently overwrite the optimistic,
-        // actively-edited content with this now-stale server snapshot —
-        // exactly the clobber `setNode()` was built to prevent, just reached
-        // through a different write path.
-        // `hasPending` is NOT a live `PersistenceCoordinator.hasPending(nodeId)`
-        // read when this is the DIRECT call from inside a failing write's own
-        // catch handler (`_isQueuedFollowUp` false) — confirmed empirically
-        // (see the regression tests below): at this point in the DIRECT call,
-        // `executingOperations` still has an entry for this node (the failing
-        // write's own `runOperation` hasn't reached its `finally` yet), so a
-        // live `hasPending()` read here is true almost every time regardless
-        // of whether anything else is genuinely queued — self-referential and
-        // racy, and it would defeat this recovery path for its single most
-        // common case (an isolated failure with nothing else in flight).
-        // `pendingOperations` is equally self-referential here for the same
-        // reason (the failing write's own placeholder is still registered).
-        //
-        // `queuedOperations`, in contrast, is never populated by a write's own
-        // bookkeeping — only by a genuinely different write collapsed behind
-        // it while it was executing — which is exactly the signal this needs.
-        // But by the time this method's decision point runs, the caller has
-        // already called `clearQueued(nodeId)` (to stop a stale-version retry
-        // of the FAILING write itself), which erases that evidence. So the
-        // caller must capture `PersistenceCoordinator.isQueued(nodeId)` BEFORE
-        // calling `clearQueued()` and pass it in as `directCallHadQueuedWrite`
-        // — see that param's doc above.
-        //
-        // For the QUEUED follow-up, none of this applies — it fires from
-        // resyncNodeFromServer's own `finally`, strictly after the direct
-        // call's fetch (and so also after the triggering write's
-        // `executingOperations` entry) has settled, so a live `hasPending()`
-        // reading here reflects a genuinely different, still-in-flight write,
-        // not this method's own residue — worth protecting for real.
-        const hasUnsavedDraft = focusManager.hasUnsavedDraft(nodeId);
-        const hasPending = _isQueuedFollowUp
-          ? PersistenceCoordinator.getInstance().hasPending(nodeId)
-          : directCallHadQueuedWrite;
-        const decision = decideRemoteUpdate(
-          serverNode,
-          nodeBeforeFetch,
-          { type: 'database', reason: 'occ-resync' },
-          { hasUnsavedDraft, hasPending }
-        );
-        if (!decision.apply) {
-          // Still mark as persisted, same as `setNode()`'s equivalent skip
-          // branch and for the same reason: a *successful* fetch of
-          // `serverNode` is itself proof the node exists server-side,
-          // independent of whether we go on to apply its content. Skipping
-          // this would leave `persistedNodeIds` out of sync for a node
-          // whose local bookkeeping had drifted (e.g. after a page reload
-          // or database reset) — the exact case that bookkeeping exists to
-          // self-correct — with nothing else positioned to fix it.
-          this.persistedNodeIds.add(nodeId);
-          log.debug(
-            `resyncNodeFromServer: skipping clobber of actively-edited node ${nodeId} (unsavedDraft=${hasUnsavedDraft}, pending=${hasPending})`
-          );
-          // Mirrors `setNode()`'s identical-shaped guard: a skip caused by a
-          // genuinely newer incoming version is a real foreign-write signal
-          // and must not be silent. Deduped per node so a caller that
-          // already raised its own conflict notification for this same
-          // event (every current OCC call site does, unconditionally, right
-          // after invoking this method) doesn't produce a second toast — but
-          // the queued follow-up, which has no such external caller, still
-          // gets one.
-          if (decision.notifyConflict) {
-            const alreadyFlagged = conflictNotifications.notifications.some(
-              (n) => n.nodeId === nodeId && n.conflictType === 'version-mismatch'
-            );
-            if (!alreadyFlagged) {
-              conflictNotifications.add({
-                nodeId,
-                message: CONFLICT_MESSAGE['version-mismatch'],
-                conflictType: 'version-mismatch'
-              });
-            }
-          }
-          return;
-        }
-
-        // Replace in-memory node with server state
-        this.nodesSet(nodeId, serverNode);
-
-        // Sync version to match server
-        this.versions.set(nodeId, serverNode.version ?? 1);
-
-        // Mark as persisted since we just fetched from server
         this.persistedNodeIds.add(nodeId);
-
-        // Clear any pending updates for this node
-        this.pendingUpdates.delete(nodeId);
-
-        // Notify subscribers with server state
-        this.notifySubscribers(nodeId, serverNode, {
-          type: 'database',
-          reason: 'occ-resync'
-        });
-        focusManager.acceptRemoteContent(nodeId, serverNode.content);
-
-        log.warn(
-          `Node ${nodeId} resynced from server after OCC error ` +
-            `(server version: ${serverNode.version ?? 1})`
-        );
+        if (this.applyDaemonNode(serverNode)) {
+          const applied = this.nodes.get(nodeId) ?? serverNode;
+          this.notifySubscribers(nodeId, applied, { type: 'database', reason: 'occ-resync' });
+          this.notifyRemoteApplied(serverNode);
+          log.warn(
+            `Node ${nodeId} resynced from server after OCC error ` +
+              `(server version: ${serverNode.version ?? 1})`
+          );
+        }
       } else {
         log.error(`Failed to resync node ${nodeId}: Node not found on server`);
       }
@@ -4856,35 +3295,12 @@ export class SharedNodeStore {
       log.error(`Failed to resync node ${nodeId} from server:`, error);
       throw error;
     } finally {
-      // Always clean up tracking set, even on error
       this.resyncingNodes.delete(nodeId);
-      // A second caller arrived while this fetch was in flight and queued a
-      // follow-up (see the idempotency guard above) — run one more resync so
-      // its correction isn't dropped. Fire-and-forget: this method's own
-      // caller is only waiting on THIS resync, not a chain of them.
       if (this.resyncQueued.delete(nodeId)) {
-        void this.resyncNodeFromServer(nodeId, true).catch((followUpError) => {
+        void this.resyncNodeFromServer(nodeId).catch((followUpError) => {
           log.error(`Follow-up resync failed for node ${nodeId}:`, followUpError);
         });
       }
-    }
-  }
-
-  /**
-   * Mark an update as persisted (remove from pending)
-   */
-  markUpdatePersisted(nodeId: string, update: NodeUpdate): void {
-    const pending = this.pendingUpdates.get(nodeId);
-    if (!pending) return;
-
-    const index = pending.indexOf(update);
-    if (index > -1) {
-      pending.splice(index, 1);
-    }
-
-    // Clean up if no more pending updates
-    if (pending.length === 0) {
-      this.pendingUpdates.delete(nodeId);
     }
   }
 
@@ -4945,13 +3361,14 @@ export class SharedNodeStore {
   }
 
   /**
-   * A database change applied to the store reaches the node's edit session, which takes
-   * it only while its draft equals its base (focusManager.acceptRemoteContent).
+   * Report a node the daemon sent and the store took into confirmed state to the listeners
+   * registered with `onRemoteNodeApplied` (`remote-node-events.ts`). The edit session is one: it takes the content
+   * only while its draft equals its base. The store does not know who listens.
    */
-  private offerToEditSession(node: Node, source: UpdateSource): void {
-    if (source.type === 'database') {
-      focusManager.acceptRemoteContent(node.id, node.content);
-    }
+  private notifyRemoteApplied(node: Node): void {
+    reportRemoteNodeApplied(node, (listenerError) =>
+      log.error(`A remote-node listener failed for ${node.id}:`, listenerError)
+    );
   }
 
   /**
@@ -5067,18 +3484,11 @@ export class SharedNodeStore {
   // ========================================================================
 
   /**
-   * Get next version number for a node
-   */
-  private getNextVersion(nodeId: string): number {
-    const current = this.versions.get(nodeId) || 0;
-    return current + 1;
-  }
-
-  /**
-   * Get current version of a node
+   * The version the daemon last confirmed for a node, 0 when none is held. Pending edits
+   * never change it.
    */
   getVersion(nodeId: string): number {
-    return this.versions.get(nodeId) || 0;
+    return this.state.getConfirmed(nodeId)?.version ?? 0;
   }
 
   // ========================================================================
@@ -5133,6 +3543,7 @@ export class SharedNodeStore {
     this.activeBatches.set(nodeId, {
       nodeId,
       changes: {},
+      patches: [],
       batchId,
       createdAt,
       timeout,
@@ -5172,13 +3583,15 @@ export class SharedNodeStore {
     Object.assign(batch.changes, changes);
 
     // Update in-memory state immediately (optimistic)
-    const currentNode = this.nodes.get(nodeId);
-    if (currentNode) {
-      const updatedNode = { ...currentNode, ...changes };
-      this.nodesSet(nodeId, updatedNode);
+    if (this.nodes.has(nodeId)) {
+      batch.patches.push(this.state.addPatch(nodeId, changes));
+      this.refresh(nodeId);
 
       // Notify subscribers of optimistic update
-      this.notifySubscribers(nodeId, updatedNode, { type: 'viewer', viewerId: 'batch' });
+      this.notifySubscribers(nodeId, this.nodes.get(nodeId)!, {
+        type: 'viewer',
+        viewerId: 'batch'
+      });
     }
 
     // Reset timeout to extend batch lifetime while user is actively making changes
@@ -5226,7 +3639,7 @@ export class SharedNodeStore {
       // Always persist batched changes - even blank/syntax-only nodes
       // Real nodes (created by user actions) should always be persisted
       // The viewer-local placeholder never enters batch system
-      this.persistBatchedChanges(nodeId, batch.changes, finalNode);
+      this.persistBatchedChanges(nodeId, batch.changes, finalNode, batch.patches);
     } catch (error) {
       log.error(' Batch commit error', {
         nodeId,
@@ -5249,6 +3662,8 @@ export class SharedNodeStore {
     if (batch) {
       clearTimeout(batch.timeout);
       this.activeBatches.delete(nodeId);
+      // An abandoned batch's changes were never written: its patches go.
+      if (batch.patches.length > 0) this.dropPatches(nodeId, batch.patches);
     }
   }
 
@@ -5311,7 +3726,12 @@ export class SharedNodeStore {
    * @param changes - Accumulated changes from batch
    * @param finalNode - Final node state after batch
    */
-  private persistBatchedChanges(nodeId: string, changes: Partial<Node>, finalNode: Node): void {
+  private persistBatchedChanges(
+    nodeId: string,
+    changes: Partial<Node>,
+    finalNode: Node,
+    patches: Patch[]
+  ): void {
     const isPersistedToDatabase = this.persistedNodeIds.has(nodeId);
 
     // Use PersistenceCoordinator for coordinated persistence
@@ -5375,11 +3795,7 @@ export class SharedNodeStore {
             );
 
             // Update local node with backend version
-            const localNode = this.nodes.get(nodeId);
-            if (localNode && updatedNodeFromBackend) {
-              localNode.version = updatedNodeFromBackend.version;
-              this.nodesSet(nodeId, localNode);
-            }
+            this.acknowledge(nodeId, updatedNodeFromBackend, patches);
           } else {
             // Try CREATE, but handle race condition where old path persisted first
             try {
@@ -5392,22 +3808,15 @@ export class SharedNodeStore {
                 parentId: this.getParentId(nodeId),
                 insertPosition: null
               };
+              // The create sends the node as it is now: every patch held now.
+              const createCovered = this.createCoveredPatches(nodeId);
               await this.persistCreate(batchCreateInput);
               this.persistedNodeIds.add(nodeId);
 
               // CRITICAL: Fetch the created node to get its version from backend
               // This prevents version conflicts on subsequent updates
               const createdNode = await backendAdapter.getNode(nodeId);
-              if (createdNode) {
-                // BUG FIX: Only update the VERSION, not the entire node!
-                // The user may have continued typing while createNode was in flight.
-                // We must preserve their local changes and only take the version from backend.
-                const latestLocalNode = this.nodes.get(nodeId);
-                if (latestLocalNode) {
-                  latestLocalNode.version = createdNode.version;
-                  this.nodesSet(nodeId, latestLocalNode);
-                }
-              }
+              this.acknowledge(nodeId, createdNode, createCovered);
             } catch (createError) {
               // If CREATE fails (node already exists from race), try UPDATE with batched changes
               if (
@@ -5436,11 +3845,7 @@ export class SharedNodeStore {
                 this.persistedNodeIds.add(nodeId);
 
                 // Update local node with backend version
-                const localNode = this.nodes.get(nodeId);
-                if (localNode && updatedNodeFromBackend) {
-                  localNode.version = updatedNodeFromBackend.version;
-                  this.nodesSet(nodeId, localNode);
-                }
+                this.acknowledge(nodeId, updatedNodeFromBackend, patches);
               } else {
                 throw createError;
               }
@@ -5458,6 +3863,9 @@ export class SharedNodeStore {
 
           // Always track errors in test environment for verification
           this.trackErrorIfTesting(error);
+
+          // A node the daemon confirmed goes back to its confirmed value.
+          if (this.state.getConfirmed(nodeId)) this.dropPatches(nodeId, patches);
 
           throw error;
         }
@@ -5512,49 +3920,6 @@ export class SharedNodeStore {
 
   // ========================================================================
   // Snapshot/Restore for Optimistic Rollback
-  // ========================================================================
-
-  /**
-   * Take a snapshot of all nodes for optimistic rollback
-   *
-   * Creates a deep copy of the current node state that can be restored
-   * if a backend operation fails.
-   *
-   * @returns Deep copy of all nodes as a Map
-   */
-  snapshot(): Map<string, Node> {
-    const snapshotMap = new Map<string, Node>();
-    for (const [nodeId, node] of this.nodes) {
-      // Deep copy each node to prevent reference mutations
-      snapshotMap.set(nodeId, { ...node });
-    }
-    return snapshotMap;
-  }
-
-  /**
-   * Restore all nodes from a snapshot (rollback on error)
-   *
-   * Replaces the current node state with the snapshot state. Subscribers are
-   * notified of each restored node; nodes the restore drops (present now,
-   * absent from the snapshot) are not reported.
-   *
-   * @param snapshotMap - Previously captured snapshot to restore
-   */
-  restore(snapshotMap: Map<string, Node>): void {
-    // Clear current nodes and restore from snapshot. Routed through
-    // nodesClear()/nodesSet() (not a raw this.nodes.clear()/.set()) so
-    // nodeGeneration stays in sync with what's actually in `nodes` — a
-    // restored node is stamped fresh-as-of-now, same as any other write.
-    this.nodesClear();
-    for (const [nodeId, node] of snapshotMap) {
-      this.nodesSet(nodeId, node);
-    }
-
-    this.notifyAllSubscribers(snapshotMap.values(), STORE_RESTORED_SOURCE);
-  }
-
-  // ========================================================================
-  // Test Utilities
   // ========================================================================
 
   /**
@@ -5619,13 +3984,12 @@ export class SharedNodeStore {
    * @internal
    */
   __resetForTesting(): void {
-    this.nodesClear();
+    this.forgetAll();
+    this.unsentTypedWrites.clear();
     this.persistedNodeIds.clear();
     this.unsavedPlaceholders.clear();
     this.subscriptions.clear();
     this.wildcardSubscriptions.clear();
-    this.pendingUpdates.clear();
-    this.versions.clear();
     this.reconnectGeneration = 0;
     this.testErrors = [];
 
@@ -5635,15 +3999,8 @@ export class SharedNodeStore {
     }
     this.activeBatches.clear();
 
-    for (const { timer } of this.evictionTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.evictionTimers.clear();
-    this.openDocumentRootIds.clear();
-    this.hasOpenDocumentReport = false;
-    this.pinnedByOwner.clear();
-    this.pinnedNodeRefCounts.clear();
-    this.evictionInactivityMs = 30_000;
+    this.eviction.reset();
+    this.eviction.resetInactivityMs();
 
     this.metrics = {
       updateCount: 0,

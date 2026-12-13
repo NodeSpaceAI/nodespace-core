@@ -1,48 +1,16 @@
 /**
- * Regression: `resyncNodeFromServer`'s DIRECT call (invoked from inside a
- * failing write's own OCC-conflict catch handler, not the queued-follow-up
- * recursion) hardcoded `hasPending: false`, so it had no way to detect a
- * second, genuinely different write that arrived and got collapsed into
- * `PersistenceCoordinator`'s `queuedOperations` while the first write was
- * still executing.
- *
- * Concrete failure sequence (see the issue this closes):
- * 1. Write A is executing for node X (an in-flight `persist()` RPC).
- * 2. Write B, for the same node, is submitted while A is executing — it
- *    collapses into the single-slot `queuedOperations` map. B's optimistic
- *    value is already applied to the local store at this point.
- * 3. Write A fails with an OCC conflict whose response does NOT embed
- *    `current_node` — `updateNode()`'s OCC handling falls back to
- *    `resyncNodeFromServer(nodeId)`, the DIRECT call.
- * 4. The node is not focused, so with `hasPending` hardcoded `false`,
- *    `decideRemoteUpdate` applies the fetched (stale, pre-B) server row,
- *    silently discarding B's still-pending optimistic value.
- *
- * Empirically confirmed (see the PR this test ships with) that a naive swap
- * to a LIVE `PersistenceCoordinator.hasPending(nodeId)` read at the decision
- * point does NOT fix this correctly: `clearQueued(nodeId)` — called
- * unconditionally by both OCC handlers immediately before either hydration
- * branch runs, to stop the FAILING write's own queued retry from firing
- * against its now-stale version — already removes B from `queuedOperations`
- * (and its `pendingOperations` placeholder) before the resync's decision
- * point is ever reached. At that point `hasPending()` would read `true`
- * anyway, but ONLY because the failing write's own `executingOperations`
- * entry hasn't cleared yet (self-referential — confirmed true even in an
- * isolated failure with nothing else queued at all, which is exactly the
- * false-positive that review caught when this was first tried).
- *
- * The fix: capture `PersistenceCoordinator.isQueued(nodeId)` in the OCC
- * handler BEFORE calling `clearQueued()`, and thread that captured boolean
- * into `resyncNodeFromServer` as `directCallHadQueuedWrite` for the direct
- * call to use instead of a hardcoded `false` (or a live, self-referential
- * `hasPending()` read).
+ * A write that fails with an OCC conflict whose response does not embed `current_node`
+ * falls back to `resyncNodeFromServer`. A second write queued behind it is cancelled by
+ * the conflict handler (it would send the same stale version), which fails it: its
+ * patch is dropped, and the node shows the daemon's state with a version-mismatch
+ * notification raised. The fetched node is confirmed state and applies whether or not the
+ * node has pending edits ([The node store keeps confirmed and pending state
+ * apart](nodespace://fe3566ae-281c-494c-b5bd-ae77dc03c6e1)).
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
@@ -96,8 +64,8 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
   });
 
   it(
-    'does not discard a genuinely queued second write when the first write\'s OCC ' +
-      'conflict falls back to resyncNodeFromServer',
+    'shows the confirmed state, and reports the conflict, when the first write\'s OCC ' +
+      'conflict falls back to resyncNodeFromServer with a second write queued',
     async () => {
       const nodeId = 'queued-write-1';
       store.setNode(makeNode(nodeId, 'seed', 1), dbSource);
@@ -168,10 +136,13 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
         { timeout: CASCADE_SETTLE_TIMEOUT_MS }
       );
 
-      // B's optimistic value must not have been silently clobbered by the
-      // resync's stale (pre-B) server snapshot.
+      // B's write was cancelled by the conflict handler, so its patch is gone and the
+      // node shows the fetched confirmed state — with the conflict reported.
       const after = store.getNode(nodeId);
-      expect(after?.content).toBe('B-edit-still-queued');
+      expect(after?.content).toBe('server-state-before-B');
+      expect(
+        conflictNotifications.notifications.some((n) => n.conflictType === 'version-mismatch')
+      ).toBe(true);
     },
     10000
   );

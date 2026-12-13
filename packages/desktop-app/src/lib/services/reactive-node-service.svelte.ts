@@ -953,9 +953,9 @@ export function createReactiveNodeService(events: NodeManagerEvents) {
    *
    * Always uses `viewerSource` — this re-triggers the CALLER'S OWN pending
    * write, not a foreign one. A `database` source would tell `setNode`'s
-   * skip-while-editing guard this is a foreign broadcast to a focused/pending
-   * node, which is always declined there — silently dropping the CREATE and
-   * leaving the node falsely marked as persisted in the store's bookkeeping.
+   * store this is the daemon's own report of the node, taken as confirmed
+   * state — the CREATE would not be rescheduled and the node would count as
+   * persisted in the store's bookkeeping.
    *
    * Returns whether the re-trigger was applied (`setNode`'s own return
    * value). Callers must not report success when this is `false`.

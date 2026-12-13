@@ -33,10 +33,8 @@
  * Kanban board's real bug went through.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { UpdateNodeInput } from '../../lib/services/backend-adapter';
 import type { Node, TaskNode, TaskNodeUpdate } from '../../lib/types';

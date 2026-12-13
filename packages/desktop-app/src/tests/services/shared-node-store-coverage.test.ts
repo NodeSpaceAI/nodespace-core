@@ -514,27 +514,18 @@ describe('SharedNodeStore - Coverage Completion', () => {
   // ========================================================================
 
   describe('Rollback Scenarios', () => {
-    it('should handle rollback with defined previousVersion', () => {
-      store.setNode(mockNode, viewerSource);
+    it('keeps the confirmed version and shows the newest edit while edits are pending', () => {
+      store.setNode(mockNode, databaseSource);
 
-      // Make first update
       store.updateNode(mockNode.id, { content: 'Update 1' }, viewerSource, {
         skipPersistence: true
       });
-
-      const v1 = store.getVersion(mockNode.id);
-
-      // Make second update
       store.updateNode(mockNode.id, { content: 'Update 2' }, viewerSource, {
         skipPersistence: true
       });
 
-      const v2 = store.getVersion(mockNode.id);
-      expect(v2).toBeGreaterThan(v1);
-
-      // Rollback should revert version
-      const currentNode = store.getNode(mockNode.id);
-      expect(currentNode).toBeTruthy();
+      expect(store.getVersion(mockNode.id)).toBe(mockNode.version);
+      expect(store.getNode(mockNode.id)?.content).toBe('Update 2');
     });
 
     it('should handle rollback when update not in pending list', () => {
@@ -560,8 +551,10 @@ describe('SharedNodeStore - Coverage Completion', () => {
     });
 
     it('should execute pending operations immediately on flush', async () => {
+      // The daemon's reply carries the content the write sent.
       vi.spyOn(backendAdapter, 'updateNode').mockResolvedValue({
         ...mockNode,
+        content: 'Flush test',
         version: 2
       });
 
@@ -865,6 +858,14 @@ describe('SharedNodeStore - Coverage Completion', () => {
         placement: null
       }));
 
+      // The daemon accepts the typed edits and replies with what they sent.
+      vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (id, version, update) => ({
+        ...mockNode,
+        ...(update as Partial<Node>),
+        id,
+        version: version + 1
+      }));
+
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({
         ...mockNode,
         id: 'typing-race-node',
@@ -884,18 +885,19 @@ describe('SharedNodeStore - Coverage Completion', () => {
       };
       store.setNode(newNode, viewerSource); // Will trigger CREATE persistence
 
-      // Step 2: Simulate user typing WHILE createNode is in flight
-      // This updates the store directly (as the UI would via updateNode)
-      // The store update happens immediately, but CREATE is still pending
-      await new Promise(resolve => setTimeout(resolve, 10));
+      // Step 2: The user types WHILE createNode is in flight: wait until the create has
+      // read the node and sent it, then edit through updateNode as the UI does.
+      await vi.waitFor(() => expect(backendAdapter.createNode).toHaveBeenCalled(), {
+        timeout: DEBOUNCED_WRITE_WAIT_MS * 2
+      });
 
-      // Directly modify the store's node to simulate what the UI does
-      // (updateNode would queue its own persistence which complicates the test)
-      const nodeInStore = store.getNode('typing-race-node');
-      if (nodeInStore) {
-        nodeInStore.content = 'Hello World';
-        nodeInStore.nodeType = 'text';
-      }
+      // The edit goes through updateNode, as the UI does: it is a pending patch over the
+      // node the create is sending.
+      store.updateNode(
+        'typing-race-node',
+        { content: 'Hello World', nodeType: 'text' },
+        viewerSource
+      );
 
       // Verify store has user's typed content
       const beforeCreate = store.getNode('typing-race-node');
@@ -912,7 +914,7 @@ describe('SharedNodeStore - Coverage Completion', () => {
       const afterCreate = store.getNode('typing-race-node');
       expect(afterCreate?.content).toBe('Hello World'); // NOT '## '!
       expect(afterCreate?.nodeType).toBe('text'); // NOT 'header'!
-      expect(afterCreate?.version).toBe(1); // Version updated from backend
+      expect(afterCreate?.version).toBe(2); // create confirmed v1, the typed edit's write v2
     });
 
     it('should preserve user typing when batch CREATE completes (commitBatch path)', async () => {
@@ -982,6 +984,14 @@ describe('SharedNodeStore - Coverage Completion', () => {
         placement: null
       }));
 
+      // The daemon accepts the typed edits and replies with what they sent.
+      vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (id, version, update) => ({
+        ...mockNode,
+        ...(update as Partial<Node>),
+        id,
+        version: version + 1
+      }));
+
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({
         ...mockNode,
         id: 'rapid-typing',
@@ -993,18 +1003,14 @@ describe('SharedNodeStore - Coverage Completion', () => {
       const node = { ...mockNode, id: 'rapid-typing', content: 'A', version: 0 };
       store.setNode(node, viewerSource);
 
-      // Simulate rapid typing - directly modify store content
-      // This simulates what happens when user types faster than persistence
-      await new Promise(resolve => setTimeout(resolve, 5));
-      const nodeInStore = store.getNode('rapid-typing');
-      if (nodeInStore) {
-        nodeInStore.content = 'AB';
+      // The user types faster than persistence: wait until the create has read the node
+      // and sent it, then edit while it is in flight.
+      await vi.waitFor(() => expect(backendAdapter.createNode).toHaveBeenCalled(), {
+        timeout: DEBOUNCED_WRITE_WAIT_MS * 2
+      });
+      for (const content of ['AB', 'ABC', 'ABCD', 'ABCDE']) {
+        store.updateNode('rapid-typing', { content }, viewerSource);
         await new Promise(resolve => setTimeout(resolve, 5));
-        nodeInStore.content = 'ABC';
-        await new Promise(resolve => setTimeout(resolve, 5));
-        nodeInStore.content = 'ABCD';
-        await new Promise(resolve => setTimeout(resolve, 5));
-        nodeInStore.content = 'ABCDE';
       }
 
       // Verify latest content
@@ -1017,7 +1023,7 @@ describe('SharedNodeStore - Coverage Completion', () => {
       // Final content must be the LATEST user typed, not initial 'A'
       const final = store.getNode('rapid-typing');
       expect(final?.content).toBe('ABCDE');
-      expect(final?.version).toBe(1);
+      expect(final?.version).toBe(2); // create confirmed v1, the last typed write v2
     });
   });
 

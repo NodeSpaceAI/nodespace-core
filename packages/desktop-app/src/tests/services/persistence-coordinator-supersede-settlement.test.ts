@@ -13,10 +13,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import {
-  SimplePersistenceCoordinator,
-  OperationCancelledError
-} from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator, OperationCancelledError } from '../../lib/services/persistence-coordinator';
 
 describe('SimplePersistenceCoordinator - promise settlement on supersede', () => {
   let coordinator: SimplePersistenceCoordinator;

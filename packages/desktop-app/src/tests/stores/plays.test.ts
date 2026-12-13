@@ -22,10 +22,8 @@ vi.mock('$lib/services/backend-adapter', () => ({
 }));
 
 import { playsData } from '$lib/stores/plays.svelte';
-import {
-  sharedNodeStore,
-  SimplePersistenceCoordinator
-} from '$lib/services/shared-node-store.svelte';
+import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 
 function makePlay(id: string, content: string, fields: Record<string, unknown> = {}): Node {
   return {

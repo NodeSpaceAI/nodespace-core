@@ -9,10 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import {
-  SimplePersistenceCoordinator,
-  OperationCancelledError
-} from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator, OperationCancelledError } from '../../lib/services/persistence-coordinator';
 
 /** An operation that stays in flight until `release()` is called. */
 function heldOperation() {

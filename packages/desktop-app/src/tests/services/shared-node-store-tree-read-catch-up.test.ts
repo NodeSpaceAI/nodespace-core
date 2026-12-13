@@ -5,10 +5,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { trackEdgeWrite, trackMoveOperation } from '../../lib/services/pending-operations';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { structureTree } from '../../lib/stores/reactive-structure-tree.svelte';

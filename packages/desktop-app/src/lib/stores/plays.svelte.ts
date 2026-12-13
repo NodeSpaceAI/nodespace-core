@@ -17,10 +17,8 @@
  */
 
 import { backendAdapter } from '$lib/services/backend-adapter';
-import {
-  sharedNodeStore,
-  SimplePersistenceCoordinator
-} from '$lib/services/shared-node-store.svelte';
+import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 import { createLogger } from '$lib/utils/logger';
 import { onDaemonReconnect } from '$lib/services/daemon-status';
 import {

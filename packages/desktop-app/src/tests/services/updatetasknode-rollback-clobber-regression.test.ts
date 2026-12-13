@@ -18,20 +18,14 @@
  * 4. Write B's real (queued, promoted) persist attempt goes on to succeed,
  *    but the damage from step 3 already discarded what the user saw.
  *
- * `updateNode()`'s sibling catch handler doesn't have this problem: it calls
- * `rollbackUpdate()`, which only rewinds bookkeeping (the pending-update
- * list, the version counter) and re-notifies with whatever the store
- * CURRENTLY holds — it never calls `nodesSet()` and never touches node
- * content. The fix makes `updateTaskNode()`'s catch handler do the same:
- * notify subscribers with the store's current value instead of force-
- * reverting to this call's own stale, pre-edit snapshot.
+ * The store now keeps each unacknowledged write as a patch over the confirmed node. A
+ * failed write drops only its own patch, so readers see the confirmed value plus any
+ * newer write's patch, and no snapshot of a pre-edit node is taken or written back.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
@@ -130,8 +124,8 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
   );
 
   it(
-    'leaves the optimistic edit in place for an isolated non-OCC failure with ' +
-      'nothing else queued, instead of force-reverting it (matches updateNode())',
+    'shows the confirmed value again after an isolated non-OCC failure, by dropping ' +
+      'the failed write\'s patch',
     async () => {
       const nodeId = 'task-rollback-isolated-1';
       store.setNode(makeTaskNode(nodeId, 'open', 1), dbSource);
@@ -149,11 +143,10 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
         expect(store.getTestErrors().length).toBeGreaterThan(0);
       });
 
-      // Nothing else was queued behind this write — the optimistic value is
-      // left in place (the store's own generic non-OCC behavior, matching
-      // updateNode()'s), not force-reverted.
+      // The failed write's patch is dropped, so readers see the confirmed value; no
+      // snapshot is read or compared.
       const after = store.getNode(nodeId) as unknown as { status: string };
-      expect(after.status).toBe('in_progress');
+      expect(after.status).toBe('open');
     },
     10000
   );

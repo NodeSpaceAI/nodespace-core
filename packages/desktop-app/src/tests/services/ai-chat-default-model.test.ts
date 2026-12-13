@@ -16,7 +16,6 @@ import { createSchemaInstance } from '$lib/services/schema-authoring';
 import { getDefaultAiChatModelProperties } from '$lib/services/ai-chat-default-model';
 import { saveDefaultModelSelection, settingsStore } from '$lib/stores/settings.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
-import { shouldSkipStaleAiChatUpdate } from '$lib/services/remote-update-policy';
 
 const createNodeMock = vi.mocked(backendAdapter.createNode);
 const getNodeMock = vi.mocked(backendAdapter.getNode);
@@ -153,11 +152,7 @@ describe('createSchemaInstance for ai-chat-native', () => {
     sharedNodeStore.setNode(local, { type: 'database', reason: 'ai-chat-created' });
 
     const echo = created('echo-chat', { provider: 'native', model: 'qwen3-4b' });
-    const existing = sharedNodeStore.getNode('echo-chat');
-    expect(
-      shouldSkipStaleAiChatUpdate(echo, existing, { type: 'database', reason: 'sse' }, false)
-    ).toBe(false);
-    sharedNodeStore.setNode(echo, { type: 'database', reason: 'sse' });
+    expect(sharedNodeStore.setNode(echo, { type: 'database', reason: 'sse' })).toBe(true);
 
     const after = sharedNodeStore.getNode('echo-chat') as unknown as {
       provider?: string;

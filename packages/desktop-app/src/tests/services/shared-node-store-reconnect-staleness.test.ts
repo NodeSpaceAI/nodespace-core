@@ -20,7 +20,7 @@
  * possibly-stale node against the backend instead of returning the cached
  * value outright — modeling the concrete "reconnect, then navigate back to
  * an already-open node" repro end-to-end through the real `setNode`
- * write path (so the existing OCC / skip-while-editing guards apply exactly
+ * write path (so the existing OCC handling applies exactly
  * as they do for any other database-sourced update).
  */
 
