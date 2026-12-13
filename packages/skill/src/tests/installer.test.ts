@@ -37,6 +37,8 @@ const {
   install,
   uninstall,
   checkInstalled,
+  expectedSkillDigest,
+  isSkillUpToDate,
   detectAgents,
   isNodespaceBinaryOnPath,
   claudeCodePluginManagedSkillExists,
@@ -45,6 +47,7 @@ const {
   PRE_RECORD_REFERENCES,
 } = await import('../installer.js');
 const { AGENTS, SHARED_PLUGIN_DIR, SHARED_SKILL_FRONTMATTER } = await import('../agents.js');
+const { buildSkillMd, computeSkillDigest, readSkillDigest } = await import('../skill-digest.js');
 
 const SKILL_MD_CONTENT = '# NodeSpace Skill\nTest content';
 const PLUGIN_FILE_CONTENT = '// plugin file content';
@@ -323,7 +326,7 @@ describe('install', () => {
     expect(results[0].installed).toHaveLength(1);
     expect(existsSync(join(config.installDir, 'SKILL.md'))).toBe(true);
     const expected = config.skillFrontmatter
-      ? config.skillFrontmatter + '\n' + SKILL_MD_CONTENT
+      ? buildSkillMd(SKILL_MD_CONTENT, config.skillFrontmatter)
       : SKILL_MD_CONTENT;
     expect(readFileSync(join(config.installDir, 'SKILL.md'), 'utf8')).toBe(expected);
   });
@@ -612,6 +615,53 @@ describe('install', () => {
 
     expect(result.changed).toBe(true);
     expect(existsSync(join(config.installDir, SEEDED_REFERENCES[1]))).toBe(false);
+  });
+
+  it('installs a pre-built SKILL.md without doubling front matter and preserves its skill_digest', () => {
+    const config = AGENTS.find(a => a.name === 'antigravity')!;
+    mkdirSync(config.detectionDir, { recursive: true });
+    const built = buildSkillMd(SKILL_MD_CONTENT);
+    writeFileSync(join(FAKE_PKG_ROOT, 'SKILL.md'), built, 'utf8');
+
+    const [result] = install([config.name], FAKE_PKG_ROOT);
+    const installed = readFileSync(join(config.installDir, 'SKILL.md'), 'utf8');
+
+    expect(result.changed).toBe(true);
+    expect(installed).toBe(built);
+    expect(installed.match(/^---$/gm)).toHaveLength(2);
+    expect(readSkillDigest(installed)).toBe(computeSkillDigest(built));
+  });
+
+  it('rewrites an out-of-date SKILL.md (stale or missing digest) and leaves a current one alone', () => {
+    const config = AGENTS.find(a => a.name === 'antigravity')!;
+    mkdirSync(config.detectionDir, { recursive: true });
+    const installedPath = join(config.installDir, 'SKILL.md');
+
+    // Copy written before skill_digest existed (no digest in front matter).
+    mkdirSync(config.installDir, { recursive: true });
+    writeFileSync(installedPath, `${SHARED_SKILL_FRONTMATTER}\n${SKILL_MD_CONTENT}`, 'utf8');
+    expect(isSkillUpToDate(config.name, FAKE_PKG_ROOT)).toBe(false);
+
+    const updated = install([config.name], FAKE_PKG_ROOT)[0];
+    expect(updated.changed).toBe(true);
+    expect(isSkillUpToDate(config.name, FAKE_PKG_ROOT)).toBe(true);
+    expect(readSkillDigest(readFileSync(installedPath, 'utf8'))).toBe(
+      expectedSkillDigest(config.name, FAKE_PKG_ROOT),
+    );
+
+    // Current copy: re-running install leaves the file untouched (mtime preserved).
+    const past = new Date('2020-01-01T00:00:00Z');
+    utimesSync(installedPath, past, past);
+    const rerun = install([config.name], FAKE_PKG_ROOT)[0];
+    expect(rerun.changed).toBe(false);
+    expect(statSync(installedPath).mtime.getTime()).toBe(past.getTime());
+
+    // Shipped bundle edited: status sees mismatch and install rewrites it.
+    writeFileSync(join(FAKE_PKG_ROOT, 'SKILL.md'), `${SKILL_MD_CONTENT}\nNew section.\n`, 'utf8');
+    expect(isSkillUpToDate(config.name, FAKE_PKG_ROOT)).toBe(false);
+    const refreshed = install([config.name], FAKE_PKG_ROOT)[0];
+    expect(refreshed.changed).toBe(true);
+    expect(isSkillUpToDate(config.name, FAKE_PKG_ROOT)).toBe(true);
   });
 
   it('detects multiple agents when their dirs exist', () => {

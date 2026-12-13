@@ -5,6 +5,7 @@
 // (scripts/fake-external-repo.ts), never the network or a real
 // SKILL_REPO_TOKEN.
 import { stampMinCliVersion } from "../packages/skill/src/min-cli-version";
+import { computeSkillDigest, readSkillDigest } from "../packages/skill/src/skill-digest";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { $ } from "bun";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -160,6 +161,14 @@ describe("renderPublishFiles", () => {
     expect(skillMd.content).toContain(stampMinCliVersion(body, "0.2.2"));
     // name must match the directory it publishes into.
     expect(skillMd.relPath.split("/")[1]).toBe("nodespace");
+  });
+
+  test("stamps a skill_digest in front matter matching the published file without that field", () => {
+    const files = renderPublishFiles("v0.2.2");
+    const skillMd = files.find((f) => f.relPath === "skills/nodespace/SKILL.md")!;
+    const digest = readSkillDigest(skillMd.content);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(digest).toBe(computeSkillDigest(skillMd.content));
   });
 
   test("stamps the released version into SKILL.md as the CLI minimum", () => {

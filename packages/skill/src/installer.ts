@@ -17,6 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { AGENTS, SHARED_PLUGIN_DIR } from './agents.js';
 import { stampForInstall } from './min-cli-version.js';
+import {
+  buildSkillMd,
+  computeSkillDigest,
+  hasFrontmatter,
+  readSkillDigest,
+  stampSkillDigest,
+} from './skill-digest.js';
 import { hasBlock, removeBlock, upsertBlock } from './instructions-block.js';
 import type {
   AgentConfig,
@@ -264,15 +271,14 @@ export function install(targetAgents?: AgentName[], packageRoot = PACKAGE_ROOT):
     }
 
     const previous = readInstallRecord(root);
-    // SKILL.md gets the agent's frontmatter prepended — a skill is discovered
-    // by its YAML `name` + `description` under the Agent Skills standard;
-    // everything else is copied verbatim.
-    // The minimum CLI version is stamped on the way in, so a source checkout's
-    // unstamped SKILL.md never reaches an agent with the placeholder in it.
+    // SKILL.md carries YAML front matter (prepended when installing from an
+    // unstamped source checkout, preserved when installing from a built bundle)
+    // and its `skill_digest` stamped over everything except that field. The
+    // minimum CLI version is stamped on the way in so a source checkout's
+    // placeholder never reaches an agent.
     const skill = syncFiles(root, present, previous?.files ?? PRE_RECORD_FILES, (rel, content) => {
       if (rel !== SKILL_FILE) return content;
-      const body = stampForInstall(content.toString('utf8'), packageRoot);
-      return Buffer.from(config.skillFrontmatter ? config.skillFrontmatter + '\n' + body : body, 'utf8');
+      return Buffer.from(renderSkillMd(content.toString('utf8'), packageRoot, config.skillFrontmatter), 'utf8');
     });
     // The plugin of a harness that loads it from a folder of its own. That
     // folder may be one the user keeps plugins of their own in, so a file
@@ -649,6 +655,60 @@ export function checkInstalled(targetAgents?: AgentName[]): AgentName[] {
     const config = AGENTS.find(a => a.name === agentName);
     return config !== undefined && existsSync(join(config.installDir, 'SKILL.md'));
   });
+}
+
+/**
+ * Renders `rawContent` into the exact `SKILL.md` written for a harness:
+ * resolves `{{MIN_CLI_VERSION}}` when installing from a source checkout,
+ * prepends `frontmatter` when the source carries none, and stamps
+ * `metadata.skill_digest` over everything except that field.
+ */
+function renderSkillMd(rawContent: string, packageRoot: string, frontmatter?: string): string {
+  const stamped = stampForInstall(rawContent, packageRoot);
+  if (hasFrontmatter(stamped)) {
+    return stampSkillDigest(stamped);
+  }
+  if (!frontmatter) return stamped;
+  return buildSkillMd(stamped, frontmatter);
+}
+
+/**
+ * The expected `skill_digest` for `agentName`, computed from the shipped
+ * `SKILL.md` in `packageRoot` (taken over everything except the `skill_digest`
+ * field). Returns `undefined` when the agent is unknown, `SKILL.md` is missing
+ * from `packageRoot`, or the rendered file carries no front matter.
+ */
+export function expectedSkillDigest(agentName: AgentName, packageRoot = PACKAGE_ROOT): string | undefined {
+  const config = AGENTS.find(a => a.name === agentName);
+  if (!config) return undefined;
+  let raw: string;
+  try {
+    raw = readFileSync(join(packageRoot, SKILL_FILE), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  const rendered = renderSkillMd(raw, packageRoot, config.skillFrontmatter);
+  return hasFrontmatter(rendered) ? computeSkillDigest(rendered) : undefined;
+}
+
+/**
+ * Whether `agentName`'s installed `SKILL.md` carries a `skill_digest` matching
+ * the shipped bundle at `packageRoot`. Returns `false` when the installed copy
+ * has a different digest or none (such as one written before digests existed).
+ */
+export function isSkillUpToDate(agentName: AgentName, packageRoot = PACKAGE_ROOT): boolean {
+  const config = AGENTS.find(a => a.name === agentName);
+  if (!config) return false;
+  const expected = expectedSkillDigest(agentName, packageRoot);
+  if (expected === undefined) return true;
+  let installed: string;
+  try {
+    installed = readFileSync(join(config.installDir, SKILL_FILE), 'utf8');
+  } catch {
+    return false;
+  }
+  return readSkillDigest(installed) === expected;
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   detectAgents,
   claudeCodePluginManagedSkillExists,
   integrationStatus,
+  isSkillUpToDate,
 } from './installer.js';
 import type { AgentName, InstallResult, IntegrationStatus } from './types.js';
 import { AGENTS } from './agents.js';
@@ -56,14 +57,30 @@ export const UP_TO_DATE_TEXT = 'already up to date';
 export const PLUGIN_MANAGED_STATUS_TEXT = 'installed via the Claude Code plugin marketplace';
 
 /**
- * What `status` prints after "✓ agent: " for an agent that has the skill:
- * "present", and whether its harness plugin or its instructions block is in
- * place too. `nodespace skill status` prints this text as it is.
+ * Prefix printed on a `status` line when an installed `SKILL.md`'s
+ * `skill_digest` differs from the shipped bundle or is missing.
+ * `nodespace skill status` matches this prefix to flag the harness with `⚠`.
  */
-export function presentStatusText(integration: IntegrationStatus | undefined): string {
-  if (!integration) return 'present';
-  const what = integration.kind === 'plugin' ? 'plugin' : 'instructions block';
-  return `present, ${what} ${integration.installed ? 'installed' : 'not installed'}`;
+export const OUT_OF_DATE_TEXT = 'out of date';
+
+/** The CLI command that brings an out-of-date installed skill up to date. */
+export const UPDATE_COMMAND = 'nodespace skill install';
+
+/**
+ * What `status` prints after "✓ agent: " for an agent that has the skill:
+ * "present" (or "out of date" with the update command when its `skill_digest`
+ * differs from the shipped bundle or is missing), and whether its harness
+ * plugin or its instructions block is in place too. `nodespace skill status`
+ * prints this text as it is.
+ */
+export function presentStatusText(integration: IntegrationStatus | undefined, skillCurrent = true): string {
+  const integrationPart = integration
+    ? `, ${integration.kind === 'plugin' ? 'plugin' : 'instructions block'} ${integration.installed ? 'installed' : 'not installed'}`
+    : '';
+  if (!skillCurrent) {
+    return `${OUT_OF_DATE_TEXT}${integrationPart} (run \`${UPDATE_COMMAND}\` to update)`;
+  }
+  return integrationPart ? `present${integrationPart}` : 'present';
 }
 
 /** Whether Claude Code's plugin marketplace has the skill installed. */
@@ -290,7 +307,8 @@ Examples:
     for (const name of checked) {
       if (present.has(name)) {
         const integration = resourceRoot ? integrationStatus(name, resourceRoot) : integrationStatus(name);
-        console.log(`✓ ${name}: ${presentStatusText(integration)}`);
+        const current = resourceRoot ? isSkillUpToDate(name, resourceRoot) : isSkillUpToDate(name);
+        console.log(`✓ ${name}: ${presentStatusText(integration, current)}`);
       } else if (name === 'claude-code' && pluginManaged()) {
         // A ⚠ line, as `install` prints for the same state: the skill is
         // there, but not as files this installer wrote, so it is neither

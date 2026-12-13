@@ -1614,7 +1614,7 @@ Install, remove, or check the NodeSpace skill for detected AI-agent harnesses (C
 
 **`nodespace skill uninstall`** — Remove the NodeSpace skill from detected (or specified) harnesses, with the plugin or the instructions block installed beside it. Of an instructions file only the marked block is removed
 
-**`nodespace skill status`** — Report which harnesses currently have the skill installed, and which are present on this machine without it. For each that has it, says whether its plugin or its instructions block is installed too
+**`nodespace skill status`** — Report which harnesses currently have the skill installed, and which are present on this machine without it. For each that has it, says whether its plugin or its instructions block is installed too, and flags a copy whose `skill_digest` differs from the shipped bundle (or is missing) as out of date with the command that updates it
 
 **`nodespace skill list`** — List every skill by name and what it is for, with the list's version and, in `--json`, each skill's `digest` (a hash of its name, `use_for`, tool list and procedure). Covers the built-in skills, skills a user wrote and skills an installed workflow added. Output is always provenance-marked (a banner in human mode, a `"provenance": "graph-fetched"` envelope in `--json` mode), because it is read from the graph and anyone with write access can edit it
 

@@ -94,6 +94,7 @@ import { dirname, join } from "node:path";
 import { buildSkillFrontmatter, CLAUDE_CODE_PLUGIN, SHARED_SKILL_FRONTMATTER } from "../packages/skill/src/agents";
 import { listReferenceFiles } from "../packages/skill/src/installer";
 import { stampMinCliVersion } from "../packages/skill/src/min-cli-version";
+import { buildSkillMd } from "../packages/skill/src/skill-digest";
 import { pushFilesToRepo, type RepoFile } from "./push-to-external-repo";
 
 export const SKILL_REPO = "NodeSpaceAI/nodespace-skill";
@@ -163,7 +164,7 @@ export function renderPublishFiles(version: string): RepoFile[] {
     return {
       relPath: `${SKILL_PUBLISH_DIR}/${relSrcPath}`,
       content: isSkillMd
-        ? frontmatter + "\n" + stampMinCliVersion(content, v)
+        ? buildSkillMd(stampMinCliVersion(content, v), frontmatter)
         : content,
     };
   });

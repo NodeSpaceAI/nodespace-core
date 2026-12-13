@@ -49,6 +49,11 @@ import {
   stampMinCliVersion,
   workspaceVersion,
 } from "../packages/skill/src/min-cli-version";
+import {
+  buildSkillMd,
+  computeSkillDigest,
+  readSkillDigest,
+} from "../packages/skill/src/skill-digest";
 
 let root: string;
 
@@ -830,7 +835,7 @@ describe("staging with a skill extension", () => {
       "package.json": '{ "type": "module" }\n',
       "references/cli.md": "# core cli\n",
       "plugins/claude-code/.claude-plugin/plugin.json": "{}\n",
-      "SKILL.md": CORE_SKILL_MD,
+      "SKILL.md": buildSkillMd(CORE_SKILL_MD),
     });
   });
 
@@ -846,7 +851,7 @@ describe("staging with a skill extension", () => {
       "references/cli.md": "# core cli\n",
       "references/fixture-guide.md": readFileSync(join(FIXTURE_DIR, "references", "fixture-guide.md"), "utf8"),
       "plugins/claude-code/.claude-plugin/plugin.json": "{}\n",
-      "SKILL.md": `${CORE_SKILL_MD}\n${fragment}`,
+      "SKILL.md": buildSkillMd(`${CORE_SKILL_MD}\n${fragment}`),
     });
   });
 
@@ -902,7 +907,7 @@ describe("staging with a skill extension", () => {
 
     stageSkillResources(skill, join(root, "resources"), readExtension(join(root, "ext")));
 
-    expect(staged(join(root, "resources"))["SKILL.md"]).toBe(CORE_SKILL_MD);
+    expect(staged(join(root, "resources"))["SKILL.md"]).toBe(buildSkillMd(CORE_SKILL_MD));
     expect(staged(join(root, "resources"))["references/extra.md"]).toBe("# extra\n");
   });
 
@@ -915,7 +920,7 @@ describe("staging with a skill extension", () => {
     expect(Object.keys(staged(join(root, "resources"))).filter((rel) => rel.startsWith("references/"))).toEqual([
       "references/cli.md",
     ]);
-    expect(staged(join(root, "resources"))["SKILL.md"]).toBe(`${CORE_SKILL_MD}\nMore guidance.\n`);
+    expect(staged(join(root, "resources"))["SKILL.md"]).toBe(buildSkillMd(`${CORE_SKILL_MD}\nMore guidance.\n`));
   });
 
   test("refuses to stage an added reference over one of core's", () => {
@@ -1060,5 +1065,56 @@ describe("minimum CLI version stamped into SKILL.md", () => {
 
   test("the unstamped source keeps the placeholder, so only a build produces a minimum", () => {
     expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toContain(MIN_CLI_VERSION_PLACEHOLDER);
+  });
+});
+
+describe("skill_digest stamped into built SKILL.md", () => {
+  const repoRoot = join(import.meta.dir, "..");
+  const skillDir = join(repoRoot, "packages", "skill");
+
+  const stagedSkillMd = (dir: string, version?: string): string => {
+    const source = stagedSources("SKILL.md", dir, undefined, version).get("")!;
+    if (!("bytes" in source)) throw new Error("SKILL.md was not built");
+    return Buffer.from(source.bytes).toString("utf8");
+  };
+
+  test("the built SKILL.md carries a skill_digest in its front matter matching the file without that field", () => {
+    const built = stagedSkillMd(skillDir, workspaceVersion(repoRoot));
+    const digest = readSkillDigest(built);
+
+    expect(digest).toBeDefined();
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(digest).toBe(computeSkillDigest(built));
+  });
+
+  test("editing SKILL.md changes the built skill_digest", () => {
+    write("edited-skill/SKILL.md", "# NodeSpace Skill\n\nOriginal copy.\n");
+    const before = readSkillDigest(stagedSkillMd(join(root, "edited-skill")));
+
+    write("edited-skill/SKILL.md", "# NodeSpace Skill\n\nUpdated copy.\n");
+    const after = readSkillDigest(stagedSkillMd(join(root, "edited-skill")));
+
+    expect(before).toBeDefined();
+    expect(after).toBeDefined();
+    expect(after).not.toBe(before);
+  });
+
+  test("appending a skill extension fragment changes the built skill_digest", () => {
+    write("ext-skill/SKILL.md", "# NodeSpace Skill\n\nBase.\n");
+    write("ext/SKILL.md", "## Extra\n");
+    const plain = stagedSources("SKILL.md", join(root, "ext-skill")).get("")!;
+    const withExt = stagedSources(
+      "SKILL.md",
+      join(root, "ext-skill"),
+      readExtension(join(root, "ext")),
+    ).get("")!;
+    if (!("bytes" in plain) || !("bytes" in withExt)) throw new Error("SKILL.md was not built");
+
+    const plainText = Buffer.from(plain.bytes).toString("utf8");
+    const extText = Buffer.from(withExt.bytes).toString("utf8");
+
+    expect(readSkillDigest(plainText)).toBe(computeSkillDigest(plainText));
+    expect(readSkillDigest(extText)).toBe(computeSkillDigest(extText));
+    expect(readSkillDigest(extText)).not.toBe(readSkillDigest(plainText));
   });
 });
