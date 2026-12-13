@@ -969,7 +969,6 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             commands::embeddings::sync_embeddings,
             commands::embeddings::get_stale_root_count,
             commands::nodes::create_node,
-            commands::nodes::create_root_node,
             commands::nodes::create_node_mention,
             commands::nodes::get_node,
             commands::nodes::find_duplicate,

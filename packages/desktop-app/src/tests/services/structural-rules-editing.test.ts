@@ -50,7 +50,6 @@ vi.mock('$lib/services/backend-adapter', () => ({
     getMentioningContainers: vi.fn().mockResolvedValue([]),
     queryNodes: vi.fn().mockResolvedValue([]),
     mentionAutocomplete: vi.fn().mockResolvedValue([]),
-    createContainerNode: vi.fn().mockResolvedValue('mock-container-id'),
     updateTaskNode: vi.fn().mockResolvedValue(null)
   },
   insertPosition: {
