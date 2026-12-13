@@ -158,6 +158,8 @@ impl SpawnedDaemon {
             .spawn()
             .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", binary.display()));
 
+        end_child_with_parent(&child);
+
         let captured_log = Arc::new(std::sync::Mutex::new(Vec::new()));
         if let Some(stdout) = child.stdout.take() {
             spawn_drain_thread(stdout, "stdout", false, captured_log.clone());
@@ -246,6 +248,8 @@ impl SpawnedDaemon {
             .spawn()
             .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", binary.display()));
 
+        end_child_with_parent(&child);
+
         // MUST drain both pipes continuously: `Stdio::piped()` gives each a
         // small OS pipe buffer (~64KB), and llama.cpp's own stderr logging
         // (Metal kernel compilation alone is dozens of lines per model load,
@@ -270,6 +274,11 @@ impl SpawnedDaemon {
             _tmp_dir: tmp_dir,
             captured_log,
         }
+    }
+
+    /// The daemon's process id, for tests that check whether it is still running.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     /// Poll the child process's exit status for up to `timeout`, returning
@@ -329,6 +338,38 @@ fn spawn_drain_thread(
                 .push(line);
         }
     });
+}
+
+/// Makes `child` end when this process ends, however it ends. `Drop` covers a
+/// normal end and a panic, but a killed test run (a hung run that is stopped)
+/// runs no destructors and would leave the daemon running under launchd.
+///
+/// A small watcher process, which outlives this one, waits for this process
+/// and then kills the child. It stops by itself once the child is gone, so a
+/// run that finishes normally leaves no watcher behind.
+#[cfg(unix)]
+fn end_child_with_parent(child: &Child) {
+    end_pid_with_pid(std::process::id(), child.id());
+}
+
+#[cfg(not(unix))]
+fn end_child_with_parent(_child: &Child) {}
+
+/// Kills process `child` once process `parent` is gone, and stops watching when
+/// `child` is gone first.
+#[cfg(unix)]
+fn end_pid_with_pid(parent: u32, child: u32) {
+    const WATCHER: &str = r#"while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 0.5; done; kill -9 "$2" 2>/dev/null; exit 0"#;
+    Command::new("sh")
+        .args(["-c", WATCHER, "watcher"])
+        .arg(parent.to_string())
+        .arg(child.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .expect("start the watcher that ends the daemon with its test process");
 }
 
 impl Drop for SpawnedDaemon {

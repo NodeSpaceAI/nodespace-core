@@ -16,6 +16,8 @@ mod cross_window_hierarchy_sync_test;
 mod daemon_binary_freshness_test;
 #[cfg(unix)]
 mod daemon_custom_socket_test;
+#[cfg(unix)]
+mod daemon_ends_with_test_process_test;
 mod daemon_extensions_check_test;
 mod daemon_readiness_test;
 mod database_upgrade_seam_test;
