@@ -86,7 +86,7 @@ const COMMENTED_EXTENSIONS: ReadonlySet<string> = new Set([".rs", ".ts", ".svelt
 const CODE_EXTENSIONS: ReadonlySet<string> = new Set([...COMMENTED_EXTENSIONS, ".json", ".toml", ".sql", ".yaml", ".yml"]);
 
 /** Measurements of past prompts, kept as they were recorded. */
-export const ALLOWED_PATHS: readonly string[] = ["packages/agent/goldens/ablation/", "scripts/eval/baselines/"];
+export const ALLOWED_PATHS: readonly string[] = ["packages/agent/goldens/ablation/"];
 
 /**
  * `text` with its comments blanked: `//` to the end of a line and `/* .. *\/`

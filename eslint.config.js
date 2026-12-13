@@ -72,7 +72,6 @@ export default [
   {
     ignores: [
       'scripts/pkg-resources/',
-      'scripts/eval/baselines/',
       'node_modules/'
     ]
   }

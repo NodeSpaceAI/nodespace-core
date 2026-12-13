@@ -271,21 +271,35 @@ export function formatPruneResult(result: PruneResult): string {
  */
 export const DEPS_BUDGET_GIB = 20;
 
+/**
+ * How many entries `target/debug/deps` may hold before a run empties it. A
+ * macOS test binary that starts an app (the desktop app's window tests) makes
+ * LaunchServices read the directory the binary sits in, and that read takes
+ * longer the more entries there are. A `deps/` of 18,000 entries starts the
+ * app in about a second; the gate checkout's, at 242,000 entries (15 GiB, so
+ * inside the size budget), took over 30 s and failed the vetoed-close test
+ * every round until it was emptied. The limit is a few times a working
+ * checkout's count and a quarter of the failing one.
+ */
+export const DEPS_MAX_ENTRIES = 60_000;
+
 export interface DepsPruneResult {
   /**
-   * `kept`: within the budget. `emptied`: over it, and removed. `partly-removed`:
-   * over it, and the removal failed partway. `absent`: there is no `deps/`.
-   * `not-a-directory`: it is a symlink or a file. `unsized`: it couldn't be
-   * read or measured. The last three leave it untouched.
+   * `kept`: within both limits. `emptied`: over one, and removed. `partly-removed`:
+   * over one, and the removal failed partway. `absent`: there is no `deps/`.
+   * `not-a-directory`: it is a symlink or a file. `unsized`: its size couldn't
+   * be read and it is within the entry limit. The last three leave it untouched.
    */
   outcome: "kept" | "emptied" | "partly-removed" | "absent" | "not-a-directory" | "unsized";
   /** Disk `deps/` used before the prune, or null when it wasn't measured. */
   sizeGiB: number | null;
+  /** Entries `deps/` held before the prune, or null when it wasn't counted. */
+  entries: number | null;
 }
 
 /**
  * Empties `target/debug/deps` under `targetDir` when it uses more than
- * `budgetGiB`.
+ * `budgetGiB` or holds more than `maxEntries` entries.
  *
  * All of it, because nothing on disk separates a current artifact from a
  * superseded one: a build that finds a crate fresh writes nothing, and one
@@ -297,35 +311,48 @@ export interface DepsPruneResult {
  * Unlike the incremental prune it has no second look before it removes, so a
  * caller runs it only while it holds the machine slot.
  */
-export function pruneDeps(targetDir: string, budgetGiB: number = DEPS_BUDGET_GIB, du: string = "du"): DepsPruneResult {
+export function pruneDeps(
+  targetDir: string,
+  budgetGiB: number = DEPS_BUDGET_GIB,
+  du: string = "du",
+  maxEntries: number = DEPS_MAX_ENTRIES
+): DepsPruneResult {
   const depsDir = join(targetDir, "debug", "deps");
-  if (!existsSync(depsDir)) return { outcome: "absent", sizeGiB: null };
+  if (!existsSync(depsDir)) return { outcome: "absent", sizeGiB: null, entries: null };
+  let entries: number;
   try {
     // lstat, so a symlink is seen as one and never followed.
-    if (!lstatSync(depsDir).isDirectory()) return { outcome: "not-a-directory", sizeGiB: null };
+    if (!lstatSync(depsDir).isDirectory()) return { outcome: "not-a-directory", sizeGiB: null, entries: null };
+    entries = readdirSync(depsDir).length;
   } catch {
-    return { outcome: "unsized", sizeGiB: null };
+    return { outcome: "unsized", sizeGiB: null, entries: null };
   }
   const kib = diskUsageKiB([depsDir], du).get(depsDir);
-  if (kib === undefined) return { outcome: "unsized", sizeGiB: null };
-  const sizeGiB = kib / KIB_PER_GIB;
-  if (sizeGiB <= budgetGiB) return { outcome: "kept", sizeGiB };
+  const sizeGiB = kib === undefined ? null : kib / KIB_PER_GIB;
+  const tooMany = entries > maxEntries;
+  if (sizeGiB === null && !tooMany) return { outcome: "unsized", sizeGiB, entries };
+  if (!tooMany && sizeGiB !== null && sizeGiB <= budgetGiB) return { outcome: "kept", sizeGiB, entries };
   try {
     // Cargo creates the directory again on its next build.
     rmSync(depsDir, { recursive: true, force: true });
-    return { outcome: "emptied", sizeGiB };
+    return { outcome: "emptied", sizeGiB, entries };
   } catch {
     // Safe: cargo rebuilds whatever is missing.
-    return { outcome: "partly-removed", sizeGiB };
+    return { outcome: "partly-removed", sizeGiB, entries };
   }
 }
 
 /** The one line a run prints about `deps/`. */
-export function formatDepsResult(result: DepsPruneResult, budgetGiB: number = DEPS_BUDGET_GIB): string {
+export function formatDepsResult(result: DepsPruneResult, budgetGiB: number = DEPS_BUDGET_GIB, maxEntries: number = DEPS_MAX_ENTRIES): string {
   const size = result.sizeGiB === null ? "" : `${result.sizeGiB.toFixed(1)} GiB`;
-  const over = `${size}, over the ${budgetGiB} GiB budget`;
+  const count = result.entries === null ? "" : `${result.entries} entries`;
+  const held = [size, count].filter((part) => part !== "").join(", ");
+  const bySize = result.sizeGiB !== null && result.sizeGiB > budgetGiB;
+  const over = bySize
+    ? `${held}, over the ${budgetGiB} GiB budget`
+    : `${held}, over the ${maxEntries}-entry limit (a test binary starts its app slowly beside that many files)`;
   const said = {
-    kept: `${size} kept (emptied above ${budgetGiB} GiB)`,
+    kept: `${held} kept (emptied above ${budgetGiB} GiB or ${maxEntries} entries)`,
     emptied: `${over}; emptied, so this run rebuilds them`,
     "partly-removed": `${over}; could not be fully removed, and this run rebuilds what is missing`,
     absent: "none yet",

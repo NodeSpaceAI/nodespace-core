@@ -16,15 +16,20 @@ import {
   modelStatusRefusal,
   parseArgs,
   preflightRefusals,
+  prepareRun,
   purgeHome,
+  recordFinishedRun,
   reapStale,
   runEvalCommand,
   servedDbPath,
   suiteCommand,
   type EvalArgs,
   type Plan,
+  type RecordIo,
   type RunDeps,
 } from "./eval-run";
+import type { RunRecord } from "./eval/graph-results";
+import type { EvalResults } from "./eval/types";
 import { acquireGateLock, MODEL_HOLD_CAP_MS, MODEL_WAIT_CAP_MS, type GateLock, type LockRead } from "./gate-lock";
 import { MIN_FREE_GIB } from "./gate-disk";
 
@@ -190,9 +195,17 @@ describe("suiteCommand", () => {
     expect(cmd.slice(cmd.indexOf("--only"))).toEqual(["--only", "a"]);
   });
 
-  test("passes --record-baseline through to the suite", () => {
+  test("hands the suite the baseline file read from the graph, unless one is named", () => {
+    const plan: Plan = { args: { suite: "routing", label: "l" }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+    expect(suiteCommand(plan, "/tmp/h", "/tmp/b.json").slice(-2)).toEqual(["--baseline", "/tmp/b.json"]);
+    const named: Plan = { ...plan, args: { ...plan.args, baseline: "mine.json" } };
+    expect(suiteCommand(named, "/tmp/h", "/tmp/b.json").slice(-2)).toEqual(["--baseline", "mine.json"]);
+    expect(suiteCommand(plan, "/tmp/h")).not.toContain("--baseline");
+  });
+
+  test("never passes --record-baseline to the suite, which records nothing", () => {
     const plan: Plan = { args: { suite: "routing", label: "l", recordBaseline: true }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
-    expect(suiteCommand(plan, "/tmp/h")).toContain("--record-baseline");
+    expect(suiteCommand(plan, "/tmp/h")).not.toContain("--record-baseline");
   });
 });
 
@@ -216,9 +229,17 @@ describe("runEvalCommand", () => {
       },
       stop: () => events.push("stop"),
       cleanHome: () => events.push("clean"),
+      prepare: () => {
+        events.push("prepare");
+        return { baselinePath: null, baseline: null };
+      },
       runSuite: async () => {
         events.push("run");
         return 0;
+      },
+      record: () => {
+        events.push("record");
+        return null;
       },
       log: () => {},
       ...over,
@@ -231,7 +252,7 @@ describe("runEvalCommand", () => {
 
   test("takes the slot before the daemon and releases both after the suite", async () => {
     expect(await runEvalCommand(plan, deps())).toBe(0);
-    expect(events).toEqual(["acquire", "reap", "start", "run", "stop", "clean", "release"]);
+    expect(events).toEqual(["acquire", "reap", "prepare", "start", "run", "record", "stop", "clean", "release"]);
   });
 
   test("a refusal starts nothing and takes no slot", async () => {
@@ -268,16 +289,37 @@ describe("runEvalCommand", () => {
   test("stops the daemon and releases the slot when the suite throws", async () => {
     const code = await runEvalCommand(plan, deps({ runSuite: async () => { throw new Error("boom"); } }));
     expect(code).toBe(2);
-    expect(events).toEqual(["acquire", "reap", "start", "stop", "clean", "release"]);
+    expect(events).toEqual(["acquire", "reap", "prepare", "start", "stop", "clean", "release"]);
   });
 
   test("stops the daemon when the daemon fails to start", async () => {
     await runEvalCommand(plan, deps({ start: () => { throw new Error("no socket"); } }));
-    expect(events).toEqual(["acquire", "reap", "stop", "clean", "release"]);
+    expect(events).toEqual(["acquire", "reap", "prepare", "stop", "clean", "release"]);
   });
 
-  test("returns the suite's exit code", async () => {
+  test("returns the suite's exit code, and records a run that failed scenarios", async () => {
     expect(await runEvalCommand(plan, deps({ runSuite: async () => 1 }))).toBe(1);
+    expect(events).toContain("record");
+  });
+
+  test("records nothing for an aborted run", async () => {
+    await runEvalCommand(plan, deps({ runSuite: async () => 2 }));
+    expect(events).not.toContain("record");
+  });
+
+  test("a workspace that cannot be read refuses before the daemon starts", async () => {
+    const code = await runEvalCommand(plan, deps({ prepare: () => { throw new Error("no eval-run type"); } }));
+    expect(code).toBe(2);
+    expect(events).not.toContain("start");
+  });
+
+  test("a run that cannot be recorded exits 2 and names its results file", async () => {
+    const lines: string[] = [];
+    const withOut: Plan = { ...plan, args: { ...plan.args, out: "/tmp/r.json" } };
+    const code = await runEvalCommand(withOut, deps({ record: () => { throw new Error("daemon down"); }, log: (l) => lines.push(l) }));
+    expect(code).toBe(2);
+    expect(lines.join("")).toContain("daemon down");
+    expect(lines.join("")).toContain("/tmp/r.json");
   });
 });
 
@@ -308,5 +350,86 @@ describe("the machine slot queue", () => {
     expect(waiter.held).toBe(true);
     expect(lines.join("\n")).toContain("111");
     waiter.release();
+  });
+});
+
+describe("prepareRun", () => {
+  const plan = (args: Partial<EvalArgs> = {}): Plan => ({ args: { suite: "routing", label: "l", out: "/tmp/r.json", ...args }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" });
+  const node = { id: "base", properties: { runs: 3, scenarios: "[]" } };
+  const io = (over: Partial<Parameters<typeof prepareRun>[1]> = {}) => {
+    const written: Record<string, string> = {};
+    return { written, deps: { read: () => node, write: (p: string, b: string) => { written[p] = b; }, onMain: () => true, ...over } };
+  };
+
+  test("writes the current baseline beside the results file", () => {
+    const { written, deps } = io();
+    expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node });
+    expect(JSON.parse(written["/tmp/r.json.baseline.json"])).toEqual({ aggregate: { reps: 3, scenarios: [] } });
+  });
+
+  test("compares with nothing when the suite has no baseline yet", () => {
+    expect(prepareRun(plan(), io({ read: () => null }).deps)).toEqual({ baselinePath: null, baseline: null });
+  });
+
+  test("a partial run and a run against a named file read nothing", () => {
+    const reads: string[] = [];
+    const deps = io({ read: (s) => (reads.push(s), node) }).deps;
+    expect(prepareRun(plan({ only: "a" }), deps).baseline).toBeNull();
+    expect(prepareRun(plan({ baseline: "x.json" }), deps).baseline).toBeNull();
+    expect(reads).toEqual([]);
+  });
+
+  test("a baseline refuses a HEAD off main before any run, and needs no clean tree", () => {
+    expect(() => prepareRun(plan({ recordBaseline: true }), io({ onMain: () => false }).deps)).toThrow("origin/main");
+    expect(() => prepareRun(plan({ recordBaseline: true }), io().deps)).not.toThrow();
+  });
+
+  test("a run that is not a baseline needs HEAD nowhere in particular", () => {
+    expect(() => prepareRun(plan(), io({ onMain: () => false }).deps)).not.toThrow();
+  });
+});
+
+describe("recordFinishedRun", () => {
+  const SHA = "a".repeat(40);
+  const plan = (args: Partial<EvalArgs> = {}): Plan => ({ args: { suite: "routing", label: "l", ...args }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" });
+  const prov = (dirty = false) => ({ model: MODEL, recordedAt: "t", hostMemoryGb: 1, nCtx: 1, evalCommit: SHA, dirty, guidance: {} });
+  const results = (dirty = false, reps = 3) =>
+    ({ eval: "routing", label: "l", provenance: prov(dirty), aggregate: {}, reps: Array.from({ length: reps }, () => ({ provenance: prov(dirty) })) }) as unknown as EvalResults;
+  const base = { id: "base", properties: {} };
+  const io = (recorded: RunRecord[], over: Partial<RecordIo> = {}): RecordIo => ({
+    onMain: () => true,
+    commit: (sha) => ({ title: sha.slice(0, 7), url: `https://x/commit/${sha}` }),
+    issueId: () => "issue",
+    pullRequest: () => ({ title: "pr", url: "https://x/pull/1" }),
+    record: (run) => (recorded.push(run), "new"),
+    ...over,
+  });
+
+  test("a branch's result links its issue, its pull request and the baseline it was compared with", () => {
+    const recorded: RunRecord[] = [];
+    recordFinishedRun(plan(), { baselinePath: "b", baseline: base }, results(), io(recorded));
+    expect(recorded[0]).toMatchObject({ kind: "pull_request_result", issueId: "issue", comparedAgainst: "base", supersedes: null, pullRequest: { url: "https://x/pull/1" } });
+    expect(recorded[0].commit.url).toBe(`https://x/commit/${SHA}`);
+  });
+
+  test("a baseline supersedes the previous one and links no issue or pull request", () => {
+    const recorded: RunRecord[] = [];
+    recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: "b", baseline: base }, results(), io(recorded));
+    expect(recorded[0]).toMatchObject({ kind: "baseline", issueId: null, pullRequest: null, comparedAgainst: null, supersedes: "base" });
+  });
+
+  test("a baseline needs three reps on main and no clean tree", () => {
+    const recorded: RunRecord[] = [];
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(true), io(recorded))).not.toThrow();
+    recorded.length = 0;
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
+    expect(recorded).toEqual([]);
+  });
+
+  test("a partial run or a run against a named file is recorded nowhere", () => {
+    const recorded: RunRecord[] = [];
+    expect(recordFinishedRun(plan({ only: "a" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
+    expect(recordFinishedRun(plan({ baseline: "x" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
+    expect(recorded).toEqual([]);
   });
 });
