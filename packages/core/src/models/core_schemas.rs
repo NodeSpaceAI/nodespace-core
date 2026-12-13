@@ -46,7 +46,7 @@ use crate::models::{
     CoreNodeType, DecisionStatus, IssueStatus, NodeEnvelope, SchemaNode, SpecStatus,
 };
 use chrono::Utc;
-use nodespace_types::{CaptureContent, RelationshipPath};
+use nodespace_types::RelationshipPath;
 
 /// The `database-settings` field that lists the extensions a reader needs in
 /// order to read a database correctly (ADR-083 §2).
@@ -2788,22 +2788,13 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                 },
                 SchemaField {
                     name: "capture_enabled".to_string(),
-                    friendly_name: "Capture sessions".to_string(),
+                    friendly_name: "Save transcripts".to_string(),
                     field_type: crate::models::SchemaFieldType::Boolean,
                     default: Some(serde_json::json!(false)),
                     description: Some(
-                        "Whether a finished terminal session is saved to its chat node."
+                        "Whether a finished terminal session's transcript is saved to its chat node."
                             .to_string(),
                     ),
-                    ..settings_field()
-                },
-                SchemaField {
-                    name: "capture_content".to_string(),
-                    friendly_name: "Capture content".to_string(),
-                    field_type: crate::models::SchemaFieldType::Enum,
-                    core_values: Some(enum_values(&CaptureContent::ALL, CaptureContent::as_str)),
-                    default: Some(serde_json::json!(CaptureContent::MetadataOnly.as_str())),
-                    description: Some("How much of a captured session is saved.".to_string()),
                     ..settings_field()
                 },
                 SchemaField {
@@ -4406,12 +4397,7 @@ mod tests {
                 .iter()
                 .map(|f| f.name.as_str())
                 .collect::<Vec<_>>(),
-            vec![
-                "required_extensions",
-                "capture_enabled",
-                "capture_content",
-                "providers"
-            ]
+            vec!["required_extensions", "capture_enabled", "providers"]
         );
         let field = |name: &str| settings.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(
@@ -4421,10 +4407,6 @@ mod tests {
         assert_eq!(
             field("capture_enabled").default,
             Some(serde_json::json!(false))
-        );
-        assert_eq!(
-            field("capture_content").default,
-            Some(serde_json::json!("metadata_only"))
         );
         assert_eq!(field("providers").default, Some(serde_json::json!([])));
         assert_eq!(

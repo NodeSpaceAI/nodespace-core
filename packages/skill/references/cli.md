@@ -1049,8 +1049,7 @@ Each database holds its own settings in its `database-settings` node, id `databa
 
 | Field | Meaning | Default |
 |---|---|---|
-| `capture_enabled` | save a finished terminal session to its chat node | `false` |
-| `capture_content` | how much a captured session saves: `metadata_only`, `summary` or `full` | `metadata_only` |
+| `capture_enabled` | save a finished terminal session's transcript to its chat node | `false` |
 | `providers` | OpenAI-compatible providers: a list of `{id, name, base_url, api_key, model, routing_ok}`, `id` a UUID | `[]` |
 
 ```bash
@@ -1059,7 +1058,6 @@ nodespace --database work node get database-settings-singleton
 
 # Change one (the same typed validation as the Settings screen applies)
 nodespace --database work node update database-settings-singleton --property capture_enabled=true
-nodespace --database work node update database-settings-singleton --property capture_content=summary
 ```
 
 A provider's `api_key` is node data: every read of the settings node returns it. A new database starts with capture off and no providers; nothing is copied from another database. Whether `nodespace mcp` is enabled is not a database setting: it is the client config `nodespace mcp install` writes, on this machine, and `nodespace mcp` acts on whichever database is active when a call is made.

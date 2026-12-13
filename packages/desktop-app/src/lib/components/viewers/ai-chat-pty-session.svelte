@@ -38,7 +38,6 @@
     ptyListSessions,
     type AgentAvailabilityInfo,
   } from '$lib/services/tauri-commands';
-  import type { CaptureContent } from '$lib/types';
   import { createLogger } from '$lib/utils/logger';
   import { toError } from '$lib/types/errors';
 
@@ -52,12 +51,6 @@
     { id: 'antigravity', label: 'Antigravity CLI' },
     { id: 'pi', label: 'Pi' },
     { id: 'opencode', label: 'OpenCode' },
-  ];
-
-  const CONTENT_LEVELS: { value: CaptureContent; label: string }[] = [
-    { value: 'metadata_only', label: 'Metadata only' },
-    { value: 'summary', label: 'Summary' },
-    { value: 'full', label: 'Full transcript' },
   ];
 
   type AgentStatus =
@@ -160,7 +153,6 @@
   let error = $state<string | null>(null);
 
   let captureEnabled = $state(false);
-  let captureContent = $state<CaptureContent>('metadata_only');
 
   let availability = $state<Record<string, AgentAvailabilityInfo>>({});
   let availabilityLoading = $state(true);
@@ -206,7 +198,6 @@
         ptyCheckAgentAvailability(),
       ]);
       captureEnabled = settings.captureEnabled;
-      captureContent = settings.captureContent;
       const map: Record<string, AgentAvailabilityInfo> = {};
       for (const agent of availResult.agents) {
         map[agent.agentType] = agent;
@@ -246,10 +237,7 @@
 
   async function saveCaptureSettings() {
     try {
-      await updateDatabaseSettings({
-        captureEnabled,
-        captureContent,
-      });
+      await updateDatabaseSettings({ captureEnabled });
     } catch (e) {
       log.error('Failed to save capture settings', e);
     }
@@ -458,25 +446,8 @@
               bind:checked={captureEnabled}
               onchange={saveCaptureSettings}
             />
-            <span class="capture-label">Save session back to this node</span>
+            <span class="capture-label">Save the transcript to this node</span>
           </label>
-
-          {#if captureEnabled}
-            <div class="capture-row capture-indent">
-              <label class="field-label" for="capture-content">Content</label>
-              <select
-                id="capture-content"
-                class="field-select capture-select"
-                bind:value={captureContent}
-                onchange={saveCaptureSettings}
-              >
-                {#each CONTENT_LEVELS as level (level.value)}
-                  <option value={level.value}>{level.label}</option>
-                {/each}
-              </select>
-            </div>
-
-          {/if}
         </div>
       </details>
 
@@ -780,10 +751,6 @@
     cursor: pointer;
   }
 
-  .capture-indent {
-    padding-left: 1.25rem;
-  }
-
   .capture-checkbox {
     width: 14px;
     height: 14px;
@@ -794,11 +761,6 @@
   .capture-label {
     font-size: 0.8125rem;
     color: hsl(var(--foreground));
-  }
-
-  .capture-select {
-    flex: 1;
-    margin-top: 0.25rem;
   }
 
   .error-banner {

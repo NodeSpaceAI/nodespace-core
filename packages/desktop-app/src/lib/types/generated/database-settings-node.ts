@@ -1,5 +1,4 @@
 // Generated from `packages/nodespace-types` by `bun run gen:types`. Do not edit.
-import type { CaptureContent } from './capture-content';
 import type { NodeReference } from './node-reference';
 import type { ProviderConfig } from './provider-config';
 
@@ -27,13 +26,10 @@ export type DatabaseSettingsNode = {
    */
   requiredExtensions: Array<string>;
   /**
-   * Whether a finished terminal session is saved to its chat node.
+   * Whether a finished terminal session's transcript is saved to its chat
+   * node.
    */
   captureEnabled: boolean;
-  /**
-   * How much of a captured session is saved.
-   */
-  captureContent: CaptureContent;
   /**
    * The OpenAI-compatible providers this database has configured.
    */

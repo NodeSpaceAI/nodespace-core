@@ -39,7 +39,7 @@ use crate::nodespace::{
 };
 use crate::services::acp_sessions::{AcpSessions, AcpStart, LiveState};
 use crate::services::capture_service::{
-    clear_session_writes, finalize_capture, CaptureConfig, CompletedSession, SessionJournal,
+    clear_session_writes, finalize_capture, CompletedSession, SessionJournal,
 };
 
 /// Where an ACP chat's session runs and what it works on.
@@ -606,7 +606,7 @@ impl AgentSessionService for AgentSessionHandler {
         // The node already exists (created up front, ADR-088); the session
         // carries its id, so that node is written rather than a new one minted.
         //
-        // Capture config is read once here, from the session's database at
+        // The capture setting is read once here, from the session's database at
         // launch time, so finalize_capture doesn't re-read it on every session
         // end. Sessions started before the handler initializes are not covered
         // (no manager.get hit).
@@ -620,11 +620,11 @@ impl AgentSessionService for AgentSessionHandler {
                 });
 
             tokio::spawn(async move {
-                let config = match node_service.database_settings().await {
-                    Ok((settings, _)) => CaptureConfig::from(&settings),
+                let save_transcript = match node_service.database_settings().await {
+                    Ok((settings, _)) => settings.capture_enabled,
                     Err(e) => {
                         tracing::warn!(error = %e, "capture: failed to read the database's settings, saving no session content");
-                        CaptureConfig::default()
+                        false
                     }
                 };
 
@@ -652,7 +652,8 @@ impl AgentSessionService for AgentSessionHandler {
                 };
                 drop(session);
 
-                if let Err(e) = finalize_capture(&completed, &capture, &node_service, &config).await
+                if let Err(e) =
+                    finalize_capture(&completed, &capture, &node_service, save_transcript).await
                 {
                     tracing::warn!(
                         session_id = %completed.id,

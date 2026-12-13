@@ -70,9 +70,9 @@ pub use nodespace_types::{
 // Defined once in nodespace-types so the Tauri command layer deserializes the
 // same struct the service consumes.
 pub use nodespace_types::{
-    CaptureContent, CollectionNodeUpdate, DatabaseSettingsFields, DatabaseSettingsNodeUpdate,
-    DecisionNodeUpdate, IssueNodeUpdate, PersonNodeUpdate, ProjectNodeUpdate, ProviderConfig,
-    QueryNodeUpdate, SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate, TaskNodeUpdate,
+    CollectionNodeUpdate, DatabaseSettingsFields, DatabaseSettingsNodeUpdate, DecisionNodeUpdate,
+    IssueNodeUpdate, PersonNodeUpdate, ProjectNodeUpdate, ProviderConfig, QueryNodeUpdate,
+    SkillNodeUpdate, SoftwareProjectNodeUpdate, SpecNodeUpdate, TaskNodeUpdate,
 };
 
 // The vocabularies of the task and project fields: each type's own status,

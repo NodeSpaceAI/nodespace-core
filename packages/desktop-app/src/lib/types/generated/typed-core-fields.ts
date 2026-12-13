@@ -55,7 +55,6 @@ export const TYPED_CORE_FIELDS: Readonly<Record<string, readonly TypedCoreField[
   'database-settings': [
     { storage: 'required_extensions', wire: 'requiredExtensions', structured: 'array' },
     { storage: 'capture_enabled', wire: 'captureEnabled', structured: 'boolean' },
-    { storage: 'capture_content', wire: 'captureContent' },
     { storage: 'providers', wire: 'providers', structured: 'array' }
   ],
   query: [
@@ -141,12 +140,7 @@ export const TYPED_CORE_DEFAULTS: Readonly<Record<string, Readonly<Record<string
   spec: { specStatus: 'draft' },
   decision: { decisionStatus: 'proposed' },
   skill: { maxIterations: 2, role: 'tool', toolWhitelist: [], useFor: '' },
-  'database-settings': {
-    captureContent: 'metadata_only',
-    captureEnabled: false,
-    providers: [],
-    requiredExtensions: []
-  },
+  'database-settings': { captureEnabled: false, providers: [], requiredExtensions: [] },
   query: { executionCount: 0, filters: [], generatedBy: 'user', targetType: '*' },
   play: { enabled: true, rules: [] },
   'ai-chat-native': { agent: '', contextTokens: 0, provider: 'native', turnStatus: 'idle' },
