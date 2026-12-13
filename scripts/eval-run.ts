@@ -41,6 +41,7 @@ import { REPO_ROOT, providerOf } from "./eval/env.ts";
 import { changedBranchFiles, suitesForPaths, type EvalSuite } from "./eval/scope.ts";
 import {
   baselineFile,
+  knownFailureIds,
   commitLink,
   currentBaseline,
   currentBranch,
@@ -106,16 +107,21 @@ export interface EvalArgs {
   only?: string;
   baseline?: string;
   recordBaseline?: boolean;
+  /** One rep, for diagnosing a partial run from its traces; only with `only`. */
+  runs?: 1;
 }
 
 export function usage(): string {
   return (
-    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline]\n` +
+    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline] [--runs 1]\n` +
     `       bun run eval --suites [--base <ref>]\n` +
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
     `  --suites prints the eval suites reached by this branch's changes (scripts/eval/scope.ts) and exits.\n` +
     `  Runs the suite ${EVAL_RUNS} reps against an isolated daemon this command starts and stops.\n` +
     `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
+    `  --runs 1 is allowed only with --only: one rep, for reading traces. A full run is always ${EVAL_RUNS} reps.\n` +
+    `  Rep 1 stops at the first scenario that fails and that the baseline does not list in known_failures,\n` +
+    `  prints which and why, writes and records nothing, and exits 1. Reps 2 and 3 run to the end.\n` +
     `  A full run compares with the suite's current baseline in the workspace graph unless --baseline names a results file.\n` +
     `  A full run is recorded in the graph: a pull request result linked to its issue and pull request,\n` +
     `  or with --record-baseline the suite's new baseline, which supersedes the one before it; HEAD must be on origin/main.\n` +
@@ -147,10 +153,15 @@ export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
   }
   const only = take("--only");
   const baseline = take("--baseline");
+  const runsFlag = take("--runs");
   const recordAt = rest.indexOf("--record-baseline");
   const recordBaseline = recordAt >= 0;
   if (recordBaseline) rest.splice(recordAt, 1);
-  if (only === null || baseline === null) return `a flag is missing its value\n\n${usage()}`;
+  if (only === null || baseline === null || runsFlag === null) return `a flag is missing its value\n\n${usage()}`;
+  if (runsFlag !== undefined) {
+    if (runsFlag !== "1") return `--runs is fixed by this command (${EVAL_RUNS} reps); only --runs 1 is allowed, with --only\n\n${usage()}`;
+    if (only === undefined) return `--runs 1 is allowed only together with --only: a full run is always ${EVAL_RUNS} reps\n\n${usage()}`;
+  }
   const unknown = rest.find((a) => a.startsWith("--"));
   if (unknown !== undefined) {
     return unknown === "--runs" || unknown === "--between-runs"
@@ -175,6 +186,7 @@ export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
     only,
     baseline,
     ...(recordBaseline ? { recordBaseline } : {}),
+    ...(runsFlag === "1" ? { runs: 1 as const } : {}),
   };
 }
 
@@ -377,7 +389,7 @@ export interface Plan {
 }
 
 /** The suite's command line: the entry point with the fixed reps and the restart hook. */
-export function suiteCommand(plan: Plan, home: string, baselinePath?: string): string[] {
+export function suiteCommand(plan: Plan, home: string, baselinePath?: string, knownFailures: string[] = []): string[] {
   const cmd = [
     "bun",
     "run",
@@ -385,8 +397,16 @@ export function suiteCommand(plan: Plan, home: string, baselinePath?: string): s
     plan.args.label,
   ];
   if (plan.args.out !== undefined) cmd.push(plan.args.out);
-  cmd.push("--runs", String(EVAL_RUNS), "--between-runs", `bun run ${join(REPO_ROOT, "scripts", "eval-run.ts")} --restart ${home}`);
+  const runs = plan.args.runs ?? EVAL_RUNS;
+  cmd.push("--runs", String(runs));
+  // A single rep has no between-reps step.
+  if (runs > 1) cmd.push("--between-runs", `bun run ${join(REPO_ROOT, "scripts", "eval-run.ts")} --restart ${home}`);
   if (plan.args.only !== undefined) cmd.push("--only", plan.args.only);
+  // A baseline run measures main as it is, so nothing is stopped short.
+  if (!plan.args.recordBaseline) {
+    cmd.push("--fail-fast");
+    if (knownFailures.length > 0) cmd.push("--known-failures", knownFailures.join(","));
+  }
   const baseline = plan.args.baseline ?? baselinePath;
   if (baseline !== undefined) cmd.push("--baseline", baseline);
   return cmd;
@@ -408,16 +428,19 @@ export function prepareRun(
   deps: { read: (suite: string) => BaselineNode | null; write: (path: string, body: string) => void; onMain: () => boolean },
 ): Prepared {
   const { args } = plan;
-  if (args.only !== undefined || args.baseline !== undefined) return { baselinePath: null, baseline: null };
   if (args.recordBaseline) {
     if (!deps.onMain()) throw new Error("--record-baseline needs HEAD on origin/main: a baseline is measured on main");
   }
   const baseline = deps.read(args.suite);
+  const knownFailures = baseline === null ? [] : knownFailureIds(baseline);
+  // A partial run and a run against a named file compare with nothing, and
+  // still read the baseline for the scenarios rep 1 must not stop on.
+  if (args.only !== undefined || args.baseline !== undefined) return { baselinePath: null, baseline: null, knownFailures };
   const file = baseline === null ? null : baselineFile(baseline);
-  if (baseline === null || file === null) return { baselinePath: null, baseline };
+  if (baseline === null || file === null) return { baselinePath: null, baseline, knownFailures };
   const path = baselineFilePath(args.out ?? `/tmp/${args.suite}.json`);
   deps.write(path, JSON.stringify(file));
-  return { baselinePath: path, baseline };
+  return { baselinePath: path, baseline, knownFailures };
 }
 
 /** What recording a finished run reads from the repository and writes to the workspace. */
@@ -476,6 +499,8 @@ export interface Prepared {
   baselinePath: string | null;
   /** The suite's current baseline node, or null when it has none or the run is not recorded. */
   baseline: BaselineNode | null;
+  /** Scenarios the suite's current baseline lists as known failures, which rep 1 does not stop on. */
+  knownFailures: string[];
 }
 
 export interface RunDeps {
@@ -531,7 +556,7 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
     const prepared = deps.prepare(plan);
     home = deps.makeHome();
     const daemon = deps.start(plan, home);
-    const code = await deps.runSuite(suiteCommand(plan, home, prepared.baselinePath ?? undefined), daemon, plan);
+    const code = await deps.runSuite(suiteCommand(plan, home, prepared.baselinePath ?? undefined, prepared.knownFailures), daemon, plan);
     if (code === 2) deps.log(ABORT_NOTE);
     // A run that failed scenarios still measured the suite and is recorded.
     if (code === 0 || code === 1) {
@@ -642,6 +667,9 @@ async function main(): Promise<number> {
       }),
     record: (p, prepared) => {
       if (p.args.only !== undefined || p.args.baseline !== undefined) return null;
+      // A rep stopped at its first unexpected failure writes no results file:
+      // nothing was measured to record.
+      if (!existsSync(p.args.out ?? "")) return "\nNo results file was written, so nothing was recorded.\n";
       const results = JSON.parse(readFileSync(p.args.out ?? "", "utf8")) as EvalResults;
       return recordFinishedRun(p, prepared, results, {
         onMain: headIsOnMain,

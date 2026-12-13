@@ -152,8 +152,13 @@ const FIXTURES: RoutingScenario[] = [
   {
     id: "indirect-schema-money-owed",
     scenario:
-      "Indirect: 'start keeping track of the decisions behind each feature' → Schema Creation",
-    prompt: "start keeping track of the decisions behind each feature",
+      "Indirect: 'start keeping track of the risks behind each feature' → Schema Creation",
+    // Reworded from "the decisions behind each feature": `decision` is a core
+    // type, so the model named its new type "decision" and `create_schema`
+    // refused it ("'decision' is a core type; a schema cannot take its name")
+    // on every attempt. No type could be created, and the scenario measured
+    // the fixture. A risk has no core type.
+    prompt: "start keeping track of the risks behind each feature",
     expected: { kind: "skill", skill: "Schema Creation" },
     createsType: true,
     loadBearing: true,

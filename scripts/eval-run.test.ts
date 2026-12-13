@@ -44,6 +44,7 @@ describe("parseArgs", () => {
   test("refuses an unknown suite, a fixed flag and --only with --baseline", () => {
     expect(parseArgs(["nope"])).toContain('unknown suite "nope"');
     expect(parseArgs(["routing", "--runs", "5"])).toContain("fixed by this command");
+    expect(parseArgs(["routing", "--only", "a", "--runs", "5"])).toContain("fixed by this command");
     expect(parseArgs(["routing", "--only", "a", "--baseline", "b.json"])).toContain("not comparable");
   });
 
@@ -199,7 +200,7 @@ describe("suiteCommand", () => {
     expect(cmd.join(" ")).toContain("agent-matrix.ts l");
     expect(cmd[cmd.indexOf("--runs") + 1]).toBe(String(EVAL_RUNS));
     expect(cmd[cmd.indexOf("--between-runs") + 1]).toContain("--restart /tmp/h");
-    expect(cmd.slice(cmd.indexOf("--only"))).toEqual(["--only", "a"]);
+    expect(cmd.slice(cmd.indexOf("--only"), cmd.indexOf("--only") + 2)).toEqual(["--only", "a"]);
   });
 
   test("hands the suite the baseline file read from the graph, unless one is named", () => {
@@ -208,6 +209,27 @@ describe("suiteCommand", () => {
     const named: Plan = { ...plan, args: { ...plan.args, baseline: "mine.json" } };
     expect(suiteCommand(named, "/tmp/h", "/tmp/b.json").slice(-2)).toEqual(["--baseline", "mine.json"]);
     expect(suiteCommand(plan, "/tmp/h")).not.toContain("--baseline");
+  });
+
+  test("a partial run may be one rep, and a single rep has no restart hook", () => {
+    expect(parseArgs(["routing", "--only", "a", "--runs", "1"])).toMatchObject({ only: "a", runs: 1 });
+    expect(parseArgs(["routing", "--runs", "1"])).toContain("only together with --only");
+    const one: Plan = { args: { suite: "routing", label: "l", only: "a", runs: 1 }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+    const cmd = suiteCommand(one, "/tmp/h");
+    expect(cmd[cmd.indexOf("--runs") + 1]).toBe("1");
+    expect(cmd).not.toContain("--between-runs");
+    const full: Plan = { ...one, args: { suite: "routing", label: "l" } };
+    expect(suiteCommand(full, "/tmp/h")).toContain("--between-runs");
+  });
+
+  test("asks the suite to stop rep 1 at an unexpected failure, naming the known failures", () => {
+    const plan: Plan = { args: { suite: "routing", label: "l" }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
+    const cmd = suiteCommand(plan, "/tmp/h", undefined, ["a", "b"]);
+    expect(cmd).toContain("--fail-fast");
+    expect(cmd[cmd.indexOf("--known-failures") + 1]).toBe("a,b");
+    expect(suiteCommand(plan, "/tmp/h")).not.toContain("--known-failures");
+    const baseline: Plan = { ...plan, args: { ...plan.args, recordBaseline: true } };
+    expect(suiteCommand(baseline, "/tmp/h", undefined, ["a"])).not.toContain("--fail-fast");
   });
 
   test("never passes --record-baseline to the suite, which records nothing", () => {
@@ -238,7 +260,7 @@ describe("runEvalCommand", () => {
       cleanHome: () => events.push("clean"),
       prepare: () => {
         events.push("prepare");
-        return { baselinePath: null, baseline: null };
+        return { baselinePath: null, baseline: null, knownFailures: [] };
       },
       runSuite: async () => {
         events.push("run");
@@ -370,20 +392,27 @@ describe("prepareRun", () => {
 
   test("writes the current baseline beside the results file", () => {
     const { written, deps } = io();
-    expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node });
+    expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node, knownFailures: [] });
     expect(JSON.parse(written["/tmp/r.json.baseline.json"])).toEqual({ aggregate: { reps: 3, scenarios: [] } });
   });
 
   test("compares with nothing when the suite has no baseline yet", () => {
-    expect(prepareRun(plan(), io({ read: () => null }).deps)).toEqual({ baselinePath: null, baseline: null });
+    expect(prepareRun(plan(), io({ read: () => null }).deps)).toEqual({ baselinePath: null, baseline: null, knownFailures: [] });
   });
 
-  test("a partial run and a run against a named file read nothing", () => {
-    const reads: string[] = [];
-    const deps = io({ read: (s) => (reads.push(s), node) }).deps;
-    expect(prepareRun(plan({ only: "a" }), deps).baseline).toBeNull();
-    expect(prepareRun(plan({ baseline: "x.json" }), deps).baseline).toBeNull();
-    expect(reads).toEqual([]);
+  test("a partial run and a run against a named file compare with nothing", () => {
+    const { written, deps } = io();
+    expect(prepareRun(plan({ only: "a" }), deps)).toMatchObject({ baselinePath: null, baseline: null, knownFailures: [] });
+    expect(prepareRun(plan({ baseline: "x.json" }), deps)).toMatchObject({ baselinePath: null, baseline: null, knownFailures: [] });
+    expect(written).toEqual({});
+  });
+
+  test("every run reads the baseline's known failures, a partial one included", () => {
+    const withKnown = { id: "base", properties: { runs: 3, scenarios: "[]", known_failures: JSON.stringify([{ id: "x" }, { id: "y" }]) } };
+    const deps = io({ read: () => withKnown }).deps;
+    expect(prepareRun(plan(), deps).knownFailures).toEqual(["x", "y"]);
+    expect(prepareRun(plan({ only: "a" }), deps).knownFailures).toEqual(["x", "y"]);
+    expect(prepareRun(plan({ baseline: "x.json" }), deps).knownFailures).toEqual(["x", "y"]);
   });
 
   test("a baseline refuses a HEAD off main before any run, and needs no clean tree", () => {
@@ -414,29 +443,29 @@ describe("recordFinishedRun", () => {
 
   test("a branch's result links its issue, its pull request and the baseline it was compared with", () => {
     const recorded: RunRecord[] = [];
-    recordFinishedRun(plan(), { baselinePath: "b", baseline: base }, results(), io(recorded));
+    recordFinishedRun(plan(), { baselinePath: "b", baseline: base, knownFailures: [] }, results(), io(recorded));
     expect(recorded[0]).toMatchObject({ kind: "pull_request_result", issueId: "issue", comparedAgainst: "base", supersedes: null, pullRequest: { url: "https://x/pull/1" } });
     expect(recorded[0].commit.url).toBe(`https://x/commit/${SHA}`);
   });
 
   test("a baseline supersedes the previous one and links no issue or pull request", () => {
     const recorded: RunRecord[] = [];
-    recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: "b", baseline: base }, results(), io(recorded));
+    recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: "b", baseline: base, knownFailures: [] }, results(), io(recorded));
     expect(recorded[0]).toMatchObject({ kind: "baseline", issueId: null, pullRequest: null, comparedAgainst: null, supersedes: "base" });
   });
 
   test("a baseline needs three reps on main and no clean tree", () => {
     const recorded: RunRecord[] = [];
-    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(true), io(recorded))).not.toThrow();
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null, knownFailures: [] }, results(true), io(recorded))).not.toThrow();
     recorded.length = 0;
-    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null, knownFailures: [] }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
     expect(recorded).toEqual([]);
   });
 
   test("a partial run or a run against a named file is recorded nowhere", () => {
     const recorded: RunRecord[] = [];
-    expect(recordFinishedRun(plan({ only: "a" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
-    expect(recordFinishedRun(plan({ baseline: "x" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
+    expect(recordFinishedRun(plan({ only: "a" }), { baselinePath: null, baseline: null, knownFailures: [] }, results(), io(recorded))).toBeNull();
+    expect(recordFinishedRun(plan({ baseline: "x" }), { baselinePath: null, baseline: null, knownFailures: [] }, results(), io(recorded))).toBeNull();
     expect(recorded).toEqual([]);
   });
 });
