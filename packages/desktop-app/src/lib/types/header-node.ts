@@ -125,13 +125,15 @@ export const HeaderNodeHelpers = {
    */
   createHeaderNode(text: string, level: number = 1): HeaderNode {
     const clampedLevel = Math.max(1, Math.min(6, level));
+    const now = new Date();
+    const timestamp = now.toISOString();
     return {
       lifecycleStatus: 'active',
-      id: `header-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `header-${now.getTime()}-${Math.random().toString(36).substring(2, 9)}`,
       nodeType: 'header',
       content: '#'.repeat(clampedLevel) + ' ' + text,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };

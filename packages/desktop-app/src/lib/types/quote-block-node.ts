@@ -71,13 +71,15 @@ export const QuoteBlockNodeHelpers = {
    * ```
    */
   createQuoteBlock(content: string): QuoteBlockNode {
+    const now = new Date();
+    const timestamp = now.toISOString();
     return {
       lifecycleStatus: 'active',
-      id: `quote-block-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `quote-block-${now.getTime()}-${Math.random().toString(36).substring(2, 9)}`,
       nodeType: 'quote-block',
       content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {}
     };

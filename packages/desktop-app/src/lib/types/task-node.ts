@@ -270,13 +270,15 @@ export const TaskNodeHelpers = {
       dueDate?: string;
     } = {}
   ): TaskNode {
+    const now = new Date();
+    const timestamp = now.toISOString();
     return {
       lifecycleStatus: 'active',
-      id: `task-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `task-${now.getTime()}-${Math.random().toString(36).substring(2, 9)}`,
       nodeType: 'task',
       content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      modifiedAt: timestamp,
       version: 1,
       properties: {},
       status: options.status ?? 'open',
