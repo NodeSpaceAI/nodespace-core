@@ -12,6 +12,14 @@
  * The suite's own entry point (scripts/eval/<file>.ts) and runner.ts do the
  * measuring; this script owns only the environment around them. A run limited
  * with `--only` is marked partial by the runner and is not a baseline.
+ *
+ * Results are graph records, not files (the decision "Eval results are graph
+ * records that gate a merge"). Before the run this command reads the suite's
+ * current baseline from the workspace and hands it to the suite as a file;
+ * after a full run it writes the result as an `eval-run` node, a baseline with
+ * `--record-baseline`, otherwise a pull request result linked to the baseline
+ * it was compared with, the branch's issue and its pull request. The suite
+ * itself never reaches the workspace: its daemon is the isolated one.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -28,7 +36,23 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { headIsOnMain, recordRefusal, treeIsDirty } from "./eval/baseline.ts";
 import { REPO_ROOT, providerOf } from "./eval/env.ts";
+import {
+  baselineFile,
+  commitLink,
+  currentBaseline,
+  currentBranch,
+  currentPullRequest,
+  issueIdForPrefix,
+  issueIdPrefixOf,
+  recordRun,
+  workspaceCli,
+  type BaselineNode,
+  type Link,
+  type RunRecord,
+} from "./eval/graph-results.ts";
+import type { EvalResults } from "./eval/types.ts";
 import { freeGiB, freeSpaceRefusal } from "./gate-disk.ts";
 import {
   acquireGateLock,
@@ -84,8 +108,10 @@ export function usage(): string {
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
     `  Runs the suite ${EVAL_RUNS} reps against an isolated daemon this command starts and stops.\n` +
     `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
-    `  A run compares with the suite's committed baseline (scripts/eval/baselines/) unless --baseline names another.\n` +
-    `  --record-baseline writes the committed baseline from a full run; HEAD must be a clean origin/main.`
+    `  A full run compares with the suite's current baseline in the workspace graph unless --baseline names a results file.\n` +
+    `  A full run is recorded in the graph: a pull request result linked to its issue and pull request,\n` +
+    `  or with --record-baseline the suite's new baseline, which supersedes the one before it; HEAD must be a clean origin/main.\n` +
+    `  A run with --only is partial and recorded nowhere.`
   );
 }
 
@@ -121,7 +147,7 @@ export function parseArgs(argv: string[]): EvalArgs | string {
     return `--only cannot be combined with --baseline: a partial run is not comparable\n\n${usage()}`;
   }
   if (recordBaseline && (only !== undefined || baseline !== undefined)) {
-    return `--record-baseline needs a full run compared with the committed baseline: drop --only and --baseline\n\n${usage()}`;
+    return `--record-baseline needs a full run compared with the current baseline: drop --only and --baseline\n\n${usage()}`;
   }
   return {
     suite,
@@ -332,7 +358,7 @@ export interface Plan {
 }
 
 /** The suite's command line: the entry point with the fixed reps and the restart hook. */
-export function suiteCommand(plan: Plan, home: string): string[] {
+export function suiteCommand(plan: Plan, home: string, baselinePath?: string): string[] {
   const cmd = [
     "bun",
     "run",
@@ -342,9 +368,70 @@ export function suiteCommand(plan: Plan, home: string): string[] {
   if (plan.args.out !== undefined) cmd.push(plan.args.out);
   cmd.push("--runs", String(EVAL_RUNS), "--between-runs", `bun run ${join(REPO_ROOT, "scripts", "eval-run.ts")} --restart ${home}`);
   if (plan.args.only !== undefined) cmd.push("--only", plan.args.only);
-  if (plan.args.baseline !== undefined) cmd.push("--baseline", plan.args.baseline);
-  if (plan.args.recordBaseline) cmd.push("--record-baseline");
+  const baseline = plan.args.baseline ?? baselinePath;
+  if (baseline !== undefined) cmd.push("--baseline", baseline);
   return cmd;
+}
+
+/** The baseline file a suite compares with, written beside the results file. */
+export function baselineFilePath(out: string): string {
+  return `${out}.baseline.json`;
+}
+
+/**
+ * Read the suite's current baseline from the workspace and write it where the
+ * suite can compare with it. A partial run and a run against a named baseline
+ * file read nothing and are not recorded. A baseline is measured on a clean
+ * HEAD that is on origin/main, which is checked here so a refusal costs no run.
+ */
+export function prepareRun(
+  plan: Plan,
+  deps: { read: (suite: string) => BaselineNode | null; write: (path: string, body: string) => void; onMain: () => boolean; dirty: () => boolean },
+): Prepared {
+  const { args } = plan;
+  if (args.only !== undefined || args.baseline !== undefined) return { baselinePath: null, baseline: null };
+  if (args.recordBaseline) {
+    if (deps.dirty()) throw new Error("--record-baseline needs a clean working tree: the baseline names the commit it measured");
+    if (!deps.onMain()) throw new Error("--record-baseline needs HEAD on origin/main: a baseline is measured on main");
+  }
+  const baseline = deps.read(args.suite);
+  const file = baseline === null ? null : baselineFile(baseline);
+  if (baseline === null || file === null) return { baselinePath: null, baseline };
+  const path = baselineFilePath(args.out ?? `/tmp/${args.suite}.json`);
+  deps.write(path, JSON.stringify(file));
+  return { baselinePath: path, baseline };
+}
+
+/** What recording a finished run reads from the repository and writes to the workspace. */
+export interface RecordIo {
+  onMain: () => boolean;
+  commit: (sha: string) => Link;
+  issueId: () => string | null;
+  pullRequest: () => Link | null;
+  record: (run: RunRecord) => string;
+}
+
+/** Write a finished full run to the workspace as an eval-run node; the line to print, or null. */
+export function recordFinishedRun(plan: Plan, prepared: Prepared, results: EvalResults, io: RecordIo): string | null {
+  const { args } = plan;
+  if (args.only !== undefined || args.baseline !== undefined) return null;
+  const isBaseline = args.recordBaseline === true;
+  if (isBaseline) {
+    const refusal = recordRefusal(results, io.onMain());
+    if (refusal !== null) throw new Error(`not recording a baseline: ${refusal}`);
+  }
+  const id = io.record({
+    suite: args.suite,
+    kind: isBaseline ? "baseline" : "pull_request_result",
+    results,
+    commit: io.commit(results.provenance.evalCommit),
+    pullRequest: isBaseline ? null : io.pullRequest(),
+    issueId: isBaseline ? null : io.issueId(),
+    comparedAgainst: isBaseline ? null : (prepared.baseline?.id ?? null),
+    supersedes: isBaseline ? (prepared.baseline?.id ?? null) : null,
+    knownFailureIssues: [],
+  });
+  return `[${args.suite}] recorded the ${isBaseline ? "baseline" : "pull request result"} as eval-run ${id}`;
 }
 
 /** Where a run records its scratch home, so the next run can stop a daemon a killed run left. */
@@ -365,6 +452,14 @@ export function reapStale(activeFile: string = ACTIVE_FILE): void {
 export const ABORT_NOTE =
   "\nThis run is discarded: no results were written. A retry reruns all three reps from a fresh scratch home.\n";
 
+/** What is read from the workspace before the suite starts. */
+export interface Prepared {
+  /** The file the suite compares with, or null when nothing is compared. */
+  baselinePath: string | null;
+  /** The suite's current baseline node, or null when it has none or the run is not recorded. */
+  baseline: BaselineNode | null;
+}
+
 export interface RunDeps {
   refusals: (plan: Plan) => string[];
   /** A refusal while the machine slot is held, or null. */
@@ -376,7 +471,11 @@ export interface RunDeps {
   start: (plan: Plan, home: string) => Daemon;
   stop: (home: string) => void;
   cleanHome: (home: string) => void;
+  /** Read the suite's current baseline from the workspace; throws when it cannot be read. */
+  prepare: (plan: Plan) => Prepared;
   runSuite: (cmd: string[], daemon: Daemon, plan: Plan) => Promise<number>;
+  /** Write the finished run to the workspace; throws with the reason when it cannot. */
+  record: (plan: Plan, prepared: Prepared) => string | null;
   log: (line: string) => void;
 }
 
@@ -411,10 +510,21 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
       return 2;
     }
     deps.reapStale();
+    const prepared = deps.prepare(plan);
     home = deps.makeHome();
     const daemon = deps.start(plan, home);
-    const code = await deps.runSuite(suiteCommand(plan, home), daemon, plan);
+    const code = await deps.runSuite(suiteCommand(plan, home, prepared.baselinePath ?? undefined), daemon, plan);
     if (code === 2) deps.log(ABORT_NOTE);
+    // A run that failed scenarios still measured the suite and is recorded.
+    if (code === 0 || code === 1) {
+      try {
+        const recorded = deps.record(plan, prepared);
+        if (recorded !== null) deps.log(recorded);
+      } catch (e) {
+        deps.log(`\n✗ The run finished but was not recorded: ${e instanceof Error ? e.message : String(e)}\n  Its results file is ${plan.args.out}.\n`);
+        return 2;
+      }
+    }
     return code;
   } catch (e) {
     deps.log(`\n✗ ${e instanceof Error ? e.message : String(e)}\n${ABORT_NOTE}`);
@@ -429,8 +539,10 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
 }
 
 function realPlan(args: EvalArgs): Plan {
+  const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   return {
-    args,
+    // The command owns the results path: it reads the file back to record the run.
+    args: { ...args, out: args.out ?? `/tmp/${args.suite}-${args.label}-${ts}.json` },
     model: process.env.NS_MODEL ?? DEFAULT_MODEL,
     modelsDir: defaultModelsDir(),
     daemonBin: process.env.NSD_BIN ?? join(REPO_ROOT, "target/release/nodespaced"),
@@ -493,6 +605,27 @@ async function main(): Promise<number> {
     cleanHome: (home) => {
       rmSync(home, { recursive: true, force: true });
       rmSync(ACTIVE_FILE, { force: true });
+    },
+    prepare: (p) =>
+      prepareRun(p, {
+        read: (suite) => currentBaseline(workspaceCli, suite),
+        write: (path, body) => writeFileSync(path, body),
+        onMain: headIsOnMain,
+        dirty: treeIsDirty,
+      }),
+    record: (p, prepared) => {
+      if (p.args.only !== undefined || p.args.baseline !== undefined) return null;
+      const results = JSON.parse(readFileSync(p.args.out ?? "", "utf8")) as EvalResults;
+      return recordFinishedRun(p, prepared, results, {
+        onMain: headIsOnMain,
+        commit: commitLink,
+        issueId: () => {
+          const prefix = issueIdPrefixOf(currentBranch() ?? "");
+          return prefix === null ? null : issueIdForPrefix(workspaceCli, prefix);
+        },
+        pullRequest: currentPullRequest,
+        record: (run) => recordRun(workspaceCli, run),
+      });
     },
     runSuite: async (cmd, daemon, p) => {
       const child = spawn(cmd[0], cmd.slice(1), {

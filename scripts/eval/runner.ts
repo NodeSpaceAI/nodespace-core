@@ -18,15 +18,6 @@ import {
   REPO_ROOT,
   type EvalEnv,
 } from "./env.ts";
-import { existsSync } from "node:fs";
-import {
-  BASELINE_REPS,
-  baselinePathFor,
-  identityOf,
-  recordRefusal,
-  toBaseline,
-  type ComparedAgainst,
-} from "./baseline.ts";
 import {
   captureSnapshot,
   diffSnapshots,
@@ -347,15 +338,6 @@ function gitCommit(): { commit: string; dirty: boolean } {
   };
 }
 
-/** True when HEAD is `origin/main` or reachable from it. */
-function headIsOnMain(): boolean {
-  return (
-    Bun.spawnSync(["git", "-C", REPO_ROOT, "merge-base", "--is-ancestor", "HEAD", "origin/main"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    }).exitCode === 0
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Baseline comparison
@@ -393,7 +375,7 @@ export function readBaselineReliability(
     const agg = aggregateReps([b.results]);
     return { reps: 1, byId: new Map(agg.scenarios.map((s) => [s.id, s])) };
   }
-  // A committed baseline keeps the verdicts, not the turns.
+  // A recorded baseline keeps the verdicts, not the turns.
   if (Array.isArray(b.aggregate?.scenarios) && b.aggregate.reps > 0) {
     return { reps: b.aggregate.reps, byId: new Map(b.aggregate.scenarios.map((s) => [s.id, s])) };
   }
@@ -415,8 +397,7 @@ export function baselineVerdictLine(evalName: string, scoredScenarios: number, r
 }
 
 /**
- * Compare against a recorded baseline. Returns the regression count and the
- * identity of the baseline compared with (null when it could not be read).
+ * Compare against a recorded baseline file. Returns the regression count.
  *
  * Joins on scenario `id`, not the prompt text: prompts get reworded (the
  * decontamination pass rewrote every one of them) and joining on text would
@@ -426,7 +407,7 @@ async function compareToBaseline(
   evalName: string,
   aggregate: RunAggregate,
   baselinePath: string,
-): Promise<{ regressions: number; against: ComparedAgainst | null }> {
+): Promise<number> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await Bun.file(baselinePath).text());
@@ -436,7 +417,7 @@ async function compareToBaseline(
     console.error(
       `[${evalName}] Warning: could not read baseline at ${baselinePath}: ${e}`,
     );
-    return { regressions: 0, against: null };
+    return 0;
   }
 
   const base = readBaselineReliability(parsed);
@@ -445,7 +426,7 @@ async function compareToBaseline(
       `[${evalName}] Warning: baseline at ${baselinePath} carries neither ` +
         `\`reps\` nor \`results\` — nothing to compare against.`,
     );
-    return { regressions: 0, against: null };
+    return 0;
   }
 
   const p = (parsed as Partial<EvalResults>).provenance;
@@ -519,7 +500,7 @@ async function compareToBaseline(
   }
 
   console.log(baselineVerdictLine(evalName, aggregate.scoredScenarios, regressions));
-  return { regressions, against: identityOf(parsed) };
+  return regressions;
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,7 +995,7 @@ export function formatReliabilityTable(aggregate: RunAggregate): string[] {
 function usage(fixture: EvalFixture): string {
   return (
     `usage: bun run scripts/eval/${fixture.name}.ts <label> [out.json] [--runs N]\n` +
-    `       [--between-runs <cmd>] [--baseline <path>] [--record-baseline]\n` +
+    `       [--between-runs <cmd>] [--baseline <path>]\n` +
     `       [--only <id,id,...>]\n` +
     `       bun run scripts/eval/${fixture.name}.ts --list\n\n` +
     `  ${fixture.description}\n\n` +
@@ -1027,11 +1008,9 @@ function usage(fixture: EvalFixture): string {
     `                 after the last) — purge the database and restart the daemon\n` +
     `                 here. Reps run against the same daemon otherwise, and the\n` +
     `                 runner aborts if guidance drifts between them.\n` +
-    `  --baseline     compare against this recorded run instead of the suite's\n` +
-    `                 committed baseline (scripts/eval/baselines/${fixture.name}.json),\n` +
-    `                 and fail on regression\n` +
-    `  --record-baseline  write the suite's committed baseline from this run.\n` +
-    `                 Needs --runs 3, a full run, a clean tree and HEAD on origin/main.\n` +
+    `  --baseline     compare against this recorded run file and fail on\n` +
+    `                 regression. \`bun run eval\` writes the suite's current\n` +
+    `                 baseline from the graph to a file and passes it here.\n` +
     `  --only         run only these scenarios, by id (comma-separated). Their\n` +
     `                 setup turns still run, and so does any scenario ahead of one\n` +
     `                 in the same chat: it is the conversation the selected one is\n` +
@@ -1627,15 +1606,8 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
   }
 
   const explicitBaseline = takeFlag(argv, "--baseline", fixture);
-  const recordIndex = argv.indexOf("--record-baseline");
-  const recordBaseline = recordIndex !== -1;
-  if (recordBaseline) argv.splice(recordIndex, 1);
-  // A run compares with its suite's committed baseline unless one is named. A
-  // partial run is not comparable to a full baseline, so it compares with none.
-  const committedPath = baselinePathFor(fullFixture.name);
-  const baselinePath =
-    explicitBaseline ??
-    (selection === undefined && existsSync(committedPath) ? committedPath : undefined);
+  // A partial run is not comparable to a full baseline, so it compares with none.
+  const baselinePath = explicitBaseline;
   const betweenRuns = takeFlag(argv, "--between-runs", fixture);
   const runsArg = takeFlag(argv, "--runs", fixture);
 
@@ -1658,24 +1630,6 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
         `to a recorded full one.\n\n${usage(fixture)}`,
     );
     process.exit(EXIT_USAGE);
-  }
-  if (recordBaseline) {
-    const why =
-      selection !== undefined
-        ? "--record-baseline needs a full run, not --only"
-        : explicitBaseline !== undefined
-          ? "--record-baseline compares with the committed baseline; drop --baseline"
-          : runs !== BASELINE_REPS
-            ? `--record-baseline needs --runs ${BASELINE_REPS}`
-            : gitCommit().dirty
-              ? "--record-baseline needs a clean working tree: the baseline names the commit it measured"
-              : !headIsOnMain()
-                ? "--record-baseline needs HEAD on origin/main: a baseline is measured on main"
-                : null;
-    if (why !== null) {
-      console.error(`${why}\n\n${usage(fixture)}`);
-      process.exit(EXIT_USAGE);
-    }
   }
   if (betweenRuns !== undefined && runs === 1) {
     console.error(
@@ -2029,28 +1983,12 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
   );
 
   let regressions = 0;
-  let against: ComparedAgainst | null = null;
   if (baselinePath) {
-    ({ regressions, against } = await compareToBaseline(fixture.name, aggregate, baselinePath));
+    regressions = await compareToBaseline(fixture.name, aggregate, baselinePath);
   } else if (selection === undefined) {
-    console.log(`[${fixture.name}] No committed baseline at ${committedPath}, so nothing was compared.`);
+    console.log(`[${fixture.name}] No baseline was given, so nothing was compared.`);
   }
-  evalResults.comparedAgainst = against;
   await Bun.write(outPath, JSON.stringify(evalResults, null, 2));
-
-  if (recordBaseline) {
-    const refusal = recordRefusal(evalResults, headIsOnMain());
-    if (refusal !== null) {
-      console.error(`\n[${fixture.name}] ✗ Not recording a baseline: ${refusal}`);
-      process.exit(EXIT_FAILED);
-    }
-    const baseline = toBaseline(evalResults, against);
-    await Bun.write(committedPath, JSON.stringify(baseline, null, 2) + "\n");
-    console.error(
-      `[${fixture.name}] recorded the baseline at ${committedPath} ` +
-        `(${baseline.knownFailures.length} known failure(s), reps took ${Math.round(baseline.timing.totalMs / 60000)} min)`,
-    );
-  }
 
   // The exit code follows pass^k, not the last rep: a suite that passes
   // everything twice and fails one scenario the third time has not passed.
