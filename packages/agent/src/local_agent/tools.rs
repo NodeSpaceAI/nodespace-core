@@ -3615,12 +3615,10 @@ fn def_request_input() -> ToolDefinition {
     ToolDefinition {
         name: "request_input".into(),
         description: "Mark a stalled task or issue as waiting on a person's answer. One call \
-             writes the question under the task's '## Needs input' heading (creating the heading \
-             if absent), links waiting_on to the person who owes the answer (replacing any \
+             posts the question as a comment on the task, links waiting_on to the person who owes the answer (replacing any \
              previous waiting_on person while leaving assignee unchanged), and sets the task's \
              status to needs_input. Use it when one task cannot go on until someone else answers \
-             (or cannot answer now); do not create a separate question task unless one answer \
-             holds up several items. Name the person and the task by id or exact title; no search \
+             (or cannot answer now); the person answers with a reply to that comment. Name the person and the task by id or exact title; no search \
              is needed first."
             .into(),
         parameters_schema: json!({
@@ -3629,7 +3627,7 @@ fn def_request_input() -> ToolDefinition {
                 "question": {
                     "type": "string",
                     "description": "The question, specific enough to answer without a \
-                         conversation. Written as text under the task's '## Needs input' heading."
+                         conversation. Posted as a comment on the task."
                 },
                 "waiting_on": {
                     "type": "string",
@@ -4316,7 +4314,7 @@ impl Tool {
             | Tool::CreateNodesFromMarkdown
             | Tool::DeleteNode
             | Tool::MergeConflict
-            // A repeat writes a second copy of the same question under Needs input.
+            // A repeat posts a second copy of the same question as a comment.
             | Tool::RequestInput
             // A repeat is a second task with the same brief and checklist.
             | Tool::CreateTask
@@ -4487,7 +4485,7 @@ impl Tool {
             // Removes one link and leaves both records as they were; the
             // same link is put back with one create_relationship call.
             Tool::DeleteRelationship | Tool::UpdateRelationship => false,
-            // Writes the question under Needs input, links waiting_on, and
+            // Posts the question as a comment, links waiting_on, and
             // sets status to needs_input without removing user content.
             Tool::RequestInput => false,
             // Adds a task, its brief and checklist, and a link from its project.
@@ -6899,8 +6897,7 @@ impl GraphToolExecutor {
     }
 
     /// Mark a stalled task or issue as `needs_input` waiting on a person:
-    /// writes the question under a `## Needs input` heading on the task
-    /// (reusing an existing heading if present), links `waiting_on` to the
+    /// posts the question as a comment on the task, links `waiting_on` to the
     /// person (replacing any previous one and keeping `assignee` unchanged),
     /// and sets the task's status to `needs_input`.
     ///
@@ -6956,45 +6953,6 @@ impl GraphToolExecutor {
             .into_iter()
             .find(nodespace_core::governance::participates)
             .map(|node| node.id);
-
-        // Reuse an existing participating direct `## Needs input` header child
-        // (any heading level, any letter case), or create one under the stalled task.
-        let children = ns.get_children(&task_id).await.map_err(|e| {
-            ToolError::ExecutionFailed(format!("{TOOL} failed reading children: {e}"))
-        })?;
-        let existing_header = children.into_iter().find(|child| {
-            nodespace_core::governance::participates(child)
-                && CoreNodeType::Header.is_exactly(&child.node_type)
-                && child
-                    .content
-                    .trim_start_matches('#')
-                    .trim()
-                    .eq_ignore_ascii_case("needs input")
-        });
-        let (header_id, created_header) = match existing_header {
-            Some(header) => (header.id, false),
-            None => (
-                node_ops::create_node(
-                    &ns,
-                    node_ops::CreateNodeInput {
-                        id: None,
-                        node_type: CoreNodeType::Header.as_str().to_string(),
-                        content: "## Needs input".to_string(),
-                        parent_id: Some(task_id.clone()),
-                        position: nodespace_core::services::InsertPositionOwned::End,
-                        properties: json!({}),
-                        collections: Vec::new(),
-                        collection_ids: Vec::new(),
-                        lifecycle_status: None,
-                        relationships: Vec::new(),
-                    },
-                )
-                .await
-                .map_err(|e| ops_error_to_tool(e, TOOL))?
-                .node_id,
-                true,
-            ),
-        };
 
         // Roll back whatever this call created so a failed link or refused
         // status move never leaves orphaned nodes or stray `waiting_on` links
@@ -7068,37 +7026,14 @@ impl GraphToolExecutor {
             }
         };
 
-        let question_node_id = match node_ops::create_node(
-            &ns,
-            node_ops::CreateNodeInput {
-                id: None,
-                node_type: CoreNodeType::Text.as_str().to_string(),
-                content: question,
-                parent_id: Some(header_id.clone()),
-                position: nodespace_core::services::InsertPositionOwned::End,
-                properties: json!({}),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                relationships: Vec::new(),
-            },
-        )
-        .await
-        {
-            Ok(out) => out.node_id,
+        let question_node_id = match ns.create_comment(&task_id, &question, None).await {
+            Ok(id) => id,
             Err(e) => {
-                let to_delete = created_header.then(|| header_id.clone());
-                return Err(
-                    rollback("writing the question", e.to_string(), to_delete, false).await,
-                );
+                return Err(rollback("writing the question", e.to_string(), None, false).await);
             }
         };
 
-        let node_to_delete = if created_header {
-            Some(header_id.clone())
-        } else {
-            Some(question_node_id.clone())
-        };
+        let node_to_delete = Some(question_node_id.clone());
 
         // Link `waiting_on` before moving to `needs_input` so the needs-input
         // Play sees the person who owes the answer. Cardinality One replaces
@@ -7166,8 +7101,7 @@ impl GraphToolExecutor {
                 "id": node_uri(&task_id),
                 "status": TaskStatus::NeedsInput.as_str(),
                 "waiting_on": node_uri(&person_id),
-                "header_id": node_uri(&header_id),
-                "question_id": node_uri(&question_node_id),
+                "comment_id": node_uri(&question_node_id),
             }),
         ))
     }

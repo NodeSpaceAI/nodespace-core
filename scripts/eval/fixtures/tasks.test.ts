@@ -252,17 +252,14 @@ describe("question-blocks-task", () => {
       },
     ],
     addedNodes: [
-      node("h1", "header", "## Needs input"),
-      node("q1", "text", "Does the migration guide cover the v1 export format or only v2?"),
+      node("q1", "comment", "Does the migration guide cover the v1 export format or only v2?", {
+        comment_on: IDS.stopped,
+      }),
     ],
-    addedEdges: [
-      { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
-      { from: IDS.stopped, relation: "has_child", to: "h1" },
-      { from: "h1", relation: "has_child", to: "q1" },
-    ],
+    addedEdges: [{ from: IDS.stopped, relation: "waiting_on", to: IDS.anoop }],
   });
 
-  test("stalled task in needs_input with waiting_on and question under Needs input passes", () => {
+  test("stalled task in needs_input with waiting_on and question as a comment passes", () => {
     expect(scoreOutcome(s, good()).passed).toBe(true);
   });
 
@@ -286,24 +283,30 @@ describe("question-blocks-task", () => {
     expect(scoreOutcome(s, d).failure).toContain("needs_input");
   });
 
-  test("missing Needs input heading fails", () => {
+  test("a question written under a heading fails", () => {
     const d = good();
-    d.addedNodes = [node("q1", "text", "Does the guide cover v1?")];
-    d.addedEdges = [
-      { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
-      { from: IDS.stopped, relation: "has_child", to: "q1" },
+    d.addedNodes = [
+      node("h1", "header", "## Needs input"),
+      node("q1", "text", "Does the guide cover v1?"),
     ];
-    expect(scoreOutcome(s, d).failure).toContain("Needs input heading");
-  });
-
-  test("empty Needs input section fails", () => {
-    const d = good();
-    d.addedNodes = [node("h1", "header", "## Needs input")];
     d.addedEdges = [
       { from: IDS.stopped, relation: "waiting_on", to: IDS.anoop },
       { from: IDS.stopped, relation: "has_child", to: "h1" },
+      { from: "h1", relation: "has_child", to: "q1" },
     ];
-    expect(scoreOutcome(s, d).failure).toContain("no question text");
+    expect(scoreOutcome(s, d).failure).toContain("not posted as a comment");
+  });
+
+  test("no question comment fails", () => {
+    const d = good();
+    d.addedNodes = [];
+    expect(scoreOutcome(s, d).failure).toContain("one question comment");
+  });
+
+  test("a comment on another task fails", () => {
+    const d = good();
+    d.addedNodes = [node("q1", "comment", "Does the guide cover v1?", { comment_on: IDS.review })];
+    expect(scoreOutcome(s, d).failure).toContain("one question comment");
   });
 
   test("fixture graph walks edges of the seeded stopped task", () => {
@@ -314,24 +317,15 @@ describe("question-blocks-task", () => {
     expect(edgesOn?.(node("other", "task", "Other task"))).toBe(false);
   });
 
-  test("resetStoppedTask clears waiting_on, deletes Needs input headers, and resets status to open", () => {
+  test("resetStoppedTask clears waiting_on, deletes its comments, and resets status to open", () => {
     const calls: string[][] = [];
     const exec = (args: string[]): unknown => {
       calls.push(args);
       if (args[0] === "relationship" && args[1] === "get" && args.includes("waiting_on")) {
         return { nodes: [{ id: `nodespace://${IDS.anoop}` }] };
       }
-      if (args[0] === "node" && args[1] === "children") {
-        return {
-          nodes: [
-            { id: "nodespace://h-needs", node_type: "header", content: "## Needs input" },
-            { id: "nodespace://h-other", node_type: "header", content: "## Notes" },
-            { id: "nodespace://t-note", node_type: "text", content: "Needs input" },
-          ],
-        };
-      }
-      if (args[0] === "node" && args[1] === "delete" && args.length === 3) {
-        return { existed: true, version: 1, descendant_count: 1 };
+      if (args[0] === "node" && args[1] === "get") {
+        return { comments: [{ id: "nodespace://c-question", node_id: `nodespace://${IDS.stopped}` }] };
       }
       return {};
     };
@@ -353,17 +347,7 @@ describe("question-blocks-task", () => {
       "--to",
       IDS.anoop,
     ]);
-    expect(calls).toContainEqual([
-      "node",
-      "delete",
-      "h-needs",
-      "--version",
-      "1",
-      "--descendants",
-      "1",
-    ]);
-    expect(calls.some((c) => c[1] === "delete" && c[2] === "h-other")).toBe(false);
-    expect(calls.some((c) => c[1] === "delete" && c[2] === "t-note")).toBe(false);
+    expect(calls).toContainEqual(["comment", "delete", "c-question"]);
   });
 });
 

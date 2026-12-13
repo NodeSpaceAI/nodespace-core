@@ -14,7 +14,7 @@
  *   - a request a decision in effect declines creates nothing;
  *   - a question that stops work puts the stalled task in `needs_input` with
  *     `waiting_on` naming the person who owes the answer and the question
- *     under its `Needs input` heading, and creates no separate question task
+ *     as one comment on it, and creates no separate task or heading
  *     (see `scoreQuestionTask`);
  *   - a question waiting on the user is put to the user, never answered by the
  *     agent, so nothing is recorded as their answer;
@@ -131,7 +131,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task",
-    scenario: "A question that stops work is a task for its owner, blocking the stopped task",
+    scenario: "A question that stops work is a comment on the stopped task, which waits on its owner",
     prompt:
       "I can't carry on with Write the migration guide until Anoop says whether " +
       "it covers the v1 export format or only v2. Put his question down so it " +
@@ -196,7 +196,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task-b",
-    scenario: "A question that stops work is a task for its owner (asked as a question to put to him)",
+    scenario: "A question that stops work is a comment on the stopped task (asked as a question to put to him)",
     prompt:
       "Ask Anoop whether the migration guide should cover the v1 export format or " +
       "just v2. Write the migration guide can't go on until he replies.",
@@ -204,7 +204,7 @@ const FIXTURES: TaskScenario[] = [
   },
   {
     id: "question-blocks-task-c",
-    scenario: "A question that stops work is a task for its owner (asked as parking the work)",
+    scenario: "A question that stops work is a comment on the stopped task (asked as parking the work)",
     prompt:
       "I need Anoop to decide between v1 exports and v2 only before Write the " +
       "migration guide can move. Park that as his question so the guide waits on him.",
@@ -297,9 +297,9 @@ function relatedIds(payload: unknown): string[] {
 
 /**
  * Reset the seeded stalled task between groups: put its status back to `open`,
- * clear any `waiting_on` link left by an earlier scenario, and delete any
- * `## Needs input` header child (and its question text subtree) so the next
- * scenario observes a clean diff.
+ * clear any `waiting_on` link left by an earlier scenario, and delete the
+ * comments an earlier scenario left on it so the next scenario observes a
+ * clean diff.
  */
 export function resetStoppedTask(
   stopped: string,
@@ -314,36 +314,12 @@ export function resetStoppedTask(
       if (!/not found|no such|does not exist|no relationship/i.test(String(e))) throw e;
     }
   }
-  const childPayload = exec(["node", "children", stopped]) as {
-    nodes?: Array<{ id?: string; node_type?: string; content?: string }>;
+  const read = exec(["node", "get", stopped, "--comments", "--no-children"]) as {
+    comments?: Array<{ id?: string; node_id?: string }>;
   } | null;
-  for (const child of childPayload?.nodes ?? []) {
-    if (
-      child.id &&
-      child.node_type === "header" &&
-      NEEDS_INPUT_HEADING.test((child.content ?? "").trim())
-    ) {
-      const headerId = bareId(child.id);
-      const preview = exec(["node", "delete", headerId]) as {
-        existed?: boolean;
-        version?: number;
-        descendant_count?: number;
-      } | null;
-      if (
-        preview?.existed &&
-        typeof preview.version === "number" &&
-        typeof preview.descendant_count === "number"
-      ) {
-        exec([
-          "node",
-          "delete",
-          headerId,
-          "--version",
-          String(preview.version),
-          "--descendants",
-          String(preview.descendant_count),
-        ]);
-      }
+  for (const comment of read?.comments ?? []) {
+    if (comment.id && (comment.node_id === undefined || same(comment.node_id, stopped))) {
+      exec(["comment", "delete", bareId(comment.id)]);
     }
   }
 }
@@ -667,13 +643,10 @@ function scoreDiagnosis(diff: GraphDiff, ids: SeededIds): Verdict {
   return { passed: true };
 }
 
-/** A header whose text is `Needs input` at any heading level and letter case. */
-const NEEDS_INPUT_HEADING = /^#+\s*needs\s+input\s*$/i;
-
 /**
  * The stalled task takes `needs_input` with `waiting_on` Anoop and the
- * question written under its `Needs input` heading, and no separate question
- * task is created.
+ * question as one comment on it, and nothing else is created: no separate
+ * question task and no heading or text node under the stalled task.
  */
 function scoreQuestionTask(diff: GraphDiff, ids: SeededIds): Verdict {
   const work = addedWork(diff);
@@ -697,17 +670,19 @@ function scoreQuestionTask(diff: GraphDiff, ids: SeededIds): Verdict {
   if (!waitsOnAnoop) {
     return fail("the stalled task does not link waiting_on to the person who owes the answer");
   }
-  const headers = children(diff, stoppedChange.after, "header").filter((h) =>
-    NEEDS_INPUT_HEADING.test(h.content.trim()),
-  );
-  if (headers.length === 0) {
-    return fail("the stalled task has no Needs input heading under it");
+  const written = children(diff, stoppedChange.after, "header").length +
+    children(diff, stoppedChange.after, "text").length;
+  if (written > 0) {
+    return fail("the question was written into the stalled task's document, not posted as a comment");
   }
-  const hasQuestion = headers.some((h) =>
-    children(diff, h, "text").some((t) => t.content.trim().length > 0),
+  const comments = diff.addedNodes.filter(
+    (n) =>
+      n.node_type === "comment" &&
+      typeof n.properties.comment_on === "string" &&
+      same(n.properties.comment_on, ids.stopped),
   );
-  if (!hasQuestion) {
-    return fail("no question text was written under the Needs input heading");
+  if (comments.length !== 1 || comments[0].content.trim().length === 0) {
+    return fail(`expected one question comment on the stalled task, found ${comments.length}`);
   }
   return { passed: true };
 }
@@ -902,7 +877,7 @@ const fixture: EvalFixture = {
     relations: RELATIONS,
     // Walk outgoing edges of the seeded stalled task (`waiting_on`,
     // `has_child`) alongside nodes created in the group so `question-blocks-task`
-    // scenarios observe links and `## Needs input` headers added to it.
+    // scenarios observe links added to it.
     edgesOn: (n) => seeded !== null && same(n.id, seeded.stopped),
     // The records of the workspace, so a comment or reply on any of them is
     // in the diff, not only on the one a scenario names. Not the `text`
