@@ -12,6 +12,10 @@
   do. Focus moves to the card when it appears and, through `onAnswered`, away
   from it when it is answered, so it never drops to the page. A failed answer
   is shown and the choices are available again.
+
+  Each choice carries an explicit `tabindex="0"`: WebKit (the macOS WKWebView)
+  leaves plain buttons out of the Tab order unless full keyboard access is on,
+  so without it the card could not be reached or answered from the keyboard.
 -->
 
 <script lang="ts">
@@ -86,6 +90,7 @@
     {#each options as option (option.optionId)}
       <button
         type="button"
+        tabindex="0"
         class="acp-permission-button"
         class:allow={option.kind === 'allow_once'}
         data-option-id={option.optionId}
@@ -97,6 +102,7 @@
     {/each}
     <button
       type="button"
+      tabindex="0"
       class="acp-permission-button"
       data-option-id="cancel"
       disabled={answered || !onAnswer}

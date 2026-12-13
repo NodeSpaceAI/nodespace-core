@@ -931,6 +931,25 @@ describe('a session, whichever harness it runs in', () => {
   describe('a session NodeSpace launched', () => {
     const launched = { HOME, NODESPACE_SESSION: 'launch1', NODESPACE_LAUNCHED_FOR: 't1' };
 
+    it('leaves its journal at the end for the daemon, and a session started elsewhere removes its own', async () => {
+      const w = world({ env: launched });
+      const session = createSession(hostOf(w), 60_000);
+      await session.start('/work/widgets', { sessionId: 'ses_1' });
+      const before = commands(w).filter(command => command === 'journal end ses_1').length;
+      await session.end();
+
+      expect(commands(w).filter(command => command === 'journal end ses_1')).toHaveLength(before);
+
+      // A harness started from a terminal has no launch in its environment.
+      const other = world({ env: { HOME } });
+      const elsewhere = createSession(hostOf(other), 60_000);
+      await elsewhere.start('/work/widgets', { sessionId: 'ses_2' });
+      const beforeOther = commands(other).filter(command => command === 'journal end ses_2').length;
+      await elsewhere.end();
+
+      expect(commands(other).filter(command => command === 'journal end ses_2')).toHaveLength(beforeOther + 1);
+    });
+
     it('reports the harness\'s session id at start, once', async () => {
       const w = world({ env: launched });
       const session = createSession(hostOf(w));
@@ -1605,7 +1624,7 @@ describe('the Pi extension', () => {
       expect(await pi.fire('tool_call', bashCall('c1', 'bash ./finish.sh'))).toBeUndefined();
     });
 
-    it('ends the journal when the session shuts down', async () => {
+    it('leaves the journal at shutdown for the daemon to read', async () => {
       const w = world({ env: launched });
       const pi = fakePi(w);
       await pi.fire('session_start', { type: 'session_start', reason: 'startup' });
@@ -1613,7 +1632,8 @@ describe('the Pi extension', () => {
 
       await pi.fire('session_shutdown', { type: 'session_shutdown' });
 
-      expect(commands(w).filter(command => command === 'journal end pi-1')).toHaveLength(before + 1);
+      expect(commands(w).filter(command => command === 'journal end pi-1')).toHaveLength(before);
+
     });
   });
 });

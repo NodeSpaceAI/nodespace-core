@@ -39,7 +39,7 @@ use crate::nodespace::{
 };
 use crate::services::acp_sessions::{AcpSessions, AcpStart, LiveState};
 use crate::services::capture_service::{
-    finalize_capture, CaptureConfig, CompletedSession, SessionSummarizer,
+    clear_session_writes, finalize_capture, CaptureConfig, CompletedSession, SessionJournal,
 };
 
 /// Where an ACP chat's session runs and what it works on.
@@ -57,8 +57,6 @@ struct AcpPlace {
 pub struct AgentSessionHandler {
     manager: Arc<PtySessionManager>,
     node_service: Arc<CoreNodeService>,
-    /// Derives a finished session's summary, when capture saves one.
-    summarizer: Arc<dyn SessionSummarizer>,
     /// Cancelled when the daemon stops serving. Open `StreamOutput` streams end
     /// on it: the PTY session set outlives the server's drain, and the drain
     /// waits for every open stream.
@@ -68,15 +66,10 @@ pub struct AgentSessionHandler {
 }
 
 impl AgentSessionHandler {
-    pub fn new(
-        manager: Arc<PtySessionManager>,
-        node_service: Arc<CoreNodeService>,
-        summarizer: Arc<dyn SessionSummarizer>,
-    ) -> Self {
+    pub fn new(manager: Arc<PtySessionManager>, node_service: Arc<CoreNodeService>) -> Self {
         Self {
             manager,
             node_service,
-            summarizer,
             serving_ended: CancellationToken::new(),
             acp: Arc::new(AcpSessions::for_daemon()),
         }
@@ -530,18 +523,41 @@ impl AgentSessionService for AgentSessionHandler {
             initial_prompt: req.prompt,
             session_folders: Some(session_folders),
             env: session_environment(
-                database_id,
+                database_id.clone(),
                 this.manager.daemon_socket(),
                 req.task_id.as_deref().or(req.node_id.as_deref()),
             ),
             node_id: req.node_id,
             working_dir,
         };
+        // The name the chat has now: the session's terminal title renames it
+        // at the end only if nobody has renamed it by then.
+        let name_at_launch = match launch.node_id.as_deref() {
+            Some(node_id) => this
+                .node_service
+                .get_node(node_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|node| node.content),
+            None => None,
+        };
         let id = this
             .manager
             .launch(launch, search_path)
             .await
             .map_err(|e| Status::internal(format!("launch session failed: {e}")))?;
+
+        // A new session on a chat starts a new list of what it wrote.
+        if let Some(chat_id) = this.manager.get(&id).await.and_then(|s| s.node_id.clone()) {
+            if let Err(error) = clear_session_writes(&this.node_service, &chat_id).await {
+                tracing::warn!(
+                    node_id = %chat_id,
+                    error = %error,
+                    "launch: failed to remove the chat's previous list of written nodes (non-fatal)"
+                );
+            }
+        }
 
         // Pin the session via one lookup so (a) `started_at` comes from the
         // authoritative PtySession value (matching what ListSessions reports)
@@ -597,7 +613,11 @@ impl AgentSessionService for AgentSessionHandler {
         if let Some(ref session) = this.manager.get(&id).await {
             let session = session.clone();
             let node_service = this.node_service.clone();
-            let summarizer = this.summarizer.clone();
+            let journal =
+                crate::services::session_journal::journals_dir().map(|dir| SessionJournal {
+                    dir,
+                    database: database_id.clone().unwrap_or_default(),
+                });
 
             tokio::spawn(async move {
                 let config = match node_service.database_settings().await {
@@ -627,19 +647,12 @@ impl AgentSessionService for AgentSessionHandler {
                     ended_at: Utc::now(),
                     exit_status,
                     harness_session_id: session.harness_session_id(),
+                    name_at_launch,
+                    journal,
                 };
-                // Deriving the summary can wait a long time for the model;
-                // the finished PTY session is not kept alive for it.
                 drop(session);
 
-                if let Err(e) = finalize_capture(
-                    &completed,
-                    &capture,
-                    &node_service,
-                    &config,
-                    summarizer.as_ref(),
-                )
-                .await
+                if let Err(e) = finalize_capture(&completed, &capture, &node_service, &config).await
                 {
                     tracing::warn!(
                         session_id = %completed.id,
@@ -1280,23 +1293,13 @@ mod tests {
         _tmp: TempDir,
     }
 
-    struct NoSummary;
-
-    #[tonic::async_trait]
-    impl SessionSummarizer for NoSummary {
-        async fn summarize(&self, _plain_text: &str) -> Option<String> {
-            None
-        }
-    }
-
     impl Fixture {
         async fn new() -> Self {
             let tmp = TempDir::new().unwrap();
             let mut store = Arc::new(SqliteStore::new(tmp.path().join("db")).await.unwrap());
             let service = Arc::new(CoreNodeService::new(&mut store).await.unwrap());
             let manager = Arc::new(PtySessionManager::new());
-            let handler =
-                AgentSessionHandler::new(manager.clone(), service.clone(), Arc::new(NoSummary));
+            let handler = AgentSessionHandler::new(manager.clone(), service.clone());
             Self {
                 handler,
                 manager,

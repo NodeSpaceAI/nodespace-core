@@ -122,7 +122,8 @@ function isState(value: unknown): value is SessionState {
     typeof value.lastCheckedAt === 'number' &&
     isNullable(value.blocked, 'string') &&
     isNullable(value.opening, 'string') &&
-    isNullable(value.journalName, 'string')
+    isNullable(value.journalName, 'string') &&
+    typeof value.isLaunched === 'boolean'
   )
 }
 

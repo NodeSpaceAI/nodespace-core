@@ -10,21 +10,24 @@
 //! process exits. It always records the session's own state (`session_status`,
 //! `session_id`, `exit_code`, `last_active`): a chat left `active` would read
 //! as a session still running. Capture is the opt-in part, and is about the
-//! session's content: with `capture.enabled = true` the node also gets, by
-//! content level, the summary and the transcript.
+//! session's content: with `capture.enabled = true` at the `full` level the
+//! node also gets the transcript.
 //!
 //! What capture can record is deliberately limited: NodeSpace only sees the
 //! terminal's raw output stream, which has no recoverable turn structure, so
-//! a terminal chat has no messages.
+//! a terminal chat has no messages and no summary. It has instead what the
+//! session produced and the title its agent gave the terminal
+//! (<nodespace://d8b11ca0-f792-4a2f-b76a-7c277840a583>):
 //!
-//! The two content fields are different things (ADR-061 §7):
+//! - the nodes the session wrote are listed on `wrote` edges from the chat,
+//!   each saying whether the session created or changed the node. The list
+//!   comes from the session's write journal ([`crate::services::session_journal`]),
+//!   which holds ids and versions and is not part of capture;
+//! - the chat is renamed to the terminal title, unless the session set none or
+//!   the chat was renamed while the session ran.
 //!
-//! - the **transcript** is the raw scrollback. It may hold secrets and cannot
-//!   be scrubbed, so it is `local_only`;
-//! - the **summary** is not `local_only`, so it is never output. It is prose a
-//!   [`SessionSummarizer`] derives on this machine from the output with its
-//!   escape sequences removed. When there is no summarizer the chat has no
-//!   summary.
+//! The transcript is the raw scrollback. It may hold secrets and cannot be
+//! scrubbed, so it is `local_only`.
 //!
 //! `session_id` is the id the harness gave its own conversation, the one its
 //! resume flag takes (ADR-061 §6), not the PTY session's: that one names a
@@ -34,9 +37,9 @@
 //! error is logged but does not surface to the user or block teardown.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use nodespace_agent::pty::{ExitStatus, SessionCapture};
 use nodespace_core::models::{AiChatSessionStatus, CoreNodeType, NodeUpdate};
@@ -44,7 +47,12 @@ use nodespace_core::services::{NodeService as CoreNodeService, NodeServiceError}
 use serde_json::json;
 use uuid::Uuid;
 
-use nodespace_types::{CaptureContent, DatabaseSettingsFields};
+use nodespace_types::{
+    CaptureContent, DatabaseSettingsFields, AI_CHAT_PTY_WROTE_ACTION, AI_CHAT_PTY_WROTE_CHANGED,
+    AI_CHAT_PTY_WROTE_CREATED, AI_CHAT_WROTE,
+};
+
+use super::session_journal::{journal_path, read_writes};
 
 /// What capture reads from the session's database when a session starts
 /// (ADR-095): whether a finished session is saved and how much of it.
@@ -67,14 +75,15 @@ impl From<&DatabaseSettingsFields> for CaptureConfig {
 /// between the read of its version and the write.
 const MAX_WRITE_ATTEMPTS: usize = 5;
 
-/// Derives the prose summary of a finished session.
-#[async_trait]
-pub trait SessionSummarizer: Send + Sync {
-    /// Summarize a session from the plain text of what it printed.
-    ///
-    /// `None` when there is nothing to derive a summary with or from; the
-    /// chat then keeps no summary.
-    async fn summarize(&self, plain_text: &str) -> Option<String>;
+/// Where a session's write journal is kept, and which database's nodes the
+/// chat lists from it.
+#[derive(Debug, Clone)]
+pub struct SessionJournal {
+    /// The directory of the journals (`<state dir>/journals`).
+    pub dir: PathBuf,
+    /// The id of the chat's database, as the CLI wrote it into each entry
+    /// (empty when the daemon routes no database ids).
+    pub database: String,
 }
 
 /// Parameters describing a completed PTY session.
@@ -90,8 +99,15 @@ pub struct CompletedSession {
     pub exit_status: ExitStatus,
     /// The id the harness gave its own conversation, which its resume flag
     /// takes, as its plugin reported it. `None` for a harness with no plugin,
-    /// or one that exited before its plugin reported.
+    /// or one that exited before its plugin reported. It also names the
+    /// session's write journal.
     pub harness_session_id: Option<String>,
+    /// The chat's name when the session launched. The chat is renamed to the
+    /// terminal's title only while it still has this name.
+    pub name_at_launch: Option<String>,
+    /// Where the session's write journal is read from. `None` when the state
+    /// directory cannot be resolved: no list is recorded.
+    pub journal: Option<SessionJournal>,
 }
 
 /// Record the end of a session on its existing `ai-chat-pty` node.
@@ -115,18 +131,15 @@ pub struct CompletedSession {
 /// ends (a rename, say), so a version conflict is an ordinary race and is
 /// retried against the fresh version rather than dropping the write.
 ///
-/// The summary is a second write. Deriving it takes a model seconds, and
-/// waits for that model to be idle, and the session must not read as running
-/// for that long. So the session's end is recorded first, and the summary
-/// follows when `summarizer` produces one. By then the node may have hosted
-/// another session, so the summary is written only while the node still
-/// describes this one.
+/// The session's end is recorded first, so the session never reads as running
+/// while the rest is done. The rename and the list of what the session wrote
+/// follow, and a failure of either is logged and costs the session's end
+/// nothing.
 pub async fn finalize_capture(
     session: &CompletedSession,
     capture: &SessionCapture,
     node_service: &Arc<CoreNodeService>,
     config: &CaptureConfig,
-    summarizer: &dyn SessionSummarizer,
 ) -> anyhow::Result<Option<String>> {
     let Some(node_id) = session.node_id.as_deref() else {
         tracing::warn!(
@@ -149,53 +162,154 @@ pub async fn finalize_capture(
         "session end: wrote ai-chat-pty node"
     );
 
-    if saves_summary(config) {
-        if let Some(summary) = summarizer.summarize(&capture.plain_text()).await {
-            let written = write_at_current_version(
-                node_service,
-                node_id,
-                json!({ "summary": summary }),
-                || async {
-                    let node = terminal_chat(node_service, node_id).await?;
-                    Ok(still_describes(&node, session).then_some(node.version))
-                },
-            )
-            .await?;
-            if !written {
-                tracing::debug!(
-                    session_id = %session.id,
-                    node_id = %node_id,
-                    "session end: the node has moved on to another session, summary dropped"
-                );
-            }
-        }
+    if let Err(error) = rename_to_terminal_title(session, capture, node_service, node_id).await {
+        tracing::warn!(
+            session_id = %session.id,
+            node_id = %node_id,
+            error = %error,
+            "session end: failed to rename the chat to the terminal's title (non-fatal)"
+        );
+    }
+    if let Err(error) = record_session_writes(session, node_service, node_id).await {
+        tracing::warn!(
+            session_id = %session.id,
+            node_id = %node_id,
+            error = %error,
+            "session end: failed to list what the session wrote (non-fatal)"
+        );
     }
     Ok(Some(node_id.to_string()))
 }
 
-/// Whether `node` still shows the end of `session`: it is `ended`, at the
-/// moment this session ended. A session launched on the node since has
-/// marked it `active`, and one that also ended has moved `last_active`.
-fn still_describes(node: &nodespace_core::models::Node, session: &CompletedSession) -> bool {
-    let field = |declaring: CoreNodeType, name: &str| {
-        node.properties
-            .get(declaring.as_str())
-            .and_then(|bucket| bucket.get(name))
-            .and_then(|value| value.as_str())
-            .map(str::to_string)
-    };
-    field(CoreNodeType::AiChatPty, "session_status").as_deref()
-        == Some(AiChatSessionStatus::Ended.as_str())
-        && field(CoreNodeType::AiChat, "last_active") == Some(session.ended_at.to_rfc3339())
+/// The name a terminal title gives a chat: the title without the status glyph
+/// or symbols an agent puts before it, and without surrounding whitespace.
+/// `None` when nothing is left.
+fn name_from_title(title: &str) -> Option<String> {
+    let name = title
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim_end();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Whether capture saves a summary of the session.
-fn saves_summary(config: &CaptureConfig) -> bool {
-    config.enabled
-        && matches!(
-            config.content,
-            CaptureContent::Summary | CaptureContent::Full
-        )
+/// Rename the chat to the title its agent gave the terminal.
+///
+/// The chat is left alone when the session set no title, when the title is
+/// empty once cleaned, or when the chat's name is no longer the one it had at
+/// launch: a name someone typed while the session ran is theirs.
+async fn rename_to_terminal_title(
+    session: &CompletedSession,
+    capture: &SessionCapture,
+    node_service: &Arc<CoreNodeService>,
+    node_id: &str,
+) -> anyhow::Result<()> {
+    let Some(name) = capture.title().and_then(name_from_title) else {
+        return Ok(());
+    };
+    let Some(name_at_launch) = session.name_at_launch.as_deref() else {
+        return Ok(());
+    };
+    let renamed = write_update_at_current_version(
+        node_service,
+        node_id,
+        NodeUpdate::new().with_content(name),
+        || async {
+            let node = terminal_chat(node_service, node_id).await?;
+            Ok((node.content == name_at_launch).then_some(node.version))
+        },
+    )
+    .await?;
+    if !renamed {
+        tracing::debug!(
+            session_id = %session.id,
+            node_id = %node_id,
+            "session end: the chat was renamed while the session ran, its name is kept"
+        );
+    }
+    Ok(())
+}
+
+/// Record a `wrote` edge from the chat to each node of its database the
+/// session wrote, from the session's write journal, and remove the journal.
+///
+/// A node the session wrote and that no longer exists is left out, and so is
+/// the chat itself. A session with no reported conversation id has no journal
+/// to read, and a journal that cannot be read records nothing: neither is an
+/// error, since the list is a convenience on top of the session's end.
+async fn record_session_writes(
+    session: &CompletedSession,
+    node_service: &Arc<CoreNodeService>,
+    chat_id: &str,
+) -> anyhow::Result<()> {
+    let (Some(journal), Some(conversation)) =
+        (&session.journal, session.harness_session_id.as_deref())
+    else {
+        return Ok(());
+    };
+    let Some(path) = journal_path(&journal.dir, conversation) else {
+        return Ok(());
+    };
+    let writes = read_writes(&path, &journal.database);
+    // Read once: whatever it held is now the chat's list, or was unreadable.
+    if let Err(error) = std::fs::remove_file(&path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::debug!(path = %path.display(), %error, "session end: could not remove the write journal");
+        }
+    }
+    let writes = match writes {
+        Ok(writes) => writes,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "session end: the write journal cannot be read, no list recorded");
+            return Ok(());
+        }
+    };
+
+    for write in writes.iter().filter(|write| write.node_id != chat_id) {
+        if node_service.get_node(&write.node_id).await?.is_none() {
+            continue;
+        }
+        let action = if write.created {
+            AI_CHAT_PTY_WROTE_CREATED
+        } else {
+            AI_CHAT_PTY_WROTE_CHANGED
+        };
+        node_service
+            .create_relationship(
+                chat_id,
+                AI_CHAT_WROTE,
+                &write.node_id,
+                json!({ AI_CHAT_PTY_WROTE_ACTION: action }),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+/// Remove the list of what the chat's previous session wrote: a new session on
+/// the chat starts a new list. Does nothing for a node that is not a terminal
+/// chat. Errors are returned for the caller to log; a launch does not fail
+/// for them.
+pub async fn clear_session_writes(
+    node_service: &Arc<CoreNodeService>,
+    chat_id: &str,
+) -> anyhow::Result<()> {
+    let Some(node) = node_service.get_node(chat_id).await? else {
+        return Ok(());
+    };
+    if !node_service
+        .type_is_a(&node.node_type, CoreNodeType::AiChatPty)
+        .await?
+    {
+        return Ok(());
+    }
+    for written in node_service
+        .get_related_nodes(chat_id, AI_CHAT_WROTE, "out")
+        .await?
+    {
+        node_service
+            .delete_relationship(chat_id, AI_CHAT_WROTE, &written.id)
+            .await?;
+    }
+    Ok(())
 }
 
 /// The terminal chat as stored now, whose version the validated update
@@ -238,6 +352,26 @@ pub(crate) async fn write_at_current_version<F, Fut>(
     node_service: &Arc<CoreNodeService>,
     node_id: &str,
     properties: serde_json::Value,
+    read_version: F,
+) -> anyhow::Result<bool>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = anyhow::Result<Option<i64>>>,
+{
+    write_update_at_current_version(
+        node_service,
+        node_id,
+        NodeUpdate::new().with_properties(properties),
+        read_version,
+    )
+    .await
+}
+
+/// [`write_at_current_version`] for any update, not only one of properties.
+async fn write_update_at_current_version<F, Fut>(
+    node_service: &Arc<CoreNodeService>,
+    node_id: &str,
+    update: NodeUpdate,
     mut read_version: F,
 ) -> anyhow::Result<bool>
 where
@@ -248,7 +382,7 @@ where
         let Some(version) = read_version().await? else {
             return Ok(false);
         };
-        let update = NodeUpdate::new().with_properties(properties.clone());
+        let update = update.clone();
         // Session end records `last_active`, `exit_code`, `session_id`,
         // `summary` and `transcript`: system fields this service alone writes.
         match node_service
@@ -292,8 +426,8 @@ where
 ///   the harness's id for the conversation, when the harness left one.
 /// - The transcript, the raw scrollback, is kept only when capture is enabled
 ///   at the `full` level.
-/// - The summary is always cleared here. When capture saves one, it is
-///   derived afterwards (see [`finalize_capture`]).
+/// - The summary is always cleared here: a terminal chat has none, and a
+///   session that left one would show it against another's exit code.
 ///
 /// When the session started and ended are the node's own `created_at` and
 /// `last_active`, and who ran it is the node's `agent`, set when the session
@@ -323,11 +457,13 @@ mod tests {
     use nodespace_agent::pty::OutputChunk;
     use nodespace_core::models::AiChatPtyNode;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
 
     /// The id a harness gave its conversation, as opposed to the PTY
     /// session's (`Uuid::nil()` in these tests).
     const HARNESS_SESSION_ID: &str = "0c5a8c1e-7d0b-4b5e-9f3a-2f1d6f0f8a01";
+
+    /// The name `create_chat` gives a chat, and so the one it has at launch.
+    const LAUNCH_NAME: &str = "Terminal session";
 
     fn make_session() -> CompletedSession {
         let ts = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
@@ -340,42 +476,8 @@ mod tests {
                 success: true,
             },
             harness_session_id: Some(HARNESS_SESSION_ID.to_string()),
-        }
-    }
-
-    /// A summarizer that answers with a fixed summary (or none) and records
-    /// the text it was asked to summarize.
-    struct RecordingSummarizer {
-        summary: Option<&'static str>,
-        asked: Mutex<Vec<String>>,
-    }
-
-    impl RecordingSummarizer {
-        fn answering(summary: &'static str) -> Self {
-            Self {
-                summary: Some(summary),
-                asked: Mutex::new(Vec::new()),
-            }
-        }
-
-        /// No summarizer is available on this machine.
-        fn unavailable() -> Self {
-            Self {
-                summary: None,
-                asked: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn asked(&self) -> Vec<String> {
-            self.asked.lock().unwrap().clone()
-        }
-    }
-
-    #[async_trait]
-    impl SessionSummarizer for RecordingSummarizer {
-        async fn summarize(&self, plain_text: &str) -> Option<String> {
-            self.asked.lock().unwrap().push(plain_text.to_string());
-            self.summary.map(str::to_string)
+            name_at_launch: Some(LAUNCH_NAME.to_string()),
+            journal: None,
         }
     }
 
@@ -430,11 +532,68 @@ mod tests {
         node_service
             .create_node(nodespace_core::models::Node::new(
                 node_type.to_string(),
-                "Terminal session".to_string(),
+                LAUNCH_NAME.to_string(),
                 json!({ "agent": agent }),
             ))
             .await
             .unwrap()
+    }
+
+    async fn chat(node_service: &Arc<CoreNodeService>, node_id: &str) -> AiChatPtyNode {
+        AiChatPtyNode::from_node(node_service.get_node(node_id).await.unwrap().unwrap()).unwrap()
+    }
+
+    /// A session on `node_id` with a journal in `dir` for database `db-1`.
+    fn journaled_session(node_id: &str, dir: &tempfile::TempDir) -> CompletedSession {
+        let mut session = make_session();
+        session.node_id = Some(node_id.to_string());
+        session.journal = Some(SessionJournal {
+            dir: dir.path().to_path_buf(),
+            database: "db-1".to_string(),
+        });
+        session
+    }
+
+    /// The journal the CLI would have kept for the session, one line per write.
+    fn write_journal(dir: &tempfile::TempDir, entries: &[(&str, &str, i64)]) {
+        let lines: Vec<String> = entries
+            .iter()
+            .map(|(node_id, database, version)| {
+                json!({ "node_id": node_id, "database": database, "version": version }).to_string()
+            })
+            .collect();
+        std::fs::write(
+            journal_path(dir.path(), HARNESS_SESSION_ID).unwrap(),
+            lines.join("\n"),
+        )
+        .unwrap();
+    }
+
+    async fn text_node(node_service: &Arc<CoreNodeService>, content: &str) -> String {
+        node_service
+            .create_node(nodespace_core::models::Node::new(
+                "text".to_string(),
+                content.to_string(),
+                json!({}),
+            ))
+            .await
+            .unwrap()
+    }
+
+    /// What the chat lists, as `(node id, action)` sorted by node id.
+    async fn listed(node_service: &Arc<CoreNodeService>, chat_id: &str) -> Vec<(String, String)> {
+        let mut listed: Vec<(String, String)> = node_service
+            .get_related_nodes_with_edges(chat_id, AI_CHAT_WROTE, "out")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(node, edge)| {
+                let action = edge["action"].as_str().unwrap().to_string();
+                (node.id, action)
+            })
+            .collect();
+        listed.sort();
+        listed
     }
 
     /// The whole write, with capture off and at each content level: bare
@@ -465,8 +624,7 @@ mod tests {
                     "transcript"
                 ]
             );
-            // The summary is derived after this write, never taken from the
-            // output: here it is only cleared.
+            // A terminal chat has no summary: the write only clears one.
             assert_eq!(properties["summary"], serde_json::Value::Null);
         }
 
@@ -533,14 +691,12 @@ mod tests {
         let mut session = make_session();
         session.node_id = Some(node_id.clone());
         let capture = make_capture_with("hello world");
-        let summarizer = RecordingSummarizer::answering("Greeted the world.");
 
         let backfilled = finalize_capture(
             &session,
             &capture,
             &node_service,
             &capturing(CaptureContent::Full),
-            &summarizer,
         )
         .await
         .expect("the backfill must be accepted");
@@ -565,7 +721,7 @@ mod tests {
             node.properties["ai-chat"],
             json!({
                 "agent": "claude-code",
-                "summary": "Greeted the world.",
+                "summary": null,
                 "last_active": session.ended_at.to_rfc3339()
             })
         );
@@ -573,162 +729,9 @@ mod tests {
         let chat = AiChatPtyNode::from_node(node).unwrap();
         assert_eq!(chat.session_status, AiChatSessionStatus::Ended);
         assert_eq!(chat.base.agent, "claude-code", "set at launch, and kept");
-        assert_eq!(chat.base.summary.as_deref(), Some("Greeted the world."));
+        assert_eq!(chat.base.summary, None);
         assert_eq!(chat.session_id.as_deref(), Some(HARNESS_SESSION_ID));
         assert_eq!(chat.exit_code, Some(0));
-    }
-
-    /// The summary is derived from what a reader of the terminal saw: the
-    /// summarizer is handed no escape sequence, and the stored summary holds
-    /// none. The transcript, which stays on the machine, keeps the stream as
-    /// it was.
-    #[tokio::test]
-    async fn the_summary_of_a_session_with_escape_sequences_holds_none() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let node_service = test_node_service(&tmp).await;
-        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
-
-        let mut session = make_session();
-        session.node_id = Some(node_id.clone());
-        let raw = "\x1b]0;claude\x07\x1b[1;32mEdited parser.rs\x1b[0m\r\n\x1b[2K\x1b[1A\x1b[38;5;208mAll 42 tests pass\x1b[0m\r\n";
-        let summarizer = RecordingSummarizer::answering("Fixed the parser; its tests pass.");
-
-        finalize_capture(
-            &session,
-            &make_capture_with(raw),
-            &node_service,
-            &capturing(CaptureContent::Full),
-            &summarizer,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(summarizer.asked(), ["Edited parser.rs\nAll 42 tests pass"]);
-        let chat =
-            AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                .unwrap();
-        let summary = chat.base.summary.expect("a summary");
-        assert_eq!(summary, "Fixed the parser; its tests pass.");
-        assert_eq!(chat.transcript.as_deref(), Some(raw));
-    }
-
-    /// A long session overflows the capture buffer, which then starts at an
-    /// arbitrary point in the stream: here, inside a colour sequence. Nothing
-    /// of that fragment reaches the summarizer.
-    #[tokio::test]
-    async fn the_summary_of_a_session_that_overflowed_the_buffer_holds_no_fragment() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let node_service = test_node_service(&tmp).await;
-        let node_id = create_chat(&node_service, "ai-chat-pty", "codex").await;
-
-        let mut session = make_session();
-        session.node_id = Some(node_id.clone());
-        let mut capture = SessionCapture::with_max_bytes(64);
-        for data in [
-            &b"the start of the session, long gone\r\n\x1b[3"[..],
-            &b"8;5;208mtail of a line\x1b[0m\r\n"[..],
-            &b"\x1b[32mTests pass\x1b[0m\r\n"[..],
-        ] {
-            capture.push(OutputChunk {
-                data: data.to_vec(),
-                timestamp: Utc::now(),
-            });
-        }
-        assert!(capture.overflowed());
-        let summarizer = RecordingSummarizer::answering("The tests pass.");
-
-        finalize_capture(
-            &session,
-            &capture,
-            &node_service,
-            &capturing(CaptureContent::Summary),
-            &summarizer,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(summarizer.asked(), ["Tests pass"]);
-        let chat =
-            AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                .unwrap();
-        assert_eq!(chat.base.summary.as_deref(), Some("The tests pass."));
-        assert_eq!(
-            chat.transcript, None,
-            "the summary level saves no transcript"
-        );
-    }
-
-    /// With no summarizer on the machine the chat has no summary: never the
-    /// session's output in its place, and not the summary a previous session
-    /// on the same node left.
-    #[tokio::test]
-    async fn without_a_summarizer_the_chat_has_no_summary() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let node_service = test_node_service(&tmp).await;
-        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
-
-        let mut session = make_session();
-        session.node_id = Some(node_id.clone());
-        finalize_capture(
-            &session,
-            &make_capture_with("first session"),
-            &node_service,
-            &capturing(CaptureContent::Summary),
-            &RecordingSummarizer::answering("The first session."),
-        )
-        .await
-        .unwrap();
-
-        finalize_capture(
-            &session,
-            &make_capture_with("\x1b[31msecond session\x1b[0m"),
-            &node_service,
-            &capturing(CaptureContent::Summary),
-            &RecordingSummarizer::unavailable(),
-        )
-        .await
-        .unwrap();
-
-        // A cleared field is stored null and read as absent.
-        let node = node_service.get_node(&node_id).await.unwrap().unwrap();
-        assert_eq!(
-            node.properties["ai-chat"]["summary"],
-            serde_json::Value::Null
-        );
-        let typed = nodespace_core::models::node_to_typed_value(node.clone()).unwrap();
-        assert!(typed.get("summary").is_none(), "{typed}");
-        assert_eq!(AiChatPtyNode::from_node(node).unwrap().base.summary, None);
-    }
-
-    /// Below the summary level nothing is summarized: the summarizer is not
-    /// asked, and the session's output goes nowhere.
-    #[tokio::test]
-    async fn a_session_is_not_summarized_below_the_summary_level() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let node_service = test_node_service(&tmp).await;
-
-        for config in [not_capturing(), capturing(CaptureContent::MetadataOnly)] {
-            let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
-            let mut session = make_session();
-            session.node_id = Some(node_id.clone());
-            let summarizer = RecordingSummarizer::answering("Should not be asked.");
-
-            finalize_capture(
-                &session,
-                &make_capture_with("some output"),
-                &node_service,
-                &config,
-                &summarizer,
-            )
-            .await
-            .unwrap();
-
-            assert!(summarizer.asked().is_empty());
-            let chat =
-                AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                    .unwrap();
-            assert_eq!(chat.base.summary, None);
-        }
     }
 
     /// The field the harness's session id is stored in never leaves the
@@ -759,7 +762,6 @@ mod tests {
                     &SessionCapture::new(),
                     &node_service,
                     &not_capturing(),
-                    &RecordingSummarizer::unavailable(),
                 )
                 .await
                 .unwrap();
@@ -805,7 +807,6 @@ mod tests {
             &make_capture_with("secret output"),
             &node_service,
             &not_capturing(),
-            &RecordingSummarizer::unavailable(),
         )
         .await
         .unwrap();
@@ -829,7 +830,8 @@ mod tests {
 
     /// A node hosts one session after another. A session that saves no
     /// content leaves none on the node: not its own, and not what the session
-    /// before it saved, which would read as this session's.
+    /// before it saved, which would read as this session's. A terminal chat
+    /// has no summary, so one an earlier build left is cleared too.
     #[tokio::test]
     async fn a_session_that_saves_no_content_clears_the_previous_sessions() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -849,122 +851,39 @@ mod tests {
                 &make_capture_with("first session"),
                 &node_service,
                 &capturing(CaptureContent::Full),
-                &RecordingSummarizer::answering("The first session."),
             )
             .await
             .unwrap();
-            let first =
-                AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                    .unwrap();
+            let version = node_service
+                .get_node(&node_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .version;
+            // What an earlier build's summary pass left behind.
+            node_service
+                .maintaining_system_fields(node_service.update_node(
+                    &node_id,
+                    version,
+                    NodeUpdate::new().with_properties(json!({ "summary": "An old summary." })),
+                ))
+                .await
+                .unwrap();
+            let first = chat(&node_service, &node_id).await;
             assert_eq!(first.transcript.as_deref(), Some("first session"));
-            assert_eq!(first.base.summary.as_deref(), Some("The first session."));
+            assert_eq!(first.base.summary.as_deref(), Some("An old summary."));
 
             finalize_capture(
                 &session,
                 &make_capture_with("second session"),
                 &node_service,
                 &config,
-                &RecordingSummarizer::unavailable(),
             )
             .await
             .unwrap();
-            let second =
-                AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                    .unwrap();
+            let second = chat(&node_service, &node_id).await;
             assert_eq!(second.transcript, None, "{config:?}");
             assert_eq!(second.base.summary, None, "{config:?}");
-        }
-    }
-
-    /// Deriving a summary takes a while, and the node can host another
-    /// session in the meantime. The first session's summary is then dropped:
-    /// written late, it would sit beside the second session's id, exit code
-    /// and transcript.
-    #[tokio::test]
-    async fn a_summary_that_arrives_after_the_next_session_is_dropped() {
-        /// A summarizer that, while it works, sees another session start (or
-        /// start and end) on the same node.
-        struct Overtaken {
-            node_service: Arc<CoreNodeService>,
-            node_id: String,
-            next_session_ends: bool,
-        }
-
-        #[async_trait]
-        impl SessionSummarizer for Overtaken {
-            async fn summarize(&self, _plain_text: &str) -> Option<String> {
-                // What the viewer writes when it launches a session.
-                let version = self
-                    .node_service
-                    .get_node(&self.node_id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .version;
-                self.node_service
-                    .update_node(
-                        &self.node_id,
-                        version,
-                        NodeUpdate::new().with_properties(json!({ "session_status": "active" })),
-                    )
-                    .await
-                    .unwrap();
-
-                if self.next_session_ends {
-                    let mut next = make_session();
-                    next.node_id = Some(self.node_id.clone());
-                    next.ended_at += chrono::Duration::minutes(10);
-                    next.exit_status = ExitStatus {
-                        code: 2,
-                        success: false,
-                    };
-                    finalize_capture(
-                        &next,
-                        &make_capture_with("second session"),
-                        &self.node_service,
-                        &capturing(CaptureContent::Full),
-                        &RecordingSummarizer::unavailable(),
-                    )
-                    .await
-                    .unwrap();
-                }
-                Some("The first session.".to_string())
-            }
-        }
-
-        let tmp = tempfile::TempDir::new().unwrap();
-        let node_service = test_node_service(&tmp).await;
-
-        for next_session_ends in [false, true] {
-            let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
-            let mut first = make_session();
-            first.node_id = Some(node_id.clone());
-
-            finalize_capture(
-                &first,
-                &make_capture_with("first session"),
-                &node_service,
-                &capturing(CaptureContent::Summary),
-                &Overtaken {
-                    node_service: node_service.clone(),
-                    node_id: node_id.clone(),
-                    next_session_ends,
-                },
-            )
-            .await
-            .expect("dropping the summary is not a failure");
-
-            let chat =
-                AiChatPtyNode::from_node(node_service.get_node(&node_id).await.unwrap().unwrap())
-                    .unwrap();
-            assert_eq!(chat.base.summary, None, "ends: {next_session_ends}");
-            if next_session_ends {
-                assert_eq!(chat.session_status, AiChatSessionStatus::Ended);
-                assert_eq!(chat.exit_code, Some(2));
-                assert_eq!(chat.transcript.as_deref(), Some("second session"));
-            } else {
-                assert_eq!(chat.session_status, AiChatSessionStatus::Active);
-            }
         }
     }
 
@@ -1002,7 +921,6 @@ mod tests {
                 &SessionCapture::new(),
                 &node_service,
                 &not_capturing(),
-                &RecordingSummarizer::unavailable(),
             )
             .await
             .expect_err("only a terminal chat is written");
@@ -1040,7 +958,6 @@ mod tests {
             &SessionCapture::new(),
             &node_service,
             &not_capturing(),
-            &RecordingSummarizer::unavailable(),
         )
         .await
         .expect("a subtype of the terminal chat is a terminal chat");
@@ -1117,10 +1034,321 @@ mod tests {
             &SessionCapture::new(),
             &node_service,
             &capturing(CaptureContent::Full),
-            &RecordingSummarizer::unavailable(),
         )
         .await
         .unwrap();
         assert_eq!(result, None);
+    }
+
+    /// The name is the title without the status glyph or symbols before it.
+    #[test]
+    fn a_title_names_the_chat_without_leading_symbols_or_whitespace() {
+        assert_eq!(
+            name_from_title("\u{2733} Fix the parser"),
+            Some("Fix the parser".to_string())
+        );
+        assert_eq!(
+            name_from_title("  \u{280b} \u{2014} Fix the parser \t"),
+            Some("Fix the parser".to_string())
+        );
+        assert_eq!(
+            name_from_title("Claude Code"),
+            Some("Claude Code".to_string())
+        );
+        assert_eq!(name_from_title("\u{2733}  "), None);
+        assert_eq!(name_from_title(""), None);
+    }
+
+    fn capture_titled(title: &str) -> SessionCapture {
+        make_capture_with(&format!("\x1b]0;{title}\x07some output"))
+    }
+
+    /// At the session's end the chat is renamed to the trimmed title.
+    #[tokio::test]
+    async fn the_chat_is_renamed_to_the_terminal_title_when_the_session_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let mut session = make_session();
+        session.node_id = Some(node_id.clone());
+
+        finalize_capture(
+            &session,
+            &capture_titled("\u{2733} Fix the parser "),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+
+        let node = node_service.get_node(&node_id).await.unwrap().unwrap();
+        assert_eq!(node.content, "Fix the parser");
+        assert_eq!(node.properties["ai-chat-pty"]["session_status"], "ended");
+    }
+
+    /// A session that set no title, an empty one, or one of only symbols
+    /// leaves the name as it was.
+    #[tokio::test]
+    async fn a_session_that_set_no_usable_title_leaves_the_name() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+
+        for capture in [
+            make_capture_with("no title at all"),
+            capture_titled(""),
+            capture_titled("   "),
+            capture_titled("\u{2733}"),
+        ] {
+            let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+            let mut session = make_session();
+            session.node_id = Some(node_id.clone());
+
+            finalize_capture(&session, &capture, &node_service, &not_capturing())
+                .await
+                .unwrap();
+
+            let node = node_service.get_node(&node_id).await.unwrap().unwrap();
+            assert_eq!(node.content, LAUNCH_NAME);
+            assert_eq!(node.properties["ai-chat-pty"]["session_status"], "ended");
+        }
+    }
+
+    /// A chat renamed while its session ran keeps the new name, and a chat
+    /// whose launch name is unknown is not renamed at all.
+    #[tokio::test]
+    async fn a_chat_renamed_while_its_session_ran_keeps_the_new_name() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let version = node_service
+            .get_node(&node_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        node_service
+            .update_node(
+                &node_id,
+                version,
+                NodeUpdate::new().with_content("My own name".to_string()),
+            )
+            .await
+            .unwrap();
+        let mut session = make_session();
+        session.node_id = Some(node_id.clone());
+
+        finalize_capture(
+            &session,
+            &capture_titled("Fix the parser"),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+
+        let node = node_service.get_node(&node_id).await.unwrap().unwrap();
+        assert_eq!(node.content, "My own name");
+        assert_eq!(node.properties["ai-chat-pty"]["session_status"], "ended");
+
+        let other = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let mut unknown = make_session();
+        unknown.node_id = Some(other.clone());
+        unknown.name_at_launch = None;
+        finalize_capture(
+            &unknown,
+            &capture_titled("Fix the parser"),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            node_service
+                .get_node(&other)
+                .await
+                .unwrap()
+                .unwrap()
+                .content,
+            LAUNCH_NAME
+        );
+    }
+
+    /// The chat lists each node of its database the session wrote, once, as
+    /// created when the session wrote its first version and as changed
+    /// otherwise, and the journal is removed once read.
+    #[tokio::test]
+    async fn the_chat_lists_what_its_session_created_and_changed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let journals = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let made = text_node(&node_service, "Made by the session").await;
+        let edited = text_node(&node_service, "Edited by the session").await;
+        let elsewhere = text_node(&node_service, "In another database").await;
+        // A node written several times: created, then changed twice. Another
+        // changed twice. One that belongs to another database.
+        write_journal(
+            &journals,
+            &[
+                (&made, "db-1", 1),
+                (&edited, "db-1", 5),
+                (&made, "db-1", 2),
+                (&edited, "db-1", 6),
+                (&made, "db-1", 3),
+                (&elsewhere, "db-2", 1),
+            ],
+        );
+
+        finalize_capture(
+            &journaled_session(&node_id, &journals),
+            &SessionCapture::new(),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+
+        let mut expected = vec![
+            (made.clone(), "created".to_string()),
+            (edited.clone(), "changed".to_string()),
+        ];
+        expected.sort();
+        assert_eq!(listed(&node_service, &node_id).await, expected);
+        assert!(
+            !journal_path(journals.path(), HARNESS_SESSION_ID)
+                .unwrap()
+                .exists(),
+            "the daemon removes the journal after reading it"
+        );
+        // The list is not a reference from the node: its own view has no
+        // mention of the chat.
+        assert_eq!(
+            node_service.get_mentioned_by(&made).await.unwrap(),
+            [] as [String; 0]
+        );
+        assert_eq!(
+            chat(&node_service, &node_id).await.session_status,
+            AiChatSessionStatus::Ended
+        );
+    }
+
+    /// A node the session created and then deleted is not listed, nor is the
+    /// chat itself if the session wrote it.
+    #[tokio::test]
+    async fn a_node_the_session_deleted_and_the_chat_itself_are_not_listed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let journals = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let kept = text_node(&node_service, "Kept").await;
+        let doomed = text_node(&node_service, "Created then deleted").await;
+        let version = node_service
+            .get_node(&doomed)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        node_service.delete_node(&doomed, version).await.unwrap();
+        write_journal(
+            &journals,
+            &[
+                (&doomed, "db-1", 1),
+                (&kept, "db-1", 1),
+                (&node_id, "db-1", 2),
+                ("not-a-node-at-all", "db-1", 1),
+            ],
+        );
+
+        finalize_capture(
+            &journaled_session(&node_id, &journals),
+            &SessionCapture::new(),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            listed(&node_service, &node_id).await,
+            [(kept, "created".to_string())]
+        );
+    }
+
+    /// A session with no reported conversation id, no journal, or a journal
+    /// that cannot be read records no list, and still records its end.
+    #[tokio::test]
+    async fn a_session_without_a_readable_journal_records_no_list_and_still_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let written = text_node(&node_service, "Written").await;
+
+        for case in ["no conversation id", "no journal", "unreadable journal"] {
+            let journals = tempfile::TempDir::new().unwrap();
+            let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+            let mut session = journaled_session(&node_id, &journals);
+            match case {
+                "no conversation id" => {
+                    write_journal(&journals, &[(&written, "db-1", 1)]);
+                    session.harness_session_id = None;
+                }
+                "no journal" => {}
+                _ => {
+                    // A directory where the file would be.
+                    std::fs::create_dir(journal_path(journals.path(), HARNESS_SESSION_ID).unwrap())
+                        .unwrap();
+                }
+            }
+
+            let result = finalize_capture(
+                &session,
+                &SessionCapture::new(),
+                &node_service,
+                &not_capturing(),
+            )
+            .await;
+
+            assert_eq!(result.unwrap().as_deref(), Some(node_id.as_str()), "{case}");
+            assert_eq!(listed(&node_service, &node_id).await, [], "{case}");
+            assert_eq!(
+                chat(&node_service, &node_id).await.session_status,
+                AiChatSessionStatus::Ended,
+                "{case}"
+            );
+        }
+    }
+
+    /// A new session on the chat starts a new list: launching removes the
+    /// previous one, and only on a terminal chat.
+    #[tokio::test]
+    async fn launching_a_session_on_a_chat_removes_its_previous_list() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let journals = tempfile::TempDir::new().unwrap();
+        let node_service = test_node_service(&tmp).await;
+        let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
+        let earlier = text_node(&node_service, "Written by the first session").await;
+        write_journal(&journals, &[(&earlier, "db-1", 1)]);
+        finalize_capture(
+            &journaled_session(&node_id, &journals),
+            &SessionCapture::new(),
+            &node_service,
+            &not_capturing(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed(&node_service, &node_id).await.len(), 1);
+
+        clear_session_writes(&node_service, &node_id).await.unwrap();
+
+        assert_eq!(listed(&node_service, &node_id).await, []);
+        assert!(
+            node_service.get_node(&earlier).await.unwrap().is_some(),
+            "only the list goes, not the nodes it names"
+        );
+        // Nothing to clear, and a node that is not a terminal chat, are fine.
+        clear_session_writes(&node_service, &node_id).await.unwrap();
+        clear_session_writes(&node_service, &earlier).await.unwrap();
+        clear_session_writes(&node_service, "no-such-node")
+            .await
+            .unwrap();
     }
 }

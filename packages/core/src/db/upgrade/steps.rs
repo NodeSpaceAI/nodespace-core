@@ -20,7 +20,7 @@
 use anyhow::{Context, Result};
 use futures::future::BoxFuture;
 
-use crate::models::{AI_CHAT_ACP_PROJECT, AI_CHAT_ACP_TASK};
+use crate::models::{AI_CHAT_ACP_PROJECT, AI_CHAT_ACP_TASK, AI_CHAT_WROTE};
 use crate::shape_record::change_log::StepRef;
 
 /// What a step returns when it runs: the number of rows it changed, for the
@@ -48,34 +48,38 @@ pub const STEPS: &[Step] = &[Step {
         "task-needs-input-status",
         "acp-chat-project-link",
         "acp-chat-task-link",
+        "terminal-chat-wrote-link",
     ],
     run: level_three,
 }];
 
-/// Level 3: the five `migrate` changes the release after 0.3.17 ships, one
+/// Level 3: the six `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
 fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
     Box::pin(async move {
         let declared = declare_skill_replacement(conn).await?;
         let replies = replies_become_comments(conn).await?;
         let needs_input = add_task_needs_input(conn).await?;
-        let acp_project = declare_acp_chat_relationship(conn, AI_CHAT_ACP_PROJECT).await?;
-        let acp_task = declare_acp_chat_relationship(conn, AI_CHAT_ACP_TASK).await?;
-        Ok(declared + replies + needs_input + acp_project + acp_task)
+        let acp_project =
+            declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_PROJECT).await?;
+        let acp_task = declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_TASK).await?;
+        let terminal_wrote = declare_chat_relationship(conn, "ai-chat-pty", AI_CHAT_WROTE).await?;
+        Ok(declared + replies + needs_input + acp_project + acp_task + terminal_wrote)
     })
 }
 
-/// Level 3: declare the `relationship_name` (`project` or `task`) on the
-/// stored `ai-chat-acp` schema. No chat holds such an edge yet, so no other
-/// row changes.
-async fn declare_acp_chat_relationship(
+/// Level 3: declare `relationship_name` (the ACP chat's `project` or `task`,
+/// the terminal chat's `wrote`) on the stored chat schema `schema_id`. No chat
+/// holds such an edge yet, so no other row changes.
+async fn declare_chat_relationship(
     conn: &libsql::Connection,
+    schema_id: &str,
     relationship_name: &str,
 ) -> Result<u64> {
     let schemas = crate::models::core_schemas::get_core_schemas();
-    let project = schemas
+    let relationship = schemas
         .iter()
-        .find(|schema| schema.envelope.id == "ai-chat-acp")
+        .find(|schema| schema.envelope.id == schema_id)
         .and_then(|schema| {
             schema
                 .relationships
@@ -83,10 +87,10 @@ async fn declare_acp_chat_relationship(
                 .find(|rel| rel.name == relationship_name)
         })
         .with_context(|| {
-            format!("the core ai-chat-acp schema declares no '{relationship_name}'")
+            format!("the core {schema_id} schema declares no '{relationship_name}'")
         })?;
     let now = chrono::Utc::now().to_rfc3339();
-    declare_core_relationship(conn, "ai-chat-acp", project, &now).await
+    declare_core_relationship(conn, schema_id, relationship, &now).await
 }
 
 /// Insert the declaration row of `relationship` on the stored core schema

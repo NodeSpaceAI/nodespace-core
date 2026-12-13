@@ -20,6 +20,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use clap::Subcommand;
+use nodespace_daemon::services::session_journal::{journal_path, journals_dir, EXTENSION};
 use serde_json::json;
 
 /// The variable that names the session whose journal a write is appended to.
@@ -35,8 +36,6 @@ const HARNESS_SESSION_ENVS: [&str; 2] = ["CODEX_THREAD_ID", "ANTIGRAVITY_CONVERS
 /// An entry is only read until the plugin next compares the item, so a live
 /// session that loses an old file loses nothing it still needs.
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
-
-const EXTENSION: &str = "jsonl";
 
 #[derive(Subcommand, Debug)]
 pub enum JournalAction {
@@ -68,25 +67,6 @@ fn session_name(var: impl Fn(&str) -> Option<String>) -> String {
         .filter_map(var)
         .find(|value| !value.is_empty())
         .unwrap_or_default()
-}
-
-fn journals_dir() -> Option<PathBuf> {
-    nodespace_daemon::nodespace_dir()
-        .ok()
-        .map(|dir| dir.join("journals"))
-}
-
-/// A session id is a file name: only the characters an id is made of.
-fn is_session_id(session: &str) -> bool {
-    !session.is_empty()
-        && session.len() <= 128
-        && session
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-fn journal_path(dir: &Path, session: &str) -> Option<PathBuf> {
-    is_session_id(session).then(|| dir.join(format!("{session}.{EXTENSION}")))
 }
 
 /// Removes `session`'s journal and the stale ones. Never fails.
@@ -228,14 +208,6 @@ mod tests {
         journal.record("n-1", 4);
 
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn a_session_id_cannot_name_a_path() {
-        for id in ["", "../x", "a/b", "a.b", &"x".repeat(129)] {
-            assert_eq!(journal_path(Path::new("/j"), id), None, "{id}");
-        }
-        assert!(journal_path(Path::new("/j"), "0a1b-2c_3d").is_some());
     }
 
     #[test]

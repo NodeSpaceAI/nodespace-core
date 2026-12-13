@@ -1362,7 +1362,13 @@ export const register: Register = (on, options) => {
   // compaction drops what the conversation held: both are read again at the
   // next prompt or system prompt, when the prompt cache is rebuilt anyway.
   on('session.end', async ($, e, next) => {
-    await endJournal($, e.sessionId)
+    // A session NodeSpace launched leaves its journal: the daemon reads it
+    // when the session's process exits, after this, and removes it itself.
+    const launched = await quietly(false, async () => Boolean((await read($, session))?.launch))
+
+    if (!launched) {
+      await endJournal($, e.sessionId)
+    }
 
     if (e.reason === 'clear') {
       await quietly(undefined, async () => {

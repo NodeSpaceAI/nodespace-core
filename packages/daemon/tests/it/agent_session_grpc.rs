@@ -22,7 +22,6 @@ use nodespace_daemon::nodespace::{
     ListSessionsRequest, ResizeRequest, StreamOutputRequest, TerminateSessionRequest,
     WriteInputRequest,
 };
-use nodespace_daemon::services::capture_service::SessionSummarizer;
 use nodespace_daemon::{AgentSessionHandler, AgentSessionServiceClient, AgentSessionServiceServer};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -33,16 +32,6 @@ use tonic::transport::Server;
 use tonic::Code;
 
 type Client = AgentSessionServiceClient<tonic::transport::Channel>;
-
-/// A daemon with no chat model loaded: no session gets a summary.
-struct NoSummarizer;
-
-#[tonic::async_trait]
-impl SessionSummarizer for NoSummarizer {
-    async fn summarize(&self, _plain_text: &str) -> Option<String> {
-        None
-    }
-}
 
 /// Bring up the agent-session gRPC server in-process and return a connected
 /// client plus the shared manager (so tests can seed sessions directly), the
@@ -61,7 +50,7 @@ async fn spawn_test_daemon() -> (Client, Arc<PtySessionManager>, oneshot::Sender
     let node_service = Arc::new(CoreNodeService::new(&mut store).await.expect("NodeService"));
 
     let manager = Arc::new(PtySessionManager::new());
-    let handler = AgentSessionHandler::new(manager.clone(), node_service, Arc::new(NoSummarizer));
+    let handler = AgentSessionHandler::new(manager.clone(), node_service);
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

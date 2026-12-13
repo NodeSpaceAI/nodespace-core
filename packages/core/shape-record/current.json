@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "f883f5627ce6b916a7e84f1811c8f8edf211236dfa8328c33749b38a147e87c2",
+  "hash": "fd84905f973b83bf1908a4b180afc19d220f3915968f6375d5c7325bd2e0cc38",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -1461,7 +1461,34 @@
       },
       "isCore": true,
       "name": "AI Chat (Terminal)",
-      "relationships": {},
+      "relationships": {
+        "wrote->/out": {
+          "cardinality": "many",
+          "description": "Nodes the session created or changed",
+          "direction": "out",
+          "edgeFields": [
+            {
+              "coreValues": [
+                {
+                  "label": "Created",
+                  "value": "created"
+                },
+                {
+                  "label": "Changed",
+                  "value": "changed"
+                }
+              ],
+              "description": "Whether the session created the node or changed one that already existed",
+              "name": "action",
+              "required": true,
+              "type": "enum"
+            }
+          ],
+          "name": "wrote",
+          "reverseCardinality": "many",
+          "reverseName": "written_by"
+        }
+      },
       "schemaVersion": 1
     },
     "checkbox": {

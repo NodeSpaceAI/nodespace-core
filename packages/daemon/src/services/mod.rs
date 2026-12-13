@@ -24,7 +24,7 @@ pub mod remote_confirmation;
 #[cfg(test)]
 pub(crate) mod required_extensions_tests;
 pub mod secret_service;
-pub mod terminal_summary;
+pub mod session_journal;
 
 pub use agent_session_service::AgentSessionHandler;
 pub use assembly::{

@@ -25,10 +25,22 @@ vi.mock('@tauri-apps/api/core', () =>
   mockTauriCore({ invoke: (...args: unknown[]) => mockInvoke(...args) })
 );
 
-// The projects the launch form offers come through the backend adapter.
+// The projects the launch form offers, and the nodes an ended session wrote,
+// come through the backend adapter.
 const mockQueryNodes = vi.fn();
+const mockGetNodeRelationships = vi.fn();
 vi.mock('$lib/services/backend-adapter', () => ({
-  backendAdapter: { queryNodes: (...args: unknown[]) => mockQueryNodes(...args) }
+  backendAdapter: {
+    queryNodes: (...args: unknown[]) => mockQueryNodes(...args),
+    getNodeRelationships: (...args: unknown[]) => mockGetNodeRelationships(...args)
+  }
+}));
+
+const mockNavigateInOtherPane = vi.fn();
+vi.mock('$lib/services/navigation-service', () => ({
+  getNavigationService: () => ({
+    navigateToNodeInOtherPane: (...args: unknown[]) => mockNavigateInOtherPane(...args)
+  })
 }));
 
 const mockOpenDialog = vi.fn();
@@ -39,6 +51,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 import AiChatPtySession from '$lib/components/viewers/ai-chat-pty-session.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { PtyOutputMessage } from '$lib/services/tauri-commands';
+import { notifyRelationshipChanged } from '$lib/services/relationship-changes';
 import type { Node } from '$lib/types/node';
 
 function seedPtyChat(id: string, fields: Record<string, unknown>): void {
@@ -76,6 +89,9 @@ describe('AiChatPtySession', () => {
     mockInvoke.mockReset();
     mockQueryNodes.mockReset();
     mockQueryNodes.mockResolvedValue([]);
+    mockGetNodeRelationships.mockReset();
+    mockGetNodeRelationships.mockResolvedValue({ nodeId: '', nodeType: 'ai-chat-pty', groups: [] });
+    mockNavigateInOtherPane.mockReset();
     mockOpenDialog.mockReset();
     mockDaemon();
   });
@@ -226,28 +242,122 @@ describe('AiChatPtySession', () => {
   });
 
   describe('typed fields', () => {
-    it('treats sessionStatus "ended" as ended and reads agent, summary and transcript from the typed fields', async () => {
+    it('treats sessionStatus "ended" as ended and reads agent and transcript from the typed fields', async () => {
       seedPtyChat('ended-chat', {
         sessionStatus: 'ended',
         sessionId: '0c5a8c1e-7d0b-4b5e-9f3a-2f1d6f0f8a01',
-        summary: 'Refactored the parser',
         transcript: 'user: hi\nagent: done'
       });
 
-      const { findByText, getByText, container } = render(AiChatPtySession, {
+      const { findByText, container } = render(AiChatPtySession, {
         props: { nodeId: 'ended-chat' }
       });
 
       expect(await findByText('Session ended')).toBeTruthy();
       expect(container.querySelector('.pty-ended-agent')?.textContent).toBe('claude-code');
       expect(container.querySelector('.pty-ended-badge')?.textContent).toBe('ended');
-      expect(getByText('Refactored the parser')).toBeTruthy();
       expect(container.querySelector('.pty-ended-transcript pre')?.textContent).toContain(
         'agent: done'
       );
       // The PTY is gone: there is no session to look for, and no terminal.
       expect(container.querySelector('.pty-terminal-host')).toBeNull();
       expect(mockInvoke).not.toHaveBeenCalledWith('list_sessions');
+    });
+
+    /** The chat's relationships as the daemon answers them. */
+    function wroteGroup(
+      related: { id: string; title: string | null; action: string; contentPreview?: string }[]
+    ) {
+      return {
+        nodeId: 'ended-chat',
+        nodeType: 'ai-chat-pty',
+        groups: [
+          {
+            relationshipName: 'wrote',
+            direction: 'out',
+            related: related.map((r) => ({
+              id: r.id,
+              nodeType: 'text',
+              title: r.title,
+              contentPreview: r.contentPreview ?? '',
+              edgeProperties: { action: r.action }
+            }))
+          }
+        ]
+      };
+    }
+
+    it('lists the nodes the session created and changed as links that open them', async () => {
+      seedPtyChat('ended-chat', { sessionStatus: 'ended' });
+      mockGetNodeRelationships.mockResolvedValue(
+        wroteGroup([
+          { id: 'n-1', title: 'Parser notes', action: 'created' },
+          { id: 'n-2', title: null, contentPreview: 'Fix the lexer', action: 'changed' },
+          { id: 'n-3', title: 'Release plan', action: 'changed' }
+        ])
+      );
+
+      const { findByRole, getByRole, queryByText } = render(AiChatPtySession, {
+        props: { nodeId: 'ended-chat' }
+      });
+
+      const created = await findByRole('region', { name: 'Created' });
+      const changed = getByRole('region', { name: 'Changed' });
+      expect(created.textContent).toContain('Parser notes');
+      expect(created.textContent).not.toContain('Release plan');
+      expect(changed.textContent).toContain('Fix the lexer');
+      expect(changed.textContent).toContain('Release plan');
+      expect(queryByText(/wrote no nodes/)).toBeNull();
+
+      await fireEvent.click(getByRole('button', { name: 'Parser notes' }));
+
+      expect(mockNavigateInOtherPane).toHaveBeenCalledWith('n-1');
+    });
+
+    it('shows only the group that has nodes, and says so when the session wrote none', async () => {
+      seedPtyChat('ended-chat', { sessionStatus: 'ended' });
+      mockGetNodeRelationships.mockResolvedValue(
+        wroteGroup([{ id: 'n-1', title: 'Parser notes', action: 'created' }])
+      );
+
+      const first = render(AiChatPtySession, { props: { nodeId: 'ended-chat' } });
+      await first.findByRole('region', { name: 'Created' });
+      expect(first.queryByRole('region', { name: 'Changed' })).toBeNull();
+      cleanup();
+
+      mockGetNodeRelationships.mockResolvedValue(wroteGroup([]));
+      const second = render(AiChatPtySession, { props: { nodeId: 'ended-chat' } });
+      expect(await second.findByText(/wrote no nodes/)).toBeTruthy();
+      expect(second.queryByRole('region', { name: 'Created' })).toBeNull();
+    });
+
+    it('reloads the list when the daemon records an edge after the session ended', async () => {
+      seedPtyChat('ended-chat', { sessionStatus: 'ended' });
+      mockGetNodeRelationships.mockResolvedValue(wroteGroup([]));
+
+      const { findByText, findByRole } = render(AiChatPtySession, {
+        props: { nodeId: 'ended-chat' }
+      });
+      await findByText(/wrote no nodes/);
+
+      mockGetNodeRelationships.mockResolvedValue(
+        wroteGroup([{ id: 'n-1', title: 'Parser notes', action: 'created' }])
+      );
+      notifyRelationshipChanged('ended-chat', 'n-1');
+
+      expect((await findByRole('region', { name: 'Created' })).textContent).toContain(
+        'Parser notes'
+      );
+    });
+
+    it('still shows the ended session when the list cannot be read', async () => {
+      seedPtyChat('ended-chat', { sessionStatus: 'ended' });
+      mockGetNodeRelationships.mockRejectedValue(new Error('daemon unreachable'));
+
+      const { findByText } = render(AiChatPtySession, { props: { nodeId: 'ended-chat' } });
+
+      expect(await findByText('Session ended')).toBeTruthy();
+      expect(await findByText(/wrote no nodes/)).toBeTruthy();
     });
 
     it('re-attaches to the session the daemon is running for the node and flips to ended when the channel closes', async () => {

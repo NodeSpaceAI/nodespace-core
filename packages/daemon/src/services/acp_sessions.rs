@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -68,6 +69,9 @@ struct Running {
     state: watch::Sender<LiveState>,
     /// Notes to the writer that come from the person, not the agent.
     notes: mpsc::UnboundedSender<Note>,
+    /// An end asked for while the session was still opening: `start` ends the
+    /// session as soon as it has opened.
+    end_requested: AtomicBool,
 }
 
 enum Note {
@@ -239,6 +243,7 @@ impl AcpSessions {
             session: Mutex::new(None),
             state,
             notes: notes_tx,
+            end_requested: AtomicBool::new(false),
         });
         {
             let mut sessions = self.running.lock().await;
@@ -292,6 +297,11 @@ impl AcpSessions {
             home.release();
             sessions.running.lock().await.remove(&node_id);
         });
+        // `end` sets the flag before it looks for the session, and the session
+        // is stored before this check, so one of the two sees the other.
+        if running.end_requested.load(Ordering::SeqCst) {
+            self.end(&start.node_id).await?;
+        }
         Ok(AcpStarted {
             session_id: info.session_id,
             working_dir: start.working_dir,
@@ -426,6 +436,7 @@ impl AcpSessions {
     /// Ends the session and waits (a bounded time) for its agent to stop.
     pub async fn end(&self, node_id: &str) -> Result<(), Status> {
         let running = self.get(node_id).await?;
+        running.end_requested.store(true, Ordering::SeqCst);
         let session = running.session.lock().await.take();
         if let Some(session) = session {
             session.close().await;
@@ -1180,6 +1191,7 @@ for line in sys.stdin:
     if method == "initialize":
         reply(i, {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}})
     elif method == "session/new":
+        if mode == "slow": time.sleep(1)
         SID = "sess-%d" % int(time.time() * 1000000)
         # Like a real agent, it keeps its sessions in its home.
         store = os.path.join(os.environ["HOME"], ".fake-sessions")
@@ -1769,6 +1781,36 @@ for line in sys.stdin:
             "{contents:?}"
         );
         f.sessions.end(&chat).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_end_requested_while_the_session_opens_ends_it_once_open() {
+        let f = Arc::new(fixture("slow").await);
+        let chat = f.chat().await;
+        let starting = {
+            let (f, chat) = (Arc::clone(&f), chat.clone());
+            tokio::spawn(async move { f.start(&chat, false).await })
+        };
+        // The chat is claimed while the agent has not answered `session/new`.
+        for _ in 0..300 {
+            if f.sessions.is_running(&chat).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(f.sessions.is_running(&chat).await);
+        f.sessions.end(&chat).await.unwrap();
+        starting.await.unwrap().unwrap();
+        f.until_gone(&chat).await;
+        for _ in 0..300 {
+            if f.chat_node(&chat).await.session_status
+                == nodespace_core::models::AiChatSessionStatus::Ended
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the chat was not set ended");
     }
 
     #[tokio::test]

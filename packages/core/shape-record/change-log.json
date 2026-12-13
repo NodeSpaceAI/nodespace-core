@@ -810,6 +810,22 @@
       }
     },
     {
+      "id": "terminal-chat-wrote-link",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "schemas.ai-chat-pty.relationships.wrote->/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core ai-chat-pty schema declares the `wrote` relationship to any node (reverse `written_by`), with an `action` edge field saying whether the session created or changed the node. Opening a database never adds a relationship declaration to a core schema it already holds, so an existing database needs upgrade step 3 to take it up.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The relationship declarations of the stored core `ai-chat-pty` schema node. No terminal chat holds a `wrote` edge yet, and no chat or link is changed or removed.",
+        "transformation": "Upgrade step 3 inserts the `wrote` declaration row on the `ai-chat-pty` schema where missing and raises that schema node's version."
+      }
+    },
+    {
       "id": "pull-request-play-message-gives-the-command",
       "after": "0.3.17",
       "level": 3,

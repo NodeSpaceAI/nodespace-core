@@ -137,6 +137,14 @@ impl AiChatMessageRole {
 
 /// The relationship from a message to a node it wrote (ADR-088 §3).
 pub const AI_CHAT_WROTE: &str = "wrote";
+/// The edge field of a terminal chat's `wrote` edge: what the session did to
+/// the node.
+pub const AI_CHAT_PTY_WROTE_ACTION: &str = "action";
+/// A terminal chat's `wrote` edge to a node the session created.
+pub const AI_CHAT_PTY_WROTE_CREATED: &str = "created";
+/// A terminal chat's `wrote` edge to a node that existed before the session
+/// and that it changed.
+pub const AI_CHAT_PTY_WROTE_CHANGED: &str = "changed";
 /// The relationship from a message to a node its reads surfaced.
 pub const AI_CHAT_RESOLVED: &str = "resolved";
 /// The relationship from a message to a node it asked to delete, held until
