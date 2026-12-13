@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "bee04757218d283c6270cc7b5a8ff787c5c42544fd3b0229748fa93b09dc295c",
+  "hash": "f883f5627ce6b916a7e84f1811c8f8edf211236dfa8328c33749b38a147e87c2",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -949,6 +949,15 @@
           "reverseCardinality": "many",
           "reverseName": "acp_chats",
           "targetType": "software-project"
+        },
+        "task->task/out": {
+          "cardinality": "one",
+          "description": "The task this chat's sessions work on, named in every session's context",
+          "direction": "out",
+          "name": "task",
+          "reverseCardinality": "many",
+          "reverseName": "acp_chats",
+          "targetType": "task"
         }
       },
       "schemaVersion": 1

@@ -18,10 +18,14 @@ import type { Node } from '$lib/types';
 
 const mockQueryNodes = vi.fn<(query: unknown) => Promise<Node[]>>();
 const mockGetNode = vi.fn<(id: string) => Promise<Node | null>>();
+const mockCreateNode = vi.fn<(input: Record<string, unknown>) => Promise<unknown>>();
+const mockCreateRelationship = vi.fn<(...args: string[]) => Promise<unknown>>();
 vi.mock('$lib/services/backend-adapter', () => ({
   backendAdapter: {
     queryNodes: (query: unknown) => mockQueryNodes(query),
-    getNode: (id: string) => mockGetNode(id)
+    getNode: (id: string) => mockGetNode(id),
+    createNode: (input: Record<string, unknown>) => mockCreateNode(input),
+    createRelationship: (...args: string[]) => mockCreateRelationship(...args)
   }
 }));
 
@@ -47,7 +51,7 @@ function makeChat(
   id: string,
   content: string,
   modifiedAt: string,
-  nodeType: 'ai-chat-native' | 'ai-chat-pty' = 'ai-chat-native'
+  nodeType: 'ai-chat-native' | 'ai-chat-pty' | 'ai-chat-acp' = 'ai-chat-native'
 ): Node {
   return {
     id,
@@ -471,6 +475,42 @@ describe('aiChatsData', () => {
       expect(await pending).toBeNull();
       expect(aiChatsData.state.chats).toEqual([]);
       expect(aiChatsData.createError).toBe('');
+    });
+  });
+
+  describe('createAcpChatForTask', () => {
+    it('creates an ACP chat for the agent, links its task and prepends it to the list', async () => {
+      mockCreateNode.mockResolvedValue({ id: 'ignored', placement: null });
+      mockCreateRelationship.mockResolvedValue({});
+      mockGetNode.mockImplementation(async (id) =>
+        makeChat(id, 'Chat: Fix it', '2026-06-01T00:00:00.000Z', 'ai-chat-acp')
+      );
+
+      const result = await aiChatsData.createAcpChatForTask('task-1', 'opencode', 'Fix it');
+
+      expect(mockCreateNode).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nodeType: 'ai-chat-acp',
+          content: 'Chat: Fix it',
+          properties: { agent: 'opencode' }
+        })
+      );
+      const chatId = mockCreateNode.mock.calls[0][0].id as string;
+      expect(mockCreateRelationship).toHaveBeenCalledWith(chatId, 'task', 'task-1');
+      expect(result?.id).toBe(chatId);
+      expect(aiChatsData.state.chats.map((c) => c.id)).toEqual([chatId]);
+      expect(sharedNodeStore.isNodePersisted(chatId)).toBe(true);
+    });
+
+    it('surfaces a failure via createError, returns null, and frees the create', async () => {
+      mockCreateNode.mockRejectedValue(new Error('no such task'));
+
+      const result = await aiChatsData.createAcpChatForTask('task-1', 'opencode', 'Fix it');
+
+      expect(result).toBeNull();
+      expect(aiChatsData.createError).toBe('no such task');
+      expect(aiChatsData.createBusy).toBe(false);
+      expect(aiChatsData.state.chats).toEqual([]);
     });
   });
 

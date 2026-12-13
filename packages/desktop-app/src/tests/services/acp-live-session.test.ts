@@ -25,28 +25,32 @@ import type { AcpStateMessage, AcpSessionState } from '$lib/services/tauri-comma
 type Sink = { onmessage: (message: AcpStateMessage) => void };
 
 /** The relationships read of a chat linked to `project`, or to none. */
-function relationshipsOf(nodeId: string, project: { id: string; title: string } | null) {
+function relationshipsOf(
+  nodeId: string,
+  project: { id: string; title: string } | null,
+  task: { id: string; title: string } | null = null
+) {
+  const group = (name: string, nodeType: string, linked: { id: string; title: string }) => ({
+    relationshipName: name,
+    direction: 'out',
+    related: [
+      {
+        id: linked.id,
+        nodeType,
+        title: linked.title,
+        contentPreview: linked.title,
+        edgeProperties: {}
+      }
+    ],
+    count: 1
+  });
   return {
     nodeId,
     nodeType: 'ai-chat-acp',
-    groups: project
-      ? [
-          {
-            relationshipName: 'project',
-            direction: 'out',
-            related: [
-              {
-                id: project.id,
-                nodeType: 'software-project',
-                title: project.title,
-                contentPreview: project.title,
-                edgeProperties: {}
-              }
-            ],
-            count: 1
-          }
-        ]
-      : []
+    groups: [
+      ...(project ? [group('project', 'software-project', project)] : []),
+      ...(task ? [group('task', 'issue', task)] : [])
+    ]
   };
 }
 
@@ -55,12 +59,14 @@ function relationshipsOf(nodeId: string, project: { id: string; title: string } 
  * The chat holds `project` until a start names another, which it then holds.
  */
 function daemon(
-  project: { id: string; title: string } | null = null
+  project: { id: string; title: string } | null = null,
+  task: { id: string; title: string } | null = null
 ): { channel: () => Sink; calls: () => Array<[string, unknown]> } {
   let channel: Sink | null = null;
   let stored = project;
   vi.spyOn(backendAdapter, 'getNodeRelationships').mockImplementation(
-    async (nodeId: string) => relationshipsOf(nodeId, stored) as unknown as RawNodeRelationships
+    async (nodeId: string) =>
+      relationshipsOf(nodeId, stored, task) as unknown as RawNodeRelationships
   );
   mockInvoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
     if (command === 'stream_acp_session') {
@@ -264,6 +270,27 @@ describe('AcpLiveSession', () => {
       'start_acp_session',
       { input: { nodeId: 'chat-1', resume: false } }
     ]);
+  });
+
+  it("shows the chat's task, and names none at any start: the daemon reads the stored link", async () => {
+    const d = daemon(null, { id: 'task-1', title: 'Fix it' });
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    await vi.waitFor(() => expect(session.task).toEqual({ id: 'task-1', title: 'Fix it' }));
+    await session.startSession();
+    await session.resumeSession();
+    const starts = d.calls().filter(([command]) => command === 'start_acp_session');
+    expect(starts).toEqual([
+      ['start_acp_session', { input: { nodeId: 'chat-1', resume: false } }],
+      ['start_acp_session', { input: { nodeId: 'chat-1', resume: true } }]
+    ]);
+  });
+
+  it('reads no task for a chat that has none', async () => {
+    daemon();
+    const session = new AcpLiveSession('chat-1', () => false);
+    await session.attach();
+    await vi.waitFor(() => expect(session.task).toBeNull());
   });
 
   it('names no project on a resume', async () => {

@@ -147,6 +147,8 @@ pub const AI_CHAT_PINS: &str = "pins";
 /// The relationship from an ACP chat to the software project its sessions run
 /// in.
 pub const AI_CHAT_ACP_PROJECT: &str = "project";
+/// The relationship from an ACP chat to the task its sessions work on.
+pub const AI_CHAT_ACP_TASK: &str = "task";
 
 /// One successful write tool call, as its message's `wrote` edge records it.
 ///

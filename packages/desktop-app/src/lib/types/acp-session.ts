@@ -50,6 +50,12 @@ export interface AcpChatProject {
   title: string;
 }
 
+/** The task every session of the chat works on. */
+export interface AcpChatTask {
+  id: string;
+  title: string;
+}
+
 /**
  * The project the chat's first session is started for, chosen in the viewer
  * while the chat has none. Once a start names it, it is the chat's project.
@@ -87,6 +93,11 @@ export interface AcpSessionSource {
    * not known, or when the source does not offer projects.
    */
   readonly project?: AcpChatProject | null;
+  /**
+   * The chat's stored task, null when it has none. Undefined while it is not
+   * known, or when the source does not offer tasks.
+   */
+  readonly task?: AcpChatTask | null;
   /** What the next start of a chat with no project and no session names. */
   readonly launch?: AcpLaunchChoice;
   /** Choose the project the chat's first session runs in. */
