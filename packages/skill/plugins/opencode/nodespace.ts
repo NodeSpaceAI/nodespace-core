@@ -85,7 +85,7 @@ export const NodeSpace: Plugin = async ({ client, directory }) => {
     let held = sessions.get(sessionID)
 
     if (!held) {
-      const session = createSession(host, intervalMs)
+      const session = createSession(host, intervalMs, undefined, 'opencode')
       // The first session that is not a child's takes the launch. A resumed
       // one is first seen in a hook other than `session.created`, and is not a child's.
       const isLaunched = !isChild && !hasClaimedLaunch

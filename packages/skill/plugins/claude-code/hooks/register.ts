@@ -27,6 +27,9 @@ const watch = atom({ plugin: 'nodespace', key: 'watch' } as const, {
   blocked: null,
 })
 
+/** Whether the status line carries this plugin's note about a bare `nodespace://` URL in a reply. */
+const bareLinkFlagged = atom({ plugin: 'nodespace', key: 'bareLinkFlagged' } as const, false)
+
 const SECTION_ID = 'nodespace:context'
 const CLI_TIMEOUT_MS = 5000
 /**
@@ -36,6 +39,8 @@ const CLI_TIMEOUT_MS = 5000
  * five the other commands get.
  */
 const LIST_TIMEOUT_MS = 15_000
+/** `nodespace skill status` starts the installer twice, so it waits longer than a plain command. */
+const STATUS_TIMEOUT_MS = 10_000
 const DEFAULT_WATCH_INTERVAL_SECONDS = 60
 const MAX_LISTED_CHARS = 240
 const MAX_NOTE_ENTRIES = 20
@@ -291,6 +296,24 @@ function projectFilter(id: string): string[] {
   ]
 }
 
+// The two copies of this function (here and in `../../shared/nodespace-session.ts`)
+// are run against one table of cases by `skill-out-of-date.test.ts`.
+// <out-of-date-note>
+/**
+ * The note for a session whose harness has an installed `SKILL.md` that
+ * differs from the shipped bundle: `status` is what `nodespace skill status`
+ * printed, where the CLI marks such a copy as `⚠ <harness>: out of date`.
+ * `null` when the copy is current, absent, or the harness is not named.
+ */
+function outOfDateNote(status: string, harness: string): string | null {
+  const prefix = `⚠ ${harness}: out of date`
+
+  return status.split('\n').some(line => line.trim().startsWith(prefix))
+    ? 'The installed NodeSpace skill (SKILL.md) is out of date. Run `nodespace skill install` to update it; nothing here changes it.'
+    : null
+}
+// </out-of-date-note>
+
 /**
  * Every skill is listed, however many the graph holds: skills are found, not
  * preloaded, so one left off the list is one the agent never learns of.
@@ -299,6 +322,7 @@ function projectFilter(id: string): string[] {
 function buildSection(
   project: { id: string; title: string },
   skills: readonly NodespaceSkill[] | { cause: string },
+  staleSkillNote: string | null = null,
 ): string {
   const listed = 'cause' in skills ? null : skills
   const lines = [
@@ -328,6 +352,10 @@ function buildSection(
   ]
 
   lines.push('This list is not refreshed here. A change to it arrives as a note in the conversation.')
+
+  if (staleSkillNote) {
+    lines.push('', staleSkillNote)
+  }
 
   return lines.join('\n')
 }
@@ -500,13 +528,16 @@ async function load(
   $.ui.status(undefined)
 
   const listed = listOf(await nodespace($, database, ['skill', 'list', '--scope', project.id], LIST_TIMEOUT_MS))
+  // The installed skill is read once, and only noted: nothing here updates it.
+  const status = await run($, ['nodespace', 'skill', 'status'], undefined, STATUS_TIMEOUT_MS)
+  const staleSkillNote = status.ok ? outOfDateNote(status.stdout, 'claude-code') : null
 
   return {
     ...reached,
     project,
     skills: 'cause' in listed ? [] : listed.skills,
     listVersion: 'cause' in listed ? '' : listed.version,
-    section: buildSection(project, 'cause' in listed ? listed : listed.skills),
+    section: buildSection(project, 'cause' in listed ? listed : listed.skills, staleSkillNote),
   }
 }
 
@@ -948,7 +979,7 @@ async function readItem(
   }
 
   for (const skill of list(isRecord(parsed.attached_skills) ? parsed.attached_skills.skills : [])) {
-    add('skill', skill, entry => text(entry.modified_at))
+    add('skill', skill, entry => text(entry.digest) || text(entry.modified_at))
   }
 
   return {
@@ -1255,6 +1286,41 @@ async function quietly<T>(fallback: T, step: () => Promise<T>): Promise<T> {
   }
 }
 
+const BARE_LINK_STATUS =
+  'NodeSpace: the last reply named a node as a bare nodespace:// URL; a node is named as [Title](nodespace://<id>)'
+
+/**
+ * The `nodespace://` URLs a reply writes bare: not as the destination of a
+ * markdown link, and not inside a fenced code block or an inline code span,
+ * where a URL is an example and not a name for the user.
+ */
+export function bareNodespaceUrls(answer: string): string[] {
+  const prose: string[] = []
+  let fence: string | null = null
+
+  for (const line of answer.split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+
+    if (fence === null) {
+      if (marker) {
+        fence = marker[1] as string
+      } else {
+        prose.push(line)
+      }
+    } else if (marker && marker[2]?.trim() === '' && (marker[1] as string)[0] === fence[0] && (marker[1] as string).length >= fence.length) {
+      fence = null
+    }
+  }
+
+  return (
+    prose
+      .join('\n')
+      .replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, '')
+      .replace(/\[[^\]]*\]\(\s*<?nodespace:\/\/[^)\s>]*>?[^)]*\)/g, '')
+      .match(/nodespace:\/\/[^\s)\]>"'`]+/g) ?? []
+  )
+}
+
 /** The tools a session reaches the user with: never refused, so a stop can be reported. */
 const USER_FACING_TOOLS = ['AskUserQuestion', 'SendUserMessage']
 
@@ -1423,6 +1489,27 @@ export const register: Register = (on, options) => {
     })
 
     return notes.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...notes] })
+  })
+
+  // A finished reply is checked for a node named as a bare URL. The event has
+  // no way to hold the turn, so the status line carries the note, and the next
+  // clean reply removes it. Only a status this hook set is ever removed.
+  on('turn.complete', async ($, e, next) => {
+    await quietly(undefined, async () => {
+      if (e.reason !== 'answer' || (await read($, session))?.project == null) {
+        return
+      }
+
+      if (bareNodespaceUrls(e.answer).length > 0) {
+        $.ui.status(BARE_LINK_STATUS)
+        await update($, bareLinkFlagged, () => true)
+      } else if (await read($, bareLinkFlagged)) {
+        $.ui.status(undefined)
+        await update($, bareLinkFlagged, () => false)
+      }
+    })
+
+    return next(e)
   })
 
   on('tool.call', async ($, e, next) => {

@@ -1132,7 +1132,8 @@ pub struct GuidanceSkill {
     /// `tool_whitelist` or names in its procedure. Empty in a listing.
     pub tool_commands: Vec<GuidanceToolCommand>,
     /// Digest of what the skill holds: its name, `use_for`, tool list and
-    /// procedure. Set in a listing; empty in a fetch.
+    /// procedure. Set in a listing and in a fetch (a procedure step edited
+    /// leaves the skill's own `modified_at` as it was, and moves this).
     pub digest: String,
 }
 
@@ -1215,6 +1216,7 @@ fn fetched_skill(
 ) -> GuidanceSkill {
     let tool_commands = skill_tool_commands(registry, &fields.tool_whitelist, &instructions);
     GuidanceSkill {
+        digest: skill_digest(node, fields, &instructions),
         instructions,
         tool_commands,
         ..guidance_skill(node, fields, confidence)
@@ -2422,6 +2424,21 @@ mod tests {
             skill_digest(&a, &split_one, "c"),
             skill_digest(&a, &split_two, "bc")
         );
+    }
+
+    #[test]
+    fn a_fetched_skill_carries_the_digest_of_its_listing_and_moves_with_a_step_edit() {
+        let (a, a_fields) = versioned_skill("a", "Alpha", "First", &["get_node"]);
+
+        let fetched = fetched_skill(&a, &a_fields, None, "Step one".to_string(), &[]);
+        assert_eq!(fetched.digest, skill_digest(&a, &a_fields, "Step one"));
+        assert_eq!(fetched.digest.len(), 16);
+
+        // A step edited changes what the skill holds and leaves the skill's own
+        // `modified_at` as it was: the digest is what tells the two reads apart.
+        let edited = fetched_skill(&a, &a_fields, None, "Step one, reworded".to_string(), &[]);
+        assert_eq!(edited.modified_at, fetched.modified_at);
+        assert_ne!(edited.digest, fetched.digest);
     }
 
     #[test]

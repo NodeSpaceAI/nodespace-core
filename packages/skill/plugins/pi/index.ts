@@ -55,7 +55,7 @@ export default function nodespace(pi: ExtensionAPI): void {
       }
     },
   }
-  const session = createSession(host, watchIntervalMs())
+  const session = createSession(host, watchIntervalMs(), undefined, 'pi')
   /** A note for a tool call's result, by the call's id. */
   const notes = new Map<string, string>()
   const refused = new Set<string>()

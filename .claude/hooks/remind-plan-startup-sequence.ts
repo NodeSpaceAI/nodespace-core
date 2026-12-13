@@ -1,43 +1,25 @@
 #!/usr/bin/env bun
 /**
- * PreToolUse hook: reminds the agent to embed the startup sequence and the
- * final steps in any plan.
+ * PreToolUse hook: reminds the agent that a plan carries the startup steps and
+ * the final steps of the issue workflow.
  *
  * Fires before EnterPlanMode. Prints a reminder to stderr so Claude Code
- * surfaces it as a message — ensuring the agent includes the startup sequence
- * as Step 0 and the final steps at the end of the plan it is about to write.
+ * surfaces it as a message. Context clears between planning and
+ * implementation, so the implementing agent sees only the plan; the steps
+ * themselves live in the skill "Working an Issue in nodespace-core" (STEP 10)
+ * and are not repeated here.
  *
  * Exits 0 always (non-blocking).
  */
 
 process.stderr.write(`
-⚠️  PLAN MODE REMINDER: Your plan MUST include the startup sequence as Step 0
-and the final steps at its end.
+⚠️  PLAN MODE REMINDER: the plan MUST carry the startup steps as its step 0 and
+the final steps (STEP 13 to STEP 18) at its end, with the standards the
+implementer needs inline: the implementing agent will only see the plan, not
+this conversation.
 
-Because context clears between planning and implementation, the implementing
-agent will ONLY see the plan, not this conversation.
-
-Include this as Step 0 in your plan:
-  Step 0: Complete startup sequence
-    - git status (commit any pending changes), on the primary checkout
-    - git fetch origin && git pull origin main
-    - bun run worktree issue-<N>-brief-desc  (creates .worktrees/<name> on worktree-<name> and installs;
-      a Claude Code session then enters it with EnterWorktree({path: "<printed path>"}))
-    - bun run test  →  record baseline
-    - claim the task in NodeSpace (start it with the version you read)
-
-Also include at the end of the plan:
-  Final steps:
-    - bun run test:changed
-    - bun run quality:fix, then commit
-    - git push origin HEAD:issue-<N>-brief-desc  (lint only)
-    - gh pr create --head issue-<N>-brief-desc
-    - after the user approves the merge: bun run merge <PR#>,
-      then bun run worktree remove issue-<N>-brief-desc from the primary checkout
-
-Inline the standards the implementing agent needs as well.
-
-Detail: AGENTS.md, "Mandatory Startup Sequence", and the skill "Working an Issue in nodespace-core" (STEP 10).
+Read the skill "Working an Issue in nodespace-core" and follow its STEP 10:
+  nodespace skill get "Working an Issue in nodespace-core"
 `);
 
 process.exit(0);

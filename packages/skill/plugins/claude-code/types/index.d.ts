@@ -86,6 +86,8 @@ declare module 'claude-code' {
       /** Ids of the skills this conversation has been handed in full. */
       fetched: string[]
       watch: NodespaceWatch
+      /** Whether the status line says the last reply named a node as a bare `nodespace://` URL. */
+      bareLinkFlagged: boolean
     }
   }
 }
