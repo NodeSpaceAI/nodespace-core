@@ -41,6 +41,12 @@
       "hash": "fa44527ca0f971359a9f2f0ad61d1d67a111e643a8ed24644152b8b8eebbadaf",
       "level": 2,
       "name": "0.3.17"
+    },
+    {
+      "floor": 2,
+      "hash": "1df954de586ad88e46d566bab9f3fc1de7e4f33cb836c8c4ec14ee1e725538af",
+      "level": 3,
+      "name": "0.3.18"
     }
   ]
 }
