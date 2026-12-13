@@ -352,6 +352,43 @@ describe('TextareaController', () => {
       expect(eventCalls.nodeTypeConversionDetected?.[0]?.newNodeType).toBe('header');
     });
 
+    describe('a type change on the live textarea', () => {
+      const input = async (value: string) => {
+        element.value = value;
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      };
+
+      it('lets a deleted pattern revert a node that became a header', async () => {
+        controller.initialize('');
+        controller.updateNodeType('header');
+
+        await input('plain text, no header syntax');
+
+        expect(
+          eventCalls.nodeTypeConversionDetected?.some((d) => d.newNodeType === 'text')
+        ).toBe(true);
+      });
+
+      it('stops a node that went back to text from reverting, and detects patterns again', async () => {
+        const patternState = (controller as unknown as { patternState: { canRevert: boolean } })
+          .patternState;
+        controller.initialize('');
+        await input('# ');
+        expect(patternState.canRevert).toBe(true);
+
+        controller.updateNodeType('text');
+        expect(patternState.canRevert).toBe(false);
+
+        const conversions = () => eventCalls.nodeTypeConversionDetected ?? [];
+        eventCalls.nodeTypeConversionDetected = [];
+        await input('plain text, no header syntax');
+        expect(conversions()).toEqual([]);
+        await input('## ');
+        expect(conversions()[0]?.newNodeType).toBe('header');
+      });
+    });
+
     describe('creation-source inference is scoped to the mounting node', () => {
       // The edit session is a single module-level value (not per-node). Enter's
       // focusNodeAtPosition(..., 'inherited') opens it right before the new node's
