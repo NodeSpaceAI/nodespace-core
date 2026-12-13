@@ -12138,7 +12138,6 @@ mod tests {
             serde_json::json!({ "database-settings": {
                 "required_extensions": [],
                 "capture_enabled": false,
-                "capture_content": "metadata_only",
                 "providers": [],
             } }),
             "seeding writes only the schema defaults onto the singleton"

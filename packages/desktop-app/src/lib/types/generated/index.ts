@@ -20,7 +20,6 @@ export type { AiChatTurnOutcome } from './ai-chat-turn-outcome';
 export type { AiChatTurnStatus } from './ai-chat-turn-status';
 export type { AiChatWrite } from './ai-chat-write';
 export type { AiChatWroteEdge } from './ai-chat-wrote-edge';
-export type { CaptureContent } from './capture-content';
 export type { CollectionNode } from './collection-node';
 export type { CollectionNodeUpdate } from './collection-node-update';
 export type { CommentRange } from './comment-range';

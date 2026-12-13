@@ -130,7 +130,6 @@ No fields of its own.
 |---|---|---|---|
 | `required_extensions` | `database-settings.required_extensions` | array of text | |
 | `capture_enabled` | `database-settings.capture_enabled` | boolean | |
-| `capture_content` | `database-settings.capture_content` | enum, closed | `metadata_only`, `summary`, `full` |
 | `providers` | `database-settings.providers` | array of object | |
 
 ### `query`

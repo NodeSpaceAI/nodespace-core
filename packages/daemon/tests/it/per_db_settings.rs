@@ -7,12 +7,9 @@ use std::sync::Arc;
 use nodespace_agent::pty::PtySessionManager;
 use nodespace_daemon::nodespace::local_agent_service_server::LocalAgentService as _;
 use nodespace_daemon::nodespace::LoadModelRequest;
-use nodespace_daemon::services::capture_service::CaptureConfig;
 use nodespace_daemon::{DatabaseManager, DatabaseServices, SharedContext};
 use nodespace_nlp_engine::EmbeddingService;
-use nodespace_types::{
-    CaptureContent, DatabaseSettingsNodeUpdate, ProviderConfig, DATABASE_SETTINGS_NODE_ID,
-};
+use nodespace_types::{DatabaseSettingsNodeUpdate, ProviderConfig, DATABASE_SETTINGS_NODE_ID};
 use tempfile::TempDir;
 use tokio::sync::watch;
 use tonic::Request;
@@ -115,7 +112,6 @@ async fn each_open_database_behaves_by_its_own_settings() {
         &work,
         DatabaseSettingsNodeUpdate {
             capture_enabled: Some(Some(true)),
-            capture_content: Some(Some(CaptureContent::Full)),
             providers: Some(Some(vec![provider(WORK_PROVIDER, "Work endpoint")])),
             ..Default::default()
         },
@@ -124,7 +120,6 @@ async fn each_open_database_behaves_by_its_own_settings() {
     write(
         &home,
         DatabaseSettingsNodeUpdate {
-            capture_content: Some(Some(CaptureContent::Summary)),
             providers: Some(Some(vec![provider(HOME_PROVIDER, "Home endpoint")])),
             ..Default::default()
         },
@@ -132,7 +127,6 @@ async fn each_open_database_behaves_by_its_own_settings() {
     .await;
 
     // Capture: each reads the choice of the database the session is in.
-    let capture = |settings| CaptureConfig::from(&settings);
     let (work_settings, _) = work
         .node_service_grpc
         .node_service()
@@ -145,20 +139,8 @@ async fn each_open_database_behaves_by_its_own_settings() {
         .database_settings()
         .await
         .unwrap();
-    assert_eq!(
-        capture(work_settings.clone()),
-        CaptureConfig {
-            enabled: true,
-            content: CaptureContent::Full
-        }
-    );
-    assert_eq!(
-        capture(home_settings.clone()),
-        CaptureConfig {
-            enabled: false,
-            content: CaptureContent::Summary
-        }
-    );
+    assert!(work_settings.capture_enabled);
+    assert!(!home_settings.capture_enabled);
 
     // Providers: a config resolves in its own database and is not found in
     // the other.

@@ -49,11 +49,12 @@ pub const STEPS: &[Step] = &[Step {
         "acp-chat-project-link",
         "acp-chat-task-link",
         "terminal-chat-wrote-link",
+        "capture-is-one-setting",
     ],
     run: level_three,
 }];
 
-/// Level 3: the six `migrate` changes the release after 0.3.17 ships, one
+/// Level 3: the seven `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
 fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
     Box::pin(async move {
@@ -64,8 +65,161 @@ fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
             declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_PROJECT).await?;
         let acp_task = declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_TASK).await?;
         let terminal_wrote = declare_chat_relationship(conn, "ai-chat-pty", AI_CHAT_WROTE).await?;
-        Ok(declared + replies + needs_input + acp_project + acp_task + terminal_wrote)
+        let capture = capture_is_one_setting(conn).await?;
+        Ok(declared + replies + needs_input + acp_project + acp_task + terminal_wrote + capture)
     })
+}
+
+/// The id of the settings node every database seeds.
+const DATABASE_SETTINGS_ID: &str = nodespace_types::DATABASE_SETTINGS_NODE_ID;
+
+/// Level 3: capture is one setting, whether a finished session's transcript
+/// is saved. A database that had capture enabled at the `full` level keeps
+/// saving transcripts; every other database saves none, so its
+/// `capture_enabled` becomes false. The settings node loses `capture_content`,
+/// and the stored `database-settings` schema loses that field and takes this
+/// build's label and description for `capture_enabled`. A settings node that
+/// holds neither key is left as it is. The stored schema still declaring
+/// `capture_content` is what says the settings node is not converted yet: a
+/// node with `capture_enabled` and no `capture_content` is otherwise one that
+/// already is, and a second run leaves it alone.
+async fn capture_is_one_setting(conn: &libsql::Connection) -> Result<u64> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut changed = 0;
+    if !stored_schema_declares_capture_content(conn).await? {
+        return Ok(0);
+    }
+
+    let mut rows = conn
+        .query(
+            "SELECT properties FROM node WHERE id = ?1",
+            libsql::params![DATABASE_SETTINGS_ID],
+        )
+        .await
+        .context("Failed to read the settings node")?;
+    let stored: Option<String> = match rows.next().await? {
+        Some(row) => Some(
+            row.get(0)
+                .context("Failed to read the settings properties")?,
+        ),
+        None => None,
+    };
+    drop(rows);
+    if let Some(raw) = stored {
+        let mut props: serde_json::Value =
+            serde_json::from_str(&raw).context("The settings properties are not JSON")?;
+        if let Some(bucket) = props
+            .get_mut("database-settings")
+            .and_then(|b| b.as_object_mut())
+        {
+            let enabled = bucket.get("capture_enabled").and_then(|v| v.as_bool());
+            let content = bucket.remove("capture_content");
+            let saves_transcript =
+                enabled == Some(true) && content.as_ref().and_then(|v| v.as_str()) == Some("full");
+            if enabled == Some(true) && !saves_transcript {
+                bucket.insert("capture_enabled".to_string(), serde_json::json!(false));
+            }
+            if content.is_some() || (enabled == Some(true) && !saves_transcript) {
+                conn.execute(
+                    "UPDATE node SET properties = ?2, version = version + 1, modified_at = ?3 \
+                     WHERE id = ?1",
+                    libsql::params![
+                        DATABASE_SETTINGS_ID,
+                        serde_json::to_string(&props)?,
+                        now.clone()
+                    ],
+                )
+                .await
+                .context("Failed to update the settings node")?;
+                changed += 1;
+            }
+        }
+    }
+
+    changed += capture_field_in_stored_schema(conn, &now).await?;
+    Ok(changed)
+}
+
+/// Whether the stored `database-settings` schema still declares
+/// `capture_content`.
+async fn stored_schema_declares_capture_content(conn: &libsql::Connection) -> Result<bool> {
+    let mut rows = conn
+        .query(
+            "SELECT properties FROM node WHERE id = 'database-settings'",
+            (),
+        )
+        .await
+        .context("Failed to read the stored database-settings schema")?;
+    let Some(row) = rows.next().await? else {
+        return Ok(false);
+    };
+    let raw: String = row.get(0)?;
+    let props: serde_json::Value = serde_json::from_str(&raw)
+        .context("The stored database-settings schema properties are not JSON")?;
+    Ok(props
+        .get("fields")
+        .and_then(|f| f.as_array())
+        .is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|f| f.get("name").and_then(|n| n.as_str()) == Some("capture_content"))
+        }))
+}
+
+/// Remove `capture_content` from the stored `database-settings` schema and
+/// replace its `capture_enabled` field with this build's.
+async fn capture_field_in_stored_schema(conn: &libsql::Connection, now: &str) -> Result<u64> {
+    let shipped = crate::models::core_schemas::get_core_schemas()
+        .into_iter()
+        .find(|schema| schema.envelope.id == "database-settings")
+        .and_then(|schema| {
+            schema
+                .fields
+                .into_iter()
+                .find(|f| f.name == "capture_enabled")
+        })
+        .context("the core database-settings schema declares no 'capture_enabled'")?;
+    let mut rows = conn
+        .query(
+            "SELECT properties FROM node WHERE id = 'database-settings'",
+            (),
+        )
+        .await
+        .context("Failed to read the stored database-settings schema")?;
+    let Some(row) = rows.next().await? else {
+        return Ok(0);
+    };
+    let raw: String = row.get(0)?;
+    drop(rows);
+    let mut props: serde_json::Value = serde_json::from_str(&raw)
+        .context("The stored database-settings schema properties are not JSON")?;
+    let Some(fields) = props.get_mut("fields").and_then(|v| v.as_array_mut()) else {
+        return Ok(0);
+    };
+    let before = fields.clone();
+    fields.retain(|f| f.get("name").and_then(|n| n.as_str()) != Some("capture_content"));
+    let shipped = serde_json::to_value(&shipped)?;
+    if let Some(field) = fields
+        .iter_mut()
+        .find(|f| f.get("name").and_then(|n| n.as_str()) == Some("capture_enabled"))
+    {
+        for key in ["friendlyName", "description"] {
+            if let Some(value) = shipped.get(key) {
+                field[key] = value.clone();
+            }
+        }
+    }
+    if *fields == before {
+        return Ok(0);
+    }
+    conn.execute(
+        "UPDATE node SET properties = ?1, version = version + 1, modified_at = ?2 \
+         WHERE id = 'database-settings'",
+        libsql::params![serde_json::to_string(&props)?, now],
+    )
+    .await
+    .context("Failed to update the stored database-settings schema")?;
+    Ok(1)
 }
 
 /// Level 3: declare `relationship_name` (the ACP chat's `project` or `task`,
@@ -639,4 +793,151 @@ pub fn step_refs(steps: &[Step]) -> Vec<StepRef> {
             entries: s.entries.iter().map(|e| e.to_string()).collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::db::SqliteStore;
+    use crate::services::NodeService;
+
+    async fn connect(path: &std::path::Path) -> libsql::Connection {
+        libsql::Builder::new_local(path)
+            .build()
+            .await
+            .unwrap()
+            .connect()
+            .unwrap()
+    }
+
+    async fn properties(conn: &libsql::Connection, id: &str) -> Value {
+        let mut rows = conn
+            .query(
+                "SELECT properties FROM node WHERE id = ?1",
+                libsql::params![id],
+            )
+            .await
+            .unwrap();
+        let raw: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        serde_json::from_str(&raw).unwrap()
+    }
+
+    /// A database as 0.3.17 left it: the settings node holds `enabled` and
+    /// `content`, and the stored schema declares `capture_content`.
+    async fn database_with(
+        dir: &tempfile::TempDir,
+        enabled: Option<bool>,
+        content: Option<&str>,
+    ) -> libsql::Connection {
+        let path = dir.path().join("test.db");
+        let mut store = Arc::new(SqliteStore::new(path.clone()).await.unwrap());
+        drop(NodeService::new(&mut store).await.unwrap());
+        drop(store);
+        let conn = connect(&path).await;
+
+        let mut bucket = serde_json::Map::new();
+        bucket.insert("providers".to_string(), json!([]));
+        if let Some(enabled) = enabled {
+            bucket.insert("capture_enabled".to_string(), json!(enabled));
+        }
+        if let Some(content) = content {
+            bucket.insert("capture_content".to_string(), json!(content));
+        }
+        conn.execute(
+            "UPDATE node SET properties = ?2 WHERE id = ?1",
+            libsql::params![
+                DATABASE_SETTINGS_ID,
+                json!({ "database-settings": bucket }).to_string()
+            ],
+        )
+        .await
+        .unwrap();
+
+        let mut schema = properties(&conn, "database-settings").await;
+        let fields = schema["fields"].as_array_mut().unwrap();
+        fields.push(json!({ "name": "capture_content", "type": "enum" }));
+        for field in fields.iter_mut() {
+            if field["name"] == "capture_enabled" {
+                field["description"] = json!("Whether a finished terminal session is saved.");
+            }
+        }
+        conn.execute(
+            "UPDATE node SET properties = ?1 WHERE id = 'database-settings'",
+            libsql::params![schema.to_string()],
+        )
+        .await
+        .unwrap();
+        conn
+    }
+
+    async fn run(enabled: Option<bool>, content: Option<&str>) -> (Value, Value) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = database_with(&dir, enabled, content).await;
+        capture_is_one_setting(&conn).await.unwrap();
+        let settings = properties(&conn, DATABASE_SETTINGS_ID).await;
+        let schema = properties(&conn, "database-settings").await;
+        (settings["database-settings"].clone(), schema)
+    }
+
+    /// Capture enabled at `full` keeps saving transcripts; every other
+    /// database saves none, and none keeps `capture_content`.
+    #[tokio::test]
+    async fn only_capture_enabled_at_full_keeps_saving_transcripts() {
+        for (enabled, content, saves) in [
+            (Some(true), Some("full"), true),
+            (Some(true), Some("summary"), false),
+            (Some(true), Some("metadata_only"), false),
+            (Some(true), None, false),
+            (Some(false), Some("full"), false),
+            (Some(false), Some("summary"), false),
+        ] {
+            let (settings, _) = run(enabled, content).await;
+            assert_eq!(
+                settings["capture_enabled"],
+                json!(saves),
+                "enabled {enabled:?} at {content:?}"
+            );
+            assert!(settings.get("capture_content").is_none());
+            assert_eq!(settings["providers"], json!([]));
+        }
+    }
+
+    /// A database that never set either key stays as it was.
+    #[tokio::test]
+    async fn a_settings_node_without_capture_keys_is_left_as_it_is() {
+        let (settings, _) = run(None, None).await;
+        assert_eq!(settings, json!({ "providers": [] }));
+    }
+
+    /// The stored schema takes this build's capture field and loses the old
+    /// one, and a second run changes nothing.
+    #[tokio::test]
+    async fn the_stored_schema_loses_capture_content_and_is_not_changed_again() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = database_with(&dir, Some(true), Some("full")).await;
+        assert!(capture_is_one_setting(&conn).await.unwrap() > 0);
+        let schema = properties(&conn, "database-settings").await;
+        let names: Vec<&str> = schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        assert!(!names.contains(&"capture_content"));
+        let enabled = schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "capture_enabled")
+            .unwrap();
+        assert!(enabled["description"]
+            .as_str()
+            .unwrap()
+            .contains("transcript"));
+        assert_eq!(capture_is_one_setting(&conn).await.unwrap(), 0);
+    }
 }

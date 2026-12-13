@@ -25,7 +25,6 @@ function settingsNode(version: number) {
     nodeType: 'database-settings',
     version,
     captureEnabled: false,
-    captureContent: 'metadata_only',
     providers: [],
     requiredExtensions: []
   } as never;
@@ -47,7 +46,7 @@ describe('readDatabaseSettings', () => {
     const node = await readDatabaseSettings();
 
     expect(getNode).toHaveBeenCalledWith('database-settings-singleton');
-    expect(node.captureContent).toBe('metadata_only');
+    expect(node.captureEnabled).toBe(false);
   });
 
   it('refuses a node that is not the settings node', async () => {

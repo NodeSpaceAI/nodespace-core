@@ -13,36 +13,6 @@ pub const DATABASE_SETTINGS_NODE_TYPE: &str = "database-settings";
 /// from the schema's id, which is the type's name.
 pub const DATABASE_SETTINGS_NODE_ID: &str = "database-settings-singleton";
 
-/// How much of a finished terminal session capture saves (ADR-095 §2).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum CaptureContent {
-    /// Agent type, start and end time, exit code and session id.
-    #[default]
-    MetadataOnly,
-    /// Metadata plus a brief summary of the output.
-    Summary,
-    /// Metadata plus the full output transcript.
-    Full,
-}
-
-impl CaptureContent {
-    pub const ALL: [(CaptureContent, &'static str); 3] = [
-        (CaptureContent::MetadataOnly, "Metadata only"),
-        (CaptureContent::Summary, "Summary"),
-        (CaptureContent::Full, "Full transcript"),
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MetadataOnly => "metadata_only",
-            Self::Summary => "summary",
-            Self::Full => "full",
-        }
-    }
-}
-
 /// One OpenAI-compatible provider a database has configured (ADR-095 §2).
 ///
 /// A nested stored value: snake_case keys, closed to keys it does not declare.
@@ -89,10 +59,9 @@ pub struct ProviderConfig {
 pub struct DatabaseSettingsFields {
     /// Ids of the extensions a reader needs in order to read this database.
     pub required_extensions: Vec<String>,
-    /// Whether a finished terminal session is saved to its chat node.
+    /// Whether a finished terminal session's transcript is saved to its chat
+    /// node.
     pub capture_enabled: bool,
-    /// How much of a captured session is saved.
-    pub capture_content: CaptureContent,
     /// The OpenAI-compatible providers this database has configured.
     pub providers: Vec<ProviderConfig>,
 }
@@ -104,7 +73,6 @@ impl Default for DatabaseSettingsFields {
         Self {
             required_extensions: Vec::new(),
             capture_enabled: false,
-            capture_content: CaptureContent::default(),
             providers: Vec::new(),
         }
     }
@@ -119,8 +87,7 @@ impl DatabaseSettingsFields {
     /// # Errors
     ///
     /// `InvalidProperties` naming the field, if one is present with the wrong
-    /// shape: a list that is not strings, a value outside `capture_content`'s
-    /// vocabulary, a provider with an unknown key, no id or an id that is not
+    /// shape: a list that is not strings, a provider with an unknown key, no id or an id that is not
     /// a UUID.
     pub fn from_properties(properties: &Value) -> Result<Self, ValidationError> {
         let bucket = properties
@@ -145,8 +112,6 @@ impl DatabaseSettingsFields {
             required_extensions: decode(field("required_extensions"), "required_extensions")?
                 .unwrap_or_default(),
             capture_enabled: decode(field("capture_enabled"), "capture_enabled")?.unwrap_or(false),
-            capture_content: decode(field("capture_content"), "capture_content")?
-                .unwrap_or_default(),
             providers,
         })
     }
@@ -215,12 +180,6 @@ pub struct DatabaseSettingsNodeUpdate {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_clearable"
     )]
-    pub capture_content: Option<Option<CaptureContent>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_clearable"
-    )]
     pub providers: Option<Option<Vec<ProviderConfig>>>,
 }
 
@@ -247,7 +206,6 @@ impl DatabaseSettingsNodeUpdate {
         }
         put(&mut patch, "required_extensions", &self.required_extensions);
         put(&mut patch, "capture_enabled", &self.capture_enabled);
-        put(&mut patch, "capture_content", &self.capture_content);
         put(&mut patch, "providers", &self.providers);
         Value::Object(patch)
     }
@@ -276,7 +234,6 @@ mod tests {
         for body in [
             r#"{"requiredExtensions": [1]}"#,
             r#"{"captureEnabled": "yes"}"#,
-            r#"{"captureContent": 3}"#,
             r#"{"providers": "none"}"#,
             r#"{"providers": [1]}"#,
         ] {
@@ -291,18 +248,11 @@ mod tests {
         assert!(update(r#"{"externalToolsEnabled": true}"#).is_err());
     }
 
+    /// The one capture setting is gone with the content levels: naming one
+    /// is an error rather than a silently dropped write.
     #[test]
-    fn capture_content_is_closed_to_its_vocabulary() {
-        assert!(update(r#"{"captureContent": "everything"}"#).is_err());
-        for (value, expected) in [
-            ("metadata_only", CaptureContent::MetadataOnly),
-            ("summary", CaptureContent::Summary),
-            ("full", CaptureContent::Full),
-        ] {
-            let parsed = update(&format!(r#"{{"captureContent": "{value}"}}"#)).unwrap();
-            assert_eq!(parsed.capture_content, Some(Some(expected)));
-            assert_eq!(expected.as_str(), value);
-        }
+    fn the_typed_update_rejects_a_capture_content_key() {
+        assert!(update(r#"{"captureContent": "full"}"#).is_err());
     }
 
     #[test]
@@ -341,7 +291,7 @@ mod tests {
 
         let set = update(
             r#"{"requiredExtensions": ["fixture"], "captureEnabled": true,
-                "captureContent": "full", "providers": []}"#,
+                "providers": []}"#,
         )
         .unwrap();
         assert_eq!(
@@ -349,7 +299,6 @@ mod tests {
             json!({
                 "required_extensions": ["fixture"],
                 "capture_enabled": true,
-                "capture_content": "full",
                 "providers": [],
             })
         );
@@ -364,13 +313,11 @@ mod tests {
         let bucketed = DatabaseSettingsFields::from_properties(&json!({
             "database-settings": {
                 "capture_enabled": true,
-                "capture_content": "summary",
                 "providers": [provider],
             }
         }))
         .unwrap();
         assert!(bucketed.capture_enabled);
-        assert_eq!(bucketed.capture_content, CaptureContent::Summary);
         assert!(!bucketed.provider(ID).unwrap().routing_ok["m"]);
 
         let flat = DatabaseSettingsFields::from_properties(&json!({
@@ -383,7 +330,7 @@ mod tests {
     #[test]
     fn stored_fields_that_do_not_decode_are_named() {
         for properties in [
-            json!({"capture_content": "all"}),
+            json!({"capture_enabled": "all"}),
             json!({"providers": [{"id": "not-a-uuid", "name": "n", "base_url": "u"}]}),
             json!({"providers": [{"id": ID, "name": "n", "base_url": "u", "x": 1}]}),
             json!({"providers": [{"name": "n", "base_url": "u"}]}),

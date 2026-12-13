@@ -1,5 +1,4 @@
 // Generated from `packages/nodespace-types` by `bun run gen:types`. Do not edit.
-import type { CaptureContent } from './capture-content';
 import type { ProviderConfig } from './provider-config';
 
 /**
@@ -13,6 +12,5 @@ import type { ProviderConfig } from './provider-config';
 export type DatabaseSettingsNodeUpdate = {
   requiredExtensions?: Array<string> | null;
   captureEnabled?: boolean | null;
-  captureContent?: CaptureContent | null;
   providers?: Array<ProviderConfig> | null;
 };

@@ -10,7 +10,7 @@
 //! process exits. It always records the session's own state (`session_status`,
 //! `session_id`, `exit_code`, `last_active`): a chat left `active` would read
 //! as a session still running. Capture is the opt-in part, and is about the
-//! session's content: with `capture.enabled = true` at the `full` level the
+//! session's content: with the database's capture setting on the
 //! node also gets the transcript.
 //!
 //! What capture can record is deliberately limited: NodeSpace only sees the
@@ -48,28 +48,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use nodespace_types::{
-    CaptureContent, DatabaseSettingsFields, AI_CHAT_PTY_WROTE_ACTION, AI_CHAT_PTY_WROTE_CHANGED,
-    AI_CHAT_PTY_WROTE_CREATED, AI_CHAT_WROTE,
+    AI_CHAT_PTY_WROTE_ACTION, AI_CHAT_PTY_WROTE_CHANGED, AI_CHAT_PTY_WROTE_CREATED, AI_CHAT_WROTE,
 };
 
 use super::session_journal::{journal_path, read_writes};
-
-/// What capture reads from the session's database when a session starts
-/// (ADR-095): whether a finished session is saved and how much of it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CaptureConfig {
-    pub enabled: bool,
-    pub content: CaptureContent,
-}
-
-impl From<&DatabaseSettingsFields> for CaptureConfig {
-    fn from(settings: &DatabaseSettingsFields) -> Self {
-        Self {
-            enabled: settings.capture_enabled,
-            content: settings.capture_content,
-        }
-    }
-}
 
 /// How many times the write is attempted when another writer changes the node
 /// between the read of its version and the write.
@@ -117,7 +99,7 @@ pub struct CompletedSession {
 /// Callers should log errors and continue — a failed write must not affect
 /// session teardown.
 ///
-/// The caller is responsible for reading `CaptureConfig` from the session's
+/// The caller is responsible for reading the capture setting from the session's
 /// database once at session-launch time and passing the snapshot in here, so
 /// this function doesn't re-read the settings on every session end.
 ///
@@ -139,7 +121,7 @@ pub async fn finalize_capture(
     session: &CompletedSession,
     capture: &SessionCapture,
     node_service: &Arc<CoreNodeService>,
-    config: &CaptureConfig,
+    save_transcript: bool,
 ) -> anyhow::Result<Option<String>> {
     let Some(node_id) = session.node_id.as_deref() else {
         tracing::warn!(
@@ -149,7 +131,7 @@ pub async fn finalize_capture(
         return Ok(None);
     };
 
-    let properties = build_session_end_properties(session, capture, config);
+    let properties = build_session_end_properties(session, capture, save_transcript);
     write_at_current_version(node_service, node_id, properties, || async {
         Ok(Some(terminal_chat(node_service, node_id).await?.version))
     })
@@ -158,7 +140,7 @@ pub async fn finalize_capture(
     tracing::info!(
         session_id = %session.id,
         node_id = %node_id,
-        captured = config.enabled,
+        transcript_saved = save_transcript,
         "session end: wrote ai-chat-pty node"
     );
 
@@ -424,8 +406,8 @@ where
 ///
 /// - The session's own state is always recorded: `ended`, its exit code, and
 ///   the harness's id for the conversation, when the harness left one.
-/// - The transcript, the raw scrollback, is kept only when capture is enabled
-///   at the `full` level.
+/// - The transcript, the raw scrollback, is kept only when the database's
+///   capture setting is on.
 /// - The summary is always cleared here: a terminal chat has none, and a
 ///   session that left one would show it against another's exit code.
 ///
@@ -437,16 +419,15 @@ where
 fn build_session_end_properties(
     session: &CompletedSession,
     capture: &SessionCapture,
-    config: &CaptureConfig,
+    save_transcript: bool,
 ) -> serde_json::Value {
-    let saves_transcript = config.enabled && config.content == CaptureContent::Full;
     json!({
         "session_status": AiChatSessionStatus::Ended,
         "last_active": session.ended_at.to_rfc3339(),
         "exit_code": session.exit_status.code,
         "session_id": session.harness_session_id,
         "summary": serde_json::Value::Null,
-        "transcript": saves_transcript.then(|| capture.transcript()),
+        "transcript": save_transcript.then(|| capture.transcript()),
     })
 }
 
@@ -488,20 +469,6 @@ mod tests {
             timestamp: Utc::now(),
         });
         c
-    }
-
-    fn capturing(content: CaptureContent) -> CaptureConfig {
-        CaptureConfig {
-            enabled: true,
-            content,
-        }
-    }
-
-    fn not_capturing() -> CaptureConfig {
-        CaptureConfig {
-            enabled: false,
-            content: CaptureContent::Full,
-        }
     }
 
     fn keys(properties: &serde_json::Value) -> Vec<&str> {
@@ -596,22 +563,19 @@ mod tests {
         listed
     }
 
-    /// The whole write, with capture off and at each content level: bare
-    /// names only, and nothing that duplicates the node's own timestamps or
+    /// The whole write, with capture off and on: bare names only, and nothing that duplicates the node's own timestamps or
     /// agent.
     #[test]
     fn a_finished_session_writes_exactly_the_declared_bare_names() {
         let session = make_session();
         let capture = make_capture_with("hello world");
         let build =
-            |config: &CaptureConfig| build_session_end_properties(&session, &capture, config);
+            |save_transcript| build_session_end_properties(&session, &capture, save_transcript);
 
-        let off = build(&not_capturing());
-        let metadata = build(&capturing(CaptureContent::MetadataOnly));
-        let summary = build(&capturing(CaptureContent::Summary));
-        let full = build(&capturing(CaptureContent::Full));
+        let off = build(false);
+        let full = build(true);
 
-        for properties in [&off, &metadata, &summary, &full] {
+        for properties in [&off, &full] {
             // Every field that describes a session is written every time.
             assert_eq!(
                 keys(properties),
@@ -628,18 +592,15 @@ mod tests {
             assert_eq!(properties["summary"], serde_json::Value::Null);
         }
 
-        // Only the full level keeps the transcript. Capture off withholds the
-        // content, and so do the metadata and summary levels.
+        // Only capture on keeps the transcript.
         assert_eq!(full["transcript"], "hello world");
-        for properties in [&off, &metadata, &summary] {
-            assert_eq!(properties["transcript"], serde_json::Value::Null);
-        }
+        assert_eq!(off["transcript"], serde_json::Value::Null);
         assert_eq!(full["exit_code"], 0);
         // The harness's id for the conversation, not the PTY session's.
         assert_eq!(full["session_id"], HARNESS_SESSION_ID);
         assert_ne!(full["session_id"], session.id.to_string());
 
-        for properties in [&off, &metadata, &summary, &full] {
+        for properties in [&off, &full] {
             // A finished session is `ended`. `archived` is governance's word.
             assert_eq!(properties["session_status"], "ended");
             for key in keys(properties) {
@@ -655,11 +616,8 @@ mod tests {
     /// chain, so the closed buckets accept it.
     #[test]
     fn every_key_is_declared_by_the_terminal_chats_schema_chain() {
-        let props = build_session_end_properties(
-            &make_session(),
-            &make_capture_with("hello world"),
-            &capturing(CaptureContent::Full),
-        );
+        let props =
+            build_session_end_properties(&make_session(), &make_capture_with("hello world"), true);
         let chain: Vec<&str> = CoreNodeType::AiChatPty
             .chain()
             .into_iter()
@@ -692,14 +650,9 @@ mod tests {
         session.node_id = Some(node_id.clone());
         let capture = make_capture_with("hello world");
 
-        let backfilled = finalize_capture(
-            &session,
-            &capture,
-            &node_service,
-            &capturing(CaptureContent::Full),
-        )
-        .await
-        .expect("the backfill must be accepted");
+        let backfilled = finalize_capture(&session, &capture, &node_service, true)
+            .await
+            .expect("the backfill must be accepted");
         assert_eq!(backfilled.as_deref(), Some(node_id.as_str()));
 
         let node = node_service.get_node(&node_id).await.unwrap().unwrap();
@@ -757,14 +710,9 @@ mod tests {
         let finalize = |session: CompletedSession| {
             let node_service = node_service.clone();
             async move {
-                finalize_capture(
-                    &session,
-                    &SessionCapture::new(),
-                    &node_service,
-                    &not_capturing(),
-                )
-                .await
-                .unwrap();
+                finalize_capture(&session, &SessionCapture::new(), &node_service, false)
+                    .await
+                    .unwrap();
             }
         };
 
@@ -806,7 +754,7 @@ mod tests {
             &session,
             &make_capture_with("secret output"),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -837,11 +785,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let node_service = test_node_service(&tmp).await;
 
-        for config in [
-            not_capturing(),
-            capturing(CaptureContent::MetadataOnly),
-            capturing(CaptureContent::Summary),
-        ] {
+        {
             let node_id = create_chat(&node_service, "ai-chat-pty", "claude-code").await;
             let mut session = make_session();
             session.node_id = Some(node_id.clone());
@@ -850,7 +794,7 @@ mod tests {
                 &session,
                 &make_capture_with("first session"),
                 &node_service,
-                &capturing(CaptureContent::Full),
+                true,
             )
             .await
             .unwrap();
@@ -877,13 +821,13 @@ mod tests {
                 &session,
                 &make_capture_with("second session"),
                 &node_service,
-                &config,
+                false,
             )
             .await
             .unwrap();
             let second = chat(&node_service, &node_id).await;
-            assert_eq!(second.transcript, None, "{config:?}");
-            assert_eq!(second.base.summary, None, "{config:?}");
+            assert_eq!(second.transcript, None);
+            assert_eq!(second.base.summary, None);
         }
     }
 
@@ -916,14 +860,9 @@ mod tests {
             let mut session = make_session();
             session.node_id = Some(node_id.clone());
 
-            let error = finalize_capture(
-                &session,
-                &SessionCapture::new(),
-                &node_service,
-                &not_capturing(),
-            )
-            .await
-            .expect_err("only a terminal chat is written");
+            let error = finalize_capture(&session, &SessionCapture::new(), &node_service, false)
+                .await
+                .expect_err("only a terminal chat is written");
             assert!(
                 error
                     .to_string()
@@ -953,14 +892,9 @@ mod tests {
 
         let mut session = make_session();
         session.node_id = Some(node_id.clone());
-        finalize_capture(
-            &session,
-            &SessionCapture::new(),
-            &node_service,
-            &not_capturing(),
-        )
-        .await
-        .expect("a subtype of the terminal chat is a terminal chat");
+        finalize_capture(&session, &SessionCapture::new(), &node_service, false)
+            .await
+            .expect("a subtype of the terminal chat is a terminal chat");
 
         let node = node_service.get_node(&node_id).await.unwrap().unwrap();
         assert_eq!(node.properties["ai-chat-pty"]["session_status"], "ended");
@@ -992,8 +926,7 @@ mod tests {
 
         let mut session = make_session();
         session.node_id = Some(node_id.clone());
-        let properties =
-            build_session_end_properties(&session, &SessionCapture::new(), &not_capturing());
+        let properties = build_session_end_properties(&session, &SessionCapture::new(), false);
 
         // The first read hands back the version the rename has overtaken.
         let reads = AtomicUsize::new(0);
@@ -1029,14 +962,9 @@ mod tests {
 
         let mut session = make_session();
         session.node_id = None;
-        let result = finalize_capture(
-            &session,
-            &SessionCapture::new(),
-            &node_service,
-            &capturing(CaptureContent::Full),
-        )
-        .await
-        .unwrap();
+        let result = finalize_capture(&session, &SessionCapture::new(), &node_service, true)
+            .await
+            .unwrap();
         assert_eq!(result, None);
     }
 
@@ -1076,7 +1004,7 @@ mod tests {
             &session,
             &capture_titled("\u{2733} Fix the parser "),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -1103,7 +1031,7 @@ mod tests {
             let mut session = make_session();
             session.node_id = Some(node_id.clone());
 
-            finalize_capture(&session, &capture, &node_service, &not_capturing())
+            finalize_capture(&session, &capture, &node_service, false)
                 .await
                 .unwrap();
 
@@ -1141,7 +1069,7 @@ mod tests {
             &session,
             &capture_titled("Fix the parser"),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -1158,7 +1086,7 @@ mod tests {
             &unknown,
             &capture_titled("Fix the parser"),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -1203,7 +1131,7 @@ mod tests {
             &journaled_session(&node_id, &journals),
             &SessionCapture::new(),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -1263,7 +1191,7 @@ mod tests {
             &journaled_session(&node_id, &journals),
             &SessionCapture::new(),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();
@@ -1299,13 +1227,8 @@ mod tests {
                 }
             }
 
-            let result = finalize_capture(
-                &session,
-                &SessionCapture::new(),
-                &node_service,
-                &not_capturing(),
-            )
-            .await;
+            let result =
+                finalize_capture(&session, &SessionCapture::new(), &node_service, false).await;
 
             assert_eq!(result.unwrap().as_deref(), Some(node_id.as_str()), "{case}");
             assert_eq!(listed(&node_service, &node_id).await, [], "{case}");
@@ -1331,7 +1254,7 @@ mod tests {
             &journaled_session(&node_id, &journals),
             &SessionCapture::new(),
             &node_service,
-            &not_capturing(),
+            false,
         )
         .await
         .unwrap();

@@ -566,7 +566,6 @@ async fn database_settings_typed_update_through_the_command_layer() {
         .expect("the settings singleton must exist");
     assert_eq!(settings["requiredExtensions"], json!([]));
     assert_eq!(settings["captureEnabled"], json!(false));
-    assert_eq!(settings["captureContent"], json!("metadata_only"));
     assert_eq!(settings["providers"], json!([]));
     let version = settings["version"]
         .as_i64()
@@ -587,7 +586,6 @@ async fn database_settings_typed_update_through_the_command_layer() {
                 model: "m".to_string(),
                 routing_ok: Default::default(),
             }])),
-            ..Default::default()
         },
     )
     .await
@@ -611,7 +609,6 @@ async fn database_settings_typed_update_through_the_command_layer() {
             required_extensions: Some(None),
             capture_enabled: Some(None),
             providers: Some(None),
-            ..Default::default()
         },
     )
     .await

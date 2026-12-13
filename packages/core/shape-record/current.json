@@ -1,7 +1,7 @@
 {
   "floor": 2,
   "formatVersion": 1,
-  "hash": "fd84905f973b83bf1908a4b180afc19d220f3915968f6375d5c7325bd2e0cc38",
+  "hash": "1df954de586ad88e46d566bab9f3fc1de7e4f33cb836c8c4ec14ee1e725538af",
   "level": 3,
   "registry": {
     "agent-guidance": {
@@ -1601,34 +1601,10 @@
       "contextPaths": [],
       "customFields": {},
       "fields": {
-        "capture_content": {
-          "coreValues": [
-            {
-              "label": "Metadata only",
-              "value": "metadata_only"
-            },
-            {
-              "label": "Summary",
-              "value": "summary"
-            },
-            {
-              "label": "Full transcript",
-              "value": "full"
-            }
-          ],
-          "default": "metadata_only",
-          "description": "How much of a captured session is saved.",
-          "friendlyName": "Capture content",
-          "indexed": false,
-          "name": "capture_content",
-          "protection": "core",
-          "required": false,
-          "type": "enum"
-        },
         "capture_enabled": {
           "default": false,
-          "description": "Whether a finished terminal session is saved to its chat node.",
-          "friendlyName": "Capture sessions",
+          "description": "Whether a finished terminal session's transcript is saved to its chat node.",
+          "friendlyName": "Save transcripts",
           "indexed": false,
           "name": "capture_enabled",
           "protection": "core",

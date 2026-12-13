@@ -826,6 +826,23 @@
       }
     },
     {
+      "id": "capture-is-one-setting",
+      "after": "0.3.17",
+      "level": 3,
+      "covers": [
+        "schemas.database-settings.fields.capture_content",
+        "schemas.database-settings.fields.capture_enabled"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core database-settings schema loses `capture_content`: `capture_enabled` is the one capture setting and says whether a finished terminal session's transcript is saved. A terminal chat has no summary, so the `summary` level saved nothing beyond `metadata_only`, and only the `full` level saved a transcript.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The settings node's `capture_enabled` and `capture_content`, and the stored `database-settings` schema's two capture fields. A database with capture enabled at `full` keeps its transcripts being saved; a database with capture enabled at any other level saved no transcript.",
+        "transformation": "Upgrade step 3 sets `capture_enabled` to false on a settings node that had it true with `capture_content` other than `full`, removes `capture_content` from the settings node, and removes the `capture_content` field from the stored schema and gives its `capture_enabled` field this build's label and description."
+      }
+    },
+    {
       "id": "pull-request-play-message-gives-the-command",
       "after": "0.3.17",
       "level": 3,
