@@ -59,9 +59,39 @@ export function propertiesToWrite(properties: Record<string, unknown>, commit: L
   return Object.keys(write).length > 0 ? write : null;
 }
 
-/** The first line of a command's error output, which is the part that says what went wrong. */
-function reasonOf(result: { stdout: string; stderr: string }): string {
-  return (result.stderr || result.stdout).split("\n").find((line) => line.trim() !== "")?.trim() ?? "no output";
+/**
+ * The human-readable cause from a failed command's output. For an anyhow error
+ * chain (`Error: ...\n\nCaused by:\n    ...`) this keeps the cause lines —
+ * dropping a bare `<Rpc> RPC failed` wrapper so the daemon's own message (such
+ * as a Play rule refusal) is what the caller sees.
+ */
+export function reasonOf(result: { stdout: string; stderr: string }): string {
+  const raw = result.stderr.trim() || result.stdout.trim();
+  if (raw === "") return "no output";
+  const match = /\r?\n\s*Caused by:\s*\r?\n/.exec(raw);
+  if (!match) {
+    return raw.split(/\r?\n/).find((line) => line.trim() !== "")?.trim() ?? "no output";
+  }
+  const head = raw.slice(0, match.index).split(/\r?\n/).find((line) => line.trim() !== "")?.trim() ?? "";
+  const causeBody = raw.slice(match.index + match[0].length);
+  const isNumbered = /^\s*0:\s/.test(causeBody);
+  const causes: string[] = [];
+  for (const line of causeBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    const numbered = isNumbered ? /^\d+:\s*(.*)$/.exec(trimmed) : null;
+    if (numbered) {
+      causes.push(numbered[1]);
+    } else if (causes.length === 0) {
+      causes.push(trimmed);
+    } else {
+      causes[causes.length - 1] += ` ${trimmed}`;
+    }
+  }
+  const cause = causes.join(": ");
+  if (cause === "") return head || "no output";
+  if (head === "" || /\bRPC failed$/.test(head)) return cause;
+  return `${head}: ${cause}`;
 }
 
 /** The real runner: Bun's `$` passes each argument as one argv entry, never through a shell. */
