@@ -60,14 +60,14 @@ Use NodeSpace as a working memory across sessions:
 2. **Save as you go** — once the version check above has passed (through the `nodespace` tool: once the preflight table has not reported an old CLI), save discoveries and summaries during the session. Don't wait until the end. (`nodespace node create --type text --content "…"`) A multi-block markdown `--content` is a document: its first line is the node's content and the rest becomes child nodes (details in `references/cli.md`: write it with real line breaks, single-quoted; the first line must be a plain line or a heading, and if the call fails as unimplemented, tell the user to update NodeSpace).
 3. **It persists across sessions** — your context window does not. Anything worth remembering next time should be stored.
 
-Date nodes make temporal retrieval reliable: if a finding is time-bound, attach it under today's date node so future searches can scope by day.
+If a finding is time-bound, attach it under today's date node so searches can scope by day.
 
 ## Reaching NodeSpace
 
 How you run a `nodespace` command depends on the tools you were given. Decide from your tool list:
 
 - **A shell tool**: run `nodespace <args>` on a shell line.
-- **No shell, but a `nodespace` tool** (one `args: string` parameter, the MCP passthrough): call it with the argument list that would follow `nodespace` on a shell line. `nodespace search "auth tokens"` becomes `args: "search \"auth tokens\""`. Every command in this skill, its references and the instructions you fetch works the same way through it. It acts on whichever database is active when you call it, so the calls below that use `--database`, and the `database` subcommand, are refused here (as is a `--socket` naming another daemon); ask the user to switch databases. The tool runs only the graph commands (`node`, `search`, `query`, `mention`, `schema`, `relationship`, `comment`, `conflicts`, `playbook`, and `skill list` / `skill find` / `skill get`); everything else is refused, including `session launch` / `session attach`, `import`, `skill install`, `mcp`, `uninstall`, `seed`, `model`, `logs`, `diagnostics`, `wait` and `database`. Those need a shell; tell the user instead of retrying.
+- **No shell, but a `nodespace` tool** (one `args: string` parameter, the MCP passthrough): call it with the argument list that would follow `nodespace` on a shell line. `nodespace search "auth tokens"` becomes `args: "search \"auth tokens\""`. Every command in this skill, its references and the instructions you fetch works the same way through it. It acts on the active database, so `--database`, a `--socket` naming another daemon and the `database` subcommand are refused; ask the user to switch databases. The tool runs only the graph commands (`node`, `search`, `query`, `mention`, `schema`, `relationship`, `comment`, `conflicts`, `playbook`, and `skill list` / `skill find` / `skill get`); everything else is refused, including `session`, `import`, `skill install`, `mcp`, `uninstall`, `wait` and `database`. Those need a shell; tell the user instead of retrying.
 - **Neither**: NodeSpace is not reachable from this surface. Run nothing and guess at no result. Tell the user so, and point them at the NodeSpace desktop app or a shell- or MCP-capable agent.
 
 The CLI talks to the `nodespaced` daemon on this machine, and a command that cannot reach it says so. From a shell, `nodespace diagnostics` reports the database's health: when it lists `errors`, report them to the user before continuing (the `nodespace` tool refuses it).
@@ -121,6 +121,8 @@ More instructions live there than this file carries, of two kinds. One fetch ret
 <!-- BEGIN GENERATED: node-reference-link (see packages/agent/src/seeds/rules/skill-md/node-reference-link.md) -->
 **Name a record as a link.** When naming a record to the user, write `[Title](nodespace://<id>)` from a command's title and id — `[Login times out](nodespace://4f2a9c1e-…)`, never in backticks — so clicking opens it in the desktop app. The link is for the user: a command takes the plain id (`nodespace node get 4f2a9c1e-…`), never the link. A terminal that renders markdown, such as Claude Code's, uses the link form; only where markdown is not rendered, write `Login times out (nodespace://4f2a9c1e-…)`. With no desktop app (CLI-only or over SSH), give the title and plain id instead.
 <!-- END GENERATED: node-reference-link -->
+
+Where only web links are clickable (a desktop chat), write the title and its raw `nodespace://<full id>` in code formatting, for the user to copy.
 
 ## Command Reference
 
