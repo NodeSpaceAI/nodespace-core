@@ -443,42 +443,51 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
 
     // Seed a custom Play that refuses moving any task to `needs_input`, so
     // `request_input` reaches the final status update and hits a refusal.
-    ns.create_node(Node::new(
-        "play".to_string(),
-        "Block needs_input for rollback test".to_string(),
-        json!({
-            "enabled": true,
-            "rules": [{
-                "name": "reject-all-needs-input",
-                "description": "Reject all moves to needs_input for rollback test",
-                "class": "invariant",
-                "trigger": {
-                    "type": "graph_event",
-                    "on": "property_changed",
-                    "select": { "target_type": "task" },
-                    "property_key": "task.status"
-                },
-                "conditions": [{
-                    "expr": "node.status == 'needs_input'",
-                    "description": "The task is being moved to needs_input"
-                }],
-                "actions": [{
-                    "action_type": "reject",
-                    "description": "Reject the status change for test",
-                    "params": { "message": "needs_input is frozen for test" }
+    let play_id = ns
+        .create_node(Node::new(
+            "play".to_string(),
+            "Block needs_input for rollback test".to_string(),
+            json!({
+                "enabled": true,
+                "rules": [{
+                    "name": "reject-all-needs-input",
+                    "description": "Reject all moves to needs_input for rollback test",
+                    "class": "invariant",
+                    "trigger": {
+                        "type": "graph_event",
+                        "on": "property_changed",
+                        "select": { "target_type": "task" },
+                        "property_key": "task.status"
+                    },
+                    "conditions": [{
+                        "expr": "node.status == 'needs_input'",
+                        "description": "The task is being moved to needs_input"
+                    }],
+                    "actions": [{
+                        "action_type": "reject",
+                        "description": "Reject the status change for test",
+                        "params": { "message": "needs_input is frozen for test" }
+                    }]
                 }]
-            }]
-        }),
-    ))
-    .await
-    .unwrap();
+            }),
+        ))
+        .await
+        .unwrap();
 
     let engine = Arc::new(PlaybookEngine::new(ns.clone()));
     ns.set_playbook_lifecycle(engine.lifecycle().clone());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let engine_task = engine.clone();
     tokio::spawn(async move { engine_task.start(shutdown_rx).await });
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // The engine loads its Plays after `start` is spawned; wait until it runs
+    // the refusing one, bounded so a Play that never loads fails the test.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !engine.lifecycle().read().unwrap().is_running(&play_id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the engine must load the refusing Play");
 
     // Case 1: no existing Needs input header, no prior waiting_on -> both the
     // newly created header/question and the new waiting_on link are rolled back.
