@@ -1302,7 +1302,6 @@ export function createSession(
         opening = null
         staleSkillNote = null
         merging = []
-        merging = []
         journalName = SESSION_ID.test(options.sessionId) ? options.sessionId : null
         isLaunched = false
 
