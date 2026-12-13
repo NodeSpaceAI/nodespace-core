@@ -120,13 +120,6 @@ export interface ExecuteQueryInput {
   limit?: number;
 }
 
-export interface CreateContainerInput {
-  content: string;
-  nodeType: string;
-  properties?: Record<string, unknown>;
-  mentionedBy?: string;
-}
-
 /**
  * Where a create or move placed its node's `has_child` edge: the store's order
  * key for that edge, plus the new key of every sibling a re-spread rewrote.
@@ -337,9 +330,6 @@ export interface BackendAdapter {
     targetId: string,
     properties: Record<string, unknown>
   ): Promise<void>;
-
-  // Composite operations
-  createContainerNode(input: CreateContainerInput): Promise<string>;
 
   // Schema operations (read-only - mutation commands removed)
   // Returns the typed SchemaNode: fields, relationships, extends and the rest at the top level

@@ -71,7 +71,6 @@ import {
   type DeleteResult,
   type NodeQuery,
   type ExecuteQueryInput,
-  type CreateContainerInput,
   type InsertPosition,
   type CreatedNode,
   type MovedChildren,
@@ -90,7 +89,6 @@ export type {
   EdgeRecord,
   NodeQuery,
   ExecuteQueryInput,
-  CreateContainerInput,
   ChildPlacement,
   CreatedNode,
   MovedChildren,
@@ -503,21 +501,6 @@ class TauriAdapter implements BackendAdapter {
     );
   }
 
-  async createContainerNode(input: CreateContainerInput): Promise<string> {
-    // Keep snake_case for struct fields to match Rust serde expectations
-    const rustInput = {
-      content: input.content,
-      node_type: input.nodeType,
-      properties: input.properties ?? {},
-      mentioned_by: input.mentionedBy
-    };
-    return withDiagnosticLogging(
-      'createContainerNode',
-      () => invoke<string>('create_root_node', { input: rustInput }),
-      [input]
-    );
-  }
-
   async getAllSchemas(): Promise<SchemaNode[]> {
     return withDiagnosticLogging(
       'getAllSchemas',
@@ -890,9 +873,6 @@ class MockAdapter implements BackendAdapter {
     _excludeId?: string
   ): Promise<Node | null> {
     return null;
-  }
-  async createContainerNode(_input: CreateContainerInput): Promise<string> {
-    return 'mock-container-id';
   }
   async getAllSchemas(): Promise<SchemaNode[]> {
     return [];

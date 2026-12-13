@@ -530,17 +530,6 @@ pub fn nodes_to_typed_values(nodes: Vec<Node>) -> Result<Vec<Value>, CommandErro
     })
 }
 
-/// Input for creating a root node (top-level container)
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateRootNodeInput {
-    pub content: String,
-    pub node_type: String,
-    pub properties: serde_json::Value,
-    #[serde(default)]
-    pub mentioned_by: Option<String>,
-}
-
 /// Create a new node of any type with a registered schema
 #[tauri::command]
 pub async fn create_node(
@@ -581,48 +570,6 @@ pub async fn create_node(
         placement: resp.placement.map(Into::into),
         skill_comparison: resp.skill_comparison.map(Into::into),
     })
-}
-
-/// Create a new root node (top-level node that can contain other nodes)
-#[tauri::command]
-pub async fn create_root_node(
-    client: State<'_, GrpcClient>,
-    input: CreateRootNodeInput,
-) -> Result<String, CommandError> {
-    let mut c = client.echo_suppressed_client().await;
-    validate_node_type(&input.node_type, &mut c).await?;
-
-    let properties_str = input.properties.to_string();
-    let resp = c
-        .create_node(Request::new(CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: input.node_type,
-            content: input.content,
-            parent_id: None,
-            position: None,
-            properties: properties_str,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        }))
-        .await
-        .map_err(status_to_command_error)?;
-
-    let node_id = resp.into_inner().node_id;
-
-    // If mentioned_by is provided, create mention relationship
-    if let Some(mentioning_node_id) = input.mentioned_by {
-        c.create_mention(Request::new(CreateMentionRequest {
-            mentioning_node_id,
-            mentioned_node_id: node_id.clone(),
-        }))
-        .await
-        .map_err(status_to_command_error)?;
-    }
-
-    Ok(node_id)
 }
 
 /// Create a mention relationship between two nodes

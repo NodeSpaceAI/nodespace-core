@@ -17,8 +17,7 @@ import type {
   CreateNodeInput,
   UpdateNodeInput,
   DeleteResult,
-  NodeQuery,
-  CreateContainerInput
+  NodeQuery
 } from '$lib/services/backend-adapter';
 import type { SchemaNode } from '$lib/types/schema-node';
 
@@ -228,21 +227,6 @@ describe('Backend Adapter - MockAdapter (Test Environment)', () => {
 
       expect(Array.isArray(result)).toBe(true);
       expect(result).toHaveLength(0);
-    });
-  });
-
-  describe('Composite Operations', () => {
-    it('should return mock container ID from createContainerNode', async () => {
-      const { getBackendAdapter } = await import('$lib/services/backend-adapter');
-      const adapter = getBackendAdapter();
-      const input: CreateContainerInput = {
-        content: 'Container',
-        nodeType: 'text'
-      };
-
-      const result = await adapter.createContainerNode(input);
-
-      expect(result).toBe('mock-container-id');
     });
   });
 
@@ -794,55 +778,6 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
     });
   });
 
-  describe('Composite Operations', () => {
-    it('should create container node via IPC with snake_case fields', async () => {
-      const { getBackendAdapter } = await import('$lib/services/backend-adapter');
-      const adapter = getBackendAdapter();
-
-      mockInvoke.mockResolvedValueOnce('container-id');
-
-      const input: CreateContainerInput = {
-        content: 'Container',
-        nodeType: 'text',
-        properties: { key: 'value' },
-        mentionedBy: 'parent-1'
-      };
-
-      const result = await adapter.createContainerNode(input);
-
-      expect(result).toBe('container-id');
-      expect(mockInvoke).toHaveBeenCalledWith('create_root_node', {
-        input: {
-          content: 'Container',
-          node_type: 'text',
-          properties: { key: 'value' },
-          mentioned_by: 'parent-1'
-        }
-      });
-    });
-
-    it('should handle createContainerNode with minimal input', async () => {
-      const { getBackendAdapter } = await import('$lib/services/backend-adapter');
-      const adapter = getBackendAdapter();
-
-      mockInvoke.mockResolvedValueOnce('container-id');
-
-      const input: CreateContainerInput = {
-        content: 'Container',
-        nodeType: 'text'
-      };
-
-      await adapter.createContainerNode(input);
-
-      expect(mockInvoke).toHaveBeenCalledWith('create_root_node', {
-        input: expect.objectContaining({
-          properties: {},
-          mentioned_by: undefined
-        })
-      });
-    });
-  });
-
   describe('Schema Operations', () => {
     it('should get all schemas via IPC', async () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
@@ -1009,7 +944,6 @@ describe('Backend Adapter - Environment Detection', () => {
     expect(typeof backendAdapter.getMentioningContainers).toBe('function');
     expect(typeof backendAdapter.queryNodes).toBe('function');
     expect(typeof backendAdapter.mentionAutocomplete).toBe('function');
-    expect(typeof backendAdapter.createContainerNode).toBe('function');
     expect(typeof backendAdapter.getAllSchemas).toBe('function');
     expect(typeof backendAdapter.getSchema).toBe('function');
   });
