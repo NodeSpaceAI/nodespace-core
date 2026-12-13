@@ -52,6 +52,13 @@ describe("parseArgs", () => {
     expect(parseArgs(["routing", "--record-baseline", "--only", "a"])).toContain("drop --only and --baseline");
     expect(parseArgs(["routing", "--record-baseline", "--baseline", "b.json"])).toContain("drop --only and --baseline");
   });
+
+  test("--suites prints reached suites without taking a suite name, and accepts --base", () => {
+    expect(parseArgs(["--suites"])).toEqual({ listSuites: true });
+    expect(parseArgs(["--suites", "--base", "origin/main"])).toEqual({ listSuites: true, base: "origin/main" });
+    expect(parseArgs(["--suites", "--base"])).toContain("missing its value");
+    expect(parseArgs(["--suites", "routing"])).toContain("--suites takes no suite name");
+  });
 });
 
 describe("modelRefusal", () => {

@@ -412,7 +412,7 @@ export function gateVerdict(exitCode: number | null, stackChangesGate = false): 
  * gate and its helpers.
  */
 export function changesGate(changedPaths: string[]): boolean {
-  return changedPaths.some((path) => /^scripts\/(test-gate|gate-[\w-]+)\.ts$/.test(path));
+  return changedPaths.some((path) => /^scripts\/(test-gate|gate-[\w-]+)\.ts$/.test(path) || path === "scripts/eval/scope.ts");
 }
 
 /**
