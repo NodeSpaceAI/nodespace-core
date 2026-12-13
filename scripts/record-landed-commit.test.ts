@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nodeIdsIn, propertiesToWrite, type Run, recordLandedCommit, withCommit } from "./record-landed-commit";
+import { nodeIdsIn, propertiesToWrite, reasonOf, type Run, recordLandedCommit, withCommit } from "./record-landed-commit";
 
 const A = "3fa8633b-3657-46e1-9b64-9f368fa63892";
 const B = "d7867262-ab8b-49c2-9390-3030f804460e";
@@ -99,6 +99,16 @@ describe("recordLandedCommit", () => {
     expect(outcome.failed).toEqual([{ id: ISSUE, reason: "Version conflict" }]);
   });
 
+  test("reports the daemon's cause instead of a bare RPC wrapper when an update fails", async () => {
+    const stderr =
+      "Error: UpdateNode RPC failed\n\nCaused by:\n    FailedPrecondition: Play rule 'require-commit-link' (play p1) rejected the write: missing url";
+    const { exec } = fake({ body: `${ISSUE}`, updateFails: stderr });
+    const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
+    expect(outcome.failed).toHaveLength(1);
+    expect(outcome.failed[0].reason).toContain("Play rule 'require-commit-link'");
+    expect(outcome.failed[0].reason).not.toContain("UpdateNode RPC failed");
+  });
+
   test("reports, after retrying, a merge commit GitHub does not show", async () => {
     const { exec, calls } = fake({ body: ISSUE, merge: null });
     const outcome = await recordLandedCommit(9, "o/r", exec, noSleep);
@@ -129,5 +139,56 @@ describe("propertiesToWrite", () => {
   });
   test("writes nothing when the commit and pull request are already there", () => {
     expect(propertiesToWrite({ commits: [commit], pull_request: pr }, commit, pr)).toBeNull();
+  });
+});
+
+describe("reasonOf", () => {
+  test("drops an RPC failed wrapper and returns the daemon's Caused by message", () => {
+    const stderr =
+      "Error: UpdateNode RPC failed\n\nCaused by:\n" +
+      "    FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play 95796b4d) rejected the write: unchecked item.";
+    expect(reasonOf({ stdout: "", stderr })).toBe(
+      "FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play 95796b4d) rejected the write: unchecked item."
+    );
+  });
+
+  test("keeps a non-RPC head together with a numbered anyhow cause chain", () => {
+    const stderr =
+      "Error: Could not connect to nodespaced at /tmp/daemon.sock.\n" +
+      "Is the daemon running?\n\n" +
+      "Caused by:\n" +
+      "    0: transport error\n" +
+      "    1: No such file or directory (os error 2)";
+    expect(reasonOf({ stdout: "", stderr })).toBe(
+      "Error: Could not connect to nodespaced at /tmp/daemon.sock.: transport error: No such file or directory (os error 2)"
+    );
+  });
+
+  test("joins continuation lines of a single cause without misreading leading numbers", () => {
+    const stderr =
+      "Error: UpdateNode RPC failed\n\nCaused by:\n" +
+      "    FailedPrecondition: Play rule 'r' rejected:\n" +
+      "    1: first criterion is unchecked";
+    expect(reasonOf({ stdout: "", stderr })).toBe(
+      "FailedPrecondition: Play rule 'r' rejected: 1: first criterion is unchecked"
+    );
+  });
+
+  test("stops before a Stack backtrace heading from RUST_BACKTRACE=1", () => {
+    const stderr =
+      "Error: UpdateNode RPC failed\n\nCaused by:\n" +
+      "    FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play p1) rejected: unchecked item\n\n" +
+      "Stack backtrace:\n" +
+      "   0: std::backtrace::Backtrace::create\n" +
+      "   1: nodespace_cli::main";
+    expect(reasonOf({ stdout: "", stderr })).toBe(
+      "FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play p1) rejected: unchecked item"
+    );
+  });
+
+  test("returns the first non-empty line without Caused by, falling back to stdout or no output", () => {
+    expect(reasonOf({ stdout: "", stderr: "Could not connect\nmore detail" })).toBe("Could not connect");
+    expect(reasonOf({ stdout: "stdout error\n", stderr: "   \n" })).toBe("stdout error");
+    expect(reasonOf({ stdout: "  ", stderr: "\n" })).toBe("no output");
   });
 });

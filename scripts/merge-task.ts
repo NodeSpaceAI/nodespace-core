@@ -8,7 +8,7 @@
 // the task. Everything here is best effort: a round may run on a machine with
 // no NodeSpace daemon, and that must never change whether a PR merges. What
 // could not be written is returned so the caller can say so.
-import { type Run, run } from "./record-landed-commit";
+import { reasonOf, type Run, run } from "./record-landed-commit";
 
 /** A task the gate reported on, or could not. */
 export interface TaskReport {
@@ -24,9 +24,39 @@ interface IssueRow {
   pullRequest: string;
 }
 
-/** The first line of a command's error output, which is the part that says what went wrong. */
-function reasonOf(result: { stdout: string; stderr: string }): string {
-  return (result.stderr || result.stdout).split("\n").find((line) => line.trim() !== "")?.trim() ?? "no output";
+interface FreshIssue {
+  version: number;
+  status: string | null;
+  pullRequest: string | null;
+}
+
+const WAITING_STATUSES: readonly string[] = ["in_review", "ready_to_merge"];
+
+/**
+ * Whether a failed `set-status` failed on an optimistic-concurrency version
+ * conflict — either the CLI's formatted notice ("has changed since it was
+ * read") or the daemon's raw Aborted status ("Version conflict").
+ */
+export function isVersionConflict(reason: string): boolean {
+  if (/^FailedPrecondition:\s*Play rule\b/i.test(reason)) return false;
+  return /\bversion conflict\b/i.test(reason) || /has changed since it was read/i.test(reason);
+}
+
+/** Reads one issue's current version, status and pull request URL, or returns the failure reason. */
+async function readIssue(exec: Run, id: string): Promise<FreshIssue | null | string> {
+  const result = await exec(["nodespace", "node", "batch-get", "--id", id, "--json"]);
+  if (!result.ok) return reasonOf(result);
+  const parsed = JSON.parse(result.stdout) as {
+    nodes?: { version: number; properties?: { status?: string; pull_request?: { url?: string } | null } }[];
+  };
+  const [node] = parsed.nodes ?? [];
+  if (node === undefined) return null;
+  const props = node.properties;
+  return {
+    version: node.version,
+    status: typeof props?.status === "string" ? props.status : null,
+    pullRequest: typeof props?.pull_request?.url === "string" ? props.pull_request.url : null,
+  };
 }
 
 /** The PR number a pull request URL ends in, or null when it is not one. */
@@ -70,7 +100,7 @@ export async function readyPullRequests(repo: string, exec: Run = run): Promise<
 }
 
 const waitingOn = (pr: number, repo: string, exec: Run) =>
-  issuesWhere(exec, [stored("pull_request.url", "equals", prUrl(repo, pr)), stored("status", "in", ["in_review", "ready_to_merge"])]);
+  issuesWhere(exec, [stored("pull_request.url", "equals", prUrl(repo, pr)), stored("status", "in", WAITING_STATUSES)]);
 
 /** The ids of the tasks waiting on PR `pr`, so the landed commit can be recorded on each; empty when they cannot be read. */
 export async function tasksWaitingOn(pr: number, repo: string, exec: Run = run): Promise<string[]> {
@@ -98,11 +128,39 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
   }
   for (const row of rows) {
     try {
-      // The write carries the version that was read, so a concurrent edit is reported, not overwritten.
-      const set = await exec(["nodespace", "node", "set-status", row.id, to, "--version", String(row.version)]);
+      // The write carries the version that was read, so a concurrent edit is
+      // never overwritten blindly. On a version conflict, re-read once and
+      // retry if the task is still waiting on this PR.
+      let set = await exec(["nodespace", "node", "set-status", row.id, to, "--version", String(row.version)]);
       if (!set.ok) {
-        report.failed.push({ id: row.id, reason: reasonOf(set) });
-        continue;
+        const firstReason = reasonOf(set);
+        if (!isVersionConflict(firstReason)) {
+          report.failed.push({ id: row.id, reason: firstReason });
+          continue;
+        }
+        const fresh = await readIssue(exec, row.id);
+        if (typeof fresh === "string") {
+          report.failed.push({ id: row.id, reason: fresh });
+          continue;
+        }
+        if (fresh === null) {
+          report.failed.push({ id: row.id, reason: "node no longer exists" });
+          continue;
+        }
+        if (fresh.status === to) continue;
+        if (fresh.status === null || !WAITING_STATUSES.includes(fresh.status)) {
+          report.failed.push({ id: row.id, reason: fresh.status === null ? "status was cleared" : `status changed to ${fresh.status}` });
+          continue;
+        }
+        if (fresh.pullRequest !== url) {
+          report.failed.push({ id: row.id, reason: fresh.pullRequest ? `pull request changed to ${fresh.pullRequest}` : "pull request was cleared" });
+          continue;
+        }
+        set = await exec(["nodespace", "node", "set-status", row.id, to, "--version", String(fresh.version)]);
+        if (!set.ok) {
+          report.failed.push({ id: row.id, reason: reasonOf(set) });
+          continue;
+        }
       }
       report.moved.push(row.id);
       if (note !== null) {
