@@ -212,6 +212,36 @@ describe("reportLanded", () => {
       failed: [{ id: TASK, reason: `pull request changed to https://github.com/${REPO}/pull/99` }],
     });
     expect(movedPr.calls.filter((c) => c[2] === "set-status")).toHaveLength(1);
+
+    const unsetPr = fake({
+      setStatus: [bad(conflict)],
+      batchGet: ok(batchNode({ version: 8, status: "ready_to_merge" })),
+    });
+    expect(await reportLanded(12, REPO, unsetPr.exec)).toEqual({
+      moved: [],
+      failed: [{ id: TASK, reason: "pull request was cleared" }],
+    });
+    expect(unsetPr.calls.filter((c) => c[2] === "set-status")).toHaveLength(1);
+
+    const nullPr = fake({
+      setStatus: [bad(conflict)],
+      batchGet: ok(batchNode({ version: 8, status: "ready_to_merge", url: null })),
+    });
+    expect(await reportLanded(12, REPO, nullPr.exec)).toEqual({
+      moved: [],
+      failed: [{ id: TASK, reason: "pull request was cleared" }],
+    });
+    expect(nullPr.calls.filter((c) => c[2] === "set-status")).toHaveLength(1);
+
+    const unsetStatus = fake({
+      setStatus: [bad(conflict)],
+      batchGet: ok(batchNode({ version: 8, url: `https://github.com/${REPO}/pull/12` })),
+    });
+    expect(await reportLanded(12, REPO, unsetStatus.exec)).toEqual({
+      moved: [],
+      failed: [{ id: TASK, reason: "status was cleared" }],
+    });
+    expect(unsetStatus.calls.filter((c) => c[2] === "set-status")).toHaveLength(1);
   });
 
   test("reports a fresh-read failure or missing node after a version conflict", async () => {

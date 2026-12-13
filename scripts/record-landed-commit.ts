@@ -79,6 +79,7 @@ export function reasonOf(result: { stdout: string; stderr: string }): string {
   for (const line of causeBody.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
+    if (/^Stack backtrace:\s*$/.test(trimmed)) break;
     const numbered = isNumbered ? /^\d+:\s*(.*)$/.exec(trimmed) : null;
     if (numbered) {
       causes.push(numbered[1]);

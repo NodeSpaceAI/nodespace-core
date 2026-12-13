@@ -174,6 +174,18 @@ describe("reasonOf", () => {
     );
   });
 
+  test("stops before a Stack backtrace heading from RUST_BACKTRACE=1", () => {
+    const stderr =
+      "Error: UpdateNode RPC failed\n\nCaused by:\n" +
+      "    FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play p1) rejected: unchecked item\n\n" +
+      "Stack backtrace:\n" +
+      "   0: std::backtrace::Backtrace::create\n" +
+      "   1: nodespace_cli::main";
+    expect(reasonOf({ stdout: "", stderr })).toBe(
+      "FailedPrecondition: Play rule 'reject-done-with-an-unchecked-criterion' (play p1) rejected: unchecked item"
+    );
+  });
+
   test("returns the first non-empty line without Caused by, falling back to stdout or no output", () => {
     expect(reasonOf({ stdout: "", stderr: "Could not connect\nmore detail" })).toBe("Could not connect");
     expect(reasonOf({ stdout: "stdout error\n", stderr: "   \n" })).toBe("stdout error");

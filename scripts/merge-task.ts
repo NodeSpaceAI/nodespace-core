@@ -26,8 +26,8 @@ interface IssueRow {
 
 interface FreshIssue {
   version: number;
-  status: string | undefined;
-  pullRequest: string | null | undefined;
+  status: string | null;
+  pullRequest: string | null;
 }
 
 const WAITING_STATUSES: readonly string[] = ["in_review", "ready_to_merge"];
@@ -52,8 +52,11 @@ async function readIssue(exec: Run, id: string): Promise<FreshIssue | null | str
   const [node] = parsed.nodes ?? [];
   if (node === undefined) return null;
   const props = node.properties;
-  const pullRequest = props && "pull_request" in props ? (props.pull_request?.url ?? null) : undefined;
-  return { version: node.version, status: props?.status, pullRequest };
+  return {
+    version: node.version,
+    status: typeof props?.status === "string" ? props.status : null,
+    pullRequest: typeof props?.pull_request?.url === "string" ? props.pull_request.url : null,
+  };
 }
 
 /** The PR number a pull request URL ends in, or null when it is not one. */
@@ -145,11 +148,11 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
           continue;
         }
         if (fresh.status === to) continue;
-        if (fresh.status !== undefined && !WAITING_STATUSES.includes(fresh.status)) {
-          report.failed.push({ id: row.id, reason: `status changed to ${fresh.status}` });
+        if (fresh.status === null || !WAITING_STATUSES.includes(fresh.status)) {
+          report.failed.push({ id: row.id, reason: fresh.status === null ? "status was cleared" : `status changed to ${fresh.status}` });
           continue;
         }
-        if (fresh.pullRequest !== undefined && fresh.pullRequest !== url) {
+        if (fresh.pullRequest !== url) {
           report.failed.push({ id: row.id, reason: fresh.pullRequest ? `pull request changed to ${fresh.pullRequest}` : "pull request was cleared" });
           continue;
         }
