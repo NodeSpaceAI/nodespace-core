@@ -14,10 +14,8 @@ import {
   createReactiveNodeService,
   type ReactiveNodeService
 } from '$lib/services/reactive-node-service.svelte';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '$lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';

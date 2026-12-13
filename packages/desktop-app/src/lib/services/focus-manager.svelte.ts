@@ -20,6 +20,8 @@
  * Components derive their editing state from `editingNodeId` and `editingPaneId`.
  */
 
+import { onRemoteNodeApplied } from './remote-node-events';
+
 /** Where the caret goes when a session opens or is retargeted. */
 export type CursorPosition =
   | { type: 'default'; skipSyntax?: boolean }
@@ -263,3 +265,7 @@ export const focusManager = {
     return _session?.nodeId === nodeId;
   }
 };
+
+// A node the daemon sent reaches the edit session here, not through the store: the store
+// takes it into confirmed state without knowing who is editing.
+onRemoteNodeApplied((node) => focusManager.acceptRemoteContent(node.id, node.content));

@@ -36,12 +36,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator,
-  OperationCancelledError,
-  DependencyFailedError
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator, OperationCancelledError, DependencyFailedError } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';

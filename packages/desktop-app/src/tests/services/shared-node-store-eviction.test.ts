@@ -23,7 +23,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { SharedNodeStore, SimplePersistenceCoordinator } from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { structureTree } from '../../lib/stores/reactive-structure-tree.svelte';
 import { createTestNode } from '../helpers';
 import type { UpdateSource } from '../../lib/types/update-protocol';
@@ -91,7 +92,8 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
   it('evicts an unreachable node, and all of its per-node bookkeeping, once the inactivity threshold elapses', async () => {
     store.setNode(createTestNode({ id: 'doc-root', content: 'v1' }), databaseSource);
     store.updateNode('doc-root', { content: 'v2' }, { type: 'viewer', viewerId: 'v' }, { persist: false });
-    expect(store.getVersion('doc-root')).toBeGreaterThan(1);
+    expect(store.getNode('doc-root')?.content).toBe('v2');
+    expect(store.getVersion('doc-root')).toBe(1);
 
     store.updateOpenDocumentRoots(['doc-root']);
     store.updateOpenDocumentRoots([]); // tab closed
@@ -100,7 +102,7 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
 
     expect(store.getNode('doc-root')).toBeUndefined();
     expect(store.hasNode('doc-root')).toBe(false);
-    expect(store.getVersion('doc-root')).toBe(0); // versions map cleared, falls back to default
+    expect(store.getVersion('doc-root')).toBe(0); // confirmed state cleared, falls back to default
     expect(store.__getPendingEvictionCountForTesting()).toBe(0);
   });
 

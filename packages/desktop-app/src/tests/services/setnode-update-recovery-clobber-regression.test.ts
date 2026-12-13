@@ -22,10 +22,8 @@
  * snapshot (nothing else moved it on since).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { UpdateNodeInput } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
@@ -47,9 +45,8 @@ function textNode(id: string, content: string, mentions: string[], version = 1):
 // source (`shouldPersist = source.type !== 'viewer' || isNewNode`) — viewer
 // edits to an existing node go through the debounced `updateNode()` path
 // instead. Any non-'viewer', non-'database' source works here; 'mcp-server'
-// was picked arbitrarily (it also incidentally sidesteps the 'database'-only
-// skip-while-editing guard, though that guard would no-op anyway since
-// neither write focuses the node).
+// was picked arbitrarily (a 'database' source would be taken as the daemon's own
+// confirmed state instead of a local write).
 const writeSource = { type: 'mcp-server' as const, serverId: 'test-server' };
 
 describe("SharedNodeStore.setNode() update-recovery success handler — field clobber regression", () => {

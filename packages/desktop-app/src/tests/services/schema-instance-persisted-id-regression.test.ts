@@ -20,7 +20,8 @@
  * which already did this).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { SharedNodeStore, SimplePersistenceCoordinator } from '$lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createSchemaInstance } from '$lib/services/schema-authoring';
 import type { Node } from '$lib/types';

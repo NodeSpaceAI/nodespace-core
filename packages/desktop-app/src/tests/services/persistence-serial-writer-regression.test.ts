@@ -218,8 +218,7 @@ describe('Persistence serial writer regression', () => {
     expect(failed.has(nodeId)).toBe(true);
 
     // hasPendingSave must clear once the OCC conflict is handled — a stuck
-    // `true` here would mean database broadcasts are permanently skipped for
-    // this node (see setNode's skip-while-editing guard).
+    // `true` here would mean the node's write never settled.
     expect(store.hasPendingSave(nodeId)).toBe(false);
   }, HANG_TEST_TIMEOUT_MS);
 });

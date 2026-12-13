@@ -131,9 +131,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       await waitForSubscribers();
       const version3 = sharedNodeStore.getVersion('version-node');
 
-      // Assert: Versions should increment
-      expect(version2).toBeGreaterThan(initialVersion);
-      expect(version3).toBeGreaterThan(version2);
+      // Assert: the confirmed version is the daemon's; local edits do not move it, and
+      // every viewer reads the newest edit
+      expect(version2).toBe(initialVersion);
+      expect(version3).toBe(initialVersion);
+      expect(sharedNodeStore.getNode('version-node')?.content).toBe('Version 3 content');
     });
   });
 
@@ -403,9 +405,8 @@ describe('Multi-Tab/Pane Reactivity', () => {
       const finalNode = sharedNodeStore.getNode('rapid-node');
       expect(finalNode?.content).toBe('Update 10');
 
-      // Version should reflect all updates
-      const version = sharedNodeStore.getVersion('rapid-node');
-      expect(version).toBeGreaterThanOrEqual(10);
+      // The confirmed version is the daemon's, so ten local edits leave it where it was
+      expect(sharedNodeStore.getVersion('rapid-node')).toBe(1);
     });
 
     it('should track version conflicts for OCC', async () => {
@@ -416,12 +417,18 @@ describe('Multi-Tab/Pane Reactivity', () => {
 
       const initialVersion = sharedNodeStore.getVersion('occ-node');
 
-      // Act: Update that should increment version
+      // Act: a local edit, then the daemon reports a newer version
       sharedNodeStore.updateNode('occ-node', { content: 'Updated OCC content' }, { type: 'viewer', viewerId: 'test-viewer-1' });
+      expect(sharedNodeStore.getVersion('occ-node')).toBe(initialVersion);
 
-      // Assert: Version should be incremented
-      const newVersion = sharedNodeStore.getVersion('occ-node');
-      expect(newVersion).toBeGreaterThan(initialVersion);
+      sharedNodeStore.setNode(
+        { ...node, version: 6, content: 'Remote content' },
+        { type: 'database', reason: 'remote-write' }
+      );
+
+      // Assert: the confirmed version follows the daemon, and the edit still pending shows
+      expect(sharedNodeStore.getVersion('occ-node')).toBe(6);
+      expect(sharedNodeStore.getNode('occ-node')?.content).toBe('Updated OCC content');
     });
   });
 

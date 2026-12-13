@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SimplePersistenceCoordinator } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 
 describe('SimplePersistenceCoordinator - queued write handoff gap', () => {
   let coordinator: SimplePersistenceCoordinator;

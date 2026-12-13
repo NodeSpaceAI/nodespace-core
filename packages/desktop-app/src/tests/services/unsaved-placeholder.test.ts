@@ -7,7 +7,8 @@
  * normal create path, exactly once.
  */
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
-import { SharedNodeStore, SimplePersistenceCoordinator } from '$lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types';
 

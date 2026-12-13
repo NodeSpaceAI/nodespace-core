@@ -83,7 +83,7 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
   });
 
   describe('updateNode()', () => {
-    it('surfaces exactly one play-rule-rejected notification carrying the rule\'s own message, and rolls back via rollbackUpdate()', async () => {
+    it('surfaces exactly one play-rule-rejected notification carrying the rule\'s own message, and drops the rejected patch', async () => {
       const nodeId = 'u-rej-1';
       store.setNode(makeNode(nodeId, 'seed', 1), databaseSource);
 
@@ -105,9 +105,8 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       expect(notifications[0].conflictType).toBe('play-rule-rejected');
       expect(notifications[0].message).toBe("Can't close a task with open sub-issues");
 
-      // rollbackUpdate() was called (bookkeeping: pendingUpdates entry
-      // removed, version rolled back, rollbackCount metric incremented) —
-      // same call this method's OCC branch already makes.
+      // The rejected write's patch was dropped and the rollbackCount metric
+      // incremented — the same handling this method's OCC branch makes.
       const metricsAfter = store.getMetrics();
       expect(metricsAfter.rollbackCount).toBeGreaterThan(metricsBefore.rollbackCount);
     });
@@ -169,7 +168,7 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       expect(notifications.some((n) => n.conflictType === 'write-failure')).toBe(false);
     });
 
-    it('reconciles the store to its current state (no crash, no stuck pending state) after the rejection, mirroring this method\'s non-rollbackUpdate() recovery pattern', async () => {
+    it('reconciles the store to its current state (no crash, no stuck pending state) after the rejection, mirroring this method\'s non-rollback recovery pattern', async () => {
       const nodeId = 't-rej-3';
       store.setNode(makeTaskNode(nodeId, 'open', 1), databaseSource);
 

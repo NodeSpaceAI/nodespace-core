@@ -17,13 +17,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   SharedNodeStore,
   STORE_CLEARED_SOURCE,
-  STORE_RESTORED_SOURCE,
   isStoreEviction
 } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
-import type { UpdateSource, NodeUpdate } from '../../lib/types/update-protocol';
+import type { UpdateSource } from '../../lib/types/update-protocol';
 
 describe('SharedNodeStore', () => {
   let store: SharedNodeStore;
@@ -470,19 +469,20 @@ describe('SharedNodeStore', () => {
   // ========================================================================
 
   describe('Version Tracking', () => {
-    it('should increment version on each update', () => {
-      store.setNode(mockNode, viewerSource);
+    it('keeps the confirmed version through local edits and takes the daemon\'s newer one', () => {
+      store.setNode(mockNode, { type: 'database', reason: 'seed' });
+      expect(store.getVersion(mockNode.id)).toBe(1);
 
-      const v1 = store.getVersion(mockNode.id);
-      store.updateNode(mockNode.id, { content: 'Update 1' }, viewerSource);
+      store.updateNode(mockNode.id, { content: 'Update 1' }, viewerSource, {
+        skipPersistence: true
+      });
+      store.updateNode(mockNode.id, { content: 'Update 2' }, viewerSource, {
+        skipPersistence: true
+      });
+      expect(store.getVersion(mockNode.id)).toBe(1);
 
-      const v2 = store.getVersion(mockNode.id);
-      expect(v2).toBeGreaterThan(v1);
-
-      store.updateNode(mockNode.id, { content: 'Update 2' }, viewerSource);
-
-      const v3 = store.getVersion(mockNode.id);
-      expect(v3).toBeGreaterThan(v2);
+      store.setNode({ ...mockNode, version: 2, content: 'Remote' }, { type: 'database', reason: 'e' });
+      expect(store.getVersion(mockNode.id)).toBe(2);
     });
 
     it('should return 0 for non-existent node version', () => {
@@ -879,9 +879,10 @@ describe('SharedNodeStore', () => {
         store.addToBatch('quote-node-1', { content: '> Cancelled' });
         store.cancelBatch('quote-node-1');
 
-        // Changes should still be in memory (optimistic) but batch is gone
+        // The abandoned batch's edits were never written: its patches go, and the node
+        // shows what it was before the batch.
         const node = store.getNode('quote-node-1');
-        expect(node?.content).toBe('> Cancelled');
+        expect(node?.content).toBe('> Hello world');
       });
 
       it('should clean up timeout on cancel', () => {
@@ -1363,93 +1364,6 @@ describe('SharedNodeStore', () => {
   // Snapshot and Restore for Optimistic Rollback
   // ========================================================================
 
-  describe('Snapshot and Restore', () => {
-    it('should create snapshot of all nodes', () => {
-      store.setNode(mockNode, viewerSource);
-      store.setNode({ ...mockNode, id: 'node-2' }, viewerSource);
-
-      const snapshot = store.snapshot();
-
-      expect(snapshot.size).toBe(2);
-      expect(snapshot.has(mockNode.id)).toBe(true);
-      expect(snapshot.has('node-2')).toBe(true);
-    });
-
-    it('should deep copy nodes in snapshot', () => {
-      store.setNode(mockNode, viewerSource);
-
-      const snapshot = store.snapshot();
-      const snapshotNode = snapshot.get(mockNode.id);
-
-      // Modify original node
-      store.updateNode(mockNode.id, { content: 'Modified' }, viewerSource);
-
-      // Snapshot should still have original content
-      expect(snapshotNode?.content).toBe('Test content');
-      expect(store.getNode(mockNode.id)?.content).toBe('Modified');
-    });
-
-    it('should restore nodes from snapshot', () => {
-      store.setNode(mockNode, viewerSource);
-      store.setNode({ ...mockNode, id: 'node-2' }, viewerSource);
-
-      const snapshot = store.snapshot();
-
-      // Modify nodes
-      store.updateNode(mockNode.id, { content: 'Modified 1' }, viewerSource);
-      store.updateNode('node-2', { content: 'Modified 2' }, viewerSource);
-
-      // Restore from snapshot
-      store.restore(snapshot);
-
-      // Should have original content
-      expect(store.getNode(mockNode.id)?.content).toBe('Test content');
-      expect(store.getNode('node-2')?.content).toBe('Test content');
-    });
-
-    it('should notify subscribers after restore', () => {
-      store.setNode(mockNode, viewerSource);
-
-      const callback = vi.fn();
-      store.subscribe(mockNode.id, callback);
-
-      const snapshot = store.snapshot();
-
-      // Modify node
-      store.updateNode(mockNode.id, { content: 'Modified' }, viewerSource);
-
-      // Reset callback counter
-      callback.mockClear();
-
-      // Restore
-      store.restore(snapshot);
-
-      // Subscriber should be notified (via notifyAllSubscribers)
-      expect(callback).toHaveBeenCalled();
-    });
-
-    it('should notify wildcard subscribers of every restored node', () => {
-      store.setNode(mockNode, viewerSource);
-      store.setNode({ ...mockNode, id: 'node-2' }, viewerSource);
-      const snapshot = store.snapshot();
-
-      const wildcard = vi.fn();
-      store.subscribeAll(wildcard);
-
-      store.restore(snapshot);
-
-      expect(wildcard).toHaveBeenCalledTimes(2);
-      expect(wildcard).toHaveBeenCalledWith(
-        expect.objectContaining({ id: mockNode.id }),
-        STORE_RESTORED_SOURCE
-      );
-      expect(wildcard).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'node-2' }),
-        STORE_RESTORED_SOURCE
-      );
-    });
-  });
-
   describe('clearAll notifications', () => {
     it('should notify per-node subscribers of their evicted node', () => {
       store.setNode(mockNode, viewerSource);
@@ -1495,25 +1409,8 @@ describe('SharedNodeStore', () => {
 
     it('isStoreEviction distinguishes eviction from other sources', () => {
       expect(isStoreEviction(STORE_CLEARED_SOURCE)).toBe(true);
-      expect(isStoreEviction(STORE_RESTORED_SOURCE)).toBe(false);
+      expect(isStoreEviction({ type: 'database', reason: 'initial-load' })).toBe(false);
       expect(isStoreEviction(viewerSource)).toBe(false);
-    });
-
-    it('should clear nodes not in snapshot', () => {
-      store.setNode(mockNode, viewerSource);
-
-      const snapshot = store.snapshot();
-
-      // Add another node after snapshot
-      store.setNode({ ...mockNode, id: 'node-2' }, viewerSource);
-      expect(store.hasNode('node-2')).toBe(true);
-
-      // Restore snapshot
-      store.restore(snapshot);
-
-      // New node should be gone
-      expect(store.hasNode('node-2')).toBe(false);
-      expect(store.hasNode(mockNode.id)).toBe(true);
     });
   });
 
@@ -1538,7 +1435,7 @@ describe('SharedNodeStore', () => {
     });
 
     it('should handle database sync updates', () => {
-      store.setNode(mockNode, viewerSource);
+      store.setNode(mockNode, { type: 'database', reason: 'seed' });
 
       const dbUpdate: import('$lib/types/update-protocol').NodeUpdate = {
         nodeId: mockNode.id,
@@ -1573,7 +1470,7 @@ describe('SharedNodeStore', () => {
     });
 
     it('should skip persistence for database sources to avoid loops', () => {
-      store.setNode(mockNode, viewerSource);
+      store.setNode(mockNode, { type: 'database', reason: 'seed' });
 
       const dbUpdate: import('$lib/types/update-protocol').NodeUpdate = {
         nodeId: mockNode.id,
@@ -1612,7 +1509,7 @@ describe('SharedNodeStore', () => {
     });
 
     it('should notify subscribers of external updates', () => {
-      store.setNode(mockNode, viewerSource);
+      store.setNode(mockNode, { type: 'database', reason: 'seed' });
 
       const callback = vi.fn();
       store.subscribe(mockNode.id, callback);
@@ -1682,24 +1579,24 @@ describe('SharedNodeStore', () => {
       expect(node?.mentions).toEqual(['node-1', 'node-2']);
     });
 
-    it('does not leak a pendingUpdates entry per isComputedField write (title preview, one per keystroke)', () => {
+    it('does not accumulate a patch per isComputedField write (title preview, one per keystroke)', () => {
       store.setNode(mockNode, viewerSource);
 
-      // A computed-field write (e.g. the client-side title preview) skips
-      // persistence entirely, so it never reaches the success/failure path
-      // that would otherwise remove its pendingUpdates entry. Simulating
-      // several — one per keystroke of an edit burst — must not grow that
-      // bookkeeping map, since nothing else will ever clean these up.
+      // A computed-field write (e.g. the client-side title preview) skips persistence
+      // entirely, so no acknowledgement will ever drop its patch. A newer one sets the
+      // same field over the older, so only the newest may remain.
       for (let i = 0; i < 5; i++) {
         store.updateNode(mockNode.id, { title: `Draft ${i}` }, viewerSource, {
           isComputedField: true
         });
       }
 
-      const pendingUpdates = (
-        store as unknown as { pendingUpdates: Map<string, unknown[]> }
-      ).pendingUpdates;
-      expect(pendingUpdates.get(mockNode.id) ?? []).toHaveLength(0);
+      const patches = (
+        store as unknown as {
+          state: { getPatches(id: string): readonly { localOnly: boolean }[] };
+        }
+      ).state.getPatches(mockNode.id);
+      expect(patches.filter((patch) => patch.localOnly)).toHaveLength(1);
       expect(store.getNode(mockNode.id)?.title).toBe('Draft 4');
     });
 
@@ -1941,9 +1838,9 @@ describe('SharedNodeStore', () => {
       const updatedNode = store.getNode('test-node-occ');
       expect(updatedNode?.content).toBe('New edit after resync');
 
-      // Verify version was incremented from synced version
+      // The confirmed version is the server's (5); a local edit does not change it
       const version = store.getVersion('test-node-occ');
-      expect(version).toBe(6); // Should be server version (5) + 1
+      expect(version).toBe(5);
 
       getNodeSpy.mockRestore();
     });
@@ -1954,44 +1851,6 @@ describe('SharedNodeStore', () => {
   // ========================================================================
 
   describe('Additional Coverage', () => {
-    describe('Snapshot and Restore', () => {
-      it('should create snapshot of all nodes', () => {
-        store.setNode({ ...mockNode, id: 'snap-1' }, viewerSource);
-        store.setNode({ ...mockNode, id: 'snap-2' }, viewerSource);
-
-        const snapshot = store.snapshot();
-
-        expect(snapshot.size).toBe(2);
-        expect(snapshot.get('snap-1')).toBeDefined();
-        expect(snapshot.get('snap-2')).toBeDefined();
-      });
-
-      it('should create deep copy in snapshot', () => {
-        store.setNode(mockNode, viewerSource);
-
-        const snapshot = store.snapshot();
-
-        // Modify original
-        store.updateNode(mockNode.id, { content: 'Modified' }, viewerSource);
-
-        // Snapshot should have original
-        expect(snapshot.get(mockNode.id)?.content).toBe('Test content');
-      });
-
-      it('should restore from snapshot', () => {
-        store.setNode(mockNode, viewerSource);
-        const snapshot = store.snapshot();
-
-        // Modify state
-        store.updateNode(mockNode.id, { content: 'Modified' }, viewerSource);
-
-        // Restore
-        store.restore(snapshot);
-
-        expect(store.getNode(mockNode.id)?.content).toBe('Test content');
-      });
-    });
-
     describe('External Update Handling', () => {
       it('should handle external updates', () => {
         store.setNode(mockNode, viewerSource);
@@ -2164,66 +2023,6 @@ describe('SharedNodeStore', () => {
       mentions: []
     });
 
-    describe('rollbackUpdate', () => {
-      it('should rollback update and increment metrics', () => {
-        const testNode = createTestNode('rollback-test-1');
-        store.setNode(testNode, viewerSource);
-
-        // Create a pending update with previousVersion
-        const updateToRollback: NodeUpdate = {
-          nodeId: testNode.id,
-          changes: { content: 'Failed update' },
-          source: viewerSource,
-          timestamp: Date.now(),
-          previousVersion: 0
-        };
-
-        store.rollbackUpdate(testNode.id, updateToRollback);
-
-        // Verify metrics incremented
-        const metrics = store.getMetrics();
-        expect(metrics.rollbackCount).toBeGreaterThanOrEqual(1);
-      });
-
-      it('should handle rollback for non-existent node', () => {
-        const updateToRollback: NodeUpdate = {
-          nodeId: 'non-existent',
-          changes: { content: 'test' },
-          source: viewerSource,
-          timestamp: Date.now()
-        };
-
-        // Should not throw
-        expect(() => store.rollbackUpdate('non-existent', updateToRollback)).not.toThrow();
-      });
-
-      it('should restore previous version on rollback', () => {
-        const testNode = createTestNode('rollback-version-test');
-        store.setNode(testNode, viewerSource);
-
-        const originalVersion = store.getVersion(testNode.id);
-
-        // Update node to increment version
-        store.updateNode(testNode.id, { content: 'Updated' }, viewerSource);
-        const newVersion = store.getVersion(testNode.id);
-        expect(newVersion).toBeGreaterThan(originalVersion);
-
-        // Rollback with previous version
-        const updateToRollback: NodeUpdate = {
-          nodeId: testNode.id,
-          changes: { content: 'Updated' },
-          source: viewerSource,
-          timestamp: Date.now(),
-          previousVersion: originalVersion
-        };
-
-        store.rollbackUpdate(testNode.id, updateToRollback);
-
-        // Version should be restored
-        expect(store.getVersion(testNode.id)).toBe(originalVersion);
-      });
-    });
-
     describe('write-failure recovery (non-OCC)', () => {
       // `rollbackUpdate` (above) only rewinds bookkeeping — it has no snapshot
       // of the node's pre-update field values to restore, so a rejected write
@@ -2317,27 +2116,8 @@ describe('SharedNodeStore', () => {
             )
           ).toBe(true);
         });
-        // And the optimistic value is left in place — this is the store's
-        // own generic behavior, unchanged; correcting it is now the opted-in
-        // caller's job, not this test's node.
-        expect(store.getNode(testNode.id)?.content).toBe('Optimistic edit');
-      });
-    });
-
-    describe('markUpdatePersisted', () => {
-      it('should mark update as persisted', () => {
-        const testNode = createTestNode('persist-test-1');
-        store.setNode(testNode, viewerSource);
-
-        const update: NodeUpdate = {
-          nodeId: testNode.id,
-          changes: { content: 'Persisted content' },
-          source: viewerSource,
-          timestamp: Date.now()
-        };
-
-        // Should not throw
-        expect(() => store.markUpdatePersisted(testNode.id, update)).not.toThrow();
+        // The failed write's patch is dropped, so the node shows its confirmed value again.
+        expect(store.getNode(testNode.id)?.content).toBe('Original content');
       });
     });
 
@@ -2368,7 +2148,7 @@ describe('SharedNodeStore', () => {
 
       it('should skip persistence for database source', () => {
         const testNode = createTestNode('db-sync-test');
-        store.setNode(testNode, viewerSource);
+        store.setNode(testNode, { type: 'database', reason: 'seed' });
 
         // Database source should skip persistence to avoid loops
         store.handleExternalUpdate('database', {
@@ -2399,7 +2179,7 @@ describe('SharedNodeStore', () => {
     describe('Conflict Detection Paths', () => {
       it('should apply updates from multiple viewers without false conflicts', () => {
         const testNode = createTestNode('conflict-test-1');
-        store.setNode(testNode, viewerSource);
+        store.setNode(testNode, { type: 'database', reason: 'seed' });
 
         store.updateNode(testNode.id, { content: 'First update' }, viewerSource, {
           skipPersistence: true

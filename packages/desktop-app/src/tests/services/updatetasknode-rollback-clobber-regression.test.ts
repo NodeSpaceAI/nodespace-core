@@ -28,10 +28,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  SharedNodeStore,
-  SimplePersistenceCoordinator
-} from '../../lib/services/shared-node-store.svelte';
+import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
@@ -130,8 +128,8 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
   );
 
   it(
-    'leaves the optimistic edit in place for an isolated non-OCC failure with ' +
-      'nothing else queued, instead of force-reverting it (matches updateNode())',
+    'shows the confirmed value again after an isolated non-OCC failure, by dropping ' +
+      'the failed write\'s patch',
     async () => {
       const nodeId = 'task-rollback-isolated-1';
       store.setNode(makeTaskNode(nodeId, 'open', 1), dbSource);
@@ -149,11 +147,10 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
         expect(store.getTestErrors().length).toBeGreaterThan(0);
       });
 
-      // Nothing else was queued behind this write — the optimistic value is
-      // left in place (the store's own generic non-OCC behavior, matching
-      // updateNode()'s), not force-reverted.
+      // The failed write's patch is dropped, so readers see the confirmed value; no
+      // snapshot is read or compared.
       const after = store.getNode(nodeId) as unknown as { status: string };
-      expect(after.status).toBe('in_progress');
+      expect(after.status).toBe('open');
     },
     10000
   );

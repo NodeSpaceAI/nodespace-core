@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SimplePersistenceCoordinator } from '../../lib/services/shared-node-store.svelte';
+import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 
 /** A write that runs until the test releases it. */
 function blockedWrite(done: string[], name: string) {
