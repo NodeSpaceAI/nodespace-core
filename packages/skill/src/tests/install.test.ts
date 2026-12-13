@@ -7,9 +7,13 @@ import {
   extractResourceRoot,
   skipReasonText,
   mcpSkipReasonText,
+  presentStatusText,
   UP_TO_DATE_TEXT,
+  OUT_OF_DATE_TEXT,
+  UPDATE_COMMAND,
   PLUGIN_MANAGED_STATUS_TEXT,
 } from '../install.js';
+import { SHARED_SKILL_FRONTMATTER } from '../agents.js';
 
 /**
  * The environment without the variables that move a harness's home, so a
@@ -79,6 +83,28 @@ describe('skipReasonText', () => {
   it('falls back to the generic incomplete-package message otherwise', () => {
     const text = skipReasonText({ agent: 'codex', installed: [], changed: false });
     expect(text).toBe('detected but no files to install (package may be incomplete)');
+  });
+});
+
+describe('presentStatusText', () => {
+  it('formats current harnesses as present, with or without an integration', () => {
+    expect(presentStatusText(undefined, true)).toBe('present');
+    expect(presentStatusText({ kind: 'plugin', installed: true }, true)).toBe('present, plugin installed');
+    expect(presentStatusText({ kind: 'instructions-block', installed: false }, true)).toBe(
+      'present, instructions block not installed',
+    );
+  });
+
+  it('formats out-of-date harnesses with the update command', () => {
+    expect(presentStatusText(undefined, false)).toBe(
+      `${OUT_OF_DATE_TEXT} (run \`${UPDATE_COMMAND}\` to update)`,
+    );
+    expect(presentStatusText({ kind: 'plugin', installed: true }, false)).toBe(
+      `${OUT_OF_DATE_TEXT}, plugin installed (run \`${UPDATE_COMMAND}\` to update)`,
+    );
+    expect(presentStatusText({ kind: 'plugin', installed: false }, false)).toBe(
+      `${OUT_OF_DATE_TEXT}, plugin not installed (run \`${UPDATE_COMMAND}\` to update)`,
+    );
   });
 });
 
@@ -345,6 +371,48 @@ describe('the lines the CLI prints', () => {
 
     expect(run('status')).toContain('✓ pi: present, plugin not installed');
     expect(run('status')).toContain('✓ codex: present, plugin not installed');
+  });
+
+  it('reports an out-of-date harness (stale or missing digest) with the update command, and updates it on install', () => {
+    mkdirSync(join(home, '.codex'), { recursive: true });
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    mkdirSync(resourceRoot, { recursive: true });
+    writeFileSync(join(resourceRoot, 'SKILL.md'), '# Skill v1\n', 'utf8');
+
+    run('install');
+    expect(run('status')).toContain('✓ codex: present, plugin not installed');
+    expect(run('status')).toContain('✓ antigravity: present, plugin not installed');
+
+    // Simulate a pre-digest copy on Antigravity (front matter without skill_digest).
+    const agySkill = join(home, '.gemini', 'config', 'skills', 'nodespace', 'SKILL.md');
+    writeFileSync(agySkill, `${SHARED_SKILL_FRONTMATTER}\n# Skill v1\n`, 'utf8');
+
+    const missingDigestStatus = run('status');
+    expect(missingDigestStatus).toContain('✓ codex: present, plugin not installed');
+    expect(missingDigestStatus).toContain(
+      `✓ antigravity: ${OUT_OF_DATE_TEXT}, plugin not installed (run \`${UPDATE_COMMAND}\` to update)`,
+    );
+
+    // Simulate a newer shipped SKILL.md so Codex's installed digest now differs.
+    writeFileSync(join(resourceRoot, 'SKILL.md'), '# Skill v2\n', 'utf8');
+    const staleDigestStatus = run('status');
+    expect(staleDigestStatus).toContain(
+      `✓ codex: ${OUT_OF_DATE_TEXT}, plugin not installed (run \`${UPDATE_COMMAND}\` to update)`,
+    );
+    expect(staleDigestStatus).toContain(
+      `✓ antigravity: ${OUT_OF_DATE_TEXT}, plugin not installed (run \`${UPDATE_COMMAND}\` to update)`,
+    );
+
+    // Reinstalling updates both out-of-date copies; a follow-up install leaves them alone.
+    const reinstalled = run('install');
+    expect(reinstalled).toContain('✓ codex: installed');
+    expect(reinstalled).toContain('✓ antigravity: installed');
+    expect(run('status')).toContain('✓ codex: present, plugin not installed');
+    expect(run('status')).toContain('✓ antigravity: present, plugin not installed');
+
+    const unchanged = run('install');
+    expect(unchanged).toContain(`✓ codex: ${UP_TO_DATE_TEXT}`);
+    expect(unchanged).toContain(`✓ antigravity: ${UP_TO_DATE_TEXT}`);
   });
 
   it('reports a marketplace-managed Claude Code in status as installed that way, not as absent', () => {

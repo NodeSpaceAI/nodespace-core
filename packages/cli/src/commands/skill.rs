@@ -63,7 +63,9 @@ pub enum SkillAction {
     Uninstall(UninstallArgs),
     /// Report which harnesses currently have the skill installed, and which
     /// are present on this machine without it. For each that has it, says
-    /// whether its plugin or its instructions block is installed too.
+    /// whether its plugin or its instructions block is installed too, and
+    /// flags a copy whose `skill_digest` differs from the shipped bundle (or
+    /// is missing) as out of date with the command that updates it.
     Status,
     /// List every skill by name and what it is for, with the list's version
     /// and, in `--json`, each skill's `digest` (a hash of its name, `use_for`,
@@ -1127,10 +1129,10 @@ fn status() -> Result<()> {
 
 /// What `skill status` prints, given the harnesses that have the skill as
 /// installed files, each with what the installer said of it (`present`:
-/// "present", and whether its plugin or its instructions block is installed
-/// too), the ones that have it some other way, each with how (`managed`:
-/// Claude Code's plugin marketplace), and the harnesses found on this machine
-/// (`detected`).
+/// "present" or "out of date" with the update command, and whether its plugin
+/// or its instructions block is installed too), the ones that have it some
+/// other way, each with how (`managed`: Claude Code's plugin marketplace), and
+/// the harnesses found on this machine (`detected`).
 fn status_lines(
     present: &[(String, String)],
     managed: &[SkippedAgent],
@@ -1139,7 +1141,14 @@ fn status_lines(
     let has_skill = |agent: &String| present.iter().any(|(name, _)| name == agent);
     let mut lines: Vec<String> = present
         .iter()
-        .map(|(agent, detail)| format!("✓ {agent}: {detail}"))
+        .map(|(agent, detail)| {
+            let marker = if detail.starts_with(OUT_OF_DATE_TEXT) {
+                "⚠"
+            } else {
+                "✓"
+            };
+            format!("{marker} {agent}: {detail}")
+        })
         .collect();
     lines.extend(
         managed
@@ -1435,6 +1444,12 @@ fn resolve_script_installer() -> Result<Installer> {
 /// of that agent's skill files: `UP_TO_DATE_TEXT` in
 /// `packages/skill/src/install.ts`, which must say the same.
 const UP_TO_DATE_TEXT: &str = "already up to date";
+
+/// Prefix the installer prints after "✓ agent: " on `status` when an
+/// installed `SKILL.md` has a missing or mismatched `skill_digest`:
+/// `OUT_OF_DATE_TEXT` in `packages/skill/src/install.ts`, which must say the
+/// same.
+const OUT_OF_DATE_TEXT: &str = "out of date";
 
 /// Runtimes capable of executing the installer script, tried in this order
 /// -- see `skill_setup.rs`'s `INSTALLER_RUNTIMES` for why `bun` is tried
@@ -2886,12 +2901,43 @@ mod tests {
             "'present'",
             "'instructions block'",
             "'installed' : 'not installed'",
+            &format!("OUT_OF_DATE_TEXT = '{OUT_OF_DATE_TEXT}'"),
         ] {
             assert!(
                 source.contains(words),
                 "packages/skill/src/install.ts must print {words}"
             );
         }
+    }
+
+    /// An installed copy whose digest differs from the shipped bundle (or is
+    /// missing) is flagged with `⚠` and names the update command, while a
+    /// current harness and a marketplace install keep `✓`.
+    #[test]
+    fn status_flags_an_out_of_date_harness_with_warning_and_update_command() {
+        let output = fake_output(
+            "'✓ codex: present, plugin installed' \
+             '✓ antigravity: out of date, plugin installed (run `nodespace skill install` to update)' \
+             '⚠ claude-code: installed via the Claude Code plugin marketplace'",
+        );
+        let outcome = parse_installer_output(output).expect("status lines parse");
+
+        assert_eq!(
+            status_lines(
+                &outcome.details,
+                &outcome.skipped,
+                &[
+                    "codex".to_string(),
+                    "antigravity".to_string(),
+                    "claude-code".to_string(),
+                ],
+            ),
+            vec![
+                "✓ codex: present, plugin installed",
+                "⚠ antigravity: out of date, plugin installed (run `nodespace skill install` to update)",
+                "✓ claude-code: installed via the Claude Code plugin marketplace",
+            ]
+        );
     }
 
     /// A harness that has the skill through its own marketplace is reported

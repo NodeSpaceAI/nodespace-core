@@ -107,6 +107,7 @@ import {
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { arch, platform } from 'node:os';
 import { stampMinCliVersion, workspaceVersion } from '../packages/skill/src/min-cli-version';
+import { buildSkillMd } from '../packages/skill/src/skill-digest';
 
 const WORKSPACE_ROOT = join(import.meta.dir, '..');
 const SKILL_DIR = join(WORKSPACE_ROOT, 'packages', 'skill');
@@ -549,8 +550,9 @@ export function describeSkillExtensions(extensions: SkillExtensions): string {
 /**
  * The files to stage for one of `STAGED_ENTRIES`: core's own from `skillDir`,
  * and, when `extensions` is given, what it adds to `references` and `SKILL.md`.
- * Every other entry stages as core's alone. With `minCliVersion`, the staged
- * `SKILL.md` has that version stamped in as the CLI minimum it asks for.
+ * Every other entry stages as core's alone. `SKILL.md` is built with the shared
+ * front matter and its `skill_digest` stamped over everything except that
+ * field; with `minCliVersion`, that version is stamped in first.
  */
 export function stagedSources(
   entry: string,
@@ -559,9 +561,16 @@ export function stagedSources(
   minCliVersion?: string,
 ): Map<string, StagedSource> {
   const sources = treeSources(join(skillDir, entry));
-  if (entry === 'SKILL.md' && minCliVersion !== undefined) {
-    const text = readFileSync(join(skillDir, entry), 'utf8');
-    sources.set('', { bytes: Buffer.from(stampMinCliVersion(text, minCliVersion)) });
+  if (entry === 'SKILL.md' && sources.size > 0) {
+    let body = readFileSync(join(skillDir, entry), 'utf8');
+    if (minCliVersion !== undefined) {
+      body = stampMinCliVersion(body, minCliVersion);
+    }
+    if (extensions?.fragment !== undefined) {
+      body = `${body}\n${extensions.fragment}`;
+    }
+    sources.set('', { bytes: Buffer.from(buildSkillMd(body), 'utf8') });
+    return sources;
   }
   if (!extensions) return sources;
 
@@ -570,14 +579,6 @@ export function stagedSources(
       if (sources.has(name)) throw new Error(`references/${name} would replace one of core's references`);
       sources.set(name, { from });
     }
-  } else if (entry === 'SKILL.md' && extensions.fragment !== undefined) {
-    const base = sources.get('');
-    sources.set('', {
-      bytes: Buffer.concat([
-        base && 'bytes' in base ? base.bytes : readFileSync(join(skillDir, entry)),
-        Buffer.from(`\n${extensions.fragment}`),
-      ]),
-    });
   }
   return sources;
 }
