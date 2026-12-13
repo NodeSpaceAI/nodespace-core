@@ -3834,11 +3834,11 @@ fn terse_write_fact(w: &CompletedWrite) -> Option<String> {
                 ]) {
                     Some(person) => format!(
                         "Fact: task {id} was marked needs_input waiting on {person} with the \
-                         question written under its Needs input heading."
+                         question posted as a comment on it."
                     ),
                     None => format!(
-                        "Fact: task {id} was marked needs_input with the question written under \
-                         its Needs input heading."
+                        "Fact: task {id} was marked needs_input with the question posted as a \
+                         comment on it."
                     ),
                 },
             )

@@ -1526,7 +1526,7 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
 
     // A question the issue's owner needs answered by the user: the issue
     // itself moves to Needs Input with `waiting_on` naming the user and the
-    // question written under a `## Needs input` heading.
+    // question posted as a comment on it.
     let me = h.ns.get_local_person().await.unwrap().unwrap().id;
     let requested = h
         .ok(
@@ -1538,7 +1538,7 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
             }),
         )
         .await;
-    let header_id = requested["header_id"].as_str().unwrap().to_string();
+    let comment_id = requested["comment_id"].as_str().unwrap().to_string();
 
     // The stalled issue is in `needs_input` and is no longer ready.
     assert_eq!(h.status(&issue).await, "needs_input");
@@ -1546,22 +1546,21 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
     assert_eq!(ready["count"], 0, "{ready}");
 
     // Answering, steps 1 to 3: "Waiting on you" finds the stalled issue; the
-    // answer is recorded under the `## Needs input` heading and the status
-    // returns to `open` (it was open before input was needed).
+    // answer is a reply to the question's comment, the status returns to
+    // `open` (it was open before input was needed) and `waiting_on` is removed.
     let found = h.waiting_questions(1).await;
     assert_eq!(found["nodes"][0]["id"], uri(&issue), "{found}");
-    let context = h
-        .ok("get_node_context", json!({ "id": uri(&issue), "depth": 2 }))
+    let read = h
+        .ok("get_node", json!({ "id": uri(&issue), "comments": true }))
         .await;
     assert!(
-        context
-            .to_string()
+        read.to_string()
             .contains("Is three retries enough, or is it five?"),
-        "context carries the question: {context}"
+        "the comments carry the question: {read}"
     );
     h.ok(
-        "create_node",
-        json!({ "node_type": "text", "parent_id": bare(&header_id), "content": "Five." }),
+        "reply_to_comment",
+        json!({ "comment_id": comment_id, "content": "Five." }),
     )
     .await;
     let version = h.ns.get_node(&issue).await.unwrap().unwrap().version;
@@ -1570,6 +1569,17 @@ async fn creating_a_task_and_answering_a_question_can_be_followed_through_the_to
         json!({ "id": uri(&issue), "status": "open", "version": version }),
     )
     .await;
+    h.ok(
+        "delete_relationship",
+        json!({ "from_id": uri(&issue), "to_id": uri(&me), "relationship_type": "waiting_on" }),
+    )
+    .await;
+    assert!(h
+        .ns
+        .get_related_nodes(&issue, "waiting_on", "out")
+        .await
+        .unwrap()
+        .is_empty());
 
     // The issue is ready again and no longer waiting on the user.
     assert_eq!(h.status(&issue).await, "open");

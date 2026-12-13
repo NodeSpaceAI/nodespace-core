@@ -1,5 +1,5 @@
 //! `request_input`: mark a stalled task or issue as `needs_input` waiting on a
-//! person, with the question written under its `## Needs input` heading, in one
+//! person, with the question posted as a comment on it, in one
 //! call.
 //!
 //! Both ends are resolved and checked before anything is written, so a bad or
@@ -11,8 +11,8 @@ use std::time::Duration;
 use nodespace_agent::local_agent::tools::GraphToolExecutor;
 use nodespace_agent::{AgentToolExecutor, ToolError};
 use nodespace_core::db::SqliteStore;
-use nodespace_core::models::{Node, NodeUpdate};
-use nodespace_core::services::{CreateNodeParams, InsertPositionOwned, NodeService};
+use nodespace_core::models::Node;
+use nodespace_core::services::NodeService;
 use nodespace_core::PlaybookEngine;
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -133,7 +133,7 @@ async fn task_count(executor: &GraphToolExecutor) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_call_writes_question_under_needs_input_links_waiting_on_and_sets_status() {
+async fn one_call_posts_question_as_comment_links_waiting_on_and_sets_status() {
     let (executor, ns, _tmp) = executor().await;
     let before = task_count(&executor).await;
 
@@ -163,32 +163,29 @@ async fn one_call_writes_question_under_needs_input_links_waiting_on_and_sets_st
         .await
         .contains(&STOPPED.to_string()));
 
-    // Question sits under a `## Needs input` header child of the stalled task.
-    let header_id = bare(&result.result, "header_id");
-    let question_id = bare(&result.result, "question_id");
-    let header = ns.get_node(&header_id).await.unwrap().unwrap();
-    assert_eq!(header.node_type, "header");
-    assert_eq!(header.content, "## Needs input");
-    let question = ns.get_node(&question_id).await.unwrap().unwrap();
-    assert_eq!(question.node_type, "text");
-    assert_eq!(question.content, QUESTION);
-    assert!(related(&executor, STOPPED, "has_child", "out")
-        .await
-        .contains(&header_id));
-    assert!(related(&executor, &header_id, "has_child", "out")
-        .await
-        .contains(&question_id));
+    // The question is a comment on the stalled task, and nothing is written
+    // into the task's document.
+    let comment_id = bare(&result.result, "comment_id");
+    let comment = ns.get_node(&comment_id).await.unwrap().unwrap();
+    assert_eq!(comment.content, QUESTION);
+    let threads = ns.get_comments(STOPPED).await.unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].comment.id, comment_id);
+    assert!(
+        ns.get_children(STOPPED).await.unwrap().is_empty(),
+        "the question must not be written into the task's document"
+    );
 
-    // A second call naming Ingrid reuses the existing Needs input heading and
-    // replaces Anoop as waiting_on.
-    let second = executor
+    // A second call naming Ingrid posts a second comment and replaces Anoop as
+    // waiting_on.
+    executor
         .execute(
             "request_input",
             json!({ "question": "Also confirm the deadline?", "waiting_on": INGRID, "task": STOPPED }),
         )
         .await
         .expect("second request_input must run");
-    assert_eq!(bare(&second.result, "header_id"), header_id);
+    assert_eq!(ns.get_comments(STOPPED).await.unwrap().len(), 2);
     assert_eq!(
         related(&executor, STOPPED, "waiting_on", "out").await,
         [INGRID]
@@ -489,8 +486,8 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
     .await
     .expect("the engine must load the refusing Play");
 
-    // Case 1: no existing Needs input header, no prior waiting_on -> both the
-    // newly created header/question and the new waiting_on link are rolled back.
+    // Case 1: no prior waiting_on -> the comment and the new waiting_on link
+    // are rolled back.
     let err = executor
         .execute(
             "request_input",
@@ -503,8 +500,8 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
         "{err:?}"
     );
     assert!(
-        ns.get_children(STOPPED).await.unwrap().is_empty(),
-        "newly created header and question must be rolled back"
+        ns.get_comments(STOPPED).await.unwrap().is_empty(),
+        "the comment must be rolled back"
     );
     assert!(
         related(&executor, STOPPED, "waiting_on", "out")
@@ -513,21 +510,8 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
         "newly created waiting_on link must be rolled back"
     );
 
-    // Case 2: pre-existing Needs input header and prior waiting_on (Ingrid) ->
-    // only the newly created question node is deleted, the existing header stays,
-    // and waiting_on is restored to Ingrid.
-    let existing_header = ns
-        .create_node_with_parent(CreateNodeParams {
-            id: None,
-            node_type: "header".to_string(),
-            content: "## Needs input".to_string(),
-            parent_id: Some(STOPPED.to_string()),
-            position: InsertPositionOwned::End,
-            properties: json!({}),
-            lifecycle_status: None,
-        })
-        .await
-        .unwrap();
+    // Case 2: prior waiting_on (Ingrid) -> the comment is deleted and
+    // waiting_on is restored to Ingrid.
     ns.create_relationship(STOPPED, "waiting_on", INGRID, json!({}))
         .await
         .unwrap();
@@ -543,13 +527,7 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
         err.to_string().contains("needs_input is frozen for test"),
         "{err:?}"
     );
-    let task_children = ns.get_children(STOPPED).await.unwrap();
-    assert_eq!(task_children.len(), 1, "existing header must remain");
-    assert_eq!(task_children[0].id, existing_header);
-    assert!(
-        ns.get_children(&existing_header).await.unwrap().is_empty(),
-        "newly created question under existing header must be rolled back"
-    );
+    assert!(ns.get_comments(STOPPED).await.unwrap().is_empty());
     assert_eq!(
         related(&executor, STOPPED, "waiting_on", "out").await,
         [INGRID],
@@ -557,45 +535,4 @@ async fn a_refused_status_move_rolls_back_the_question_and_waiting_on() {
     );
 
     let _ = shutdown_tx.send(true);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_archived_needs_input_header_is_not_reused() {
-    let (executor, ns, _tmp) = executor().await;
-
-    let archived_header = ns
-        .create_node_with_parent(CreateNodeParams {
-            id: None,
-            node_type: "header".to_string(),
-            content: "## Needs input".to_string(),
-            parent_id: Some(STOPPED.to_string()),
-            position: InsertPositionOwned::End,
-            properties: json!({}),
-            lifecycle_status: None,
-        })
-        .await
-        .unwrap();
-    ns.update_node(
-        &archived_header,
-        1,
-        NodeUpdate {
-            lifecycle_status: Some("archived".to_string()),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    let result = executor
-        .execute(
-            "request_input",
-            json!({ "question": QUESTION, "waiting_on": ANOOP, "task": STOPPED }),
-        )
-        .await
-        .expect("request_input must create a fresh active header");
-    let header_id = bare(&result.result, "header_id");
-    assert_ne!(
-        header_id, archived_header,
-        "must not reuse an archived Needs input header"
-    );
 }
