@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEPS_BUDGET_GIB,
+  DEPS_MAX_ENTRIES,
   diskUsageKiB,
   formatDepsResult,
   formatPruneResult,
@@ -326,9 +327,29 @@ describe("pruneDeps", () => {
     expect(existsSync(fingerprint)).toBe(true);
   });
 
-  test("leaves deps/ alone when its size can't be read", () => {
+  test("empties deps/ once it holds more entries than the limit, however small it is", () => {
     const deps = depsDir();
-    expect(pruneDeps(target, KIB_16, "nodespace-no-such-tool")).toEqual({ outcome: "unsized", sizeGiB: null });
+    const result = pruneDeps(target, 1, "du", 3);
+    expect(result.outcome).toBe("emptied");
+    expect(result.entries).toBe(4);
+    expect(existsSync(deps)).toBe(false);
+  });
+
+  test("keeps deps/ at exactly the entry limit", () => {
+    const deps = depsDir();
+    expect(pruneDeps(target, 1, "du", 4).outcome).toBe("kept");
+    expect(readdirSync(deps)).toHaveLength(4);
+  });
+
+  test("empties deps/ over the entry limit even when its size can't be read", () => {
+    const deps = depsDir();
+    expect(pruneDeps(target, 1, "nodespace-no-such-tool", 3)).toEqual({ outcome: "emptied", sizeGiB: null, entries: 4 });
+    expect(existsSync(deps)).toBe(false);
+  });
+
+  test("leaves deps/ alone when its size can't be read and it is within the entry limit", () => {
+    const deps = depsDir();
+    expect(pruneDeps(target, KIB_16, "nodespace-no-such-tool")).toEqual({ outcome: "unsized", sizeGiB: null, entries: 4 });
     expect(readdirSync(deps)).toHaveLength(4);
   });
 
@@ -338,7 +359,7 @@ describe("pruneDeps", () => {
       writeFileSync(join(elsewhere, "libnodespace_core-0d6b2f0c1e7a9b34.rlib"), "x".repeat(64 * 1024));
       mkdirSync(join(target, "debug"), { recursive: true });
       symlinkSync(elsewhere, join(target, "debug", "deps"));
-      expect(pruneDeps(target, KIB_16)).toEqual({ outcome: "not-a-directory", sizeGiB: null });
+      expect(pruneDeps(target, KIB_16)).toEqual({ outcome: "not-a-directory", sizeGiB: null, entries: null });
       expect(readdirSync(elsewhere)).toHaveLength(1);
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
@@ -346,40 +367,46 @@ describe("pruneDeps", () => {
   });
 
   test("a target/ that has never been built has nothing to empty", () => {
-    expect(pruneDeps(join(target, "no-such-target"), KIB_16)).toEqual({ outcome: "absent", sizeGiB: null });
+    expect(pruneDeps(join(target, "no-such-target"), KIB_16)).toEqual({ outcome: "absent", sizeGiB: null, entries: null });
   });
 
   test("leaves a deps that is a file alone", () => {
     mkdirSync(join(target, "debug"), { recursive: true });
     writeFileSync(join(target, "debug", "deps"), "x".repeat(64 * 1024));
-    expect(pruneDeps(target, KIB_16)).toEqual({ outcome: "not-a-directory", sizeGiB: null });
+    expect(pruneDeps(target, KIB_16)).toEqual({ outcome: "not-a-directory", sizeGiB: null, entries: null });
     expect(existsSync(join(target, "debug", "deps"))).toBe(true);
   });
 });
 
 describe("formatDepsResult", () => {
-  test("says what was kept, and the budget", () => {
-    expect(formatDepsResult({ outcome: "kept", sizeGiB: 6.94 })).toBe(
-      `  build artifacts (deps/): 6.9 GiB kept (emptied above ${DEPS_BUDGET_GIB} GiB)`
+  test("says what was kept, and both limits", () => {
+    expect(formatDepsResult({ outcome: "kept", sizeGiB: 6.94, entries: 18000 })).toBe(
+      `  build artifacts (deps/): 6.9 GiB, 18000 entries kept (emptied above ${DEPS_BUDGET_GIB} GiB or ${DEPS_MAX_ENTRIES} entries)`
     );
   });
 
-  test("says that deps/ was emptied, and that the run rebuilds it", () => {
-    expect(formatDepsResult({ outcome: "emptied", sizeGiB: 29.04 })).toBe(
-      `  build artifacts (deps/): 29.0 GiB, over the ${DEPS_BUDGET_GIB} GiB budget; emptied, so this run rebuilds them`
+  test("says that deps/ was emptied for its size, and that the run rebuilds it", () => {
+    expect(formatDepsResult({ outcome: "emptied", sizeGiB: 29.04, entries: 18000 })).toBe(
+      `  build artifacts (deps/): 29.0 GiB, 18000 entries, over the ${DEPS_BUDGET_GIB} GiB budget; emptied, so this run rebuilds them`
+    );
+  });
+
+  test("says that deps/ was emptied for its entry count, naming what that count breaks", () => {
+    expect(formatDepsResult({ outcome: "emptied", sizeGiB: 15.1, entries: 242126 })).toBe(
+      `  build artifacts (deps/): 15.1 GiB, 242126 entries, over the ${DEPS_MAX_ENTRIES}-entry limit (a test binary starts its app slowly beside that many files); emptied, so this run rebuilds them`
     );
   });
 
   test("says what state a removal that failed partway leaves", () => {
-    expect(formatDepsResult({ outcome: "partly-removed", sizeGiB: 29.04 })).toBe(
-      `  build artifacts (deps/): 29.0 GiB, over the ${DEPS_BUDGET_GIB} GiB budget; could not be fully removed, and this run rebuilds what is missing`
+    expect(formatDepsResult({ outcome: "partly-removed", sizeGiB: 29.04, entries: 18000 })).toBe(
+      `  build artifacts (deps/): 29.0 GiB, 18000 entries, over the ${DEPS_BUDGET_GIB} GiB budget; could not be fully removed, and this run rebuilds what is missing`
     );
   });
 
   test("says why a deps/ was left alone", () => {
-    expect(formatDepsResult({ outcome: "unsized", sizeGiB: null })).toBe("  build artifacts (deps/): size unavailable, so left alone");
-    expect(formatDepsResult({ outcome: "not-a-directory", sizeGiB: null })).toBe("  build artifacts (deps/): not a directory, so left alone");
-    expect(formatDepsResult({ outcome: "absent", sizeGiB: null })).toBe("  build artifacts (deps/): none yet");
+    expect(formatDepsResult({ outcome: "unsized", sizeGiB: null, entries: 4 })).toBe("  build artifacts (deps/): size unavailable, so left alone");
+    expect(formatDepsResult({ outcome: "not-a-directory", sizeGiB: null, entries: null })).toBe("  build artifacts (deps/): not a directory, so left alone");
+    expect(formatDepsResult({ outcome: "absent", sizeGiB: null, entries: null })).toBe("  build artifacts (deps/): none yet");
   });
 });
 
