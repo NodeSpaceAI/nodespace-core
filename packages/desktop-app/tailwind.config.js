@@ -28,6 +28,9 @@ const withTokenAlpha = (token) => (/** @type {{ opacityValue?: string }} */ { op
 
 /** @type {import('tailwindcss').Config} */
 export default {
+  // `dark:` follows the app's theme (the `dark` class theme.ts puts on <html>),
+  // not the OS setting, so an OS in dark mode cannot restyle a light-theme app.
+  darkMode: "class",
   content: [
     "./src/**/*.{html,js,svelte,ts}",
     // Classes used only by an injected extension would otherwise be purged.
