@@ -20,7 +20,6 @@
 pub mod capture;
 pub mod detection;
 pub mod manager;
-pub mod plain_text;
 pub mod session;
 
 pub use capture::SessionCapture;

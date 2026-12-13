@@ -6,8 +6,9 @@
   A PTY agent session IS an `ai-chat-pty` node (ADR-088). This helper renders a
   launch config (harness picker, project, Launch) when no session is running,
   the embedded xterm terminal (via pty-terminal.svelte) while it runs, and a
-  read-only summary once it ends. The node already exists; capture backfills
-  it at session end via the node_id passed to launch.
+  read-only record once it ends: the nodes the session created and changed,
+  and the transcript when capture saved one. The node already exists; the
+  daemon backfills it at session end via the node_id passed to launch.
 
   A session launched for a project runs in that project's folder on this
   machine (ADR-093 §8). The folder is asked for here the first time and stored
@@ -17,6 +18,10 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { backendAdapter } from '$lib/services/backend-adapter';
+  import { getNavigationService } from '$lib/services/navigation-service';
+  import { onRelationshipChanged } from '$lib/services/relationship-changes';
+  import { onWatchCatchUp } from '$lib/services/event-catch-up';
   import PtyTerminal from '$lib/components/agent/pty-terminal.svelte';
   import ProjectFolderFields from '$lib/components/agent/project-folder-fields.svelte';
   import { loadSoftwareProjects } from '$lib/services/software-projects';
@@ -92,8 +97,55 @@
   const isEnded = $derived(!configuring && (sessionEnded || node?.sessionStatus === 'ended'));
 
   const agentType = $derived(node?.agent || null);
-  const summary = $derived(node?.summary ?? null);
   const transcript = $derived(node?.transcript ?? null);
+
+  /** A node the session wrote, as the chat's `wrote` edge to it names it. */
+  type WrittenNode = { id: string; label: string };
+
+  // What the session wrote, from the chat's `wrote` edges. The daemon records
+  // them after the session's process exits, so they arrive after the viewer
+  // has seen it end; an edge event reloads the list.
+  let created = $state<WrittenNode[]>([]);
+  let changed = $state<WrittenNode[]>([]);
+  const hasWritten = $derived(created.length > 0 || changed.length > 0);
+
+  async function loadWritten(): Promise<void> {
+    try {
+      const relationships = await backendAdapter.getNodeRelationships(nodeId);
+      const wrote = relationships?.groups.find(
+        (group) => group.relationshipName === 'wrote' && group.direction === 'out'
+      );
+      const named = (action: string): WrittenNode[] =>
+        (wrote?.related ?? [])
+          .filter((related) => related.edgeProperties?.action === action)
+          .map((related) => ({
+            id: related.id,
+            label: related.title || related.contentPreview || related.id
+          }));
+      created = named('created');
+      changed = named('changed');
+    } catch (e) {
+      log.warn('Failed to read the nodes the session wrote', e);
+    }
+  }
+
+  $effect(() => {
+    if (!isEnded) return;
+    void loadWritten();
+    const unsubscribe = onRelationshipChanged((fromId) => {
+      if (fromId === nodeId) void loadWritten();
+    });
+    const unsubscribeCatchUp = onWatchCatchUp(() => void loadWritten());
+    return () => {
+      unsubscribe();
+      unsubscribeCatchUp();
+    };
+  });
+
+  /** Open a node the session wrote beside this chat. */
+  function openWritten(id: string): void {
+    void getNavigationService().navigateToNodeInOtherPane(id);
+  }
 
   /** Return to the config step to launch a fresh session on this node. */
   function startNewSession(): void {
@@ -245,7 +297,7 @@
       // Record the chosen agent on the node up front so the node reflects its
       // mode immediately. The daemon records the session's end (status, exit
       // code, the harness's session id) on the node via the node_id passed
-      // above, and the summary and transcript too when capture is on.
+      // above, and the transcript too when capture is on.
       // Canonical snake_case keys, matching the schema's declared field names:
       // the chat family has no typed write command, so whatever key this
       // object uses reaches storage verbatim. A patch, not a rewrite — the
@@ -276,9 +328,9 @@
 </script>
 
 {#if isEnded}
-  <!-- Ended session: the PTY is gone. Show a read-only summary of what the
-       session was about (capture is a reference, not a transcript a terminal
-       can replay) + an affordance to start a fresh session. -->
+  <!-- Ended session: the PTY is gone. Show what the session produced (the
+       nodes it created and changed) and the transcript when capture saved
+       one, + an affordance to start a fresh session. -->
   <div class="pty-ended">
     <div class="pty-ended-card">
       <h3 class="pty-ended-title">Session ended</h3>
@@ -287,18 +339,33 @@
         <span class="pty-ended-badge">ended</span>
       </p>
 
-      {#if summary}
-        <p class="pty-ended-summary">{summary}</p>
-      {/if}
+      {#each [{ title: 'Created', nodes: created }, { title: 'Changed', nodes: changed }] as group (group.title)}
+        {#if group.nodes.length > 0}
+          <section class="pty-ended-written" aria-label={group.title}>
+            <h4 class="pty-ended-written-title">{group.title}</h4>
+            <ul class="pty-ended-written-list">
+              {#each group.nodes as written (written.id)}
+                <li>
+                  <button
+                    class="pty-ended-written-link"
+                    type="button"
+                    onclick={() => openWritten(written.id)}>{written.label}</button
+                  >
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      {/each}
 
       {#if transcript}
         <details class="pty-ended-transcript">
           <summary>Transcript</summary>
           <pre>{transcript}</pre>
         </details>
-      {:else if !summary}
+      {:else if !hasWritten}
         <p class="pty-ended-empty">
-          No transcript or summary was captured for this session.
+          No transcript was captured for this session, and it wrote no nodes.
         </p>
       {/if}
 
@@ -492,12 +559,45 @@
     padding: 0 0.375rem;
   }
 
-  .pty-ended-summary {
+  .pty-ended-written {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .pty-ended-written-title {
     margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .pty-ended-written-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .pty-ended-written-link {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
     font-size: 0.8125rem;
-    line-height: 1.5;
-    color: hsl(var(--foreground));
-    white-space: pre-wrap;
+    text-align: left;
+    color: hsl(var(--primary));
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .pty-ended-written-link:hover {
+    color: hsl(var(--primary) / 0.8);
   }
 
   .pty-ended-empty {

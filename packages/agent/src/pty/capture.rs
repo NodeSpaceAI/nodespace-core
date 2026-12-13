@@ -2,12 +2,11 @@
 //!
 //! [`SessionCapture`] maintains a circular byte buffer of PTY output chunks.
 //! On session end, [`SessionCapture::transcript`] assembles the raw scrollback
-//! for the ai-chat node, and [`SessionCapture::plain_text`] the text a summary
-//! of the session is derived from.
+//! for the ai-chat node, and [`SessionCapture::title`] is the title the
+//! session's agent last gave the terminal.
 
 use std::collections::VecDeque;
 
-use crate::pty::plain_text::strip_terminal_sequences;
 use crate::pty::session::OutputChunk;
 
 /// Maximum total bytes kept in the ring buffer (1 MiB). Older chunks are
@@ -23,9 +22,9 @@ pub struct SessionCapture {
     buffer: VecDeque<OutputChunk>,
     max_bytes: usize,
     current_bytes: usize,
-    /// Whether output has been dropped to stay within `max_bytes`. The buffer
-    /// then no longer starts where the session did.
-    overflowed: bool,
+    /// Reads the terminal title out of every chunk, including those the
+    /// buffer has since dropped.
+    title: TitleReader,
 }
 
 impl SessionCapture {
@@ -38,19 +37,19 @@ impl SessionCapture {
             buffer: VecDeque::new(),
             max_bytes,
             current_bytes: 0,
-            overflowed: false,
+            title: TitleReader::default(),
         }
     }
 
     /// Append a chunk, evicting the oldest chunks if the buffer would exceed
     /// `max_bytes`.
     pub fn push(&mut self, chunk: OutputChunk) {
+        self.title.read(&chunk.data);
         let chunk_len = chunk.data.len();
 
         // If a single chunk is larger than the entire buffer, just store it
         // alone (truncated to max_bytes).
         if chunk_len >= self.max_bytes {
-            self.overflowed |= !self.buffer.is_empty() || chunk_len > self.max_bytes;
             self.buffer.clear();
             self.current_bytes = 0;
             let truncated = OutputChunk {
@@ -66,7 +65,6 @@ impl SessionCapture {
         while self.current_bytes + chunk_len > self.max_bytes {
             if let Some(oldest) = self.buffer.pop_front() {
                 self.current_bytes -= oldest.data.len();
-                self.overflowed = true;
             } else {
                 break;
             }
@@ -86,26 +84,10 @@ impl SessionCapture {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// The buffered output as plain text: no escape sequences, no control
-    /// characters, and a repainted screen kept once (see
-    /// [`strip_terminal_sequences`]).
-    ///
-    /// Once the buffer has overflowed it starts at an arbitrary point in the
-    /// stream, possibly inside an escape sequence or a line. What is left of
-    /// that first line cannot be told apart from text, so it is dropped.
-    pub fn plain_text(&self) -> String {
-        let transcript = self.transcript();
-        let whole_lines = if self.overflowed {
-            transcript.split_once('\n').map_or("", |(_, rest)| rest)
-        } else {
-            transcript.as_str()
-        };
-        strip_terminal_sequences(whole_lines)
-    }
-
-    /// Whether output has been dropped to keep the buffer within its bound.
-    pub fn overflowed(&self) -> bool {
-        self.overflowed
+    /// The title the session's agent last gave the terminal, with OSC 0 or
+    /// OSC 2, as it sent it. `None` when it gave none.
+    pub fn title(&self) -> Option<&str> {
+        self.title.latest.as_deref()
     }
 
     /// Total bytes currently in the buffer.
@@ -126,6 +108,124 @@ impl SessionCapture {
 impl Default for SessionCapture {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The longest title kept. A longer one is a malformed sequence, not a name.
+const MAX_TITLE_BYTES: usize = 1024;
+
+/// Where the reader is in the output stream.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum TitleState {
+    #[default]
+    Ground,
+    /// After `ESC`.
+    Escape,
+    /// After `ESC ]`, reading the sequence's number.
+    OscNumber,
+    /// Inside the text of OSC 0 or OSC 2, which runs to `BEL` or `ESC \`.
+    Title,
+    /// After `ESC` inside the text: `\` completes the terminator.
+    TitleEscape,
+    /// Inside any other string sequence, skipped to its end.
+    Other,
+    /// After `ESC` inside another string sequence.
+    OtherEscape,
+}
+
+/// Reads the window title a program sets with OSC 0 or OSC 2
+/// (`ESC ] 0 ; text BEL`, ended by `BEL` or `ESC \`). The state carries over
+/// from one chunk to the next, so a sequence split across two reads of the PTY
+/// is read whole.
+#[derive(Clone, Default)]
+struct TitleReader {
+    state: TitleState,
+    number: Vec<u8>,
+    text: Vec<u8>,
+    /// Whether the text outgrew [`MAX_TITLE_BYTES`] and is dropped.
+    too_long: bool,
+    latest: Option<String>,
+}
+
+impl TitleReader {
+    fn read(&mut self, data: &[u8]) {
+        for &byte in data {
+            self.state = match self.state {
+                TitleState::Ground => match byte {
+                    0x1b => TitleState::Escape,
+                    _ => TitleState::Ground,
+                },
+                TitleState::Escape => match byte {
+                    b']' => {
+                        self.number.clear();
+                        TitleState::OscNumber
+                    }
+                    0x1b => TitleState::Escape,
+                    _ => TitleState::Ground,
+                },
+                TitleState::OscNumber => match byte {
+                    b'0'..=b'9' if self.number.len() < 4 => {
+                        self.number.push(byte);
+                        TitleState::OscNumber
+                    }
+                    b';' if self.number == b"0" || self.number == b"2" => {
+                        self.text.clear();
+                        self.too_long = false;
+                        TitleState::Title
+                    }
+                    0x07 => TitleState::Ground,
+                    0x1b => TitleState::OtherEscape,
+                    // CAN and SUB abort a string sequence.
+                    0x18 | 0x1a => TitleState::Ground,
+                    _ => TitleState::Other,
+                },
+                TitleState::Title => match byte {
+                    0x07 => self.finish(),
+                    0x1b => TitleState::TitleEscape,
+                    0x18 | 0x1a => TitleState::Ground,
+                    _ => {
+                        if self.text.len() < MAX_TITLE_BYTES {
+                            self.text.push(byte);
+                        } else {
+                            self.too_long = true;
+                        }
+                        TitleState::Title
+                    }
+                },
+                TitleState::TitleEscape => match byte {
+                    b'\\' => self.finish(),
+                    b']' => {
+                        self.number.clear();
+                        TitleState::OscNumber
+                    }
+                    0x1b => TitleState::Escape,
+                    _ => TitleState::Ground,
+                },
+                TitleState::Other => match byte {
+                    0x07 | 0x18 | 0x1a => TitleState::Ground,
+                    0x1b => TitleState::OtherEscape,
+                    _ => TitleState::Other,
+                },
+                TitleState::OtherEscape => match byte {
+                    b'\\' => TitleState::Ground,
+                    b']' => {
+                        self.number.clear();
+                        TitleState::OscNumber
+                    }
+                    0x1b => TitleState::Escape,
+                    _ => TitleState::Ground,
+                },
+            };
+        }
+    }
+
+    /// The sequence ended: its text is the latest title.
+    fn finish(&mut self) -> TitleState {
+        if !self.too_long {
+            self.latest = Some(String::from_utf8_lossy(&self.text).into_owned());
+        }
+        self.text.clear();
+        TitleState::Ground
     }
 }
 
@@ -172,52 +272,82 @@ mod tests {
         assert_eq!(cap.transcript(), "yyyyy");
     }
 
-    /// The transcript keeps the stream as it was read; the plain text is what
-    /// a reader saw.
-    #[test]
-    fn plain_text_has_no_escape_sequences_and_the_transcript_keeps_them() {
-        let mut cap = SessionCapture::new();
-        cap.push(chunk(b"\x1b]0;claude\x07\x1b[1;32mBuild passed\x1b[0m\r\n"));
-        // A sequence split across two reads of the PTY.
-        cap.push(chunk(b"\x1b[38;5"));
-        cap.push(chunk(b";208mAll 42 tests pass\x1b[0m\r\n"));
-
-        assert_eq!(cap.plain_text(), "Build passed\nAll 42 tests pass");
-        assert!(cap.transcript().contains("\x1b[1;32m"));
-        assert!(!cap.overflowed());
-    }
-
-    /// A buffer that has overflowed starts mid-stream. Here it starts in the
-    /// middle of a colour sequence, whose tail (`8;5;208m`) reads as text;
-    /// the partial first line goes, and nothing of the sequence is left.
-    #[test]
-    fn plain_text_of_an_overflowed_buffer_drops_the_partial_first_line() {
-        let mut cap = SessionCapture::with_max_bytes(48);
-        cap.push(chunk(b"early output, long gone\r\n\x1b[3"));
-        cap.push(chunk(b"8;5;208mtail of a line\x1b[0m\r\n"));
-        cap.push(chunk(b"\x1b[32mlast line\x1b[0m\r\n"));
-
-        assert!(cap.overflowed());
-        assert!(cap.transcript().starts_with("8;5;208m"));
-        assert_eq!(cap.plain_text(), "last line");
-    }
-
-    #[test]
-    fn an_oversized_chunk_counts_as_overflow() {
-        let mut cap = SessionCapture::with_max_bytes(5);
-        cap.push(chunk(b"yyyyy"));
-        assert!(!cap.overflowed(), "exactly full, nothing dropped");
-        cap.push(chunk(b"zzzzzz"));
-        assert!(cap.overflowed());
-        assert_eq!(cap.plain_text(), "", "one partial line, and it is dropped");
-    }
-
     #[test]
     fn empty_capture_returns_empty_strings() {
         let cap = SessionCapture::new();
         assert_eq!(cap.transcript(), "");
-        assert_eq!(cap.plain_text(), "");
+        assert_eq!(cap.title(), None);
         assert!(cap.is_empty());
+    }
+
+    #[test]
+    fn the_latest_osc_0_or_osc_2_title_is_kept_as_sent() {
+        let mut cap = SessionCapture::new();
+        cap.push(chunk(b"\x1b]0;Claude Code\x07text"));
+        assert_eq!(cap.title(), Some("Claude Code"));
+
+        cap.push(chunk("\x1b]2;\u{2733} Fix the parser\x1b\\".as_bytes()));
+        assert_eq!(cap.title(), Some("\u{2733} Fix the parser"));
+
+        cap.push(chunk(b"\x1b]0;\x07"));
+        assert_eq!(cap.title(), Some(""), "an empty title is the latest too");
+    }
+
+    #[test]
+    fn a_title_split_across_reads_is_read_whole() {
+        for split in 1.."\x1b]0;Fix the parser\x07".len() {
+            let sequence = b"\x1b]0;Fix the parser\x07";
+            let mut cap = SessionCapture::new();
+            cap.push(chunk(&sequence[..split]));
+            cap.push(chunk(&sequence[split..]));
+            assert_eq!(cap.title(), Some("Fix the parser"), "split at {split}");
+        }
+
+        // The terminator `ESC \\` split between its two bytes.
+        let mut cap = SessionCapture::new();
+        cap.push(chunk(b"\x1b]2;Tests\x1b"));
+        assert_eq!(cap.title(), None, "not ended yet");
+        cap.push(chunk(b"\\"));
+        assert_eq!(cap.title(), Some("Tests"));
+    }
+
+    #[test]
+    fn other_sequences_and_unfinished_titles_set_no_title() {
+        let mut cap = SessionCapture::new();
+        // A hyperlink (OSC 8), a colour query (OSC 4), plain colour codes.
+        cap.push(chunk(
+            b"\x1b]8;;http://x\x07link\x1b]8;;\x07\x1b[1;32mgreen\x1b[0m",
+        ));
+        cap.push(chunk(b"\x1b]4;1;?\x1b\\"));
+        assert_eq!(cap.title(), None);
+
+        // A title never ended is not one.
+        cap.push(chunk(b"\x1b]0;half a ti"));
+        assert_eq!(cap.title(), None);
+
+        // An earlier title stands when a later sequence is not a title.
+        cap.push(chunk(b"\x07\x1b]0;First\x07\x1b]8;;\x07"));
+        assert_eq!(cap.title(), Some("First"));
+    }
+
+    #[test]
+    fn a_title_sent_before_the_buffer_overflowed_is_still_the_latest() {
+        let mut cap = SessionCapture::with_max_bytes(10);
+        cap.push(chunk(b"\x1b]0;Named\x07"));
+        cap.push(chunk(&[b'x'; 64]));
+        assert!(!cap.transcript().contains("Named"));
+        assert_eq!(cap.title(), Some("Named"));
+    }
+
+    #[test]
+    fn a_title_longer_than_any_name_is_ignored() {
+        let mut cap = SessionCapture::new();
+        cap.push(chunk(b"\x1b]0;Short\x07"));
+        let mut long = b"\x1b]0;".to_vec();
+        long.extend(std::iter::repeat_n(b'a', MAX_TITLE_BYTES + 1));
+        long.push(0x07);
+        cap.push(chunk(&long));
+        assert_eq!(cap.title(), Some("Short"));
     }
 
     #[test]

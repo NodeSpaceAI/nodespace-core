@@ -748,6 +748,27 @@ mod tests {
         }
     }
 
+    /// The title a program sets on its terminal is kept by the session whether
+    /// or not anyone watches it, and the latest wins; one split across two
+    /// writes of the program is read whole.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_session_keeps_the_latest_terminal_title_with_no_viewer_attached() {
+        // `printf` writes each argument as it comes; the sleep makes the
+        // second title reach the reader in two separate reads.
+        let script = "printf '\\033]0;First\\007'; sleep 0.2; \
+                      printf '\\033]2;\\342\\234\\263 Fix the'; sleep 0.2; \
+                      printf ' parser\\007done'";
+        let session =
+            PtySession::launch_for_test("sh", vec!["-c".into(), script.into()]).expect("spawn sh");
+        let mut exit_rx = session.subscribe_exit();
+        await_exit(&mut exit_rx, Duration::from_secs(10)).await;
+
+        let capture = session.snapshot_capture().await;
+        assert_eq!(capture.title(), Some("\u{2733} Fix the parser"));
+        assert!(capture.transcript().contains("done"));
+    }
+
     #[tokio::test]
     async fn exit_is_not_published_until_the_reader_has_finished() {
         let (exit_tx, mut exit_rx) = watch::channel::<Option<ExitStatus>>(None);

@@ -96,6 +96,8 @@ export type SessionState = {
   blocked: string | null
   opening: string | null
   journalName: string | null
+  /** Whether NodeSpace launched this session, whose journal the daemon reads and removes. */
+  isLaunched: boolean
 }
 
 export type NodespaceSession = {
@@ -107,7 +109,11 @@ export type NodespaceSession = {
    * and reads the item the session was launched for.
    */
   start(cwd: string, options: StartOptions): Promise<Reach>
-  /** Session end: removes the session's write journal. */
+  /**
+   * Session end: removes the session's write journal, unless NodeSpace
+   * launched the session: the daemon reads that journal when the session's
+   * process exits, which is after this, and removes it itself.
+   */
   end(): Promise<void>
   /**
    * The environment of a command the agent runs: `base` without the launch's
@@ -823,6 +829,8 @@ export function createSession(
   let opening = restored?.opening ?? null
   /** The harness's id for this conversation, when the CLI can name a journal after it. */
   let journalName = restored?.journalName ?? null
+  /** Whether NodeSpace launched this session. */
+  let isLaunched = restored?.isLaunched ?? false
 
   /**
    * Runs one command. A harness reports a command it stopped at the timeout
@@ -1204,6 +1212,7 @@ export function createSession(
       blocked,
       opening,
       journalName,
+      isLaunched,
     }),
 
     start: (cwd, options) =>
@@ -1220,6 +1229,7 @@ export function createSession(
         blocked = null
         opening = null
         journalName = SESSION_ID.test(options.sessionId) ? options.sessionId : null
+        isLaunched = false
 
         if (!(await run(['nodespace', '--version'])).ok) {
           return { kind: 'no-cli', text: 'NodeSpace: the nodespace command was not found' }
@@ -1240,6 +1250,8 @@ export function createSession(
         await endJournal()
 
         const launch = options.isLaunched === false ? null : readLaunch()
+
+        isLaunched = launch !== null
         const chatNode = launch && options.sessionId !== '' ? await reportSession(launch, options.sessionId) : null
         const launched = launch && options.opens !== false ? await launchedItem(launch, chatNode) : null
 
@@ -1269,7 +1281,7 @@ export function createSession(
         return { kind: 'project', text: `NodeSpace: ${clean(found.title, 60)}` }
       }),
 
-    end: () => quietly(undefined, endJournal),
+    end: () => quietly(undefined, () => (isLaunched ? Promise.resolve() : endJournal())),
 
     commandEnv: base => {
       const env: Record<string, string | undefined> = { ...base }

@@ -1453,7 +1453,42 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                     unique_case_insensitive: None,
                 },
             ],
-            relationships: vec![],
+            // The nodes the session wrote, recorded when it ends: one edge per
+            // node, saying whether the session created it or changed it.
+            relationships: vec![SchemaRelationship {
+                name: nodespace_types::AI_CHAT_WROTE.to_string(),
+                target_type: None,
+                direction: RelationshipDirection::Out,
+                cardinality: RelationshipCardinality::Many,
+                required: None,
+                reverse_name: "written_by".to_string(),
+                reverse_cardinality: RelationshipCardinality::Many,
+                edge_fields: Some(vec![EdgeField {
+                    name: nodespace_types::AI_CHAT_PTY_WROTE_ACTION.to_string(),
+                    field_type: crate::models::SchemaFieldType::Enum,
+                    core_values: Some(vec![
+                        EnumValue {
+                            value: nodespace_types::AI_CHAT_PTY_WROTE_CREATED.to_string(),
+                            label: "Created".to_string(),
+                            maps_to: None,
+                        },
+                        EnumValue {
+                            value: nodespace_types::AI_CHAT_PTY_WROTE_CHANGED.to_string(),
+                            label: "Changed".to_string(),
+                            maps_to: None,
+                        },
+                    ]),
+                    indexed: None,
+                    required: Some(true),
+                    default: None,
+                    target_type: None,
+                    description: Some(
+                        "Whether the session created the node or changed one that already existed"
+                            .to_string(),
+                    ),
+                }]),
+                description: Some("Nodes the session created or changed".to_string()),
+            }],
             title_template: None,
             properties_header_summary_template: None,
             context_paths: Vec::new(),
@@ -4109,15 +4144,43 @@ mod tests {
         assert_eq!(pins.reverse_cardinality, RelationshipCardinality::Many);
         assert!(pins.edge_fields.is_none());
 
-        for other in [CoreNodeType::AiChat, CoreNodeType::AiChatPty] {
-            assert!(core_schema(other).unwrap().relationships.is_empty());
-        }
+        assert!(core_schema(CoreNodeType::AiChat)
+            .unwrap()
+            .relationships
+            .is_empty());
         // The ACP chat declares its project link, and no pins.
         assert!(core_schema(CoreNodeType::AiChatAcp)
             .unwrap()
             .relationships
             .iter()
             .all(|r| r.name != nodespace_types::AI_CHAT_PINS));
+    }
+
+    /// A terminal chat records the nodes its session wrote on a `wrote` edge to
+    /// a node of any type, saying whether the session created or changed it.
+    #[test]
+    fn test_the_terminal_chat_declares_the_nodes_its_session_wrote() {
+        let pty = core_schema(CoreNodeType::AiChatPty).unwrap();
+        assert_eq!(pty.relationships.len(), 1);
+        let wrote = &pty.relationships[0];
+        assert_eq!(wrote.name, nodespace_types::AI_CHAT_WROTE);
+        assert_eq!(wrote.reverse_name, "written_by");
+        assert_eq!(wrote.target_type, None);
+        assert_eq!(wrote.direction, RelationshipDirection::Out);
+        let edge_fields = wrote.edge_fields.as_ref().unwrap();
+        assert_eq!(edge_fields.len(), 1);
+        assert_eq!(
+            edge_fields[0].name,
+            nodespace_types::AI_CHAT_PTY_WROTE_ACTION
+        );
+        assert_eq!(edge_fields[0].required, Some(true));
+        let values: Vec<&str> = edge_fields[0]
+            .core_values
+            .iter()
+            .flatten()
+            .map(|v| v.value.as_str())
+            .collect();
+        assert_eq!(values, ["created", "changed"]);
     }
 
     /// The machine-bound fields are `local_only`; everything else, the summary

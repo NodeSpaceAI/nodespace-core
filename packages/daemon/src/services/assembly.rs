@@ -24,7 +24,6 @@ use nodespace_nlp_engine::EmbeddingService;
 use tokio::sync::{watch, RwLock};
 
 use super::extensions::DaemonExtensions;
-use super::terminal_summary::LocalModelSummarizer;
 use super::{
     AgentSessionHandler, EmbeddingReady, EmbeddingsServiceImpl, ImportServiceImpl,
     LocalAgentServiceImpl, NodeServiceImpl, SharedLocalAgent,
@@ -590,13 +589,9 @@ pub async fn build_database_services(
         .has_model
         .then(|| EmbeddingsServiceImpl::new(node_service.clone(), embedding_state.clone()));
 
-    let agent_session = AgentSessionHandler::new(
-        shared.pty_manager.clone(),
-        node_service.clone(),
-        Arc::new(LocalModelSummarizer::new(shared.local_agent.clone())),
-    )
-    .with_acp_sessions(shared.acp_sessions.clone())
-    .with_serving_ended(shared.serving_ended.clone());
+    let agent_session = AgentSessionHandler::new(shared.pty_manager.clone(), node_service.clone())
+        .with_acp_sessions(shared.acp_sessions.clone())
+        .with_serving_ended(shared.serving_ended.clone());
     // No agent outlives the daemon that started it: a chat this database
     // still shows `active` with no running session has ended.
     tokio::spawn(crate::services::acp_sessions::recover_ended(
@@ -735,13 +730,9 @@ async fn build_unrouted_services(shared: &SharedContext) -> Result<DatabaseServi
     let embeddings_service_grpc = shared
         .has_model
         .then(|| EmbeddingsServiceImpl::new(node_service.clone(), embedding_state.clone()));
-    let agent_session = AgentSessionHandler::new(
-        shared.pty_manager.clone(),
-        node_service.clone(),
-        Arc::new(LocalModelSummarizer::new(shared.local_agent.clone())),
-    )
-    .with_acp_sessions(shared.acp_sessions.clone())
-    .with_serving_ended(shared.serving_ended.clone());
+    let agent_session = AgentSessionHandler::new(shared.pty_manager.clone(), node_service.clone())
+        .with_acp_sessions(shared.acp_sessions.clone())
+        .with_serving_ended(shared.serving_ended.clone());
     // No agent outlives the daemon that started it: a chat this database
     // still shows `active` with no running session has ended.
     tokio::spawn(crate::services::acp_sessions::recover_ended(

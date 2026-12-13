@@ -165,6 +165,12 @@ export const EFFECT_ALLOWLIST: readonly AllowlistEntry[] = [
       { drives: "daemon: follows the chat's ACP session state stream, and stops following it on close" },
     ],
   },
+  {
+    file: `${L}components/viewers/ai-chat-pty-session.svelte`,
+    effects: [
+      { drives: "daemon fetch of the nodes an ended session wrote, and a relationship-changed listener, unsubscribed on cleanup" },
+    ],
+  },
   { file: `${L}components/viewers/ai-chat-header.svelte`, effects: [{ drives: "DOM: focuses and selects the title input while editing" }] },
   {
     file: `${L}components/viewers/ai-chat-native-node-viewer.svelte`,

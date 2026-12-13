@@ -517,6 +517,17 @@ describe('a session NodeSpace launched', () => {
   const LAUNCHED = { NODESPACE_SESSION: 'pty-1', NODESPACE_DATABASE: 'db2' }
   const reports = (w: World) => w.calls.filter(argv => argv.includes('report-harness-session'))
 
+  test('leaves its journal at the end for the daemon, which reads and removes it', async ($, on) => {
+    const w = world()
+
+    host(on, w, LAUNCHED)
+    await $.session.start(START)
+    const before = [...w.journalEnds]
+    await $.session.end({ reason: 'exit', sessionId: 'harness-1', resume: { id: 's' } as never })
+
+    expect(w.journalEnds).toEqual(before)
+  })
+
   test("reports the conversation's own id against the session the launch named", async ($, on) => {
     const w = world()
 
