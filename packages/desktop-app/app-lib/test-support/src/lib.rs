@@ -248,6 +248,8 @@ impl SpawnedDaemon {
             .spawn()
             .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", binary.display()));
 
+        end_child_with_parent(&child);
+
         // MUST drain both pipes continuously: `Stdio::piped()` gives each a
         // small OS pipe buffer (~64KB), and llama.cpp's own stderr logging
         // (Metal kernel compilation alone is dozens of lines per model load,
@@ -257,8 +259,6 @@ impl SpawnedDaemon {
         // this is not hypothetical, it reproduced directly while writing the
         // ai-chat integration test. E2E_VERBOSE prints instead of discarding,
         // matching the TypeScript harness's same-named escape hatch.
-        end_child_with_parent(&child);
-
         let verbose = std::env::var_os("E2E_VERBOSE").is_some();
         let captured_log = Arc::new(std::sync::Mutex::new(Vec::new()));
         if let Some(stdout) = child.stdout.take() {
@@ -358,7 +358,7 @@ fn end_child_with_parent(_child: &Child) {}
 /// Kills process `child` once process `parent` is gone, and stops watching when
 /// `child` is gone first.
 #[cfg(unix)]
-pub fn end_pid_with_pid(parent: u32, child: u32) {
+fn end_pid_with_pid(parent: u32, child: u32) {
     const WATCHER: &str = r#"while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 0.5; done; kill -9 "$2" 2>/dev/null; exit 0"#;
     Command::new("sh")
         .args(["-c", WATCHER, "watcher"])
