@@ -18,13 +18,9 @@
  * 4. Write B's real (queued, promoted) persist attempt goes on to succeed,
  *    but the damage from step 3 already discarded what the user saw.
  *
- * `updateNode()`'s sibling catch handler doesn't have this problem: it calls
- * `rollbackUpdate()`, which only rewinds bookkeeping (the pending-update
- * list, the version counter) and re-notifies with whatever the store
- * CURRENTLY holds — it never calls `nodesSet()` and never touches node
- * content. The fix makes `updateTaskNode()`'s catch handler do the same:
- * notify subscribers with the store's current value instead of force-
- * reverting to this call's own stale, pre-edit snapshot.
+ * The store now keeps each unacknowledged write as a patch over the confirmed node. A
+ * failed write drops only its own patch, so readers see the confirmed value plus any
+ * newer write's patch, and no snapshot of a pre-edit node is taken or written back.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

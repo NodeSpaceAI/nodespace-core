@@ -2024,9 +2024,8 @@ describe('SharedNodeStore', () => {
     });
 
     describe('write-failure recovery (non-OCC)', () => {
-      // `rollbackUpdate` (above) only rewinds bookkeeping — it has no snapshot
-      // of the node's pre-update field values to restore, so a rejected write
-      // leaves the optimistic value in place with only a generic toast. An
+      // A rejected write drops its own patch, so readers see the confirmed value again
+      // (plus any newer write's patch), with a generic toast. An
       // earlier version of this fix resynced the whole node from the server
       // on any non-OCC failure; review found that store-wide mechanism raced
       // a second in-flight write to the same node, could leave a permanent
