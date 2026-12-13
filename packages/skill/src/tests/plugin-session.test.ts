@@ -815,6 +815,53 @@ describe('a session, whichever harness it runs in', () => {
       expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now cancelled') });
     });
 
+    describe('a merge the session ran', () => {
+      const landed = (w: World): void => {
+        w.item = {
+          id: 't1',
+          version: 4,
+          title: 'Add the gauge',
+          properties: { status: 'done', pull_request: { title: 'Add the gauge', url: 'https://github.com/o/r/pull/77' } },
+        };
+        w.contextVersion = 'c4';
+      };
+      const open = (): World =>
+        world({
+          item: {
+            id: 't1',
+            version: 3,
+            title: 'Add the gauge',
+            properties: { status: 'ready_to_merge', pull_request: { title: 'Add the gauge', url: 'https://github.com/o/r/pull/77' } },
+          },
+        });
+
+      it('does not stop the session when it sets the item done, though no journal holds the write', async () => {
+        const w = open();
+        const session = createSession(hostOf(w), 60_000);
+        await session.start('/work/widgets', { sessionId: 'ses_1' });
+        await session.afterTool(CONTEXT_READ, '');
+        await session.afterTool('bun run merge 77', '');
+
+        landed(w);
+        w.now += 61_000;
+
+        expect(await session.beforeTool()).toBeNull();
+      });
+
+      it('still stops the session when the item lands from a merge it did not run, or a dry run', async () => {
+        const w = open();
+        const session = createSession(hostOf(w), 60_000);
+        await session.start('/work/widgets', { sessionId: 'ses_1' });
+        await session.afterTool(CONTEXT_READ, '');
+        await session.afterTool('bun run merge 78; bun run merge 77 --dry-run', '');
+
+        landed(w);
+        w.now += 61_000;
+
+        expect(await session.beforeTool()).toMatchObject({ deny: expect.stringContaining('is now done') });
+      });
+    });
+
     it('neither notes nor stops a write of its own that leaves the item done', async () => {
       const w = world();
       const session = createSession(hostOf(w), 60_000);
