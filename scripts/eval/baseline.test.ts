@@ -93,12 +93,12 @@ describe("recordRefusal", () => {
     expect(recordRefusal(run(threeReps()), true)).toBeNull();
   });
 
-  test("refuses a partial run, the wrong rep count, a dirty tree and a branch off main", () => {
+  test("refuses a partial run, the wrong rep count and a branch off main, and not a dirty tree", () => {
     expect(recordRefusal(run(threeReps(), { selection: ["a"] }), true)).toContain("partial");
     expect(recordRefusal(run(threeReps().slice(0, 1)), true)).toContain(`${BASELINE_REPS} full reps`);
     const dirty = threeReps();
     dirty[1].provenance = provenance({ dirty: true });
-    expect(recordRefusal(run(dirty), true)).toContain("dirty");
+    expect(recordRefusal(run(dirty), true)).toBeNull();
     expect(recordRefusal(run(threeReps()), false)).toContain("origin/main");
   });
 });

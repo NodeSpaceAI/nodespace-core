@@ -358,7 +358,7 @@ describe("prepareRun", () => {
   const node = { id: "base", properties: { runs: 3, scenarios: "[]" } };
   const io = (over: Partial<Parameters<typeof prepareRun>[1]> = {}) => {
     const written: Record<string, string> = {};
-    return { written, deps: { read: () => node, write: (p: string, b: string) => { written[p] = b; }, onMain: () => true, dirty: () => false, ...over } };
+    return { written, deps: { read: () => node, write: (p: string, b: string) => { written[p] = b; }, onMain: () => true, ...over } };
   };
 
   test("writes the current baseline beside the results file", () => {
@@ -379,13 +379,13 @@ describe("prepareRun", () => {
     expect(reads).toEqual([]);
   });
 
-  test("a baseline refuses a dirty tree or a HEAD off main before any run", () => {
-    expect(() => prepareRun(plan({ recordBaseline: true }), io({ dirty: () => true }).deps)).toThrow("clean working tree");
+  test("a baseline refuses a HEAD off main before any run, and needs no clean tree", () => {
     expect(() => prepareRun(plan({ recordBaseline: true }), io({ onMain: () => false }).deps)).toThrow("origin/main");
+    expect(() => prepareRun(plan({ recordBaseline: true }), io().deps)).not.toThrow();
   });
 
-  test("a run that is not a baseline needs no clean tree", () => {
-    expect(() => prepareRun(plan(), io({ dirty: () => true, onMain: () => false }).deps)).not.toThrow();
+  test("a run that is not a baseline needs HEAD nowhere in particular", () => {
+    expect(() => prepareRun(plan(), io({ onMain: () => false }).deps)).not.toThrow();
   });
 });
 
@@ -418,9 +418,10 @@ describe("recordFinishedRun", () => {
     expect(recorded[0]).toMatchObject({ kind: "baseline", issueId: null, pullRequest: null, comparedAgainst: null, supersedes: "base" });
   });
 
-  test("a baseline refuses a run that is not three clean reps on main", () => {
+  test("a baseline needs three reps on main and no clean tree", () => {
     const recorded: RunRecord[] = [];
-    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(true), io(recorded))).toThrow("dirty");
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(true), io(recorded))).not.toThrow();
+    recorded.length = 0;
     expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
     expect(recorded).toEqual([]);
   });

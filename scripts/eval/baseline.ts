@@ -65,12 +65,6 @@ export function toBaseline(results: EvalResults): Baseline {
   };
 }
 
-/** True when the working tree has uncommitted changes, so a commit would not say what was measured. */
-export function treeIsDirty(): boolean {
-  const r = Bun.spawnSync(["git", "-C", REPO_ROOT, "status", "--porcelain"], { stdout: "pipe", stderr: "pipe" });
-  return r.exitCode === 0 && r.stdout.toString().trim().length > 0;
-}
-
 /** True when HEAD is `origin/main` or reachable from it. */
 export function headIsOnMain(): boolean {
   return (
@@ -86,9 +80,6 @@ export function recordRefusal(results: EvalResults, onMain: boolean): string | n
   if (results.selection !== undefined) return "a partial run (--only) is not a baseline";
   if (results.reps.length !== BASELINE_REPS) {
     return `a baseline is ${BASELINE_REPS} full reps; this run had ${results.reps.length}`;
-  }
-  if (results.reps.some((r) => r.provenance.dirty)) {
-    return "the working tree was dirty during the run, so its commit does not say what was measured";
   }
   if (!onMain) return "HEAD is not on origin/main; a baseline is measured on main";
   return null;

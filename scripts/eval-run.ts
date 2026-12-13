@@ -36,7 +36,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { headIsOnMain, recordRefusal, treeIsDirty } from "./eval/baseline.ts";
+import { headIsOnMain, recordRefusal } from "./eval/baseline.ts";
 import { REPO_ROOT, providerOf } from "./eval/env.ts";
 import {
   baselineFile,
@@ -110,7 +110,7 @@ export function usage(): string {
     `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
     `  A full run compares with the suite's current baseline in the workspace graph unless --baseline names a results file.\n` +
     `  A full run is recorded in the graph: a pull request result linked to its issue and pull request,\n` +
-    `  or with --record-baseline the suite's new baseline, which supersedes the one before it; HEAD must be a clean origin/main.\n` +
+    `  or with --record-baseline the suite's new baseline, which supersedes the one before it; HEAD must be on origin/main.\n` +
     `  A run with --only is partial and recorded nowhere.`
   );
 }
@@ -381,17 +381,16 @@ export function baselineFilePath(out: string): string {
 /**
  * Read the suite's current baseline from the workspace and write it where the
  * suite can compare with it. A partial run and a run against a named baseline
- * file read nothing and are not recorded. A baseline is measured on a clean
- * HEAD that is on origin/main, which is checked here so a refusal costs no run.
+ * file read nothing and are not recorded. A baseline is measured on main, which
+ * is checked here so a refusal costs no run.
  */
 export function prepareRun(
   plan: Plan,
-  deps: { read: (suite: string) => BaselineNode | null; write: (path: string, body: string) => void; onMain: () => boolean; dirty: () => boolean },
+  deps: { read: (suite: string) => BaselineNode | null; write: (path: string, body: string) => void; onMain: () => boolean },
 ): Prepared {
   const { args } = plan;
   if (args.only !== undefined || args.baseline !== undefined) return { baselinePath: null, baseline: null };
   if (args.recordBaseline) {
-    if (deps.dirty()) throw new Error("--record-baseline needs a clean working tree: the baseline names the commit it measured");
     if (!deps.onMain()) throw new Error("--record-baseline needs HEAD on origin/main: a baseline is measured on main");
   }
   const baseline = deps.read(args.suite);
@@ -611,7 +610,6 @@ async function main(): Promise<number> {
         read: (suite) => currentBaseline(workspaceCli, suite),
         write: (path, body) => writeFileSync(path, body),
         onMain: headIsOnMain,
-        dirty: treeIsDirty,
       }),
     record: (p, prepared) => {
       if (p.args.only !== undefined || p.args.baseline !== undefined) return null;
@@ -621,7 +619,9 @@ async function main(): Promise<number> {
         commit: commitLink,
         issueId: () => {
           const prefix = issueIdPrefixOf(currentBranch() ?? "");
-          return prefix === null ? null : issueIdForPrefix(workspaceCli, prefix);
+          const id = prefix === null ? null : issueIdForPrefix(workspaceCli, prefix);
+          if (id === null) console.error(`[${p.args.suite}] Warning: no issue found for branch ${currentBranch() ?? "(detached)"}, so the result links no issue.`);
+          return id;
         },
         pullRequest: currentPullRequest,
         record: (run) => recordRun(workspaceCli, run),
