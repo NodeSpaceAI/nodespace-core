@@ -49,6 +49,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, parsePrs, SEED_SKILL_DIR } from "./gate-scope";
 import { acquireGateLock, DISABLE_ENV_VAR, formatBusyRefusal, isPidAlive, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, MODEL_LOCK_PATH, MODEL_SLOT_WHAT, MODEL_WAIT_CAP_MS, registerLockRelease } from "./gate-lock";
+import { runSeamStages } from "./gate-seam";
 import { SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
 import {
   crateTests,
@@ -73,21 +74,26 @@ const mode = parseMode(process.argv.slice(2));
 const merge = mode === "merge";
 
 /**
- * True when the stack changes nothing but seeded skills' text (gate-scope.ts),
- * so the merge gate runs only what that text can reach. Anything that stops the
- * diff from being read runs the full gate.
+ * Files changed by the merge stack against `--base=<commit>`. Null in push
+ * mode, when `--base` is absent, or when the diff cannot be read — in which
+ * case the gate falls back to the full pyramid and runs the model-loading seam
+ * tests conservatively.
  */
-async function seedSkillTextOnly(): Promise<boolean> {
+async function readStackChangedFiles(): Promise<string[] | null> {
   const base = parseBase(process.argv.slice(2));
-  if (!merge || base === null) return false;
+  if (!merge || base === null) return null;
   try {
     const diff = await $`git diff --name-only --no-renames ${base} HEAD`.quiet().text();
-    return isSeedSkillTextOnly(diff.split("\n").map((f) => f.trim()).filter((f) => f !== ""));
+    return diff
+      .split("\n")
+      .map((f) => f.trim())
+      .filter((f) => f !== "");
   } catch {
-    return false;
+    return null;
   }
 }
-const seedTextOnly = await seedSkillTextOnly();
+const stackFiles = await readStackChangedFiles();
+const seedTextOnly = stackFiles !== null && isSeedSkillTextOnly(stackFiles);
 
 const MINUTE = 60_000;
 
@@ -416,27 +422,31 @@ if (seedTextOnly) {
 // wall-clock is dominated by the one real-inference test (~25-40s), and the
 // rest are sub-second each — so =1 trades no meaningful time for real
 // reliability.
-// The seam tests load a chat model, so they take the model lock: an agent eval
-// holds it for at most MODEL_HOLD_CAP_MS and this wait is longer than that.
-const modelSlot = await acquireGateLock({
-  lockPath: MODEL_LOCK_PATH,
-  what: MODEL_SLOT_WHAT,
-  kind: `${gateKind} seam tests`,
-  urgent: true,
-  shared: true,
-  maxWaitMs: MODEL_WAIT_CAP_MS,
-});
-if (!modelSlot.held) {
-  const holder = modelSlot.lastHolder;
-  console.error(formatBusyRefusal("model lock", holder, "re-run the gate", Date.now(), holder !== null && !isPidAlive(holder.pid)));
-  process.exit(GATE_INFRA_EXIT);
-}
-registerLockRelease(modelSlot);
-await run({
-  label: "Tauri-seam integration tests (ADR-048)",
-  command: `cargo test -p nodespace-app-lib --test it -- --test-threads=1`,
-  timeoutMs: 15 * MINUTE,
-  env: { NODESPACED_TEST_BIN: daemonBinary },
-});
+// Non-model seam tests always run without holding the model lock. The
+// model-loading seam tests run — and take the model lock — only when the stack
+// reaches a local-agent eval suite (scripts/eval/scope.ts) or edits a
+// model-loading seam test or chat-model command (scripts/gate-seam.ts).
+await runSeamStages(
+  { changedFiles: stackFiles, daemonBinary },
+  {
+    runStage: run,
+    acquireModelLock: () =>
+      acquireGateLock({
+        lockPath: MODEL_LOCK_PATH,
+        what: MODEL_SLOT_WHAT,
+        kind: `${gateKind} seam model tests`,
+        urgent: true,
+        shared: true,
+        maxWaitMs: MODEL_WAIT_CAP_MS,
+      }),
+    registerRelease: registerLockRelease,
+    onModelLockBusy: (modelSlot) => {
+      const holder = modelSlot.lastHolder;
+      console.error(formatBusyRefusal("model lock", holder, "re-run the gate", Date.now(), holder !== null && !isPidAlive(holder.pid)));
+      process.exit(GATE_INFRA_EXIT);
+    },
+    log: (message) => console.log(message),
+  }
+);
 
 console.log("\n✓ Merge gate passed.\n");

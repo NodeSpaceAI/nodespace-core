@@ -38,6 +38,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { headIsOnMain, recordRefusal } from "./eval/baseline.ts";
 import { REPO_ROOT, providerOf } from "./eval/env.ts";
+import { changedBranchFiles, suitesForPaths, type EvalSuite } from "./eval/scope.ts";
 import {
   baselineFile,
   commitLink,
@@ -81,7 +82,7 @@ export const MODEL_FILES: Record<string, { file: string; bytes: number }> = {
 export const EMBEDDING_FILE = "nomic-embed-text-v1.5.Q8_0.gguf";
 
 /** Suite name to the entry point under scripts/eval/. */
-export const SUITES: Record<string, string> = {
+export const SUITES: Record<EvalSuite, string> = {
   routing: "routing.ts",
   agent: "agent-matrix.ts",
   decisions: "decisions.ts",
@@ -93,8 +94,13 @@ export const SUITES: Record<string, string> = {
 export const DAEMON_RUST_LOG =
   "debug,h2=info,hyper=info,hyper_util=info,tower=info,tonic=info,tokio_util=info,rustls=info";
 
+export interface SuitesArgs {
+  listSuites: true;
+  base?: string;
+}
+
 export interface EvalArgs {
-  suite: string;
+  suite: EvalSuite;
   label: string;
   out?: string;
   only?: string;
@@ -105,7 +111,9 @@ export interface EvalArgs {
 export function usage(): string {
   return (
     `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline]\n` +
+    `       bun run eval --suites [--base <ref>]\n` +
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
+    `  --suites prints the eval suites reached by this branch's changes (scripts/eval/scope.ts) and exits.\n` +
     `  Runs the suite ${EVAL_RUNS} reps against an isolated daemon this command starts and stops.\n` +
     `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
     `  A full run compares with the suite's current baseline in the workspace graph unless --baseline names a results file.\n` +
@@ -116,7 +124,7 @@ export function usage(): string {
 }
 
 /** Parse argv (without the runtime and script), or return the message to print. */
-export function parseArgs(argv: string[]): EvalArgs | string {
+export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
   const rest = [...argv];
   const take = (flag: string): string | undefined | null => {
     const i = rest.indexOf(flag);
@@ -126,6 +134,17 @@ export function parseArgs(argv: string[]): EvalArgs | string {
     rest.splice(i, 2);
     return v;
   };
+  const suitesAt = rest.indexOf("--suites");
+  if (suitesAt >= 0) {
+    rest.splice(suitesAt, 1);
+    const base = take("--base");
+    if (base === null) return `a flag is missing its value\n\n${usage()}`;
+    const extra = rest[0];
+    if (extra !== undefined) {
+      return `--suites takes no suite name or other flags (got ${extra})\n\n${usage()}`;
+    }
+    return { listSuites: true, ...(base !== undefined ? { base } : {}) };
+  }
   const only = take("--only");
   const baseline = take("--baseline");
   const recordAt = rest.indexOf("--record-baseline");
@@ -150,7 +169,7 @@ export function parseArgs(argv: string[]): EvalArgs | string {
     return `--record-baseline needs a full run compared with the current baseline: drop --only and --baseline\n\n${usage()}`;
   }
   return {
-    suite,
+    suite: suite as EvalSuite,
     label: label ?? `${suite}-${new Date().toISOString().slice(0, 10)}`,
     out,
     only,
@@ -564,6 +583,16 @@ async function main(): Promise<number> {
   if (typeof args === "string") {
     console.error(args);
     return 64;
+  }
+  if ("listSuites" in args) {
+    try {
+      const suites = suitesForPaths(changedBranchFiles(args.base));
+      console.log(suites.length > 0 ? suites.join("\n") : "none (no local-agent path changed)");
+      return 0;
+    } catch (err) {
+      console.error(`\n✗ Could not determine changed files: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 2;
+    }
   }
   const plan = realPlan(args);
   let activeHome: string | null = null;
