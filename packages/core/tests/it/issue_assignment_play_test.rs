@@ -316,6 +316,7 @@ async fn a_start_applied_from_another_device_assigns_nobody() -> Result<()> {
             skip_invariant_rules: true,
             skip_author_links: true,
             skip_date_stamps: true,
+            keep_given_times: false,
         });
 
     set_status_with(&applying, &issue, "in_progress").await?;

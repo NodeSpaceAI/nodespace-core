@@ -318,9 +318,13 @@ impl NodeService {
                         Vec<crate::playbook::types::OrderedRuleRef>,
                     > = std::collections::HashMap::new();
                     for node in &nodes {
-                        crate::db::SqliteStore::create_node_in_tx(tx.store_tx(), node)
-                            .await
-                            .map_err(NodeServiceError::from_store)?;
+                        crate::db::SqliteStore::create_node_in_tx(
+                            tx.store_tx(),
+                            node,
+                            service.create_times(),
+                        )
+                        .await
+                        .map_err(NodeServiceError::from_store)?;
                         service.emit_event_in_tx(
                             tx,
                             DomainEvent::NodeCreated {

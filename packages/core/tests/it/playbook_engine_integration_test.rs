@@ -301,6 +301,7 @@ fn skipping_rules(service: &NodeService) -> NodeService {
             skip_invariant_rules: true,
             skip_author_links: false,
             skip_date_stamps: false,
+            keep_given_times: false,
         })
 }
 
@@ -313,6 +314,7 @@ fn skipping_triggers_only(service: &NodeService) -> NodeService {
             skip_invariant_rules: false,
             skip_author_links: false,
             skip_date_stamps: false,
+            keep_given_times: false,
         })
 }
 

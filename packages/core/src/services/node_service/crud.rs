@@ -903,7 +903,7 @@ impl NodeService {
             self.validate_query_paths(&node.properties).await?;
         }
 
-        crate::db::SqliteStore::create_node_in_tx(tx.store_tx(), &node)
+        crate::db::SqliteStore::create_node_in_tx(tx.store_tx(), &node, self.create_times())
             .await
             .map_err(|e| NodeServiceError::query_failed(format!("Failed to insert node: {}", e)))?;
 

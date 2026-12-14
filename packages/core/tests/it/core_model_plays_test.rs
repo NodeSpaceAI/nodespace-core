@@ -2248,6 +2248,7 @@ async fn a_replicated_write_keeps_the_dates_it_was_sent_with() -> Result<()> {
             skip_invariant_rules: true,
             skip_author_links: true,
             skip_date_stamps: false,
+            keep_given_times: false,
         });
     let seeded_like = h.task().await?;
     let node = unsigned.get_node(&seeded_like).await?.expect("node exists");
