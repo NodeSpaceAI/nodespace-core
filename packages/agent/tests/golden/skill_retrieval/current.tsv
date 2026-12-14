@@ -17,7 +17,7 @@ put down Kind of Blue, it's by Miles Davis	Node Creation	Window	2	0.715	Node Del
 add a task to call the roofer on Friday	Node Creation	Window	3	0.765	Answering a Question	0.857	Answering a Question	-0.092	Graph Editing
 log a new invoice for Acme, $2400, due next month	Node Creation	Window	7	0.647	Instrumenting a Change	0.725	Instrumenting a Change	-0.078	Schema Creation
 Add this note to my reading list collection	Organization	Window	4	0.809	Researching	0.882	Researching	-0.074	Node Creation
-file these under the Q3 folder	Organization	Window	1	0.834	Organization	0.834	Researching	+0.020	Organization
+file these under the Q3 folder	Organization	First	1	0.834	Organization	0.834	Researching	+0.020	Organization
 put the roofing notes in with the house stuff	Organization	Window	7	0.748	Node Creation	0.817	Node Creation	-0.069	Node Creation
 The incident Rowan was on call for — mark it resolved	Graph Editing	Window	3	0.784	Completing an Issue	0.874	Completing an Issue	-0.090	Conflict Journal
 mark the incident as resolved	Graph Editing	Window	2	0.891	Editing an Issue	0.973	Editing an Issue	-0.082	Graph Editing

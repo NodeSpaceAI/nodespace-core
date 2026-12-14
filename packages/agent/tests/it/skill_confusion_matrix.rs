@@ -875,6 +875,13 @@ const REOWNED_BY_RECORDING_A_DECISION: &[&str] = &[
     "point the rebuild issue at the decision it has to respect",
 ];
 
+/// Labelled requests the matrix holds to rank 1 and not only to a place in the
+/// window, because a live guard holds them there:
+/// `filing_requests_route_organization` (live_skill_retrieval_stability.rs) asks
+/// for Organization first on "file these under the Q3 folder", which Bulk
+/// Import led by 0.003 while this matrix, asking only for a place, passed.
+const HELD_FIRST: &[&str] = &["file these under the Q3 folder"];
+
 /// The labelled set of the embedding prefix study, as window cases, under
 /// the owner each request has now.
 fn labelled_cases() -> Vec<Case> {
@@ -883,6 +890,8 @@ fn labelled_cases() -> Vec<Case> {
         .map(|(request, owner)| {
             if REOWNED_BY_RECORDING_A_DECISION.contains(request) {
                 window(request, "Recording a Decision")
+            } else if HELD_FIRST.contains(request) {
+                first(request, owner)
             } else {
                 window(request, owner)
             }
