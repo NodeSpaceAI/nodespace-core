@@ -996,7 +996,7 @@ function usage(fixture: EvalFixture): string {
   return (
     `usage: bun run scripts/eval/${fixture.name}.ts <label> [out.json] [--runs N]\n` +
     `       [--between-runs <cmd>] [--baseline <path>]\n` +
-    `       [--only <id,id,...>]\n` +
+    `       [--only <id,id,...>] [--fail-fast] [--known-failures <id,id,...>]\n` +
     `       bun run scripts/eval/${fixture.name}.ts --list\n\n` +
     `  ${fixture.description}\n\n` +
     `  label          tag recorded in the results (e.g. 'e4b')\n` +
@@ -1016,6 +1016,10 @@ function usage(fixture: EvalFixture): string {
     `                 in the same chat: it is the conversation the selected one is\n` +
     `                 scored in. A partial run is marked as one in the results and\n` +
     `                 cannot be compared against a baseline.\n` +
+    `  --fail-fast    in rep 1, stop the run at the first scored scenario that\n` +
+    `                 fails and is not named by --known-failures, print which and\n` +
+    `                 why, write no results and exit 1. Later reps run to the end.\n` +
+    `  --known-failures  scenario ids that already fail on main (comma-separated)\n` +
     `  --list         print every scenario id, by chat, and exit\n\n` +
     ENV_USAGE +
     `\n\nExit codes: 0 all passed · 1 scenario failure/regression · 2 environment unusable · 64 usage`
@@ -1133,6 +1137,18 @@ function gate(fixture: EvalFixture, env: EvalEnv): DaemonStatus {
     awaitSkillIndex(env);
     return s;
   } catch (e) {
+    if (e instanceof UnexpectedFailure) {
+      // A result, not a broken environment: exit 1, with nothing written, since
+      // a rep cut short is not comparable with a complete one.
+      console.error(
+        `\n[${fixture.name}] ✗ STOPPED in rep 1 at the first unexpected failure ` +
+          `(a scenario the baseline does not list in known_failures):\n` +
+          `[${fixture.name}]   ${e.scenarioId} — ${e.scenarioName}\n` +
+          `[${fixture.name}]   ↳ ${e.why}\n` +
+          `[${fixture.name}] No results were written. Fix it and run again.`,
+      );
+      process.exit(1);
+    }
     if (e instanceof EnvironmentError) abortOnEnvironment(fixture.name, e);
     throw e;
   }
@@ -1181,8 +1197,66 @@ export function edgeWalkPredicate(
     (beforeIds !== null && !beforeIds.has(n.id));
 }
 
-export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
+/**
+ * Stop rule for rep 1: the scenarios the suite's baseline lists as known
+ * failures. A scored scenario that fails and is not among them ends the rep
+ * where it stands.
+ */
+export interface StopRule {
+  known: ReadonlySet<string>;
+}
+
+/** A scored scenario failed that the baseline does not list as a known failure. */
+export class UnexpectedFailure extends Error {
+  constructor(
+    readonly scenarioId: string,
+    readonly scenarioName: string,
+    readonly why: string,
+  ) {
+    super(`${scenarioId}: ${why}`);
+  }
+}
+
+/**
+ * The stop rule for one rep: rep 1 of a `--fail-fast` run stops at the first
+ * unexpected failure, and every later rep runs to the end, because the later
+ * reps measure how often a scenario flips and a rep cut short measures nothing.
+ */
+export function stopRuleFor(
+  rep: number,
+  failFast: boolean,
+  knownFailures: Iterable<string>,
+): StopRule | undefined {
+  return failFast && rep === 1 ? { known: new Set(knownFailures) } : undefined;
+}
+
+/**
+ * Whether `result` is a failure the rule stops on. A wrong answer and an error
+ * both score `passed: false`. A scenario left out of the score (a setup turn, an
+ * empty generation, a tool never offered, a send that failed, a group whose
+ * setup failed) is not a failure of the model and never stops a rep.
+ */
+export function isUnexpectedFailure(
+  result: ScenarioResult,
+  rule: StopRule | undefined,
+): boolean {
+  if (rule === undefined || result.passed || rule.known.has(result.id)) return false;
+  return partitionExcluded([result]).scored.length === 1;
+}
+
+export function runRep(
+  fixture: EvalFixture,
+  env: EvalEnv,
+  stop?: StopRule,
+): ScenarioResult[] {
   const results: ScenarioResult[] = [];
+  /** Keep a result, and end the rep at once when it is an unexpected failure. */
+  const keep = (result: ScenarioResult): void => {
+    results.push(result);
+    if (isUnexpectedFailure(result, stop)) {
+      throw new UnexpectedFailure(result.id, result.scenario, result.failure ?? "failed");
+    }
+  };
 
   // Prove the graph capture sees the database before any turn is scored on it:
   // a run of a blind one looks like a result (see `snapshotBlindness`).
@@ -1302,7 +1376,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
       // still run — they are already unscored, and a later one may re-establish
       // enough state to make the failure legible in the log.
       if (setupFailed !== null && scenario.setup !== true) {
-        results.push({
+        keep({
           id: scenario.id,
           scenario: scenario.scenario,
           prompt: scenario.prompt,
@@ -1370,7 +1444,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
       // miss. Checked before anything reads the turn's tools or the graph.
       const sendFailure = sendFailureReason([...priorTurns, scored]);
       if (sendFailure !== null) {
-        results.push({
+        keep({
           id: scenario.id,
           scenario: scenario.scenario,
           prompt: scenario.prompt,
@@ -1433,7 +1507,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
       // rather than scored, but still recorded with its turn data so the rate
       // of empty generations stays visible rather than vanishing silently.
       if (scored.emptyGeneration) {
-        results.push({
+        keep({
           id: scenario.id,
           scenario: scenario.scenario,
           prompt: scenario.prompt,
@@ -1468,7 +1542,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
         .filter(Boolean);
       const missingTools = required.filter((t) => !offeredTools.includes(t));
       if (missingTools.length > 0 && offeredTools.length > 0) {
-        results.push({
+        keep({
           id: scenario.id,
           scenario: scenario.scenario,
           prompt: scenario.prompt,
@@ -1498,7 +1572,7 @@ export function runRep(fixture: EvalFixture, env: EvalEnv): ScenarioResult[] {
           ? fixture.graph.scoreOutcome(scenario, diff, [scored])
           : trajectory;
 
-      results.push({
+      keep({
         id: scenario.id,
         scenario: scenario.scenario,
         prompt: scenario.prompt,
@@ -1610,6 +1684,13 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
   const baselinePath = explicitBaseline;
   const betweenRuns = takeFlag(argv, "--between-runs", fixture);
   const runsArg = takeFlag(argv, "--runs", fixture);
+  const failFastAt = argv.indexOf("--fail-fast");
+  const failFast = failFastAt !== -1;
+  if (failFast) argv.splice(failFastAt, 1);
+  const knownFailures = (takeFlag(argv, "--known-failures", fixture) ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
 
   let runs = 1;
   if (runsArg !== undefined) {
@@ -1725,7 +1806,7 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
       if (runs > 1) console.error(`[${fixture.name}] ── rep ${rep}/${runs} ──`);
 
       const repStarted = Date.now();
-      const results = runRep(fixture, env);
+      const results = runRep(fixture, env, stopRuleFor(rep, failFast, knownFailures));
       const durationMs = Date.now() - repStarted;
       // A model another process loaded while this rep ran (a queued merge's
       // seam tests start one) can have starved the turns of GPU memory after
@@ -1797,6 +1878,18 @@ export async function runEval(fullFixture: EvalFixture): Promise<never> {
       });
     }
   } catch (e) {
+    if (e instanceof UnexpectedFailure) {
+      // A result, not a broken environment: exit 1, with nothing written, since
+      // a rep cut short is not comparable with a complete one.
+      console.error(
+        `\n[${fixture.name}] ✗ STOPPED in rep 1 at the first unexpected failure ` +
+          `(a scenario the baseline does not list in known_failures):\n` +
+          `[${fixture.name}]   ${e.scenarioId} — ${e.scenarioName}\n` +
+          `[${fixture.name}]   ↳ ${e.why}\n` +
+          `[${fixture.name}] No results were written. Fix it and run again.`,
+      );
+      process.exit(EXIT_FAILED);
+    }
     if (e instanceof EnvironmentError) abortOnEnvironment(fixture.name, e);
     throw e;
   }

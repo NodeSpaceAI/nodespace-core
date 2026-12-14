@@ -1223,13 +1223,34 @@ pub(crate) fn validate_schema_field_name(name: &str) -> Result<(), NodeValidatio
     }
 
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return invalid(
+        // A name that is only words joined by hyphens or spaces ("due-date",
+        // "Due Date") is what a model writes when it reads the name as a
+        // label; naming the snake_case spelling turns the refusal into a
+        // retry that succeeds, where the bare rule left it repeating the
+        // hyphen (the routing eval's `indirect-schema-*` scenarios).
+        let remedy = snake_case_field_name(name)
+            .map(|snake| format!(" Name it '{snake}' instead."))
+            .unwrap_or_default();
+        return invalid(&format!(
             "must contain only alphanumeric characters and underscores. A field is stored \
-             under exactly the name it is declared with; no prefix is added or read",
-        );
+             under exactly the name it is declared with; no prefix is added or read.{remedy}"
+        ));
     }
 
     Ok(())
+}
+
+/// The snake_case spelling of a field name written as words joined by hyphens
+/// or spaces ("due-date", "Due Date" → "due_date"), or `None` when the name is
+/// already one, or when no such rewrite makes it a valid field name.
+pub fn snake_case_field_name(name: &str) -> Option<String> {
+    let snake = name
+        .split(|c: char| c == '-' || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("_");
+    (snake != name && validate_schema_field_name(&snake).is_ok()).then_some(snake)
 }
 
 /// Validate a single schema field (standalone function for recursive validation)
@@ -4478,6 +4499,26 @@ mod tests {
                 name
             );
         }
+    }
+
+    #[test]
+    fn test_schema_field_name_refusal_names_the_snake_case_spelling() {
+        for (given, snake) in [
+            ("deprecation-date", "deprecation_date"),
+            ("Due Date", "due_date"),
+            ("decision-status", "decision_status"),
+        ] {
+            let message = validate_schema_field_name(given).unwrap_err().to_string();
+            assert!(
+                message.contains(&format!("Name it '{snake}' instead.")),
+                "'{given}' should be refused with its snake_case spelling, got: {message}"
+            );
+        }
+        // No spelling is offered for a name no rewrite can fix.
+        let message = validate_schema_field_name("team:capacity")
+            .unwrap_err()
+            .to_string();
+        assert!(!message.contains("Name it"), "{message}");
     }
 
     #[test]

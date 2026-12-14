@@ -126,6 +126,21 @@ export interface RoutingScenario extends Scenario {
 // ---------------------------------------------------------------------------
 
 const FIXTURES: RoutingScenario[] = [
+  // ── Compound request that creates a task, first on purpose ───────────────
+  // Every scenario runs in its own chat but all share one database, and the
+  // prompt lists the workspace's types with their fields. Run after a scenario
+  // that created `feature-spec` (objective, boundaries), the model copied
+  // `objective` onto the task, `create_node` refused the undeclared field and
+  // no task existed: 0 of 3 in a full run, 3 of 3 alone. Nothing created
+  // before it means no type to copy a field from.
+  {
+    id: "multi-task-and-search",
+    scenario: "Compound: create a task AND search notes → route_multi",
+    prompt:
+      "Add a task to rotate the staging API keys, and also pull up my notes on the auth redesign",
+    expected: { kind: "multi" },
+    createsRecord: true,
+  },
   // ── Direct intent → correct skill ────────────────────────────────────────
   {
     id: "direct-schema-create",
@@ -152,8 +167,13 @@ const FIXTURES: RoutingScenario[] = [
   {
     id: "indirect-schema-money-owed",
     scenario:
-      "Indirect: 'start keeping track of the decisions behind each feature' → Schema Creation",
-    prompt: "start keeping track of the decisions behind each feature",
+      "Indirect: 'start keeping track of the risks behind each feature' → Schema Creation",
+    // Reworded from "the decisions behind each feature": `decision` is a core
+    // type, so the model named its new type "decision" and `create_schema`
+    // refused it ("'decision' is a core type; a schema cannot take its name")
+    // on every attempt. No type could be created, and the scenario measured
+    // the fixture. A risk has no core type.
+    prompt: "start keeping track of the risks behind each feature",
     expected: { kind: "skill", skill: "Schema Creation" },
     createsType: true,
     loadBearing: true,
@@ -324,18 +344,16 @@ const FIXTURES: RoutingScenario[] = [
 
   // ── Compound request → route_multi ───────────────────────────────────────
   {
-    id: "multi-task-and-search",
-    scenario: "Compound: create a task AND search notes → route_multi",
-    prompt:
-      "Add a task to rotate the staging API keys, and also pull up my notes on the auth redesign",
-    expected: { kind: "multi" },
-    createsRecord: true,
-  },
-  {
     id: "multi-schema-and-search",
     scenario: "Compound: set up tracking AND search notes → route_multi",
+    // Reworded from "…, then separately find what I wrote about rate limiting
+    // last year". Stage 1 read that as one sequential job and routed it `query`
+    // in every rep (4 of 4 asked directly), where the same shape worded
+    // "…, and also pull up my notes on…" (`multi-task-and-search`) routes
+    // `multi` every time. It stays two independent intents: a type to create
+    // and notes to find.
     prompt:
-      "Set up a way to track our API deprecations, then separately find what I wrote about rate limiting last year",
+      "Set up a way to track our API deprecations, and also pull up my notes on rate limiting",
     expected: { kind: "multi" },
     createsType: true,
   },

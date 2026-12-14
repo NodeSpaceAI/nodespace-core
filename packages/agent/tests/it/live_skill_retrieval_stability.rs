@@ -1295,6 +1295,10 @@ async fn a_new_kind_of_record_with_named_details_leads_with_schema_creation() {
         "set up Retrospectives with an owner and a follow-up date",
         "keep track of vendor contracts with a renewal date and an owner",
         "keep track of customer interviews with a persona and an interview date",
+        // Stage 1's wording of "I need a way to log production incidents": a
+        // journal, to an embedding (Conflict Journal 0.822, Schema Creation
+        // 0.743), and an add to `is_add_shaped`, which also opens on "log".
+        "log production incidents",
     ]
     .into_iter()
     .chain(NEW_KINDS_NAMING_ANOTHER_SKILLS_SUBJECT)
@@ -2041,6 +2045,16 @@ const NOT_FOR_GUARDS: &[(&str, &[&str])] = &[
     // their own lane; the matrix ranks every procedure request.
     ("Writing a Spec", &["skills_win_their_requests"]),
     ("Reviewing an Issue", &["skills_win_their_requests"]),
+    // Keeps "file these under the Q3 folder" with Organization, which
+    // `filing_requests_route_organization` holds; the matrix ranks the
+    // import requests it must not cost.
+    (
+        "Bulk Import",
+        &[
+            "filing_requests_route_organization",
+            "skills_win_their_requests",
+        ],
+    ),
     // Separates it from Explaining on "I don't understand"; the matrix ranks
     // that request against it.
     ("Asking the User", &["skills_win_their_requests"]),

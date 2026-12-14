@@ -1909,7 +1909,8 @@ fn def_create_node() -> ToolDefinition {
             composes the title from them and rejects content for that type. Always pass 'field_values' \
             with every particular the user supplied, checked against the type's own field list — it is \
             the only way those values are stored, and a call without them creates an empty record that \
-            still reports as saved. For a text, task, project, spec, plan or decision record, a markdown document \
+            still reports as saved. Send only fields the type lists, because a field it does not list \
+            is refused and nothing is stored; when the user supplied no particular, send an empty object. For a text, task, project, spec, plan or decision record, a markdown document \
             with more than one block (or front matter) in 'content' is split, exactly as \
             `nodespace node create` does: its first line is the title, its front matter becomes its \
             fields, and the rest becomes child nodes in order (the result's child_count says how \
@@ -4925,6 +4926,47 @@ fn with_created_as_text_note(mut result: Value, as_text: &[String]) -> Value {
     result
 }
 
+/// Rewrite a field name written as words joined by hyphens or spaces
+/// ("deprecation-date") to its snake_case spelling ("deprecation_date"), the
+/// form the tool's description asks for, and name each rewrite for the result.
+///
+/// The model repeats the hyphen when told it is refused (the same call three
+/// times in the routing eval's `indirect-schema-*` scenarios), so the refusal
+/// is a plan it never carries out (ADR-064 rule 4). A name no rewrite can fix
+/// is left for the handler to refuse.
+fn field_names_as_snake_case(args: &mut Value, key: &str) -> Vec<String> {
+    let mut notes = Vec::new();
+    let Some(fields) = args.get_mut(key).and_then(Value::as_array_mut) else {
+        return notes;
+    };
+    for field in fields.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(name) = field.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(snake) = nodespace_core::behaviors::snake_case_field_name(name) {
+            notes.push(format!(
+                "Field '{name}' was stored as '{snake}': a field name is lowercase snake_case."
+            ));
+            field.insert("name".to_string(), json!(snake));
+        }
+    }
+    notes
+}
+
+/// `result` with `extra` added to its `notes`, beside any it already has.
+fn with_extra_notes(mut result: Value, extra: Vec<String>) -> Value {
+    if extra.is_empty() {
+        return result;
+    }
+    if let Some(object) = result.as_object_mut() {
+        let notes = object.entry("notes").or_insert_with(|| json!([]));
+        if let Some(list) = notes.as_array_mut() {
+            list.extend(extra.into_iter().map(Value::String));
+        }
+    }
+    result
+}
+
 /// A key the model sent with the type in front (`task__status`), read as the
 /// field it names.
 #[derive(Debug, PartialEq)]
@@ -6126,6 +6168,21 @@ impl GraphToolExecutor {
             ],
         );
 
+        // The model's usual slip is to send `content` and leave out the type, then
+        // to correct it by sending the type and dropping the content, so each
+        // refusal says what to keep as well as what to add. serde's own "missing
+        // field" names the gap and leaves the retry to chance (the routing eval's
+        // `direct-node-create` spent its iterations alternating the two).
+        if args.get("node_type").is_none_or(Value::is_null) {
+            return Err(ToolError::InvalidArguments {
+                tool: "create_node".to_string(),
+                reason: "missing field `node_type`: name the type of record to create. \
+                         Re-send the same call with 'node_type' added, keeping 'content' \
+                         and every other argument exactly as it was."
+                    .to_string(),
+            });
+        }
+
         let mut params: AgentCreateNodeParams =
             serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments {
                 tool: "create_node".to_string(),
@@ -6202,7 +6259,9 @@ impl GraphToolExecutor {
                     tool: "create_node".to_string(),
                     reason: format!(
                         "'content' is required for {} record: pass its title. Only a type \
-                         with a title_template omits it.",
+                         with a title_template omits it. Re-send the same call with \
+                         'content' added, keeping 'node_type' and every other argument \
+                         exactly as it was.",
                         nodespace_core::utils::with_indefinite_article(&params.node_type)
                     ),
                 });
@@ -6767,6 +6826,7 @@ impl GraphToolExecutor {
 
         let mut args = args;
         let as_text = enum_fields_without_values_as_text(&mut args, "fields");
+        let renamed = field_names_as_snake_case(&mut args, "fields");
 
         // Delegate to the MCP schema handler which handles ID normalization
         // (e.g., "Project" → "project"), field namespacing, and validation.
@@ -6776,7 +6836,7 @@ impl GraphToolExecutor {
             Ok(value) => Ok(ok_result(
                 tool_call_id,
                 "create_schema",
-                with_created_as_text_note(value, &as_text),
+                with_extra_notes(with_created_as_text_note(value, &as_text), renamed),
             )),
             Err(e) => {
                 // Return validation errors as tool errors (not ToolError::ExecutionFailed)
@@ -6799,6 +6859,7 @@ impl GraphToolExecutor {
 
         let mut args = args;
         let as_text = enum_fields_without_values_as_text(&mut args, "add_fields");
+        let renamed = field_names_as_snake_case(&mut args, "add_fields");
 
         let result = handle_update_schema(&ns, args).await;
 
@@ -6806,7 +6867,7 @@ impl GraphToolExecutor {
             Ok(value) => Ok(ok_result(
                 tool_call_id,
                 "update_schema",
-                with_created_as_text_note(value, &as_text),
+                with_extra_notes(with_created_as_text_note(value, &as_text), renamed),
             )),
             Err(e) => {
                 // Display rather than Debug — see exec_create_schema.
@@ -12967,6 +13028,67 @@ mod tests {
             assert!(!result.is_error);
             assert_eq!(result.result["property_count"], json!(0));
             assert_eq!(result.result["content_only"], json!(true));
+        }
+
+        /// A create_node call that leaves out one of its two required arguments is
+        /// refused with the way to retry: add the missing one and keep the other.
+        /// The model otherwise swaps one gap for the other.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn create_node_refusal_names_the_argument_to_add_and_the_one_to_keep() {
+            let (ns, _tmp) = make_test_service().await;
+            let executor = plain_executor(ns);
+
+            let no_type = executor
+                .execute(
+                    "create_node",
+                    json!({"content": "Review the sync protocol spec", "field_values": {}}),
+                )
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(no_type.contains("missing field `node_type`"), "{no_type}");
+            assert!(no_type.contains("keeping 'content'"), "{no_type}");
+
+            let no_content = executor
+                .execute(
+                    "create_node",
+                    json!({"node_type": "task", "field_values": {}}),
+                )
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(no_content.contains("'content' is required"), "{no_content}");
+            assert!(no_content.contains("keeping 'node_type'"), "{no_content}");
+        }
+
+        /// A field name written as words joined by hyphens is stored in snake_case
+        /// and the result says so, instead of refusing the call the model then
+        /// repeats unchanged.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn create_schema_stores_a_hyphenated_field_name_in_snake_case() {
+            let (ns, _tmp) = make_test_service().await;
+            let executor = plain_executor(ns);
+
+            let result = executor
+                .execute(
+                    "create_schema",
+                    json!({
+                        "name": "Api Deprecation Notice",
+                        "fields": [
+                            {"name": "deprecation-date", "type": "date"},
+                            {"name": "replaces_with", "type": "text"},
+                        ],
+                    }),
+                )
+                .await
+                .unwrap();
+
+            assert!(!result.is_error, "{:?}", result.result);
+            let notes = result.result["notes"].to_string();
+            assert!(
+                notes.contains("'deprecation-date' was stored as 'deprecation_date'"),
+                "{notes}"
+            );
         }
 
         /// ...whereas a create that DID supply properties carries no such flag,

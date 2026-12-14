@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runRep } from "./runner.ts";
+import { runRep, stopRuleFor, UnexpectedFailure } from "./runner.ts";
 import type { EvalEnv } from "./env.ts";
 import { EnvironmentError } from "./preflight.ts";
 import type { EvalFixture, Scenario, ScenarioResult } from "./types.ts";
@@ -159,5 +159,72 @@ describe("runRep: a group's first turn waits for what its seed returned", () => 
     expect(() => runRep(seeded(["n1"]), { ...env(), nsBin: nsStub(null) })).toThrow(
       EnvironmentError,
     );
+  });
+});
+
+describe("runRep: rep 1 stops at the first unexpected failure", () => {
+  const A: Scenario = { id: "ff-a", scenario: "first", prompt: "first prompt" };
+  const B: Scenario = { id: "ff-b", scenario: "second", prompt: "second prompt" };
+  const C: Scenario = { id: "ff-c", scenario: "third", prompt: "third prompt" };
+
+  /** Scenarios whose id is in `failing` fail their assertion; the rest pass. */
+  const failing = (ids: string[]): EvalFixture => ({
+    name: "fail-fast",
+    description: "runRep stop rule",
+    groups: [[A, B, C]],
+    score: (scenario) =>
+      ids.includes(scenario.id) ? { passed: false, failure: `${scenario.id} answered wrong` } : { passed: true },
+  });
+
+  const turns = () => {
+    process.env.STUB_TURNS = JSON.stringify({ [A.prompt]: GOOD, [B.prompt]: GOOD, [C.prompt]: GOOD });
+  };
+
+  test("a scenario outside the known failures ends the rep where it failed", () => {
+    turns();
+    let thrown: unknown;
+    try {
+      runRep(failing(["ff-b"]), env(), stopRuleFor(1, true, []));
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(UnexpectedFailure);
+    expect(thrown).toMatchObject({ scenarioId: "ff-b", why: "ff-b answered wrong" });
+  });
+
+  test("the scenarios after the failure are not run", () => {
+    turns();
+    // C has no stub entry: reaching it would fail the send, not stop at B.
+    process.env.STUB_TURNS = JSON.stringify({ [A.prompt]: GOOD, [B.prompt]: GOOD });
+    expect(() => runRep(failing(["ff-b"]), env(), stopRuleFor(1, true, []))).toThrow(UnexpectedFailure);
+  });
+
+  test("a known failure does not stop the rep", () => {
+    turns();
+    const results = runRep(failing(["ff-b"]), env(), stopRuleFor(1, true, ["ff-b"]));
+    expect(results.map((r) => [r.id, r.passed])).toEqual([
+      ["ff-a", true],
+      ["ff-b", false],
+      ["ff-c", true],
+    ]);
+  });
+
+  test("a failure in rep 2 or rep 3 does not stop the rep", () => {
+    turns();
+    for (const rep of [2, 3]) {
+      const results = runRep(failing(["ff-b"]), env(), stopRuleFor(rep, true, []));
+      expect(results).toHaveLength(3);
+    }
+  });
+
+  test("without --fail-fast nothing stops the rep", () => {
+    turns();
+    expect(runRep(failing(["ff-a", "ff-b"]), env(), stopRuleFor(1, false, []))).toHaveLength(3);
+  });
+
+  test("a turn that never reached the model is the environment, not an unexpected failure", () => {
+    process.env.STUB_TURNS = JSON.stringify({ [A.prompt]: "FAIL", [B.prompt]: GOOD, [C.prompt]: GOOD });
+    // One failed send is excluded from the score, so the rep carries on.
+    expect(runRep(failing([]), env(), stopRuleFor(1, true, []))).toHaveLength(3);
   });
 });
