@@ -7,7 +7,7 @@
  * ([Eval results are graph records that gate a merge](nodespace://3c88fc64-76de-4e58-84fd-65c88583b7f5)).
  *
  * Paths outside the local agent (frontend, core storage, external ACP/PTY
- * agents, the external `SKILL.md` seeds, prose and tooling scripts) reach no
+ * agents, prose and tooling scripts) reach no
  * suite, so the merge gate skips the model-loading seam tests and never takes
  * the model lock for them.
  */
@@ -34,8 +34,6 @@ export interface EvalPathRule {
  * `packages/nlp-engine`, and each eval fixture.
  *
  * Excluded on purpose:
- * - `packages/agent/src/seeds/skill-md/` and `packages/agent/src/seeds/rules/skill-md/`
- *   feed only `packages/skill/SKILL.md` for external coding agents.
  * - `packages/agent/src/acp/`, `pty/`, `agent_catalog/`, `spawned.rs` and
  *   `golden/` do not run in the local-agent chat turn path.
  * - `scripts/eval/fixtures/*.test.ts` are unit tests of the fixture scoring
@@ -50,6 +48,13 @@ export const EVAL_PATH_RULES: readonly EvalPathRule[] = [
   { path: "packages/agent/src/prompt_assembler.rs", suites: ALL_SUITES },
   { path: "packages/agent/src/skill_pipeline.rs", suites: ALL_SUITES },
   { path: "packages/agent/src/skill_rules.rs", suites: ALL_SUITES },
+
+  // The shipped SKILL.md and the seeds it is generated from. Its text is what
+  // an agent that runs the eval is told about NodeSpace, so a change to it
+  // moves every suite.
+  { path: "packages/skill/SKILL.md", suites: ALL_SUITES },
+  { path: "packages/agent/src/seeds/skill-md/", suites: ALL_SUITES },
+  { path: "packages/agent/src/seeds/rules/skill-md/", suites: ALL_SUITES },
 
   // Local-agent runtime, daemon turn wiring and inference engine
   { path: "packages/agent/src/agent_types.rs", suites: ALL_SUITES },
@@ -68,6 +73,11 @@ export const EVAL_PATH_RULES: readonly EvalPathRule[] = [
   { path: "scripts/eval/fixtures/tasks.ts", suites: ["tasks"] },
   { path: "scripts/eval/fixtures/seed-helpers.ts", suites: ["grounding", "tasks"] },
 ];
+
+/** The repository paths whose change reaches `suite`: the pathspecs of its rules. */
+export function pathsForSuite(suite: EvalSuite): string[] {
+  return EVAL_PATH_RULES.filter((rule) => rule.suites.includes(suite)).map((rule) => rule.path);
+}
 
 function matchesRule(file: string, rule: EvalPathRule): boolean {
   return rule.path.endsWith("/") ? file.startsWith(rule.path) : file === rule.path;

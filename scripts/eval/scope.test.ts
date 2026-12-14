@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUITES } from "../eval-run";
 import { REPO_ROOT } from "./env";
-import { ALL_SUITES, changedBranchFiles, EVAL_PATH_RULES, reachesLocalAgent, suitesForPaths, type EvalSuite } from "./scope";
+import { ALL_SUITES, changedBranchFiles, EVAL_PATH_RULES, pathsForSuite, reachesLocalAgent, suitesForPaths, type EvalSuite } from "./scope";
 
 describe("ALL_SUITES and EVAL_PATH_RULES integrity", () => {
   test("matches the exact set of suites declared in scripts/eval-run.ts", () => {
@@ -64,6 +64,20 @@ describe("suitesForPaths", () => {
   });
 
   test.each([
+    ["packages/skill/SKILL.md"],
+    ["packages/agent/src/seeds/skill-md/schema-rules.md"],
+    ["packages/agent/src/seeds/rules/skill-md/node-reference-link.md"],
+  ])("the shipped SKILL.md and its seed %s reach all five suites", (file) => {
+    expect(suitesForPaths([file])).toEqual([...ALL_SUITES]);
+  });
+
+  test("pathsForSuite lists the paths whose change reaches a suite", () => {
+    expect(pathsForSuite("routing")).toContain("scripts/eval/fixtures/routing.ts");
+    expect(pathsForSuite("routing")).toContain("packages/skill/SKILL.md");
+    expect(pathsForSuite("routing")).not.toContain("scripts/eval/fixtures/tasks.ts");
+  });
+
+  test.each([
     ["AGENTS.md"],
     ["README.md"],
     ["packages/desktop-app/src/lib/stores/shared-node-store.svelte.ts"],
@@ -74,9 +88,6 @@ describe("suitesForPaths", () => {
     ["packages/agent/src/pty/mod.rs"],
     ["packages/agent/src/agent_catalog/mod.rs"],
     ["packages/agent/src/spawned.rs"],
-    ["packages/agent/src/seeds/skill-md/schema-rules.md"],
-    ["packages/agent/src/seeds/rules/skill-md/node-reference-link.md"],
-    ["packages/skill/SKILL.md"],
     ["scripts/eval/fixtures/routing.test.ts"],
     ["scripts/eval/fixtures/decisions.test.ts"],
     ["scripts/test-gate.ts"],

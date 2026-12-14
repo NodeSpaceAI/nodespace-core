@@ -49,7 +49,10 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
-import { readyPullRequests, tasksWaitingOn, reportEjected, reportLanded, type TaskReport } from "./merge-task";
+import { readyPullRequests, tasksWaitingOn, reportEjected, reportLanded, reportQueued, type TaskReport } from "./merge-task";
+import { checkEvalResults, describeRefusal, gitIn, promoteResults, type Refusal } from "./eval/merge-check";
+import { workspaceCli } from "./eval/graph-results";
+import { suitesForPaths, type EvalSuite } from "./eval/scope";
 import { type Outcome, recordLandedCommit } from "./record-landed-commit";
 import { BRANCH_PREFIX } from "./worktree";
 import {
@@ -508,6 +511,58 @@ const unreachable = (err: unknown): TaskReport => ({
   failed: [{ id: "the tasks holding the PR", reason: err instanceof Error ? err.message : String(err) }],
 });
 
+/** The files PR `pr` changes, as GitHub lists them. */
+async function changedFiles(pr: number): Promise<string[]> {
+  const out = await $`gh pr diff ${pr} --name-only`.quiet().nothrow();
+  if (out.exitCode !== 0) throw new Error(`could not list the files of #${pr}: ${out.stderr.toString().trim()}`);
+  return out.stdout.toString().split("\n").filter((l) => l.trim() !== "");
+}
+
+/**
+ * Whether each PR of `stack`, in order, has the eval results its changes
+ * require, checked at its place in the stack: against the baselines the PRs
+ * ahead of it would leave. Returns the refusal of each PR that fails; a PR that
+ * fails does not count as ahead of the ones behind it, since it is ejected.
+ */
+async function evalRefusals(gate: string, stack: { pr: number; head: string }[], repo: string): Promise<Map<number, Refusal[]>> {
+  const refused = new Map<number, Refusal[]>();
+  const ahead = new Map<EvalSuite, string>();
+  for (const { pr, head } of stack) {
+    const prUrlOf = `https://github.com/${repo}/pull/${pr}`;
+    const files = await changedFiles(pr);
+    const passedWith = new Map<EvalSuite, string>();
+    const refusals = checkEvalResults({ prUrl: prUrlOf, head, files, ahead, passedWith }, workspaceCli, gitIn(gate));
+    if (refusals.length > 0) {
+      refused.set(pr, refusals);
+      continue;
+    }
+    for (const [suite, id] of passedWith) ahead.set(suite, id);
+  }
+  return refused;
+}
+
+/** The reason a PR leaves the queue for its eval results: each refusal, then how to get back in. */
+function evalEjection(pr: number, refusals: Refusal[]): string {
+  return `it reaches the local agent and its eval results are not enough to merge:\n${refusals.map((r) => `- ${describeRefusal(r)}`).join("\n")}\nThen push and re-run \`bun run merge ${pr}\`.`;
+}
+
+/** A landed PR's eval results become the baselines of the suites it reached; what failed is said, never thrown. */
+async function promoteEvalResults(pr: number, repo: string, landed: { title: string; url: string } | null): Promise<void> {
+  try {
+    const files = await changedFiles(pr);
+    if (suitesForPaths(files).length === 0) return;
+    if (landed === null) {
+      console.log(`  ⚠ Did not promote #${pr}'s eval results to baselines: the landed commit is unknown. Re-baseline with \`bun run eval <suite> --record-baseline\` on main.`);
+      return;
+    }
+    const { promoted, failed } = promoteResults(workspaceCli, { prUrl: `https://github.com/${repo}/pull/${pr}`, files, landed });
+    if (promoted.length > 0) console.log(`  New eval baselines: ${promoted.map((p) => `${p.suite} ${p.id}`).join(", ")}.`);
+    for (const { suite, reason } of failed) console.log(`  ⚠ Did not promote the ${suite} eval result to a baseline: ${reason}. Re-baseline with \`bun run eval ${suite} --record-baseline\` on main.`);
+  } catch (err) {
+    console.log(`  ⚠ Did not promote #${pr}'s eval results to baselines: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** The Lander (./merge-queue.ts) for the real gate checkout, origin and GitHub. */
 function realLander(gate: string, queue: MergeQueue, repo: string, confirmHolding: () => Promise<boolean>): Lander {
   return {
@@ -568,6 +623,7 @@ function realLander(gate: string, queue: MergeQueue, repo: string, confirmHoldin
         console.log(`  ⚠ Did not record ${outcome.commit?.url ?? `the commit of #${pr}`} on ${id}: ${reason}. Record it by hand.`);
       }
       say(await reportLanded(pr, repo).catch(unreachable), "done");
+      await promoteEvalResults(pr, repo, outcome.commit);
     },
     eject: (pr, reason) => eject(queue, pr, reason, repo),
   };
@@ -662,6 +718,20 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
       for (const { pr, reason } of ejected) await eject(queue, pr, reason, repo);
       if (ejected.length > 0) moved = true;
       if (stack.length === 0) return moved;
+
+      // Eval results gate a PR that reaches the local agent, at its place in
+      // the stack. A refused PR leaves the queue and the rest is stacked again.
+      const refused = await evalRefusals(gate, stack, repo).catch((err) => {
+        console.error(`\n✗ The eval check could not run: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      });
+      if (refused === null) return moved;
+      if (refused.size > 0) {
+        for (const [pr, refusals] of refused) await eject(queue, pr, evalEjection(pr, refusals), repo);
+        moved = true;
+        candidates = stack.filter((e) => !refused.has(e.pr)).map(({ pr, title, headRefName, head }) => ({ pr, title, headRefName, head }));
+        continue;
+      }
 
       prs = stack.map((e) => e.pr);
       await renew();
@@ -797,6 +867,22 @@ async function main(): Promise<void> {
 
   if (args.dryRun) return dryRun(pr, info, repoRoot);
 
+  // The eval check again, for this PR alone, before anything is queued or
+  // marked: a refusal here costs no wait. The round checks it again at its
+  // place in the stack, against the baselines the PRs ahead of it leave.
+  try {
+    // Git can only tell whether a result's commit is in the PR's history once the head is here.
+    await ensureHeadLocal(here, "origin", `refs/pull/${pr}/head`, pushedHead);
+    const refusals = checkEvalResults(
+      { prUrl: `https://github.com/${repo}/pull/${pr}`, head: pushedHead, files: await changedFiles(pr) },
+      workspaceCli,
+      gitIn(here)
+    );
+    if (refusals.length > 0) fail(`PR #${pr} cannot merge yet:\n${refusals.map((r) => `  - ${describeRefusal(r)}`).join("\n")}`);
+  } catch (err) {
+    fail(`PR #${pr}'s eval results could not be checked: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   const queue = new MergeQueue(here);
 
   // Stopping waiting gives up the PR's place: a queued PR nobody is waiting on
@@ -820,6 +906,9 @@ async function main(): Promise<void> {
     fail(`PR #${pr} was not queued: ${err instanceof Error ? err.message : String(err)}`);
   }
   console.log(`\n▶ #${pr} queued. Whichever machine holds the queue's lock gates and lands it.`);
+  // Running the merge is the claim that the review loop is clear, so the issue
+  // shows it sits in the gate. Best effort, like every task write here.
+  say(await reportQueued(pr, repo).catch(unreachable), "ready to merge");
 
   const started = Date.now();
   const watch = new StaleWatch();
