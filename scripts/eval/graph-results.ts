@@ -235,9 +235,18 @@ export function commitLink(sha: string): Link {
   return { title: `${sha.slice(0, 7)} ${subject}`, url: `${https}/commit/${sha}` };
 }
 
-/** The open pull request of the current branch, or null when there is none or `gh` cannot say. */
-export function currentPullRequest(): Link | null {
-  const r = spawnSync("gh", ["pr", "view", "--json", "title,url"], { cwd: REPO_ROOT, encoding: "utf8" });
+/**
+ * The pull request of the current branch, or null when there is none or `gh`
+ * cannot say. It looks the branch up by its remote name: an issue worktree's
+ * local branch is `worktree-<name>`, created without upstream, while the
+ * pull request's head is `<name>`, so a bare `gh pr view` finds nothing.
+ */
+export function currentPullRequest(
+  branch: string | null = currentBranch(),
+  gh: (args: string[]) => { status: number | null; stdout: string } = (args) => spawnSync("gh", args, { cwd: REPO_ROOT, encoding: "utf8" }),
+): Link | null {
+  if (branch === null) return null;
+  const r = gh(["pr", "view", branch.replace(/^worktree-/, ""), "--json", "title,url"]);
   if (r.status !== 0) return null;
   const parsed = parseJson(r.stdout) as { title?: string; url?: string } | null;
   return typeof parsed?.title === "string" && typeof parsed.url === "string"

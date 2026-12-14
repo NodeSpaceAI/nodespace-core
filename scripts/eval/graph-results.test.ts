@@ -16,6 +16,7 @@ import {
   type Cli,
   type CliResult,
   type RunRecord,
+  currentPullRequest,
 } from "./graph-results.ts";
 import { aggregateReps, readBaselineReliability } from "./runner.ts";
 import type { EvalResults, Provenance, RepResult, ScenarioResult } from "./types.ts";
@@ -156,5 +157,21 @@ describe("a branch's issue", () => {
     expect(issueIdForPrefix(() => nodes({ id: "8c4a85f8-aaaa" }), "8c4a85f8")).toBe("8c4a85f8-aaaa");
     expect(issueIdForPrefix(() => nodes({ id: "8c4a85f8-a" }, { id: "8c4a85f8-b" }), "8c4a85f8")).toBeNull();
     expect(issueIdForPrefix(() => nodes(), "8c4a85f8")).toBeNull();
+  });
+});
+
+describe("currentPullRequest", () => {
+  const pr = JSON.stringify({ title: "T", url: "https://github.com/o/r/pull/1" });
+
+  test("looks an issue worktree's branch up by its remote name, without the worktree- prefix", () => {
+    let asked: string[] = [];
+    const link = currentPullRequest("worktree-issue-96d0fd88-x", (args) => ((asked = args), { status: 0, stdout: pr }));
+    expect(asked[2]).toBe("issue-96d0fd88-x");
+    expect(link).toEqual({ title: "T", url: "https://github.com/o/r/pull/1" });
+  });
+
+  test("a branch with no pull request links none", () => {
+    expect(currentPullRequest("worktree-issue-96d0fd88-x", () => ({ status: 1, stdout: "" }))).toBeNull();
+    expect(currentPullRequest(null, () => ({ status: 0, stdout: pr }))).toBeNull();
   });
 });
