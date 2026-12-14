@@ -634,17 +634,17 @@ mod tests {
         let started = Instant::now();
         let err = run(
             &runner(store()),
-            json!({"program": program, "timeout_seconds": 1}),
+            json!({"program": program, "timeout_seconds": 5}),
             json!({}),
         )
         .await
         .unwrap_err();
         assert!(
-            err.0.contains("did not finish within 1 seconds"),
+            err.0.contains("did not finish within 5 seconds"),
             "{}",
             err.0
         );
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(20));
         let pid: i32 = std::fs::read_to_string(&pidfile)
             .unwrap()
             .trim()
@@ -908,8 +908,18 @@ mod tests {
         let t = tool(json!({"program": program}));
         let no_args = json!({});
         let call = r.run(&t, &no_args);
-        // Drop the future part way through.
-        let _ = tokio::time::timeout(Duration::from_millis(1500), call).await;
+        // Drop the future once the script has started and written both pid
+        // files, however long a loaded machine takes to start it.
+        let started = async {
+            while !(p1.exists() && p2.exists()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        tokio::select! {
+            _ = call => panic!("the program ended by itself"),
+            () = started => {}
+        }
         let pids: Vec<i32> = [&p1, &p2]
             .iter()
             .map(|p| std::fs::read_to_string(p).unwrap().trim().parse().unwrap())

@@ -1134,8 +1134,8 @@ fn duplicate_write_result(prior: &crate::agent_types::PriorWrite) -> serde_json:
     })
 }
 
-/// Error code carried by a `create_node` held back while a recorded decision
-/// may already settle the work.
+/// Error code carried by a `create_node` or `create_task` held back while a
+/// recorded decision may already settle the work.
 const DECLINED_WORK_ERROR: &str = "decision_may_settle_this";
 
 /// How many decisions a held-back create lists.
@@ -1147,8 +1147,8 @@ const DECLINED_WORK_DECISIONS: usize = 3;
 /// measured, the same search found nothing at 3 and found the decision at 50.
 const DECLINED_WORK_POOL: usize = 50;
 
-/// The decisions that may already settle the work a `create_node` would
-/// record, found by the system when the Creating an Issue procedure leads the
+/// The decisions that may already settle the work a `create_node` or a
+/// `create_task` would record, found by the system when the Creating an Issue procedure leads the
 /// turn.
 ///
 /// The procedure's second step is "was it declined before", and the locked
@@ -1156,6 +1156,11 @@ const DECLINED_WORK_POOL: usize = 50;
 /// search the model has to choose to make, and given the chance to read first
 /// it searched open tasks instead. Where the model's choice stays wrong, the
 /// system makes the call it holds the facts for.
+///
+/// A `create_task` is the procedure's own tool for the work, and the locked
+/// model reaches for it before any search: measured, "Add a task to build a
+/// GraphQL API." was created by `create_task` in every rep that routed the
+/// procedure, so the check covers it as it covers `create_node`.
 ///
 /// Only a create with no parent, so the brief and checklist the procedure
 /// writes under a task are not checked, and only the first create of a title
@@ -1169,7 +1174,7 @@ async fn decisions_that_may_settle<T: AgentToolExecutor + ?Sized>(
     tool: &str,
     args: &serde_json::Value,
 ) -> Option<Vec<serde_json::Value>> {
-    if tool != "create_node"
+    if !matches!(tool, "create_node" | "create_task")
         || !candidates
             .iter()
             .any(|c| c.id == crate::skill_pipeline::CREATING_AN_ISSUE_SKILL_ID)
@@ -1180,7 +1185,14 @@ async fn decisions_that_may_settle<T: AgentToolExecutor + ?Sized>(
     {
         return None;
     }
-    let content = args.get("content")?.as_str()?;
+    // `create_node` names the work in its content, `create_task` in its title.
+    let content = args
+        .get(if tool == "create_task" {
+            "title"
+        } else {
+            "content"
+        })?
+        .as_str()?;
     let title = comparable_title(content);
     if title.is_empty() || !checked.insert(title) {
         return None;
@@ -1366,7 +1378,7 @@ fn declined_work_refused_result(decisions: &[serde_json::Value]) -> serde_json::
             If one of them says it will not be done, do not create it: tell the user what the \
             decision says, and call route_clarify to ask whether to reopen it, offering \
             that decision's id as an option. If none of them applies to this request, call \
-            create_node again with the same arguments."
+            the same create tool again with the same arguments."
     })
 }
 
@@ -1725,9 +1737,10 @@ fn unresolved_id_backstop(session: &mut AgentSession, result: &mut AgentTurnResu
     });
 }
 
-/// Whether `record` is a `create_node` held back for [`decisions_that_may_settle`].
+/// Whether `record` is a `create_node` or `create_task` held back for
+/// [`decisions_that_may_settle`].
 fn is_declined_work_hold(record: &ToolExecutionRecord) -> bool {
-    record.name == "create_node"
+    matches!(record.name.as_str(), "create_node" | "create_task")
         && record.is_error
         && record.result.get("error").and_then(|v| v.as_str()) == Some(DECLINED_WORK_ERROR)
 }
@@ -5996,7 +6009,7 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                                     session_id = %session.id,
                                     iteration = iteration,
                                     decisions = decisions.len(),
-                                    "create_node held back — a recorded decision may settle this work"
+                                    "create held back — a recorded decision may settle this work"
                                 );
                                 // Not a call that ran: the retry the refusal asks
                                 // for must not read as a repeat of it.
@@ -16602,6 +16615,36 @@ mod tests {
             decisions_that_may_settle(&executor, &candidates, &mut checked, "create_node", &args)
                 .await;
         assert!(again.is_none(), "the retry is the model's judgement");
+    }
+
+    #[tokio::test]
+    async fn a_create_task_under_creating_a_task_is_held_for_its_decisions_once() {
+        let executor = decision_search_executor();
+        let candidates = [creating_an_issue_candidate()];
+        let mut checked = HashSet::new();
+        let args = json!({
+            "title": "Build a GraphQL API",
+            "brief": ["A GraphQL API for the read-only data layer."],
+            "checklist": ["The API answers a query."]
+        });
+
+        let held =
+            decisions_that_may_settle(&executor, &candidates, &mut checked, "create_task", &args)
+                .await;
+        assert_eq!(held.map(|d| d.len()), Some(1));
+
+        let again =
+            decisions_that_may_settle(&executor, &candidates, &mut checked, "create_task", &args)
+                .await;
+        assert!(again.is_none(), "the retry is the model's judgement");
+
+        let mut other = HashSet::new();
+        assert!(
+            decisions_that_may_settle(&executor, &[], &mut other, "create_task", &args)
+                .await
+                .is_none(),
+            "no procedure leading the turn, no check"
+        );
     }
 
     #[tokio::test]

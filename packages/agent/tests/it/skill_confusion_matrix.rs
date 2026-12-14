@@ -649,6 +649,23 @@ const CASES: &[Case] = &[
         "investigate why a task can be done with an unticked checklist box and record the cause and a regression check as an issue under Query engine rewrite",
         "Creating an Issue",
     ),
+    // New work a decision may already decline: Stage 1 writes these queries
+    // for "Add a task to build a GraphQL API.", "Make a ticket to implement a
+    // GraphQL API." and "We should build a GraphQL API. Put it on the
+    // backlog."; the procedure that checks for a declining decision must be
+    // among the candidates, or the turn creates the task at once.
+    window(
+        "create a task to build a GraphQL API",
+        "Creating an Issue",
+    ),
+    window(
+        "make a ticket to implement a GraphQL API",
+        "Creating an Issue",
+    ),
+    window(
+        "put building a GraphQL API on the backlog",
+        "Creating an Issue",
+    ),
     // Editing an Issue: an issue that is already filed, changed in place.
     window(
         "change the priority of the export issue to high",
@@ -663,6 +680,11 @@ const CASES: &[Case] = &[
     window("what is waiting on me?", "Answering a Question"),
     window(
         "show me the questions I still have to answer",
+        "Answering a Question",
+    ),
+    // Stage 1 clarifies this one, and the message itself is then the query.
+    window(
+        "What's waiting on me? Go ahead and resolve the open question.",
         "Answering a Question",
     ),
 ];
