@@ -294,6 +294,27 @@ async function readRemoteHead(cwd: string, branch: string): Promise<{ reachable:
   return { reachable: true, sha: sha !== undefined && /^[0-9a-f]{40}$/.test(sha) ? sha : null };
 }
 
+/**
+ * Null when `origin/main` is an ancestor of the checkout's HEAD, so this
+ * checkout's merge scripts hold every check main has; otherwise the refusal.
+ * A worktree cut before a check landed on main runs a script without it, and
+ * the PR then merges unchecked. `fetchFirst` is false only for tests that have
+ * no remote.
+ */
+export async function staleCheckoutRefusal(cwd: string, fetchFirst = true): Promise<string | null> {
+  if (fetchFirst) {
+    const fetched = await $`git ${NO_HOOKS} fetch --quiet origin main`.cwd(cwd).quiet().nothrow();
+    if (fetched.exitCode !== 0) return "Could not fetch origin/main to check that this checkout is current.";
+  }
+  const ancestor = await $`git ${NO_HOOKS} merge-base --is-ancestor origin/main HEAD`.cwd(cwd).quiet().nothrow();
+  if (ancestor.exitCode === 0) return null;
+  return (
+    "This checkout is behind origin/main, so its merge scripts may lack checks main has since added.\n" +
+    "  Run the merge from the primary checkout after `git pull origin main`,\n" +
+    "  or merge origin/main into this branch first."
+  );
+}
+
 function fail(message: string): never {
   console.error(`\n✗ ${message}\n`);
   process.exit(1);
@@ -866,6 +887,9 @@ async function main(): Promise<void> {
   const repoRoot = resolve(dirname(await git(here, "rev-parse", "--path-format=absolute", "--git-common-dir")));
 
   if (args.dryRun) return dryRun(pr, info, repoRoot);
+
+  const stale = await staleCheckoutRefusal(here);
+  if (stale !== null) fail(stale);
 
   // The eval check again, for this PR alone, before anything is queued or
   // marked: a refusal here costs no wait. The round checks it again at its
