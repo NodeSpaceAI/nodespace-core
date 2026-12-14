@@ -383,6 +383,7 @@ fn skipping_invariants(service: &NodeService) -> NodeService {
             skip_invariant_rules: true,
             skip_author_links: false,
             skip_date_stamps: false,
+            keep_given_times: false,
         })
 }
 

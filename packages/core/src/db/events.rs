@@ -328,6 +328,12 @@ pub struct WriteContext {
     /// sender stamped (or none, as the sender sent it) instead of the day it
     /// arrived.
     pub skip_date_stamps: bool,
+    /// A node the write creates keeps the `created_at` and `modified_at` it
+    /// carries, instead of being stamped with the current time. A change
+    /// applied from another device is written with it, so a node shows when
+    /// it was written on the device that made it, the same on every device,
+    /// and not when it arrived. Updates are stamped as always.
+    pub keep_given_times: bool,
 }
 
 /// Metadata for cross-cutting concerns on domain events

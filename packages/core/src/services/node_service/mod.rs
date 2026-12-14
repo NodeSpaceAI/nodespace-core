@@ -2335,7 +2335,7 @@ impl NodeService {
                             SeedAspect::ContextPaths.version_key():
                                 seed_updates::context_paths_version(&schema.context_paths),
                         });
-                        SqliteStore::create_node_in_tx(tx, &node)
+                        SqliteStore::create_node_in_tx(tx, &node, crate::db::CreateTimes::Now)
                             .await
                             .map_err(|e| {
                                 e.context(format!(
@@ -3142,6 +3142,7 @@ impl NodeService {
     ///     skip_invariant_rules: true,
     ///     skip_author_links: true,
     ///     skip_date_stamps: true,
+    ///     keep_given_times: true,
     /// });
     /// # Ok(())
     /// # }
@@ -3155,6 +3156,16 @@ impl NodeService {
     /// The write context this instance's writes are made with.
     pub fn write_context(&self) -> crate::db::events::WriteContext {
         self.write_context
+    }
+
+    /// The times a node this instance creates is stored with: its own under
+    /// `WriteContext::keep_given_times`, the current time otherwise.
+    pub(crate) fn create_times(&self) -> crate::db::CreateTimes {
+        if self.write_context.keep_given_times {
+            crate::db::CreateTimes::AsGiven
+        } else {
+            crate::db::CreateTimes::Now
+        }
     }
 
     /// The author of this instance's writes, for an update made outside
@@ -11585,6 +11596,7 @@ mod tests {
         skip_invariant_rules: true,
         skip_author_links: false,
         skip_date_stamps: false,
+        keep_given_times: false,
     };
 
     /// `with_write_context` and `with_client` each set one thing and keep the
@@ -11609,6 +11621,78 @@ mod tests {
         assert_eq!(service.client_id, None);
         assert!(!service.skips_invariant_rules());
         assert!(!service.with_client("apply").skips_invariant_rules());
+    }
+
+    /// A node created with `WriteContext::keep_given_times`, as a writer
+    /// applying a change from another device creates it, keeps the
+    /// `created_at` and `modified_at` it carries, through the single create
+    /// and the batch create alike. The same node created by an ordinary write
+    /// is stamped with the current time, and a later update of a kept node is
+    /// stamped as any update is.
+    #[tokio::test]
+    async fn a_create_that_keeps_given_times_stores_the_nodes_own_times() {
+        let (service, _temp) = create_test_service().await;
+        let applying = service.with_write_context(crate::db::events::WriteContext {
+            keep_given_times: true,
+            ..SKIP_RULES
+        });
+        let created_at: chrono::DateTime<chrono::Utc> =
+            "2026-03-01T09:15:30.123456Z".parse().unwrap();
+        let modified_at: chrono::DateTime<chrono::Utc> =
+            "2026-03-02T10:00:00.654321Z".parse().unwrap();
+        let written_elsewhere = |content: &str| {
+            let mut node = Node::new("text".to_string(), content.to_string(), json!({}));
+            node.created_at = created_at;
+            node.modified_at = modified_at;
+            node
+        };
+
+        let single = applying
+            .create_node(written_elsewhere("single"))
+            .await
+            .unwrap();
+        let batch = applying
+            .bulk_create(vec![
+                written_elsewhere("batch a"),
+                written_elsewhere("batch b"),
+            ])
+            .await
+            .unwrap();
+        for id in std::iter::once(&single).chain(&batch) {
+            let stored = service.get_node(id).await.unwrap().unwrap();
+            assert_eq!(
+                (stored.created_at, stored.modified_at),
+                (created_at, modified_at),
+                "{id}"
+            );
+        }
+
+        let before = chrono::Utc::now();
+        let local = service
+            .create_node(written_elsewhere("local"))
+            .await
+            .unwrap();
+        let local_batch = service
+            .bulk_create(vec![written_elsewhere("local batch")])
+            .await
+            .unwrap();
+        for id in std::iter::once(&local).chain(&local_batch) {
+            let stored = service.get_node(id).await.unwrap().unwrap();
+            assert!(stored.created_at >= before, "{id}: {stored:?}");
+            assert!(stored.modified_at >= before, "{id}: {stored:?}");
+        }
+
+        let version = service.get_node(&single).await.unwrap().unwrap().version;
+        let updated = applying
+            .update_node(
+                &single,
+                version,
+                crate::models::NodeUpdate::new().with_content("edited".to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.created_at, created_at);
+        assert!(updated.modified_at >= before, "{updated:?}");
     }
 
     /// Every event a write emits carries the write context of the service

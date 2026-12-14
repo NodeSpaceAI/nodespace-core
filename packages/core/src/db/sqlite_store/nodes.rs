@@ -320,6 +320,16 @@ pub struct ChildPlacement {
     pub respread: Vec<(String, f64)>,
 }
 
+/// Which times [`SqliteStore::create_node_in_tx`] gives the row it inserts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreateTimes {
+    /// The current time, as both `created_at` and `modified_at`.
+    Now,
+    /// The node's own `created_at` and `modified_at`
+    /// (`WriteContext::keep_given_times`).
+    AsGiven,
+}
+
 /// What [`SqliteStore::move_node_in_tx`] did: where the node landed, and the
 /// parent it had before the move (`None` if it was a root), read inside the
 /// same transaction as the edge write.
@@ -1001,7 +1011,14 @@ impl SqliteStore {
     /// from the transaction boundary (ADR-069 §4) — a caller composing this
     /// method is responsible for calling `mark_collection_name_collision`'s
     /// equivalent itself, after commit, if it needs that behavior.
-    pub(crate) async fn create_node_in_tx(tx: &Tx<'_>, node: &Node) -> Result<()> {
+    ///
+    /// The row's `created_at` and `modified_at` are the current time, or the
+    /// node's own when `times` is [`CreateTimes::AsGiven`].
+    pub(crate) async fn create_node_in_tx(
+        tx: &Tx<'_>,
+        node: &Node,
+        times: CreateTimes,
+    ) -> Result<()> {
         Self::validate_lifecycle_status(&node.lifecycle_status)?;
 
         let properties = if node.properties.is_null() {
@@ -1011,7 +1028,13 @@ impl SqliteStore {
         };
         let props_json =
             serde_json::to_string(&properties).context("Failed to serialize properties")?;
-        let now = Utc::now().to_rfc3339();
+        let (created_at, modified_at) = match times {
+            CreateTimes::Now => {
+                let now = Utc::now().to_rfc3339();
+                (now.clone(), now)
+            }
+            CreateTimes::AsGiven => (node.created_at.to_rfc3339(), node.modified_at.to_rfc3339()),
+        };
 
         tx.conn()
             .execute(
@@ -1024,8 +1047,8 @@ impl SqliteStore {
                     node.title.clone(),
                     node.lifecycle_status.clone(),
                     node.version,
-                    now.clone(),
-                    now,
+                    created_at,
+                    modified_at,
                 ],
             )
             .await
