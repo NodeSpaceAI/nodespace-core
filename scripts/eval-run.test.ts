@@ -277,6 +277,7 @@ describe("runEvalCommand", () => {
     return {
       refusals: () => [],
       waitForMachine: async () => null,
+      machineHeld: () => null,
       reapStale: () => events.push("reap"),
       acquire: async () => {
         events.push("acquire");
@@ -326,8 +327,7 @@ describe("runEvalCommand", () => {
   });
 
   test("a machine slot taken during the model-lock wait refuses before the daemon starts", async () => {
-    let calls = 0;
-    const code = await runEvalCommand(plan, deps({ waitForMachine: async () => (++calls > 1 ? "machine busy" : null) }));
+    const code = await runEvalCommand(plan, deps({ machineHeld: () => "machine busy" }));
     expect(code).toBe(2);
     expect(events).toEqual(["acquire", "release"]);
   });

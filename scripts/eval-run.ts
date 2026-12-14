@@ -544,6 +544,8 @@ export interface RunDeps {
   refusals: (plan: Plan) => string[];
   /** Waits while the machine slot is held, printing who holds it; a refusal when the wait gives up, else null. */
   waitForMachine: () => Promise<string | null>;
+  /** A refusal while the machine slot is held, or null, without waiting: used once the model lock is held, so an eval never waits for the slot while a gate waits for the lock. */
+  machineHeld: () => string | null;
   /** Stop a daemon left by this command's own earlier run. */
   reapStale: () => void;
   acquire: () => Promise<GateLock>;
@@ -586,7 +588,8 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
   let home: string | null = null;
   try {
     // The checks ran before the wait; a gate may have started or used the disk meanwhile.
-    const again = await refuse();
+    const machine = deps.machineHeld();
+    const again = [...deps.refusals(plan), ...(machine === null ? [] : [`\n✗ ${machine} Run the eval again when it finishes.\n`])];
     if (again.length > 0) {
       for (const r of again) deps.log(r);
       return 2;
@@ -677,6 +680,7 @@ async function main(): Promise<number> {
         binaries: { daemon: p.daemonBin, cli: p.cliBin },
       }),
     waitForMachine: () => waitForMachineSlot({ log: (line) => console.error(line) }),
+    machineHeld: () => machineSlotRefusal(),
     reapStale: () => reapStale(),
     acquire: async () => {
       const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, kind: `eval ${plan.args.suite}`, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS, quietTimeout: true });
