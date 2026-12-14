@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { buildStack, isPrBranch, mergedNextSteps, parseArgs, replayCommits } from "./merge-pr";
+import { buildStack, isPrBranch, mergedNextSteps, parseArgs, replayCommits, staleCheckoutRefusal } from "./merge-pr";
 
 // The per-test timeout of the tests that build real repositories, sized as a
 // hang detector, not a speed limit: each runs a dozen or more git commands,
@@ -406,5 +406,61 @@ describe("buildStack", () => {
     expect(ejected[0].reason).toContain("Merge or rebase origin/main");
     expect(await git("rev-parse", "HEAD")).toBe(main);
     expect(await git("status", "--porcelain")).toBe("");
+  }, GIT_TEST_TIMEOUT_MS);
+});
+
+describe("staleCheckoutRefusal", () => {
+  const repos: string[] = [];
+  afterEach(() => {
+    for (const dir of repos.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function git(cwd: string, ...args: string[]): Promise<string> {
+    return (await $`git ${args}`.cwd(cwd).quiet().text()).trim();
+  }
+
+  async function commit(cwd: string, file: string, message: string): Promise<void> {
+    writeFileSync(join(cwd, file), `${message}\n`);
+    await git(cwd, "add", file);
+    await git(cwd, "commit", "--quiet", "-m", message);
+  }
+
+  /** A repo whose `origin/main` ref sits at the commit named `message`, with HEAD on a branch from the base. */
+  async function repoWithOriginMain(): Promise<{ cwd: string; branch: () => Promise<void> }> {
+    const cwd = mkdtempSync(join(tmpdir(), "merge-pr-stale-"));
+    repos.push(cwd);
+    await git(cwd, "init", "--quiet", "-b", "main");
+    await git(cwd, "config", "user.email", "test@example.com");
+    await git(cwd, "config", "user.name", "Test");
+    await git(cwd, "config", "commit.gpgsign", "false");
+    await commit(cwd, "base.txt", "base");
+    await git(cwd, "update-ref", "refs/remotes/origin/main", "HEAD");
+    return { cwd, branch: async () => void (await git(cwd, "checkout", "--quiet", "-b", "pr")) };
+  }
+
+  test("refuses a checkout cut before main moved, naming the fix", async () => {
+    const { cwd, branch } = await repoWithOriginMain();
+    await branch();
+    await commit(cwd, "pr.txt", "pr change");
+    await git(cwd, "checkout", "--quiet", "main");
+    await commit(cwd, "main.txt", "main moved");
+    await git(cwd, "update-ref", "refs/remotes/origin/main", "HEAD");
+    await git(cwd, "checkout", "--quiet", "pr");
+
+    const refusal = await staleCheckoutRefusal(cwd, false);
+    expect(refusal).toContain("primary checkout");
+    expect(refusal).toContain("git pull origin main");
+  }, GIT_TEST_TIMEOUT_MS);
+
+  test("passes at origin/main", async () => {
+    const { cwd } = await repoWithOriginMain();
+    expect(await staleCheckoutRefusal(cwd, false)).toBeNull();
+  }, GIT_TEST_TIMEOUT_MS);
+
+  test("passes a current branch whose own diff changes a merge script", async () => {
+    const { cwd, branch } = await repoWithOriginMain();
+    await branch();
+    await commit(cwd, "merge-pr.ts", "change the merge script");
+    expect(await staleCheckoutRefusal(cwd, false)).toBeNull();
   }, GIT_TEST_TIMEOUT_MS);
 });
