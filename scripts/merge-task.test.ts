@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isVersionConflict, prNumberOf, readyPullRequests, reportEjected, reportLanded, tasksWaitingOn } from "./merge-task";
+import { isVersionConflict, prNumberOf, readyPullRequests, reportEjected, reportLanded, reportQueued, tasksWaitingOn } from "./merge-task";
 import type { Run } from "./record-landed-commit";
 
 const REPO = "NodeSpaceAI/nodespace-core";
@@ -44,7 +44,7 @@ function fake(opts: { query?: Step; batchGet?: StepOrList; setStatus?: StepOrLis
       return next(opts.batchGet, ok(batchNode({ version: 8, status: "ready_to_merge", url: `https://github.com/${REPO}/pull/12` })));
     }
     if (command[2] === "set-status") return next(opts.setStatus, ok());
-    if (command[2] === "create") return opts.create ?? ok();
+    if (command[1] === "comment") return opts.create ?? ok();
     throw new Error(`unexpected command ${command.join(" ")}`);
   };
   return { exec, calls };
@@ -276,12 +276,12 @@ describe("tasksWaitingOn", () => {
 });
 
 describe("reportEjected", () => {
-  test("moves the task to changes_requested and writes the reason under it", async () => {
+  test("moves the task to changes_requested and writes the reason as a comment on it", async () => {
     const { exec, calls } = fake({});
     expect(await reportEjected(12, REPO, "the merge gate failed on it.", exec)).toEqual({ moved: [TASK], failed: [] });
     expect(calls[1]).toEqual(["nodespace", "node", "set-status", TASK, "changes_requested", "--version", "7"]);
-    expect(calls[2].slice(0, 7)).toEqual(["nodespace", "node", "create", "--type", "text", "--parent", TASK]);
-    expect(calls[2][8]).toContain("the merge gate failed on it.");
+    expect(calls[2].slice(0, 5)).toEqual(["nodespace", "comment", "add", TASK, "--content"]);
+    expect(calls[2][5]).toContain("the merge gate failed on it.");
   });
 
   test("says so when the task moved but the reason was not written", async () => {
@@ -293,6 +293,50 @@ describe("reportEjected", () => {
   test("writes no reason for a task that could not be moved", async () => {
     const { exec, calls } = fake({ setStatus: bad("rejected") });
     await reportEjected(12, REPO, "why", exec);
-    expect(calls.some((c) => c[2] === "create")).toBe(false);
+    expect(calls.some((c) => c[1] === "comment")).toBe(false);
+  });
+});
+
+describe("reportQueued", () => {
+  const url = `https://github.com/${REPO}/pull/12`;
+  const conflict = `Error: Node ${TASK} has changed since it was read: version 7 was given and it is now at version 8. Nothing was written.`;
+  const statusesAsked = (calls: string[][]): unknown => {
+    const filters = JSON.parse(calls[0][calls[0].indexOf("--filters") + 1]) as { property: string; value: unknown }[];
+    return filters.find((f) => f.property === "status")?.value;
+  };
+
+  test("moves a task holding the PR from in_review or changes_requested to ready_to_merge at the version it read", async () => {
+    const { exec, calls } = fake({});
+    expect(await reportQueued(12, REPO, exec)).toEqual({ moved: [TASK], failed: [] });
+    expect(statusesAsked(calls)).toEqual(["in_review", "changes_requested"]);
+    expect(calls[1]).toEqual(["nodespace", "node", "set-status", TASK, "ready_to_merge", "--version", "7"]);
+  });
+
+  test("reads only reviewed tasks, so a task in any other status is never written", async () => {
+    const { exec, calls } = fake({ query: ok(JSON.stringify({ nodes: [] })) });
+    expect(await reportQueued(12, REPO, exec)).toEqual({ moved: [], failed: [] });
+    expect(calls).toHaveLength(1);
+    expect(statusesAsked(calls)).not.toContain("in_progress");
+    expect(statusesAsked(calls)).not.toContain("done");
+  });
+
+  test("retries once on a version conflict, accepting a fresh read still at changes_requested", async () => {
+    const { exec, calls } = fake({ setStatus: [bad(conflict), ok()], batchGet: ok(batchNode({ version: 8, status: "changes_requested", url })) });
+    expect(await reportQueued(12, REPO, exec)).toEqual({ moved: [TASK], failed: [] });
+    expect(calls[3]).toEqual(["nodespace", "node", "set-status", TASK, "ready_to_merge", "--version", "8"]);
+  });
+
+  test("does not write over a task that moved to another status meanwhile", async () => {
+    const { exec } = fake({ setStatus: bad(conflict), batchGet: ok(batchNode({ version: 8, status: "done", url })) });
+    expect((await reportQueued(12, REPO, exec)).failed).toEqual([{ id: TASK, reason: "status changed to done" }]);
+  });
+
+  test("reports a failed write and does not throw", async () => {
+    expect(await reportQueued(12, REPO, fake({ setStatus: bad("rejected") }).exec)).toEqual({ moved: [], failed: [{ id: TASK, reason: "rejected" }] });
+  });
+
+  test("with no daemon, reports it and does not throw", async () => {
+    const report = await reportQueued(12, REPO, fake({ query: bad("Could not connect to nodespaced") }).exec);
+    expect(report.failed[0].reason).toBe("Could not connect to nodespaced");
   });
 });

@@ -1,8 +1,10 @@
 // The merge gate's side of a task's life in NodeSpace. A task (an `issue`) that
 // passed review is `ready_to_merge` and holds its pull request; that status is
-// what tells the gate to merge the pull request. When the pull request lands
-// the task becomes `done`, and when it is ejected the task goes back to
-// `changes_requested` with the reason as a note under it.
+// what tells the gate to merge the pull request. Running `bun run merge` on a
+// pull request moves its tasks from `in_review` or `changes_requested` to
+// `ready_to_merge`. When the pull request lands the task becomes `done`, and
+// when it is ejected the task goes back to `changes_requested` with the reason
+// as a comment on it.
 //
 // The queue and the lock stay in git (./merge-queue.ts); NodeSpace only holds
 // the task. Everything here is best effort: a round may run on a machine with
@@ -31,6 +33,9 @@ interface FreshIssue {
 }
 
 const WAITING_STATUSES: readonly string[] = ["in_review", "ready_to_merge"];
+
+/** The statuses from which taking a pull request into the merge gate marks its task ready to merge. */
+const REVIEWED_STATUSES: readonly string[] = ["in_review", "changes_requested"];
 
 /**
  * Whether a failed `set-status` failed on an optimistic-concurrency version
@@ -99,8 +104,10 @@ export async function readyPullRequests(repo: string, exec: Run = run): Promise<
   });
 }
 
-const waitingOn = (pr: number, repo: string, exec: Run) =>
-  issuesWhere(exec, [stored("pull_request.url", "equals", prUrl(repo, pr)), stored("status", "in", WAITING_STATUSES)]);
+const holding = (pr: number, repo: string, statuses: readonly string[], exec: Run) =>
+  issuesWhere(exec, [stored("pull_request.url", "equals", prUrl(repo, pr)), stored("status", "in", statuses)]);
+
+const waitingOn = (pr: number, repo: string, exec: Run) => holding(pr, repo, WAITING_STATUSES, exec);
 
 /** The ids of the tasks waiting on PR `pr`, so the landed commit can be recorded on each; empty when they cannot be read. */
 export async function tasksWaitingOn(pr: number, repo: string, exec: Run = run): Promise<string[]> {
@@ -112,13 +119,20 @@ export async function tasksWaitingOn(pr: number, repo: string, exec: Run = run):
   }
 }
 
-/** Moves every task holding PR `pr` that is waiting on it to `to`, writing `note` under each when given. */
-async function moveTasks(pr: number, repo: string, to: "done" | "changes_requested", note: string | null, exec: Run): Promise<TaskReport> {
+/** Moves every task holding PR `pr` whose status is in `from` to `to`, adding `note` as a comment on each when given. */
+async function moveTasks(
+  pr: number,
+  repo: string,
+  to: "done" | "changes_requested" | "ready_to_merge",
+  note: string | null,
+  exec: Run,
+  from: readonly string[] = WAITING_STATUSES
+): Promise<TaskReport> {
   const report: TaskReport = { moved: [], failed: [] };
   const url = prUrl(repo, pr);
   let rows: IssueRow[] | string;
   try {
-    rows = await waitingOn(pr, repo, exec);
+    rows = await holding(pr, repo, from, exec);
   } catch (err) {
     rows = err instanceof Error ? err.message : String(err);
   }
@@ -148,7 +162,7 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
           continue;
         }
         if (fresh.status === to) continue;
-        if (fresh.status === null || !WAITING_STATUSES.includes(fresh.status)) {
+        if (fresh.status === null || !from.includes(fresh.status)) {
           report.failed.push({ id: row.id, reason: fresh.status === null ? "status was cleared" : `status changed to ${fresh.status}` });
           continue;
         }
@@ -164,7 +178,7 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
       }
       report.moved.push(row.id);
       if (note !== null) {
-        const written = await exec(["nodespace", "node", "create", "--type", "text", "--parent", row.id, "--content", note]);
+        const written = await exec(["nodespace", "comment", "add", row.id, "--content", note]);
         if (!written.ok) report.failed.push({ id: row.id, reason: `moved, but the reason was not written: ${reasonOf(written)}` });
       }
     } catch (err) {
@@ -174,12 +188,17 @@ async function moveTasks(pr: number, repo: string, to: "done" | "changes_request
   return report;
 }
 
+/** Taking PR `pr` into the merge gate leaves its reviewed tasks ready to merge; a task in any other status is left alone. */
+export function reportQueued(pr: number, repo: string, exec: Run = run): Promise<TaskReport> {
+  return moveTasks(pr, repo, "ready_to_merge", null, exec, REVIEWED_STATUSES);
+}
+
 /** A landed PR leaves its tasks done. */
 export function reportLanded(pr: number, repo: string, exec: Run = run): Promise<TaskReport> {
   return moveTasks(pr, repo, "done", null, exec);
 }
 
-/** An ejected PR leaves its tasks in changes requested, with the reason under each. */
+/** An ejected PR leaves its tasks in changes requested, with the reason as a comment on each. */
 export function reportEjected(pr: number, repo: string, reason: string, exec: Run = run): Promise<TaskReport> {
   return moveTasks(pr, repo, "changes_requested", `Merge queue: #${pr} was taken out of the queue — ${reason}`, exec);
 }
