@@ -2045,6 +2045,16 @@ const NOT_FOR_GUARDS: &[(&str, &[&str])] = &[
     // their own lane; the matrix ranks every procedure request.
     ("Writing a Spec", &["skills_win_their_requests"]),
     ("Reviewing an Issue", &["skills_win_their_requests"]),
+    // Keeps "file these under the Q3 folder" with Organization, which
+    // `filing_requests_route_organization` holds; the matrix ranks the
+    // import requests it must not cost.
+    (
+        "Bulk Import",
+        &[
+            "filing_requests_route_organization",
+            "skills_win_their_requests",
+        ],
+    ),
     // Separates it from Explaining on "I don't understand"; the matrix ranks
     // that request against it.
     ("Asking the User", &["skills_win_their_requests"]),
