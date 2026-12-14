@@ -169,7 +169,47 @@ function newestResult(cli: Cli, suite: EvalSuite, prUrl: string): RunNode | null
     "1",
   ]);
   if (!r.ok) return `could not read the ${suite} results from the workspace: ${(r.stderr || r.stdout).split("\n")[0]}`;
-  return nodes(r.stdout)[0] ?? null;
+  return nodes(r.stdout)[0] ?? viaHeldIssue(cli, suite, prUrl);
+}
+
+/**
+ * The newest pull request result of `suite` that links no pull request but
+ * `measures` an issue the pull request holds, or null: a run made before the
+ * pull request was opened. Its commit is checked against the pull request's
+ * history like any other result's.
+ */
+function viaHeldIssue(cli: Cli, suite: EvalSuite, prUrl: string): RunNode | null | string {
+  const held = cli([
+    "--json",
+    "query",
+    "--type",
+    "issue",
+    "--filters",
+    JSON.stringify([{ type: "property", operator: "equals", property: "pull_request.url", value: prUrl, stored: true }]),
+  ]);
+  if (!held.ok) return `could not read the issues holding ${prUrl}: ${(held.stderr || held.stdout).split("\n")[0]}`;
+  for (const issue of nodes(held.stdout)) {
+    const r = cli([
+      "--json",
+      "query",
+      "--type",
+      EVAL_RUN_TYPE,
+      "--filters",
+      JSON.stringify([
+        { type: "property", operator: "equals", property: "suite", value: suite },
+        { type: "property", operator: "equals", property: "kind", value: "pull_request_result" },
+        { type: "relationship", operator: "equals", path: ["measures"], node_id: issue.id },
+      ]),
+      "--sorting",
+      JSON.stringify([{ field: "created_at", direction: "desc" }]),
+      "--limit",
+      "1",
+    ]);
+    if (!r.ok) return `could not read the ${suite} results of issue ${issue.id}: ${(r.stderr || r.stdout).split("\n")[0]}`;
+    const found = nodes(r.stdout)[0];
+    if (found !== undefined) return found;
+  }
+  return null;
 }
 
 /** The id of the baseline `result` was compared against, or null when it was compared with none. */

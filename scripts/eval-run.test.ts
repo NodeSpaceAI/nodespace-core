@@ -11,6 +11,7 @@ import {
   ABORT_NOTE,
   isolationRefusal,
   machineSlotRefusal,
+  waitForMachineSlot,
   MODEL_FILES,
   modelRefusal,
   modelStatusRefusal,
@@ -106,6 +107,36 @@ describe("preflightRefusals", () => {
   test("refuses a missing binary with the build command", () => {
     const out = preflightRefusals({ ...base, free: 100, exists: (p) => p !== "/d" });
     expect(out[0]).toContain("cargo build --release");
+  });
+});
+
+describe("waitForMachineSlot", () => {
+  test("waits while the slot is held, prints the holder, and returns when it frees", async () => {
+    let polls = 0;
+    const lines: string[] = [];
+    let t = 0;
+    const out = await waitForMachineSlot({
+      check: () => (++polls < 3 ? "The machine slot is held by pid 42" : null),
+      sleep: async (ms) => { t += ms; },
+      now: () => t,
+      log: (l) => lines.push(l),
+    });
+    expect(out).toBeNull();
+    expect(polls).toBe(3);
+    expect(lines.join("\n")).toContain("pid 42");
+  });
+
+  test("gives up with a refusal after the cap", async () => {
+    let t = 0;
+    const out = await waitForMachineSlot({
+      check: () => "The machine slot is held by pid 42",
+      sleep: async (ms) => { t += ms; },
+      now: () => t,
+      log: () => {},
+      capMs: 60_000,
+      pollMs: 10_000,
+    });
+    expect(out).toContain("Gave up waiting");
   });
 });
 
@@ -245,7 +276,7 @@ describe("runEvalCommand", () => {
   function deps(over: Partial<RunDeps> = {}): RunDeps {
     return {
       refusals: () => [],
-      machineHeld: () => null,
+      waitForMachine: async () => null,
       reapStale: () => events.push("reap"),
       acquire: async () => {
         events.push("acquire");
@@ -289,14 +320,14 @@ describe("runEvalCommand", () => {
     expect(events).toEqual([]);
   });
 
-  test("a held machine slot starts nothing and takes no model lock", async () => {
-    expect(await runEvalCommand(plan, deps({ machineHeld: () => "machine busy" }))).toBe(2);
+  test("a machine slot that stays held past the wait starts nothing and takes no model lock", async () => {
+    expect(await runEvalCommand(plan, deps({ waitForMachine: async () => "machine busy" }))).toBe(2);
     expect(events).toEqual([]);
   });
 
   test("a machine slot taken during the model-lock wait refuses before the daemon starts", async () => {
     let calls = 0;
-    const code = await runEvalCommand(plan, deps({ machineHeld: () => (++calls > 1 ? "machine busy" : null) }));
+    const code = await runEvalCommand(plan, deps({ waitForMachine: async () => (++calls > 1 ? "machine busy" : null) }));
     expect(code).toBe(2);
     expect(events).toEqual(["acquire", "release"]);
   });

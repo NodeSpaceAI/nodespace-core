@@ -22,6 +22,10 @@ interface World {
   comparedAgainst?: string | null;
   byId?: Record<string, RunNode>;
   queryFails?: boolean;
+  /** The pull request is held by an issue. */
+  heldIssue?: boolean;
+  /** The newest result that links no pull request but measures the held issue. */
+  measuringResult?: RunNode | null;
 }
 
 function cliFor(world: World): { cli: Cli; calls: string[][] } {
@@ -32,8 +36,12 @@ function cliFor(world: World): { cli: Cli; calls: string[][] } {
     const [, verb] = args;
     if (verb === "query") {
       if (world.queryFails) return { ok: false, stdout: "", stderr: "daemon down" };
-      const kind = (JSON.parse(args[args.indexOf("--filters") + 1]) as { property: string; value: string }[]).find((f) => f.property === "kind")?.value;
-      return asNodes(kind === "baseline" ? world.baseline : world.result);
+      if (args[args.indexOf("--type") + 1] === "issue") return ok(JSON.stringify({ nodes: world.heldIssue ? [{ id: "issue-1", properties: {} }] : [] }));
+      const filters = JSON.parse(args[args.indexOf("--filters") + 1]) as { property?: string; value?: string; type: string }[];
+      const kind = filters.find((f) => f.property === "kind")?.value;
+      if (kind === "baseline") return asNodes(world.baseline);
+      const byIssue = filters.some((f) => f.type === "relationship");
+      return asNodes(byIssue ? world.measuringResult : world.result);
     }
     if (verb === "relationship" && args[2] === "get") {
       const type = args[args.indexOf("--type") + 1];
@@ -76,6 +84,22 @@ describe("checkEvalResults", () => {
   test("checks every suite a change reaches", () => {
     const refusals = checkEvalResults({ prUrl: PR, head: HEAD, files: ["packages/skill/SKILL.md"] }, cliFor({ ...good(), result: null }).cli, git());
     expect(refusals.map((r) => r.suite)).toEqual(["routing", "agent", "decisions", "grounding", "tasks"]);
+  });
+
+  test("accepts a result that links no pull request but measures an issue the pull request holds", () => {
+    const world = { ...good(), result: null, heldIssue: true, measuringResult: goodResult };
+    expect(checkEvalResults(reach(), cliFor(world).cli, git())).toEqual([]);
+  });
+
+  test("refuses a result that measures a held issue at a commit the pull request does not contain", () => {
+    const world = { ...good(), result: null, heldIssue: true, measuringResult: goodResult };
+    const [r] = checkEvalResults(reach(), cliFor(world).cli, git({ isAncestor: () => false }));
+    expect(r.reason).toContain("not in this pull request's history");
+  });
+
+  test("refuses a pull request with no linked result when no issue holding it has a result", () => {
+    const world = { ...good(), result: null, heldIssue: true, measuringResult: null };
+    expect(checkEvalResults(reach(), cliFor(world).cli, git())[0].reason).toContain("no routing eval result");
   });
 
   test("refuses a result whose commit is not in the pull request's history", () => {

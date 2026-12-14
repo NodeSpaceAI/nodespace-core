@@ -263,7 +263,44 @@ export function machineSlotRefusal(
   const busy = r.state === "forbidden" || (r.state === "held" && (isForeignHost(r.holder) || alive(r.holder.pid)));
   if (!busy) return null;
   const who = r.state === "held" ? ` by ${describeHolder(r.holder, Date.now())}` : "";
-  return `\n✗ The machine slot is held${who}: a merge gate or test:changed is running. An eval never runs beside a gate's build; run it again when that finishes.\n`;
+  return `The machine slot is held${who}: a merge gate or test:changed is running. An eval never runs beside a gate's build.`;
+}
+
+/** How long an eval waits for the machine slot before giving up, as the model lock's wait does. */
+const MACHINE_WAIT_CAP_MS = MODEL_WAIT_CAP_MS;
+const MACHINE_POLL_MS = 5_000;
+
+/**
+ * Waits until the machine slot is free, as `test:changed` does, printing who
+ * holds it (when it changes, and once a minute). Returns null when it is free,
+ * or the refusal when the wait passed its cap.
+ */
+export async function waitForMachineSlot(opts: {
+  check?: () => string | null;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  log: (line: string) => void;
+  capMs?: number;
+  pollMs?: number;
+}): Promise<string | null> {
+  const check = opts.check ?? (() => machineSlotRefusal());
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const capMs = opts.capMs ?? MACHINE_WAIT_CAP_MS;
+  const start = now();
+  let lastLogged = -Infinity;
+  let lastLine = "";
+  for (;;) {
+    const held = check();
+    if (held === null) return null;
+    if (now() - start >= capMs) return `\n✗ ${held} Gave up waiting after ${Math.round(capMs / 60_000)} minutes; run the eval again.\n`;
+    if (held !== lastLine || now() - lastLogged >= 60_000) {
+      opts.log(`Waiting for the machine slot. ${held}`);
+      lastLine = held;
+      lastLogged = now();
+    }
+    await sleep(opts.pollMs ?? MACHINE_POLL_MS);
+  }
 }
 
 /** Refusal unless \`model list --json\` output shows \`model\` ready, or null. */
@@ -505,8 +542,8 @@ export interface Prepared {
 
 export interface RunDeps {
   refusals: (plan: Plan) => string[];
-  /** A refusal while the machine slot is held, or null. */
-  machineHeld: () => string | null;
+  /** Waits while the machine slot is held, printing who holds it; a refusal when the wait gives up, else null. */
+  waitForMachine: () => Promise<string | null>;
   /** Stop a daemon left by this command's own earlier run. */
   reapStale: () => void;
   acquire: () => Promise<GateLock>;
@@ -529,11 +566,13 @@ export interface RunDeps {
  * environment, which discards the run.
  */
 export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number> {
-  const refuse = (): string[] => {
-    const machine = deps.machineHeld();
-    return [...deps.refusals(plan), ...(machine === null ? [] : [machine])];
+  const refuse = async (): Promise<string[]> => {
+    const own = deps.refusals(plan);
+    if (own.length > 0) return own;
+    const machine = await deps.waitForMachine();
+    return machine === null ? [] : [machine];
   };
-  const first = refuse();
+  const first = await refuse();
   if (first.length > 0) {
     for (const r of first) deps.log(r);
     return 2;
@@ -547,7 +586,7 @@ export async function runEvalCommand(plan: Plan, deps: RunDeps): Promise<number>
   let home: string | null = null;
   try {
     // The checks ran before the wait; a gate may have started or used the disk meanwhile.
-    const again = refuse();
+    const again = await refuse();
     if (again.length > 0) {
       for (const r of again) deps.log(r);
       return 2;
@@ -637,7 +676,7 @@ async function main(): Promise<number> {
         free: freeGiB("/tmp"),
         binaries: { daemon: p.daemonBin, cli: p.cliBin },
       }),
-    machineHeld: () => machineSlotRefusal(),
+    waitForMachine: () => waitForMachineSlot({ log: (line) => console.error(line) }),
     reapStale: () => reapStale(),
     acquire: async () => {
       const slot = await acquireGateLock({ lockPath: MODEL_LOCK_PATH, what: MODEL_SLOT_WHAT, kind: `eval ${plan.args.suite}`, shared: true, maxWaitMs: MODEL_WAIT_CAP_MS, quietTimeout: true });
@@ -680,7 +719,11 @@ async function main(): Promise<number> {
           if (id === null) console.error(`[${p.args.suite}] Warning: no issue found for branch ${currentBranch() ?? "(detached)"}, so the result links no issue.`);
           return id;
         },
-        pullRequest: currentPullRequest,
+        pullRequest: () => {
+          const pr = currentPullRequest();
+          if (pr === null) console.error(`[${p.args.suite}] Warning: no pull request found for branch ${currentBranch() ?? "(detached)"}, so the result links no pull request.`);
+          return pr;
+        },
         record: (run) => recordRun(workspaceCli, run),
       });
     },
