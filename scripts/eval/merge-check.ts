@@ -316,7 +316,10 @@ export function promoteResults(
     const fail = (reason: string) => out.failed.push({ suite, reason });
     try {
       const result = newestResult(cli, suite, input.prUrl);
-      if (typeof result === "string") return void fail(result), out;
+      if (typeof result === "string") {
+        fail(result);
+        continue;
+      }
       if (result === null) {
         fail("no result to promote");
         continue;

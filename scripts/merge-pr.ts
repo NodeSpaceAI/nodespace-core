@@ -871,6 +871,8 @@ async function main(): Promise<void> {
   // marked: a refusal here costs no wait. The round checks it again at its
   // place in the stack, against the baselines the PRs ahead of it leave.
   try {
+    // Git can only tell whether a result's commit is in the PR's history once the head is here.
+    await ensureHeadLocal(here, "origin", `refs/pull/${pr}/head`, pushedHead);
     const refusals = checkEvalResults(
       { prUrl: `https://github.com/${repo}/pull/${pr}`, head: pushedHead, files: await changedFiles(pr) },
       workspaceCli,

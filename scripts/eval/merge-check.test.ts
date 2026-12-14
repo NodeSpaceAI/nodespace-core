@@ -211,4 +211,9 @@ describe("promoteResults", () => {
     expect(out.promoted).toEqual([]);
     expect(out.failed[0].reason).toContain("daemon down");
   });
+
+  test("a suite whose result cannot be read does not stop the suites after it", () => {
+    const out = promoteResults(cliFor({ queryFails: true }).cli, { prUrl: PR, files: ["packages/skill/SKILL.md"], landed });
+    expect(out.failed.map((f) => f.suite)).toEqual(["routing", "agent", "decisions", "grounding", "tasks"]);
+  });
 });
