@@ -1909,7 +1909,8 @@ fn def_create_node() -> ToolDefinition {
             composes the title from them and rejects content for that type. Always pass 'field_values' \
             with every particular the user supplied, checked against the type's own field list — it is \
             the only way those values are stored, and a call without them creates an empty record that \
-            still reports as saved. For a text, task, project, spec, plan or decision record, a markdown document \
+            still reports as saved. Send only fields the type lists, because a field it does not list \
+            is refused and nothing is stored; when the user supplied no particular, send an empty object. For a text, task, project, spec, plan or decision record, a markdown document \
             with more than one block (or front matter) in 'content' is split, exactly as \
             `nodespace node create` does: its first line is the title, its front matter becomes its \
             fields, and the rest becomes child nodes in order (the result's child_count says how \

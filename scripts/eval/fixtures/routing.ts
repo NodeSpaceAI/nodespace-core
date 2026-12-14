@@ -126,6 +126,21 @@ export interface RoutingScenario extends Scenario {
 // ---------------------------------------------------------------------------
 
 const FIXTURES: RoutingScenario[] = [
+  // ── Compound request that creates a task, first on purpose ───────────────
+  // Every scenario runs in its own chat but all share one database, and the
+  // prompt lists the workspace's types with their fields. Run after a scenario
+  // that created `feature-spec` (objective, boundaries), the model copied
+  // `objective` onto the task, `create_node` refused the undeclared field and
+  // no task existed: 0 of 3 in a full run, 3 of 3 alone. Nothing created
+  // before it means no type to copy a field from.
+  {
+    id: "multi-task-and-search",
+    scenario: "Compound: create a task AND search notes → route_multi",
+    prompt:
+      "Add a task to rotate the staging API keys, and also pull up my notes on the auth redesign",
+    expected: { kind: "multi" },
+    createsRecord: true,
+  },
   // ── Direct intent → correct skill ────────────────────────────────────────
   {
     id: "direct-schema-create",
@@ -328,14 +343,6 @@ const FIXTURES: RoutingScenario[] = [
   },
 
   // ── Compound request → route_multi ───────────────────────────────────────
-  {
-    id: "multi-task-and-search",
-    scenario: "Compound: create a task AND search notes → route_multi",
-    prompt:
-      "Add a task to rotate the staging API keys, and also pull up my notes on the auth redesign",
-    expected: { kind: "multi" },
-    createsRecord: true,
-  },
   {
     id: "multi-schema-and-search",
     scenario: "Compound: set up tracking AND search notes → route_multi",
