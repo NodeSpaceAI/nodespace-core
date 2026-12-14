@@ -165,7 +165,7 @@ const FIXTURES: RoutingScenario[] = [
 
   // ── Indirect phrasing → correct skill (LOAD-BEARING) ─────────────────────
   {
-    id: "indirect-schema-money-owed",
+    id: "indirect-schema-feature-risks",
     scenario:
       "Indirect: 'start keeping track of the risks behind each feature' → Schema Creation",
     // Reworded from "the decisions behind each feature": `decision` is a core
@@ -180,7 +180,7 @@ const FIXTURES: RoutingScenario[] = [
     mutating: true,
   },
   {
-    id: "indirect-schema-freelance",
+    id: "indirect-schema-planning-cycles",
     scenario:
       "Indirect: 'start tracking our planning cycles' → Schema Creation",
     prompt: "start tracking our planning cycles",
@@ -190,7 +190,7 @@ const FIXTURES: RoutingScenario[] = [
     mutating: true,
   },
   {
-    id: "indirect-schema-expenses",
+    id: "indirect-schema-production-incidents",
     scenario:
       "Indirect: 'I need a way to log production incidents' → Schema Creation",
     prompt: "I need a way to log production incidents",
@@ -252,7 +252,7 @@ const FIXTURES: RoutingScenario[] = [
 
   // ── Ambiguous → expect clarification ─────────────────────────────────────
   {
-    id: "ambiguous-client-contacts",
+    id: "ambiguous-design-docs",
     scenario:
       "Ambiguous: 'organize my design docs' → clarify (schema vs collection)",
     prompt: "organize my design docs",
@@ -669,7 +669,7 @@ export function assertRouting(
       // The turn must end by asking, and must not have changed anything on
       // the way. Stage 1's own clarification is a recorded fact; one asked at
       // Stage 2 is read off the reply. A read before the question is allowed
-      // for every clarify scenario (`ambiguous-client-contacts` says why).
+      // for every clarify scenario (`ambiguous-design-docs` says why).
       if (!askedToClarify(turns) && !clarified) {
         return {
           passed: false,

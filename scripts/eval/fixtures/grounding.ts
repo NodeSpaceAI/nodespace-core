@@ -58,7 +58,7 @@ const OWNER = { first: "Mara", last: "Quint", email: "mara.quint@example.com" };
 
 const TASKS: SeededTask[] = [
   {
-    title: "Draft the vendor contract",
+    title: "Draft the data retention policy",
     status: "open",
     assignee: "Nair",
     project: PROJECT_TITLE,
