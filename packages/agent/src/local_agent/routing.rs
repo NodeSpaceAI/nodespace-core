@@ -646,6 +646,12 @@ pub fn asks_for_a_change(message: &str) -> bool {
 /// Issue and Building and Changing a View and never the spec. The procedure
 /// that writes a spec settles what is open with the user itself, so it is
 /// where such a request goes to be asked about.
+///
+/// So is a clarification of a request about what waits on the user
+/// ([`asks_what_waits_on_the_user`]): Stage 1 asked which item was meant for
+/// "what's waiting on me? go ahead and resolve the open question", offered no
+/// skill and no tool, and never looked. The procedure that shows what is
+/// waiting reads the user's own queue, so that is where the request goes.
 pub fn decision_on_the_message_alone(
     message: &str,
     names_a_type: bool,
@@ -664,11 +670,31 @@ pub fn decision_on_the_message_alone(
         {
             None
         }
-        Some(RouteDecision::Clarify { .. }) if is_new_work_shaped(message) => {
+        Some(RouteDecision::Clarify { .. })
+            if is_new_work_shaped(message) || asks_what_waits_on_the_user(message) =>
+        {
             Some(RouteDecision::Query(message.trim().to_string()))
         }
         other => other,
     }
+}
+
+/// Whether `message` asks what is waiting on the user: "waiting on me" or
+/// "waiting for my answer", the user's own queue of questions. A request
+/// about what waits on someone else ("waiting on Anoop") is not this shape.
+///
+/// English only.
+pub fn asks_what_waits_on_the_user(message: &str) -> bool {
+    let lowered = message.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.windows(3).any(|w| {
+        matches!(w[0], "waiting" | "pending" | "outstanding")
+            && matches!(w[1], "on" | "for")
+            && matches!(w[2], "me" | "my" | "us" | "our")
+    })
 }
 
 /// Whether every word of `message` is a greeting, a thanks or a word that goes
@@ -5027,6 +5053,42 @@ mod tests {
             decision_on_the_message_alone("hi", false, query.clone()),
             query
         );
+    }
+
+    #[test]
+    fn a_clarification_of_a_request_about_what_waits_on_the_user_is_a_query_of_the_message() {
+        let clarify = || {
+            Some(RouteDecision::Clarify {
+                question: "Which item do you mean?".to_string(),
+                options: vec![],
+            })
+        };
+        for message in [
+            "What's waiting on me? Go ahead and resolve the open question.",
+            "show what is pending for my answer",
+            "anything outstanding for me?",
+        ] {
+            assert!(asks_what_waits_on_the_user(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(message, false, clarify()),
+                Some(RouteDecision::Query(message.trim().to_string())),
+                "{message:?}"
+            );
+        }
+        // What waits on someone else, or on nothing, is not this shape, and
+        // its clarification stands.
+        for message in [
+            "what is Anoop waiting on?",
+            "the build is waiting on the review",
+            "waiting",
+        ] {
+            assert!(!asks_what_waits_on_the_user(message), "{message:?}");
+            assert_eq!(
+                decision_on_the_message_alone(message, false, clarify()),
+                clarify(),
+                "{message:?}"
+            );
+        }
     }
 
     #[test]

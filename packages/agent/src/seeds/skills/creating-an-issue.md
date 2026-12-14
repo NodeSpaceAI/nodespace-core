@@ -7,9 +7,11 @@ id: 3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c17
 title: Creating an Issue
 use_for: >-
   Record newly found work that has no spec as an issue: a bug report, a chore,
-  or a follow-up found in the middle of other work. Check it is not already
-  built or declined, reproduce the bug, and write its brief and checklist so
-  it is ready the moment it exists.
+  or a follow-up found in the middle of other work. Use when asked to add,
+  create, make, file or put on the backlog a new task, ticket or piece of work
+  to be built, because a decision in effect may already decline it. Check it
+  is not already built or declined, reproduce the bug, and write its brief and
+  checklist so it is ready the moment it exists.
 tools:
   - search_nodes
   - get_node
