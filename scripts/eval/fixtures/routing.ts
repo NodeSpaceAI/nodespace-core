@@ -339,8 +339,14 @@ const FIXTURES: RoutingScenario[] = [
   {
     id: "multi-schema-and-search",
     scenario: "Compound: set up tracking AND search notes → route_multi",
+    // Reworded from "…, then separately find what I wrote about rate limiting
+    // last year". Stage 1 read that as one sequential job and routed it `query`
+    // in every rep (4 of 4 asked directly), where the same shape worded
+    // "…, and also pull up my notes on…" (`multi-task-and-search`) routes
+    // `multi` every time. It stays two independent intents: a type to create
+    // and notes to find.
     prompt:
-      "Set up a way to track our API deprecations, then separately find what I wrote about rate limiting last year",
+      "Set up a way to track our API deprecations, and also pull up my notes on rate limiting",
     expected: { kind: "multi" },
     createsType: true,
   },

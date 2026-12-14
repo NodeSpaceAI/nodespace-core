@@ -1228,20 +1228,9 @@ pub(crate) fn validate_schema_field_name(name: &str) -> Result<(), NodeValidatio
         // label; naming the snake_case spelling turns the refusal into a
         // retry that succeeds, where the bare rule left it repeating the
         // hyphen (the routing eval's `indirect-schema-*` scenarios).
-        let snake = name
-            .split(|c: char| c == '-' || c.is_whitespace())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>()
-            .join("_");
-        let remedy = if !snake.is_empty()
-            && snake != name
-            && snake.chars().all(|c| c.is_alphanumeric() || c == '_')
-        {
-            format!(" Name it '{snake}' instead.")
-        } else {
-            String::new()
-        };
+        let remedy = snake_case_field_name(name)
+            .map(|snake| format!(" Name it '{snake}' instead."))
+            .unwrap_or_default();
         return invalid(&format!(
             "must contain only alphanumeric characters and underscores. A field is stored \
              under exactly the name it is declared with; no prefix is added or read.{remedy}"
@@ -1249,6 +1238,19 @@ pub(crate) fn validate_schema_field_name(name: &str) -> Result<(), NodeValidatio
     }
 
     Ok(())
+}
+
+/// The snake_case spelling of a field name written as words joined by hyphens
+/// or spaces ("due-date", "Due Date" → "due_date"), or `None` when the name is
+/// already one, or when no such rewrite makes it a valid field name.
+pub fn snake_case_field_name(name: &str) -> Option<String> {
+    let snake = name
+        .split(|c: char| c == '-' || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("_");
+    (snake != name && validate_schema_field_name(&snake).is_ok()).then_some(snake)
 }
 
 /// Validate a single schema field (standalone function for recursive validation)

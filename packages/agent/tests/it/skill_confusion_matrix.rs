@@ -857,9 +857,10 @@ const NOT_YET_WON: &[&str] = &[
     // Filing with no word for a collection, or by a proper noun.
     "put the roofing notes in with the house stuff",
     "add the roofing quote to the House collection",
-    // Duplicates: three skills are about them.
+    // Duplicates: three skills are about them. "dedupe the two vendor entries
+    // for Harbor Freight" is won since Bulk Import's `not_for` names grouping
+    // existing nodes, which took the lead from Node Merge's neighbours.
     "get rid of the duplicate customer record",
-    "dedupe the two vendor entries for Harbor Freight",
 ];
 
 /// Labelled requests whose owner changed when `decision` became a core type

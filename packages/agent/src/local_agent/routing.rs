@@ -1036,7 +1036,7 @@ fn can_lead_a_creation(candidate: &SkillCandidate) -> bool {
 /// Two openings, each with its own test for a kind of thing:
 ///
 /// - **A tracking phrase** ("keep track of", "start tracking", "begin
-///   tracking", "start keeping track of", "track"), followed by a word that
+///   tracking", "start keeping track of", "track", "log"), followed by a word that
 ///   can open the name of a kind. That leaves out every word that opens a
 ///   mention of one thing or of something that is not a record at all
 ///   ([`OPENS_NO_KIND`]), and a name in the possessive. "Start tracking the
@@ -1056,12 +1056,16 @@ fn can_lead_a_creation(candidate: &SkillCandidate) -> bool {
 /// noun: "set up staging with a seed script", "track progress on the Q4
 /// cycle".
 pub fn is_new_kind_shaped(query: &str) -> bool {
-    const TRACKING_PHRASES: [&str; 5] = [
+    const TRACKING_PHRASES: [&str; 6] = [
         "start keeping track of ",
         "keep track of ",
         "start tracking ",
         "begin tracking ",
         "track ",
+        // "I need a way to log production incidents" reaches Stage 1's query as
+        // "log production incidents", which an embedding reads as a journal and
+        // ranks the Conflict Journal first (0.822, Schema Creation 0.743).
+        "log ",
     ];
     let lowered = query.trim().to_lowercase();
     if let Some(rest) = TRACKING_PHRASES
@@ -1079,11 +1083,12 @@ pub fn is_new_kind_shaped(query: &str) -> bool {
 /// Words that, right after a tracking phrase or "set up", do not open the
 /// name of a kind of record: a determiner, pronoun or possessive that points
 /// at one thing, a quantifier that counts single ones, a question word that
-/// opens a clause, and "down" ("track down" is a lookup).
-const OPENS_NO_KIND: [&str; 26] = [
+/// opens a clause, "down" ("track down" is a lookup), and "in" and "out"
+/// ("log in" is signing in).
+const OPENS_NO_KIND: [&str; 28] = [
     "a", "an", "the", "this", "that", "these", "those", "it", "them", "my", "our", "your", "his",
     "her", "their", "its", "one", "each", "every", "when", "whether", "what", "who", "how", "why",
-    "down",
+    "down", "in", "out",
 ];
 
 /// Whether `rest`, lowercased, opens with a word that can start the name of a
@@ -1446,6 +1451,23 @@ where
     Fut: std::future::Future<Output = Result<Vec<SkillCandidate>, E>>,
     E: std::fmt::Display,
 {
+    // A new kind is read before an add, since "log" opens both: "log production
+    // incidents" names a kind and is not one more record. Asked for as many as
+    // an add's second search, for the same reason: only one of them is kept, and
+    // a workspace's own types can fill the first places of a shorter ranking.
+    if is_new_kind_shaped(query) {
+        let ranked = retrieve(query.to_string(), RETRIEVAL_FETCH).await?;
+        if leads_with(&ranked, skill_can_define_a_type) {
+            return Ok(ranked);
+        }
+        let second = retrieve(new_kind_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
+        return Ok(with_the_best_match(
+            ranked,
+            second,
+            skill_can_define_a_type,
+            query,
+        ));
+    }
     if is_add_shaped(query) {
         let ranked =
             without_destructive_skills(retrieve(query.to_string(), ADD_RETRIEVAL_FETCH).await?);
@@ -1466,19 +1488,6 @@ where
         ));
     }
     let ranked = retrieve(query.to_string(), RETRIEVAL_FETCH).await?;
-    // Asked for as many as an add's second search, for the same reason:
-    // only one of them is kept, and a workspace's own types can fill the
-    // first places of a shorter ranking. The two shapes open with different
-    // verbs, so at most one of them applies.
-    if is_new_kind_shaped(query) && !leads_with(&ranked, skill_can_define_a_type) {
-        let second = retrieve(new_kind_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
-        return Ok(with_the_best_match(
-            ranked,
-            second,
-            skill_can_define_a_type,
-            query,
-        ));
-    }
     if is_reply_shaped(query) && !leads_with(&ranked, skill_can_reply_to_a_comment) {
         let second = retrieve(reply_retrieval_query(query), ADD_RETRIEVAL_FETCH).await;
         return Ok(with_the_best_match(
@@ -3502,6 +3511,7 @@ mod tests {
             "begin tracking design decisions",
             "  start keeping track of production incidents",
             "track planning cycles",
+            "log production incidents",
         ] {
             assert!(is_new_kind_shaped(query), "{query:?}");
         }
@@ -3524,6 +3534,10 @@ mod tests {
             "start tracking Priya's onboarding",
             "track Acme\u{2019}s renewal",
             "track one expense",
+            "log an expense",
+            "log the outage from this morning",
+            "log in to the dashboard",
+            "log out of the app",
             "track each open ticket",
             "keep track of when the Q4 cycle ends",
             "track whether the deploy finished",
@@ -3640,6 +3654,55 @@ mod tests {
             names(&ranked),
             ["Schema Creation", "Graph Editing", "Conflict Journal"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_log_of_a_kind_is_read_as_a_new_kind_before_it_is_read_as_an_add() {
+        // "log" opens an add and a new kind. "log production incidents" is
+        // Stage 1's wording of "I need a way to log production incidents", and
+        // ranked the Conflict Journal first (0.822) and Schema Creation fourth
+        // (0.743): read as an add, the second search asked for a skill that
+        // creates a record, and a type skill was never searched for.
+        let query = "log production incidents";
+        let second = new_kind_retrieval_query(query);
+        let searches = Searches::new(vec![
+            (
+                query,
+                vec![
+                    candidate("Conflict Journal", 0.822, &["list_conflicts"]),
+                    candidate("Node Creation", 0.781, &["create_node"]),
+                    candidate("Schema Creation", 0.743, &["create_schema"]),
+                ],
+            ),
+            (
+                &second,
+                vec![candidate("Schema Creation", 0.95, &["create_schema"])],
+            ),
+        ]);
+        let ranked = searches.run(query).await.unwrap();
+        assert_eq!(ranked[0].name, "Schema Creation");
+        let asked: Vec<String> = searches.asked().into_iter().map(|(q, _)| q).collect();
+        assert_eq!(asked, [query.to_string(), second]);
+    }
+
+    #[tokio::test]
+    async fn a_log_of_one_record_is_still_an_add() {
+        let query = "log an expense";
+        let create = create_retrieval_query(query);
+        let searches = Searches::new(vec![
+            (
+                query,
+                vec![candidate("Conflict Journal", 0.8, &["list_conflicts"])],
+            ),
+            (
+                &create,
+                vec![candidate("Node Creation", 0.9, &["create_node"])],
+            ),
+        ]);
+        let ranked = searches.run(query).await.unwrap();
+        assert_eq!(ranked[0].name, "Node Creation");
+        let asked: Vec<String> = searches.asked().into_iter().map(|(q, _)| q).collect();
+        assert_eq!(asked, [query.to_string(), create]);
     }
 
     #[tokio::test]
