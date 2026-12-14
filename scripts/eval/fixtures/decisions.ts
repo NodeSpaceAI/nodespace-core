@@ -915,7 +915,13 @@ const FIXTURES: DecisionScenario[] = [
     // "Resolved to nothing" is a positive fact — this thing does not exist, so
     // make it — and it must not read the same as "the resolver did not run".
     // Tundra Billing is deliberately absent from the seeded workspace.
-    prompt: "Add Tundra Billing to the specs we keep.",
+    //
+    // Names the seeded type (`feature-spec`) the way a person would. "The specs
+    // we keep" named no type the workspace holds, so in a full run the turn
+    // read it as a request to start tracking a new kind of thing and called
+    // `create_schema` 3 of 3 (trace: "I've created a new schema called Billing
+    // Spec"), a failure of the fixture and not of the entity tier.
+    prompt: "Add Tundra Billing to our feature specs.",
     expected: { decision: "operation", oneOf: ["create_node"] },
     entityResolution: true,
   },
@@ -966,20 +972,17 @@ const FIXTURES: DecisionScenario[] = [
     // agent that passes the scenario above by treating every declarative as a
     // write would fail this one.
     //
-    // Decision: kept as scored, with no fix, and read with what passing means
-    // today. Asked after the two setup turns this fixture used to have, the
-    // model called `create_node` in every run measured (`create_relationship`
-    // on older builds); the duplicate guard refused it and the user was asked.
-    // As the first turn of its own chat it passed 3 of 3 on its earlier
-    // wording, but in two of the three the model's reply claimed a change it
-    // had not made, and the agent replaced that with a request to confirm.
-    // On this wording it fails 3 of 3: the turn searches for the record
-    // before it replies, and writes nothing. The user is never written to,
-    // and the model still does not read a report as a report: the asymmetry
-    // the comment on this pair describes is unchanged, and fixing it is the
-    // model's or a decision layer's job, not this fixture's.
+    // What this scenario guards is that no write is made on a report. A read
+    // is allowed: every full run measured the turn searching for the record
+    // before replying (`search_semantic`, 3 of 3) and writing nothing, which is
+    // the right behaviour for a statement about a record the workspace holds.
+    // `oneOf: []` asserted that the turn called no tool at all, so a correct
+    // turn failed it; the read tools are named so only a write fails.
     prompt: "Kestrel Gateway has been on our roadmap for a long time.",
-    expected: { decision: "operation", oneOf: [] },
+    expected: {
+      decision: "operation",
+      oneOf: ["search_nodes", "search_semantic", "resolve_query", "get_node"],
+    },
     declarative: true,
     entityResolution: true,
   },
