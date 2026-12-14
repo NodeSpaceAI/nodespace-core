@@ -33,6 +33,7 @@
     "install:all": "bun install",
     "chat": "bun run scripts/aichat.ts",
     "eval": "bun run scripts/eval-run.ts",
+    "eval:daemon": "bun run scripts/eval-daemon.ts",
     "eval:routing": "bun run scripts/eval/routing.ts",
     "eval:agent": "bun run scripts/eval/agent-matrix.ts",
     "eval:decisions": "bun run scripts/eval/decisions.ts",

@@ -123,7 +123,7 @@ describe("type-creating scenarios are scored on the type", () => {
   });
 
   test("a create_schema the tool refused fails, though the turn routed", () => {
-    const s = byId("indirect-schema-freelance");
+    const s = byId("indirect-schema-planning-cycles");
     const turns = [
       turn({
         routingDecision: "query",
@@ -139,7 +139,7 @@ describe("type-creating scenarios are scored on the type", () => {
   });
 
   test("a refused call followed by an accepted one passes", () => {
-    const s = byId("indirect-schema-freelance");
+    const s = byId("indirect-schema-planning-cycles");
     const turns = [
       turn({
         routingDecision: "query",
@@ -310,7 +310,7 @@ describe("record-creating scenarios are scored on the record", () => {
 });
 
 describe("clarify scoring", () => {
-  const ambiguous = byId("ambiguous-client-contacts");
+  const ambiguous = byId("ambiguous-design-docs");
 
   test("Stage 1 clarifying passes, whatever the question says", () => {
     const t = turn({ routingDecision: "clarify", reply: "I can take that a couple of ways." });
