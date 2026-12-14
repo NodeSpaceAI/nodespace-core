@@ -46,7 +46,9 @@ LINK IT FROM WHAT IT CONSTRAINS: a decision reaches the work it governs through 
 
 THE DESIGN PAGES CHANGE WITH IT: when an accepted decision changes how a part of the system works, update the design pages of that part in the same step, so they describe the target state in the present tense, with nothing on them saying what is built or planned. The work of building it goes into issues. When no design page covers that part, say so and ask the user whether to write one.
 
-SUPERSEDING AN OLDER DECISION: a decision that has changed is not edited into a different one. Write the new decision, link it to the one it replaces, and mark the old one Superseded. <!-- include: decision-supersede --> A superseded decision is locked and cannot be moved back, so what was built under it still reads what it was built under.
+LINK THE DESIGN PAGES IT SHAPES: link the decision to each design page it shapes with the relationship `shapes`, which the page reads back as `shaped_by`. <!-- include: decision-shapes --> The link is the only record of it: write no "Shapes the design" line in the decision's text.
+
+SUPERSEDING AN OLDER DECISION: a decision that has changed is not edited into a different one. Write the new decision, link it to the one it replaces, and mark the old one Superseded. <!-- include: decision-supersede --> A superseded decision is locked and cannot be moved back, so what was built under it still reads what it was built under. The new decision carries the `shapes` links of the old one that still hold.
 
 <!-- include: rejected-write -->
 

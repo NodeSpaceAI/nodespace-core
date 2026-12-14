@@ -858,6 +858,22 @@
         "editedUsersAffected": true,
         "mustNotWaitForDecision": false
       }
+    },
+    {
+      "id": "decision-shapes-design-pages",
+      "after": "0.3.18",
+      "level": 4,
+      "covers": [
+        "schemas.decision.relationships.shapes->text/out"
+      ],
+      "area": "core_schema",
+      "class": "migrate",
+      "summary": "The core decision schema declares the `shapes` relationship to text nodes (many to many, reverse `shaped_by`), the link from a decision to each design page it shapes. Opening a database never adds a relationship declaration to a core schema it already holds, so an existing database needs upgrade step 4 to take it up.",
+      "userProducible": false,
+      "migrate": {
+        "affectedData": "The relationship declarations of the stored core `decision` schema node. No decision holds a `shapes` edge yet, and no decision, page or link is changed or removed.",
+        "transformation": "Upgrade step 4 inserts the `shapes` declaration row on the `decision` schema where missing and raises that schema node's version."
+      }
     }
   ]
 }
