@@ -34,6 +34,10 @@ struct FakeInstaller {
     stage: Outcome,
     /// Overrides `stage` for one version.
     stage_for: HashMap<&'static str, Outcome>,
+    /// The first stage waits for its cancel, then takes a while to return
+    /// its staged update; later stages succeed.
+    slow_cancelled_first: bool,
+    stages: Arc<std::sync::atomic::AtomicUsize>,
     apply: Outcome,
 }
 
@@ -43,6 +47,8 @@ impl FakeInstaller {
             calls: Arc::default(),
             stage: Outcome::Succeed,
             stage_for: HashMap::new(),
+            slow_cancelled_first: false,
+            stages: Arc::default(),
             apply: Outcome::Succeed,
         }
     }
@@ -77,6 +83,18 @@ impl UpdateInstaller for FakeInstaller {
             offer.version, offer.url, offer.sha256
         ));
         progress.report(5, Some(10));
+        let n = self
+            .stages
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.slow_cancelled_first && n == 0 {
+            cancel.cancelled().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            self.record(format!("stage cancelled {}", offer.version));
+            return Ok(StagedUpdate {
+                version: offer.version,
+                path: PathBuf::from("/staged"),
+            });
+        }
         let outcome = self
             .stage_for
             .get(offer.version.as_str())
@@ -324,6 +342,45 @@ async fn turning_automatic_updates_off_cancels_the_download_and_on_starts_it_aga
             == 2
     })
     .await;
+}
+
+#[tokio::test]
+async fn turning_automatic_updates_back_on_waits_for_the_cancelled_stage() {
+    let installer = FakeInstaller {
+        slow_cancelled_first: true,
+        ..FakeInstaller::new()
+    };
+    let app = with_installer(&installer);
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
+    until("the stage to start", || !installer.calls().is_empty()).await;
+
+    // Off and on again before the cancelled stage has returned.
+    set_automatic(app.handle(), false);
+    set_automatic(app.handle(), true);
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
+    assert_eq!(settled(&app).await.phase, "ready");
+    apply_update(app.handle())
+        .await
+        .expect("the staged update applies");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let calls = installer.calls();
+    let cancelled = calls
+        .iter()
+        .position(|c| c == "stage cancelled 0.2.0")
+        .expect("the cancelled stage returned");
+    let second = calls
+        .iter()
+        .rposition(|c| c.starts_with("stage 0.2.0"))
+        .expect("a second stage ran");
+    assert!(
+        cancelled < second,
+        "one stage at a time: the second starts after the cancelled one returns: {calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|c| c.starts_with("discard")),
+        "what the update being applied uses is never discarded: {calls:?}"
+    );
 }
 
 #[tokio::test]

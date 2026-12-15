@@ -90,8 +90,10 @@ pub enum QuitReason {
     /// The person closed the app: its window, Cmd-Q or the app menu's Quit.
     /// The daemon stays running.
     Person,
-    /// macOS asked the app to quit: the Dock's Quit, logging out, restarting
-    /// or shutting down. The daemon may be about to stop too.
+    /// macOS asked the app to quit: the Dock's Quit, Quit from the app
+    /// switcher or AppleScript, logging out, restarting or shutting down. The
+    /// daemon may be about to stop too. A Dock Quit counts as `System`, so it
+    /// does not by itself mean the person is logging out.
     System,
     /// The process received SIGTERM. The daemon's tray Quit sends it when it
     /// stops the daemon, so the person may have stopped the daemon on purpose.
@@ -237,6 +239,10 @@ pub(crate) struct UpdateInstallState {
     automatic: AtomicBool,
     phase: Mutex<Phase>,
     quit_reason: Mutex<Option<QuitReason>>,
+    /// Held by a stage from before it starts until its result is recorded, so
+    /// stages run one at a time: a stage started after a cancel waits for the
+    /// cancelled one to return.
+    stage_turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl UpdateInstallState {
@@ -246,6 +252,7 @@ impl UpdateInstallState {
             automatic: AtomicBool::new(true),
             phase: Mutex::new(Phase::Idle),
             quit_reason: Mutex::new(None),
+            stage_turn: Arc::default(),
         }
     }
 
@@ -351,7 +358,10 @@ pub(crate) fn start_if_automatic<R: Runtime>(app: &AppHandle<R>, status: &Update
         sha256: package.sha256.clone(),
     };
     let app = app.clone();
+    let turn = Arc::clone(&state.stage_turn);
     tauri::async_runtime::spawn(async move {
+        // Waits for a stage still returning from a cancel.
+        let _turn = turn.lock().await;
         let progress = {
             let app = app.clone();
             let version = offer.version.clone();
@@ -369,10 +379,14 @@ pub(crate) fn start_if_automatic<R: Runtime>(app: &AppHandle<R>, status: &Update
             })
         };
         let version = offer.version.clone();
-        let outcome = AssertUnwindSafe(installer.stage(offer, progress, cancel.clone()))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| Err(anyhow::anyhow!(panic_message(&panic))));
+        let outcome = if cancel.is_cancelled() {
+            Err(anyhow::anyhow!("cancelled before it started"))
+        } else {
+            AssertUnwindSafe(installer.stage(offer, progress, cancel.clone()))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|panic| Err(anyhow::anyhow!(panic_message(&panic))))
+        };
         finish_stage(&app, &installer, &version, &cancel, outcome);
     });
     true
@@ -381,7 +395,9 @@ pub(crate) fn start_if_automatic<R: Runtime>(app: &AppHandle<R>, status: &Update
 /// Records how staging `version` ended and tells the frontend.
 ///
 /// A cancelled download changes nothing more (the cancel already set the
-/// phase), and anything it staged anyway is discarded. A newly staged update
+/// phase), and anything it staged anyway is discarded, unless its version is
+/// the one now downloading, ready or being applied: a stage of the same version
+/// started after the cancel uses the same files. A newly staged update
 /// replaces the one staged before it, which is discarded; a failed one falls
 /// back to that earlier update when there is one, and is reported otherwise.
 fn finish_stage<R: Runtime>(
@@ -406,9 +422,18 @@ fn finish_stage<R: Runtime>(
         _ => None,
     };
     let Some(previous) = current else {
+        let in_use = match &*phase {
+            Phase::Downloading { version, .. } | Phase::Applying { version } => {
+                Some(version.clone())
+            }
+            Phase::Ready(staged) => Some(staged.version.clone()),
+            Phase::Idle | Phase::Failed { .. } => None,
+        };
         drop(phase);
         if let Ok(staged) = outcome {
-            installer.discard(staged);
+            if in_use.as_deref() != Some(staged.version.as_str()) {
+                installer.discard(staged);
+            }
         }
         return;
     };
