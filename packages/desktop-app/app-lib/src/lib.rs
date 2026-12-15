@@ -59,13 +59,18 @@ mod terminate_hook;
 // App update check (detect newer releases)
 pub mod update_check;
 
+// Installing an update with the installer an app crate supplies.
+pub mod update_install;
+
 // Shared atomic write-to-temp-then-rename helper for JSON config files.
 mod atomic_file;
 
 // Extension points for an app crate built on this library.
 pub mod extensions;
 use extensions::register_core_plugins;
-pub use extensions::{assemble, AppExtensions, DaemonProfile, LatestVersionSource, UpdateSource};
+pub use extensions::{
+    assemble, AppExtensions, DaemonProfile, LatestVersionSource, UpdateInstaller, UpdateSource,
+};
 
 // Core's window capability, added at startup so every app crate gets it.
 pub mod window_capability;
@@ -707,11 +712,21 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             // strictly-newer release exists — no event on "up to date" or any
             // failure, so the frontend banner appears solely on a real update.
             // Independent of the daemon path below.
+            //
+            // When the app crate supplies an installer and automatic updates are
+            // on, an update with a package is handed to it instead, and the
+            // banner hears from it once the update is staged (`update_install`).
+            update_install::set_automatic(
+                app.handle(),
+                preferences::automatic_updates_enabled(app.handle()),
+            );
             {
                 let update_app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let status = update_check::check_for_update_for_app(&update_app_handle).await;
-                    if status.update_available {
+                    if status.update_available
+                        && !update_install::start_if_automatic(&update_app_handle, &status)
+                    {
                         window_routing::emit_routed(
                             &update_app_handle,
                             update_check::UPDATE_AVAILABLE_EVENT,
@@ -951,6 +966,9 @@ fn run_app(extensions: AppExtensions, mut context: tauri::Context<tauri::Wry>) {
             deep_link::take_pending_deep_link,
             window_routing::pin_window_database,
             update_check::check_for_update_command,
+            update_install::update_install_state_command,
+            update_install::apply_update_command,
+            update_install::set_automatic_updates_command,
             commands::remote_image::fetch_remote_image,
             commands::conflicts::list_conflicts,
             commands::conflicts::conflicts_for_node,
@@ -1182,7 +1200,10 @@ fn handle_run_event<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>, event: 
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Ready => {
             let app = app_handle.clone();
-            terminate_hook::install(std::sync::Arc::new(move || quit_if_window_open(&app)));
+            terminate_hook::install(std::sync::Arc::new(move || {
+                update_install::note_quit_reason(&app, update_install::QuitReason::System);
+                quit_if_window_open(&app)
+            }));
         }
         tauri::RunEvent::ExitRequested { code, .. } => {
             tracing::info!(
@@ -1351,6 +1372,11 @@ pub(crate) fn graceful_shutdown<R: tauri::Runtime>(app_handle: &tauri::AppHandle
 
     shutdown_token.cancel();
 
+    // Cancel an update download, and apply a staged update (`update_install`).
+    // The window has flushed and closed by now; the installer starts what
+    // outlives this process and returns, within a bound.
+    update_install::on_quit(app_handle);
+
     #[cfg(unix)]
     if let Some(pid_file) = app_handle.try_state::<daemon_setup::UiPidFile>() {
         pid_file.remove();
@@ -1518,6 +1544,7 @@ async fn listen_for_quit_signal<R: tauri::Runtime>(app_handle: tauri::AppHandle<
     // for afterward.
     sigterm.recv().await;
     tracing::info!("SIGTERM received (Tray Quit) — closing window");
+    update_install::note_quit_reason(&app_handle, update_install::QuitReason::Signal);
     initiate_app_quit(&app_handle);
 }
 
@@ -1712,9 +1739,9 @@ mod quit_wiring_tests {
         // very test's own source -- which contains the literal string being
         // asserted for as part of its own `.contains(...)` call -- making
         // the assertion pass even if the real call in the function body
-        // were deleted. 800 bytes comfortably covers the whole function
-        // (it's ~20 lines) without reaching that far.
-        let window = &source[start..(start + 800).min(source.len())];
+        // were deleted. 1000 bytes covers the whole function (about 20
+        // lines) without reaching that far.
+        let window = &source[start..(start + 1000).min(source.len())];
 
         assert!(
             window.contains("initiate_app_quit(&app_handle)"),
@@ -2088,6 +2115,34 @@ mod run_wiring_tests {
             body.contains("check_for_update_for_app(&app)"),
             "the on-demand update check must read the same update source as the startup \
              check: {body}"
+        );
+    }
+
+    #[test]
+    fn both_update_checks_hand_an_update_to_the_installer_before_the_banner() {
+        let run = run_source();
+        assert!(
+            run.contains("update_install::set_automatic(")
+                && run.contains("preferences::automatic_updates_enabled(app.handle())"),
+            "startup must apply the saved automatic-updates setting before its check"
+        );
+        assert!(
+            run.contains("&& !update_install::start_if_automatic(&update_app_handle, &status)"),
+            "the startup check must offer the download banner only when the installer \
+             does not take the update"
+        );
+
+        let update_check = include_str!("update_check.rs");
+        let start = update_check
+            .find("pub async fn check_for_update_command(")
+            .expect("check_for_update_command not found in update_check.rs");
+        let command = &update_check[start..];
+        let body = &command[..command
+            .find("\n}\n")
+            .expect("check_for_update_command's body ends")];
+        assert!(
+            body.contains("crate::update_install::start_if_automatic(&app, &status)"),
+            "the on-demand check must hand a found update to the installer too: {body}"
         );
     }
 
