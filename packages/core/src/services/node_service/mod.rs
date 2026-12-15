@@ -570,11 +570,22 @@ impl BatchKey {
     }
 }
 
-/// A batch's merged event for one [`BatchKey`], with the sequence number of
+/// Where an event falls in publication order: the sequence number of its
+/// write (a transaction's events share one), then its place among the
+/// events that write produced. A transaction's events keep the order it
+/// produced them in, so a cascade delete announced parent first stays
+/// parent first in a batch.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct EventOrder {
+    seq: u64,
+    index: usize,
+}
+
+/// A batch's merged event for one [`BatchKey`], with the [`EventOrder`] of
 /// the latest write merged into it, which orders both merges and the flush
 /// (see [`BatchState::offer`]).
 struct HeldEvent {
-    seq: u64,
+    order: EventOrder,
     event: EmittedEvent,
 }
 
@@ -623,11 +634,11 @@ impl BatchState {
         Some(self.batches.remove(index))
     }
 
-    /// Offer a node-keyed `envelope` published at `seq` by `emitter` to an
+    /// Offer a node-keyed `envelope` published at `order` by `emitter` to an
     /// open batch: the most recent batch `emitter` opened itself, else the
     /// most recently opened batch of all. The batch holds one envelope per
-    /// [`BatchKey`], merging each new one with the held one in `seq` order
-    /// (see [`coalesce_envelopes`]). A write published late whose `seq` falls
+    /// [`BatchKey`], merging each new one with the held one in `order`
+    /// (see [`coalesce_envelopes`]). A write published late whose `order` falls
     /// between two already merged is treated as the earlier of the pair, so
     /// a key it shares takes its `old_value` rather than the first write's.
     /// Returns the envelope when no batch is open, for the caller to
@@ -636,7 +647,7 @@ impl BatchState {
         &mut self,
         emitter: Emitter,
         node_id: String,
-        seq: u64,
+        order: EventOrder,
         event: EmittedEvent,
     ) -> Option<EmittedEvent> {
         let index = self
@@ -651,21 +662,21 @@ impl BatchState {
         let events = &mut self.batches[index].events;
         // One key, one write context: a merge keeps it.
         let merged = match events.remove(&key) {
-            Some(held) if held.seq > seq => HeldEvent {
-                seq: held.seq,
+            Some(held) if held.order > order => HeldEvent {
+                order: held.order,
                 event: EmittedEvent {
                     envelope: coalesce_envelopes(event.envelope, held.event.envelope),
                     write_context: held.event.write_context,
                 },
             },
             Some(held) => HeldEvent {
-                seq,
+                order,
                 event: EmittedEvent {
                     envelope: coalesce_envelopes(held.event.envelope, event.envelope),
                     write_context: event.write_context,
                 },
             },
-            None => HeldEvent { seq, event },
+            None => HeldEvent { order, event },
         };
         events.insert(key, merged);
         None
@@ -678,8 +689,11 @@ impl BatchState {
     fn route(&mut self, event: EmittedEvent) -> Option<EmittedEvent> {
         match envelope_node_id(&event.envelope) {
             Some(id) if !self.batches.is_empty() => {
-                let seq = self.next_seq();
-                self.offer(Emitter::current(), id, seq, event)
+                let order = EventOrder {
+                    seq: self.next_seq(),
+                    index: 0,
+                };
+                self.offer(Emitter::current(), id, order, event)
             }
             _ => Some(event),
         }
@@ -737,8 +751,9 @@ impl Drop for BatchEmitGuard {
         if let Some(batch) = batch {
             let mut held: Vec<HeldEvent> = batch.events.into_values().collect();
             // Latest write last, so a subscriber that applies each event's
-            // node snapshot in turn ends on the newest one.
-            held.sort_by_key(|held| held.seq);
+            // node snapshot in turn ends on the newest one, and one
+            // transaction's events in the order it produced them.
+            held.sort_by_key(|held| held.order);
             flush_events(
                 held.into_iter().map(|held| held.event),
                 &self.tx,
@@ -1118,16 +1133,24 @@ impl NodeService {
     }
 
     /// Publish a committed transaction's events: node-keyed ones into an
-    /// open batch at the transaction's sequence number (see
-    /// [`BatchState::offer`]), everything else broadcast now, in order.
+    /// open batch at the transaction's sequence number and their place in
+    /// the transaction (see [`BatchState::offer`]), everything else
+    /// broadcast now, in order.
     fn publish_committed(&self, committed: CommittedEvents) {
         let emitter = Emitter::current();
         let mut state = self.batch_state.lock().unwrap_or_else(|e| e.into_inner());
         let broadcast: Vec<_> = committed
             .events
             .into_iter()
-            .filter_map(|event| match envelope_node_id(&event.envelope) {
-                Some(id) => state.offer(emitter, id, committed.seq, event),
+            .enumerate()
+            .filter_map(|(index, event)| match envelope_node_id(&event.envelope) {
+                Some(id) => {
+                    let order = EventOrder {
+                        seq: committed.seq,
+                        index,
+                    };
+                    state.offer(emitter, id, order, event)
+                }
                 None => Some(event),
             })
             .collect();
@@ -11353,6 +11376,190 @@ mod tests {
             }
         }
         assert_eq!(node_types, vec!["later".to_string()]);
+    }
+
+    /// The ids of the deleted nodes the receiver holds, in delivery order.
+    fn received_deleted_ids(
+        rx: &mut broadcast::Receiver<crate::db::events::EventEnvelope>,
+    ) -> Vec<String> {
+        let mut ids = Vec::new();
+        while let Ok(envelope) = rx.try_recv() {
+            if let DomainEvent::NodeDeleted { id, .. } = envelope.event {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// Open a batch on another task and hold it there until the returned
+    /// guard is dropped, as Sync holds one through a pull.
+    async fn batch_open_on_another_task(service: &NodeService) -> BatchEmitGuard {
+        let svc = service.clone();
+        tokio::spawn(async move { svc.begin_batch_emit() })
+            .await
+            .unwrap()
+    }
+
+    /// Commit one transaction that announces `ids` deleted, in that order.
+    async fn delete_in_one_transaction(service: &NodeService, ids: &[String]) {
+        let svc = service.clone();
+        let ids = ids.to_vec();
+        service
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    for id in ids {
+                        svc.emit_event_in_tx(
+                            tx,
+                            DomainEvent::NodeDeleted {
+                                id,
+                                node_type: "text".to_string(),
+                            },
+                        );
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .unwrap();
+    }
+
+    /// One transaction's events reach subscribers in the order it produced
+    /// them, with no batch open and with another task's batch open. The ids
+    /// run against their sort order, and there are enough of them that an
+    /// order taken from the batch's map would show.
+    #[tokio::test]
+    async fn one_transactions_events_keep_their_order_with_or_without_a_batch_open() {
+        let (service, _temp) = create_test_service().await;
+        let mut rx = service.subscribe_to_events();
+        let ids: Vec<String> = (0..16u8)
+            .rev()
+            .map(|n| format!("{n:02x}000000-0000-4000-8000-000000000000"))
+            .collect();
+
+        delete_in_one_transaction(&service, &ids).await;
+        assert_eq!(received_deleted_ids(&mut rx), ids, "with no batch open");
+
+        let theirs = batch_open_on_another_task(&service).await;
+        delete_in_one_transaction(&service, &ids).await;
+        assert!(
+            received_deleted_ids(&mut rx).is_empty(),
+            "the batch holds the events until it closes"
+        );
+        drop(theirs);
+        assert_eq!(
+            received_deleted_ids(&mut rx),
+            ids,
+            "with another task's batch open"
+        );
+        assert!(no_batch_open(&service));
+    }
+
+    /// Two transactions committed while a batch is open, and published in
+    /// the opposite order to their commits, reach subscribers in commit
+    /// order, each in the order it produced its events.
+    #[tokio::test]
+    async fn transactions_in_a_batch_keep_commit_order() {
+        let (service, _temp) = create_test_service().await;
+        let mut rx = service.subscribe_to_events();
+        let theirs = batch_open_on_another_task(&service).await;
+
+        let commit = |ids: Vec<String>| {
+            let svc = service.clone();
+            tokio::spawn(async move {
+                let svc_in = svc.clone();
+                svc.run_transaction(move |tx| {
+                    Box::pin(async move {
+                        for id in ids {
+                            svc_in.emit_event_in_tx(
+                                tx,
+                                DomainEvent::NodeDeleted {
+                                    id,
+                                    node_type: "text".to_string(),
+                                },
+                            );
+                        }
+                        Ok(())
+                    })
+                })
+                .await
+                .map(|((), committed, _)| committed)
+            })
+        };
+        let ids = |prefix: &str| -> Vec<String> {
+            (0..8u8)
+                .rev()
+                .map(|n| format!("{prefix}{n}-0000-4000-8000-000000000000"))
+                .collect()
+        };
+        let (first_ids, second_ids) = (ids("ffffff0"), ids("0000000"));
+        let first = commit(first_ids.clone()).await.unwrap().unwrap();
+        let second = commit(second_ids.clone()).await.unwrap().unwrap();
+        service.publish_committed(second);
+        service.publish_committed(first);
+        drop(theirs);
+
+        assert_eq!(
+            received_deleted_ids(&mut rx),
+            [first_ids, second_ids].concat()
+        );
+    }
+
+    /// A cascade delete made in one transaction while another task has a
+    /// batch open reaches subscribers in the order the delete announced its
+    /// nodes, the order it returns them in, as the bulk importer's prune
+    /// announces them.
+    #[tokio::test]
+    async fn a_cascade_delete_in_a_batch_keeps_its_announced_order() {
+        let (service, _temp) = create_test_service().await;
+        let id = |n: u8| format!("{n:02x}000000-0000-4000-8000-000000000000");
+        // A root `ff…` with four children, each with two children, every id
+        // sorting before the node it hangs off.
+        let mut rows = vec![text_row(&id(0xff), "root", None, 1.0)];
+        for c in 0..4u8 {
+            let child = id(0xf0 - c * 0x10);
+            rows.push(text_row(
+                &child,
+                "child",
+                Some(&id(0xff)),
+                f64::from(c) + 1.0,
+            ));
+            for g in 0..2u8 {
+                let grandchild = id(c * 2 + g);
+                rows.push(text_row(
+                    &grandchild,
+                    "grandchild",
+                    Some(&child),
+                    f64::from(g) + 1.0,
+                ));
+            }
+        }
+        let request: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
+        service.bulk_create_hierarchy_trusted(rows).await.unwrap();
+
+        let mut rx = service.subscribe_to_events();
+        let theirs = batch_open_on_another_task(&service).await;
+        let svc = service.clone();
+        let announced = service
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    let deleted =
+                        crate::db::SqliteStore::delete_nodes_in_tx(tx.store_tx(), &request)
+                            .await
+                            .map_err(NodeServiceError::from_store)?;
+                    let mut announced = Vec::new();
+                    for (id, node_type) in deleted {
+                        announced.push(id.clone());
+                        svc.emit_event_in_tx(tx, DomainEvent::NodeDeleted { id, node_type });
+                    }
+                    Ok(announced)
+                })
+            })
+            .await
+            .unwrap();
+        drop(theirs);
+
+        assert_eq!(announced.len(), 13);
+        assert_eq!(received_deleted_ids(&mut rx), announced);
     }
 
     /// Drain every node-keyed event the receiver holds.
