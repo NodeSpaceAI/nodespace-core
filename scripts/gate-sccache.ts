@@ -19,6 +19,7 @@
 // socket file with no listener behind. Verified against the pinned sccache
 // build that `--start-server` cleanly rebinds over a stale path — no manual
 // cleanup needed.
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,6 +30,29 @@ import { join } from "node:path";
  */
 export function sccacheServerUds(uid: number): string {
   return join(tmpdir(), `nodespace-gate-sccache-${uid}.sock`);
+}
+
+/**
+ * Starts the gate's sccache server once, before any stage compiles, so that
+ * the parallel cargo calls of the stages find it running. sccache starts a
+ * server on demand from every client that finds none, and clients that start
+ * together race for the socket: the losers fail their compile with
+ * "Server startup failed: File exists", which ejects a good pull request.
+ * `--start-server` is itself that race, so a failed start counts as
+ * success when a server answers afterwards (another start won); it retries a
+ * few times before giving up. Never throws: a server that cannot start leaves
+ * the compiles to fail or fall back as they would have.
+ *
+ * `env` carries SCCACHE_DIR, SCCACHE_CACHE_SIZE and SCCACHE_SERVER_UDS.
+ * Returns whether a server is answering.
+ */
+export function ensureSccacheServer(sccache: string, env: Record<string, string | undefined>, attempts = 5): boolean {
+  const run = (arg: string) => spawnSync(sccache, [arg], { env, stdio: "ignore", timeout: 30_000 }).status === 0;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (run("--start-server") || run("--show-stats")) return true;
+    Bun.sleepSync(200 * (attempt + 1));
+  }
+  return false;
 }
 
 /**

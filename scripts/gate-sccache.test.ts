@@ -10,11 +10,13 @@
 //
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
 // bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
+import { $ } from "bun";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { devCargoConfig, devRustcWrapper, GENERATED_MARKER, sccacheServerUds } from "./gate-sccache";
+import { devCargoConfig, devRustcWrapper, ensureSccacheServer, GENERATED_MARKER, sccacheServerUds } from "./gate-sccache";
 
 describe("sccacheServerUds", () => {
   test("two different uids get different socket paths", () => {
@@ -119,5 +121,47 @@ describe("the development builds' wrapper", () => {
     expect(config).toContain(GENERATED_MARKER);
     expect(config).toContain('rustc-wrapper = "/repo/wt-a/.cargo/rustc-wrapper"');
     expect(config).toContain('CMAKE_CXX_COMPILER_LAUNCHER = "/repo/wt-a/.cargo/rustc-wrapper"');
+  });
+});
+
+// The gate's parallel stages each run wrapped cargo calls. With no server
+// running, clients that start together race for the socket and the losers die
+// with "Server startup failed: File exists". Uses the checkout's pinned
+// sccache; skipped where `.tools/` is not installed.
+describe("ensureSccacheServer", () => {
+  const sccache = join(realpathSync(join(import.meta.dir, "..", ".tools")), "bin", "sccache");
+  const present = existsSync(sccache);
+  let dir: string;
+  let env: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    // A short path: a unix socket path is capped at 104 bytes on macOS.
+    dir = mkdtempSync(join(tmpdir(), "scc-"));
+    env = { ...process.env, SCCACHE_DIR: join(dir, "cache"), SCCACHE_SERVER_UDS: join(dir, "s.sock") };
+  });
+  afterEach(() => {
+    spawnSync(sccache, ["--stop-server"], { env, stdio: "ignore" });
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const concurrentCompileErrors = async (): Promise<string[]> => {
+    const calls = Array.from({ length: 8 }, async () => {
+      const out = await $`${sccache} rustc -vV`.env(env).quiet().nothrow();
+      return out.exitCode === 0 ? "" : out.stderr.toString();
+    });
+    return (await Promise.all(calls)).filter((e) => e.length > 0);
+  };
+
+  test.skipIf(!present)("after ensureSccacheServer, simultaneous wrapped calls all succeed", async () => {
+    for (let round = 0; round < 4; round++) {
+      spawnSync(sccache, ["--stop-server"], { env, stdio: "ignore" });
+      expect(ensureSccacheServer(sccache, env)).toBe(true);
+      expect(await concurrentCompileErrors()).toEqual([]);
+    }
+  }, 60_000);
+
+  test.skipIf(!present)("tolerates a server that is already running", () => {
+    expect(ensureSccacheServer(sccache, env)).toBe(true);
+    expect(ensureSccacheServer(sccache, env)).toBe(true);
   });
 });

@@ -235,6 +235,17 @@ export function commitLink(sha: string): Link {
   return { title: `${sha.slice(0, 7)} ${subject}`, url: `${https}/commit/${sha}` };
 }
 
+/** The URL of pull request `number`, or null when GitHub does not know it. */
+export function pullRequestUrl(
+  number: number,
+  gh: (args: string[]) => { status: number | null; stdout: string } = (args) => spawnSync("gh", args, { cwd: REPO_ROOT, encoding: "utf8" }),
+): string | null {
+  const r = gh(["pr", "view", String(number), "--json", "url"]);
+  if (r.status !== 0) return null;
+  const url = (parseJson(r.stdout) as { url?: unknown } | null)?.url;
+  return typeof url === "string" ? url : null;
+}
+
 /**
  * The pull request of the current branch, or null when there is none or `gh`
  * cannot say. It looks the branch up by its remote name: an issue worktree's

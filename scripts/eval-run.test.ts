@@ -36,6 +36,20 @@ import { MIN_FREE_GIB } from "./gate-disk";
 
 const MODEL = "gemma-4-e4b-q4km";
 
+describe("parseArgs --on-top-of", () => {
+  test("takes a pull request number", () => {
+    expect((parseArgs(["routing", "--on-top-of", "4571"]) as EvalArgs).onTopOf).toBe(4571);
+  });
+  test("refuses a value that is not a pull request number", () => {
+    expect(parseArgs(["routing", "--on-top-of", "abc"])).toContain("takes a pull request number");
+  });
+  test("refuses a partial run, a named baseline file and a baseline record", () => {
+    for (const other of [["--only", "a"], ["--baseline", "x.json"], ["--record-baseline"]]) {
+      expect(parseArgs(["routing", "--on-top-of", "9", ...other])).toContain("--on-top-of needs a full run");
+    }
+  });
+});
+
 describe("parseArgs", () => {
   test("takes a suite, a label and a selection", () => {
     const a = parseArgs(["routing", "mine", "--only", "a,b"]) as EvalArgs;
@@ -416,15 +430,28 @@ describe("the machine slot queue", () => {
 describe("prepareRun", () => {
   const plan = (args: Partial<EvalArgs> = {}): Plan => ({ args: { suite: "routing", label: "l", out: "/tmp/r.json", ...args }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" });
   const node = { id: "base", properties: { runs: 3, scenarios: "[]" } };
+  const aheadNode = { id: "ahead-result", properties: { runs: 3, scenarios: '[{"id":"z"}]', known_failures: "[]" } };
   const io = (over: Partial<Parameters<typeof prepareRun>[1]> = {}) => {
     const written: Record<string, string> = {};
-    return { written, deps: { read: () => node, write: (p: string, b: string) => { written[p] = b; }, onMain: () => true, ...over } };
+    return { written, deps: { read: () => node, readOnTopOf: () => aheadNode, write: (p: string, b: string) => { written[p] = b; }, onMain: () => true, ...over } };
   };
 
   test("writes the current baseline beside the results file", () => {
     const { written, deps } = io();
     expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node, knownFailures: [] });
     expect(JSON.parse(written["/tmp/r.json.baseline.json"])).toEqual({ aggregate: { reps: 3, scenarios: [] } });
+  });
+
+  test("--on-top-of compares with the named pull request's result and records it as the baseline compared against", () => {
+    const { written, deps } = io();
+    const prepared = prepareRun(plan({ onTopOf: 4571 }), deps);
+    expect(prepared.baseline).toBe(aheadNode);
+    expect(JSON.parse(written["/tmp/r.json.baseline.json"])).toEqual({ aggregate: { reps: 3, scenarios: [{ id: "z" }] } });
+  });
+
+  test("--on-top-of with no result for that pull request stops the run", () => {
+    const { deps } = io({ readOnTopOf: () => { throw new Error("pull request #7 has no routing eval result"); } });
+    expect(() => prepareRun(plan({ onTopOf: 7 }), deps)).toThrow("no routing eval result");
   });
 
   test("compares with nothing when the suite has no baseline yet", () => {

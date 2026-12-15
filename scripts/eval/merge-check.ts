@@ -12,7 +12,10 @@
  *    (the guidance stamps in the result are provenance only),
  * 3. have been compared against the baseline the suite will have when this pull
  *    request lands: the current one, or, for a pull request behind another that
- *    reaches the same suite in the merge stack, that pull request's result,
+ *    reaches the same suite in the merge stack, that pull request's result
+ *    (`bun run eval <suite> --on-top-of <PR#>` records the comparison, which
+ *    still holds once that pull request has landed and its result became the
+ *    baseline),
  * 4. fail no scenario that passed every rep of that baseline, lose none of its
  *    scenarios, and leave none unscored, unless the result records the
  *    regression as accepted with the user's sign-off.
@@ -151,7 +154,7 @@ function readRun(cli: Cli, id: string): RunNode | string {
 }
 
 /** The newest pull request result of `suite` that links the pull request, or null; a string when the graph cannot be read. */
-function newestResult(cli: Cli, suite: EvalSuite, prUrl: string): RunNode | null | string {
+export function newestResult(cli: Cli, suite: EvalSuite, prUrl: string): RunNode | null | string {
   const r = cli([
     "--json",
     "query",
@@ -217,6 +220,26 @@ function comparedAgainst(cli: Cli, result: RunNode): string | null | string[] {
   const r = cli(["--json", "relationship", "get", result.id, "--type", "compared_against"]);
   if (!r.ok) return [`could not read what eval run ${result.id} was compared against: ${(r.stderr || r.stdout).split("\n")[0]}`];
   return nodes(r.stdout)[0]?.id ?? null;
+}
+
+/** The pull request URL a result or baseline links, or null. */
+const pullRequestUrlOf = (properties: Record<string, unknown>): string | null => {
+  const url = (properties.pull_request as { url?: unknown } | null | undefined)?.url;
+  return typeof url === "string" ? url : null;
+};
+
+/**
+ * Whether `baseline` is the result `comparedId` after it landed: promotion
+ * copies the result's measurements and pull request onto a new baseline node,
+ * so a pull request that was compared against the result of the one ahead of
+ * it (`bun run eval <suite> --on-top-of <PR#>`) was compared against this
+ * baseline even though the node's id differs.
+ */
+function promotedFrom(cli: Cli, baseline: RunNode, comparedId: string): boolean {
+  const source = readRun(cli, comparedId);
+  if (typeof source === "string" || source.properties.kind !== "pull_request_result") return false;
+  const url = pullRequestUrlOf(baseline.properties);
+  return url !== null && url === pullRequestUrlOf(source.properties) && baseline.properties.scenarios === source.properties.scenarios;
 }
 
 const rerun = (suite: EvalSuite) => `rebase on origin/main, then run \`bun run eval ${suite}\` and push`;
@@ -292,7 +315,8 @@ export function checkEvalResults(input: CheckInput, cli: Cli, git: Git): Refusal
       refuse(compared[0]);
       continue;
     }
-    if ((expected?.id ?? null) !== compared) {
+    const landedAhead = aheadId === undefined && expected !== null && compared !== null && expected.id !== compared && promotedFrom(cli, expected, compared);
+    if ((expected?.id ?? null) !== compared && !landedAhead) {
       refuse(
         aheadId !== undefined
           ? `result ${result.id} was compared against ${compared ?? "no baseline"}, but a pull request ahead of it in the merge queue will change the ${suite} baseline to ${aheadId}; it can be run once that one has landed`
