@@ -36,8 +36,9 @@ pub struct CommentRange {
 }
 
 /// A comment with its replies, as the app reads a page's comments: the
-/// comment, the node it is on, its range and where that is drawn now, and
-/// who wrote the comment and each reply.
+/// comment, the node it is on, its range and where that is drawn now, who
+/// wrote the comment and each reply, and which of them the reader may not
+/// change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +62,10 @@ pub struct CommentThread {
     /// Who wrote the comment and each reply, keyed by the comment's or the
     /// reply's id. One with no recorded author is absent.
     pub authors: HashMap<String, NodeReference>,
+    /// The ids, of the comment and its replies, that the person reading may
+    /// not edit or delete, so the app offers neither on them. Empty when the
+    /// build reading the database restricts nobody, as core on its own does.
+    pub locked: Vec<String>,
 }
 
 /// A node's displayed text and where each of its range comments is drawn

@@ -5,8 +5,9 @@ import type { NodeReference } from './node-reference';
 
 /**
  * A comment with its replies, as the app reads a page's comments: the
- * comment, the node it is on, its range and where that is drawn now, and
- * who wrote the comment and each reply.
+ * comment, the node it is on, its range and where that is drawn now, who
+ * wrote the comment and each reply, and which of them the reader may not
+ * change.
  */
 export type CommentThread = {
   comment: NodeEnvelope;
@@ -40,4 +41,10 @@ export type CommentThread = {
    * reply's id. One with no recorded author is absent.
    */
   authors: { [key in string]: NodeReference };
+  /**
+   * The ids, of the comment and its replies, that the person reading may
+   * not edit or delete, so the app offers neither on them. Empty when the
+   * build reading the database restricts nobody, as core on its own does.
+   */
+  locked: Array<string>;
 };

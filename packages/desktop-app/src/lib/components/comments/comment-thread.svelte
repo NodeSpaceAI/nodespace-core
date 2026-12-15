@@ -4,9 +4,10 @@
   A comment's text is markdown and is shown rendered, as a node's text is; an edit opens
   the raw text. A range comment shows the text it quoted above it, struck through with "text changed"
   when that text is no longer in the node. Each comment and reply shows its author when
-  one is recorded, and its time. Edit and delete show on hover or focus; a delete asks
-  first, saying how many replies go with a comment. Replies are one level deep: only the
-  comment takes replies.
+  one is recorded, and its time. Edit and delete show on hover or focus, on each comment
+  and reply the reader may change (one the thread marks locked offers neither); a delete
+  asks first, saying how many replies go with a comment. Reply is offered to every reader.
+  Replies are one level deep: only the comment takes replies.
 
   The text being written (an edit or a reply) is this component's own buffer; the thread
   itself is read from the comments store and never copied.
@@ -126,25 +127,27 @@
       </time>
     </div>
     {#if editingId !== item.id}
-      <div class="comment__actions">
-        <button type="button" class="comment__icon" aria-label="Edit" title="Edit" onclick={() => startEdit(item)}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
-        </button>
-        <button
-          type="button"
-          class="comment__icon"
-          aria-label="Delete"
-          title="Delete"
-          onclick={() => {
-            confirmingDeleteId = item.id;
-            editingId = null;
-          }}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 9h6l.5-9" />
-          </svg>
-        </button>
-      </div>
+      {#if !thread.locked.includes(item.id)}
+        <div class="comment__actions">
+          <button type="button" class="comment__icon" aria-label="Edit" title="Edit" onclick={() => startEdit(item)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
+          </button>
+          <button
+            type="button"
+            class="comment__icon"
+            aria-label="Delete"
+            title="Delete"
+            onclick={() => {
+              confirmingDeleteId = item.id;
+              editingId = null;
+            }}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 9h6l.5-9" />
+            </svg>
+          </button>
+        </div>
+      {/if}
       <!-- The text is markdown, rendered as a node's text is (no raw HTML); an edit shows it raw. -->
       <div class="comment__body"><ViewModeRenderer content={item.content} enableBlockElements /></div>
     {:else}

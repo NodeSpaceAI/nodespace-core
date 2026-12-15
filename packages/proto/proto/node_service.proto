@@ -2007,6 +2007,10 @@ message CommentThreadData {
   bool highlight_lost = 6;
   // The node the comment is on.
   string target_id = 7;
+  // The ids, of the comment and its replies, that the person reading may not
+  // edit or delete. Empty when the build serving the database restricts
+  // nobody, as core on its own does.
+  repeated string locked = 8;
 }
 
 message GetCommentsResponse {

@@ -8,10 +8,12 @@
 //! service: a [`NodeBehavior`] for each `extends` subtype of a core type it
 //! defines (ADR-082 §2.1), and fields on core relationships (ADR-082 §2.2,
 //! [`EdgeFieldDeclaration`]), the author of the writes made to a database
-//! ([`WriteAuthor`]) and who the current person is ([`CurrentPerson`]).
+//! ([`WriteAuthor`]), who the current person is ([`CurrentPerson`]) and
+//! which comments that person may change ([`CommentEditors`]).
 //! [`crate::NodeService::new_with_extensions`] builds a database's node
 //! service with it; [`crate::NodeService::new`] adds nothing.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -120,9 +122,71 @@ pub trait CurrentPerson: Send + Sync {
     fn current_person(&self, database: &Path) -> Option<String>;
 }
 
+/// A comment or a reply a page shows, as [`CommentEditors`] is asked about
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownComment {
+    /// The comment's or the reply's id.
+    pub id: String,
+    /// The person its `created_by` link names; `None` when it records none.
+    pub author_id: Option<String>,
+    /// The node its thread is on; for a reply, the node the comment it
+    /// replies to is on.
+    pub node_id: String,
+    /// The comment a reply replies to; `None` for a comment on a node.
+    pub reply_to: Option<String>,
+}
+
+/// Which comments the person using a database may edit and delete: the hook
+/// behind [`crate::models::CommentThread::locked`], so the app offers Edit
+/// and Delete only where the change would be kept.
+///
+/// Core asks it once each time a page's or a node's comments are read, with
+/// every comment and reply read, and marks each id it returns as locked.
+/// With no hook, nothing is locked: core on its own lets every comment be
+/// changed. The hook decides who the person is and what they may do; it may
+/// read the database through `service`, which it must not write. It cannot
+/// fail a read: a hook that cannot decide returns no id, and a change the
+/// build then refuses is refused where the build enforces its rule.
+///
+/// ```
+/// use std::collections::HashSet;
+/// use std::sync::Arc;
+/// use nodespace_core::extensions::{CommentEditors, DataExtensions, ShownComment};
+/// use nodespace_core::NodeService;
+///
+/// /// Only the person `0` names changes a comment, and only their own.
+/// struct AuthorsOnly(String);
+///
+/// #[async_trait::async_trait]
+/// impl CommentEditors for AuthorsOnly {
+///     async fn locked(&self, _service: &NodeService, comments: &[ShownComment]) -> HashSet<String> {
+///         comments
+///             .iter()
+///             .filter(|c| c.author_id.as_deref() != Some(self.0.as_str()))
+///             .map(|c| c.id.clone())
+///             .collect()
+///     }
+/// }
+///
+/// let data = DataExtensions::none().comment_editors(Arc::new(AuthorsOnly("person-id".into())));
+/// assert!(data.check().is_ok());
+/// ```
+#[async_trait::async_trait]
+pub trait CommentEditors: Send + Sync {
+    /// The ids, of `comments`, that the person using the database `service`
+    /// opens may not edit or delete. An id not in `comments` is ignored.
+    async fn locked(
+        &self,
+        service: &crate::NodeService,
+        comments: &[ShownComment],
+    ) -> HashSet<String>;
+}
+
 /// What another build adds to core's data model (ADR-082 §2): the behaviours
 /// of the `extends` subtypes of core types it defines, the fields it adds to
-/// core relationships, who the writes are by and who the current person is.
+/// core relationships, who the writes are by, who the current person is and
+/// which comments that person may change.
 ///
 /// Built once and shared by every database: each database's node service
 /// registers the same behaviours in its own [`NodeBehaviorRegistry`] and
@@ -147,6 +211,7 @@ pub struct DataExtensions {
     edge_fields: Vec<EdgeFieldDeclaration>,
     write_author: Option<Arc<dyn WriteAuthor>>,
     current_person: Option<Arc<dyn CurrentPerson>>,
+    comment_editors: Option<Arc<dyn CommentEditors>>,
 }
 
 impl DataExtensions {
@@ -220,6 +285,19 @@ impl DataExtensions {
         self.current_person.clone()
     }
 
+    /// Sets which comments the person using each database may edit and
+    /// delete (see [`CommentEditors`]). Core sets none, so every comment may
+    /// be changed. A second call replaces the first.
+    pub fn comment_editors(mut self, editors: Arc<dyn CommentEditors>) -> Self {
+        self.comment_editors = Some(editors);
+        self
+    }
+
+    /// The hook set by [`Self::comment_editors`], if any.
+    pub(crate) fn comment_editors_hook(&self) -> Option<Arc<dyn CommentEditors>> {
+        self.comment_editors.clone()
+    }
+
     /// The behaviour registry a database's node service validates with:
     /// core's behaviours and every behaviour added here.
     ///
@@ -288,6 +366,7 @@ impl std::fmt::Debug for DataExtensions {
             .field("edge_fields", &self.edge_fields)
             .field("write_author", &self.write_author.is_some())
             .field("current_person", &self.current_person.is_some())
+            .field("comment_editors", &self.comment_editors.is_some())
             .finish()
     }
 }

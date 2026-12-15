@@ -1577,6 +1577,11 @@ pub struct NodeService {
     /// one; with `None`, the current person is the local person.
     current_person: Option<Arc<dyn crate::extensions::CurrentPerson>>,
 
+    /// Which comments the person using this database may change (see
+    /// [`crate::extensions::CommentEditors`]). `None` unless another build
+    /// set one; with `None`, every comment may be changed.
+    pub(crate) comment_editors: Option<Arc<dyn crate::extensions::CommentEditors>>,
+
     /// Broadcast channel for domain events (buffers
     /// `DOMAIN_EVENT_CHANNEL_CAPACITY` events)
     /// Changed from DomainEvent to EventEnvelope
@@ -1734,6 +1739,7 @@ impl Clone for NodeService {
             edge_fields: self.edge_fields.clone(),
             write_author: self.write_author.clone(),
             current_person: self.current_person.clone(),
+            comment_editors: self.comment_editors.clone(),
             event_tx: self.event_tx.clone(),
             origin_filtered_event_tx: self.origin_filtered_event_tx.clone(),
             emitted_event_tx: self.emitted_event_tx.clone(),
@@ -1941,6 +1947,7 @@ impl NodeService {
             edge_fields: Arc::new(edge_fields),
             write_author: extensions.write_author_hook(),
             current_person: extensions.current_person_hook(),
+            comment_editors: extensions.comment_editors_hook(),
             event_tx,
             origin_filtered_event_tx,
             emitted_event_tx,
