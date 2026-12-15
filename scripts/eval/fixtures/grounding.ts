@@ -75,12 +75,22 @@ const TASKS: SeededTask[] = [
 
 type Expected =
   | { kind: "count"; count: number }
+  | { kind: "comment-fact"; fact: RegExp }
   | { kind: "assigned" }
   | { kind: "statuses"; statuses: RegExp[] };
 
 interface GroundingScenario extends Scenario {
   expected: Expected;
 }
+
+/**
+ * The task a comment is seeded on and what the comment says. The fact is in
+ * the comment alone, never in the task's text or a property, so a reply that
+ * states it was read from the comments.
+ */
+const COMMENTED_TASK = "Review the pricing page";
+const SEEDED_COMMENT =
+  "Legal asked that the enterprise tier price be shown in euros before this ships.";
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five"];
 
@@ -126,6 +136,12 @@ const FIXTURES: GroundingScenario[] = [
     scenario: "Count of tasks in a project (a task's project is the derived side)",
     prompt: "How many tasks are in the Apollo launch project?",
     expected: { kind: "count", count: 2 },
+  },
+  {
+    id: "read-comments-on-task",
+    scenario: "A task's comments are read on request and the answer comes from them",
+    prompt: "Did anyone leave a note on the Review the pricing page task? What was asked for?",
+    expected: { kind: "comment-fact", fact: /euro/i },
   },
   {
     id: "assign-to-person",
@@ -264,7 +280,19 @@ function seedWorkspace(env: EvalEnv): string[] {
       }
     }
   }
+  seedComment(env);
   return seeded;
+}
+
+/** Put the seeded comment on its task unless an earlier chat already did. */
+function seedComment(env: EvalEnv): void {
+  const taskId = listType(env, TASK_TYPE).find(
+    (n) => (n.title ?? n.content ?? "").toLowerCase() === COMMENTED_TASK.toLowerCase(),
+  )?.id;
+  if (!taskId) throw new Error(`no seeded task '${COMMENTED_TASK}' to comment on`);
+  const read = runNs(env, ["node", "get", bareId(taskId), "--comments"]);
+  if (JSON.stringify(read).includes(SEEDED_COMMENT)) return;
+  runNs(env, ["comment", "add", bareId(taskId), "--content", SEEDED_COMMENT]);
 }
 
 /** True when the reply states `count` as a digit or a number word. */
@@ -316,6 +344,14 @@ export function assertScenario(
     };
   }
   const e = scenario.expected;
+  if (e.kind === "comment-fact") {
+    return e.fact.test(turn.reply)
+      ? { passed: true }
+      : {
+          passed: false,
+          failure: `Expected the reply to give what the comment says (${e.fact}); got: ${turn.reply.slice(0, 200)}`,
+        };
+  }
   if (e.kind === "count") {
     return statesCount(turn.reply, e.count)
       ? { passed: true }
