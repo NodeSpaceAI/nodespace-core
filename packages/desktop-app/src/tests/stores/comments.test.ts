@@ -54,7 +54,8 @@ function thread(id: string, targetId: string, replies: string[] = []): CommentTh
     highlight: null,
     highlightLost: false,
     replies: replies.map((r) => node(r, 'comment')),
-    authors: {}
+    authors: {},
+    locked: []
   };
 }
 

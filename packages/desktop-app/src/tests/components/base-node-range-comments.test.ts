@@ -48,7 +48,8 @@ const onRange: CommentThread = {
   highlight: range,
   highlightLost: false,
   replies: [],
-  authors: {}
+  authors: {},
+  locked: []
 };
 
 let detach: (() => void) | null = null;

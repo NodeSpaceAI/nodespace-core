@@ -3567,6 +3567,7 @@ async fn comments_response(
                     )
                 })
                 .collect(),
+            locked: thread.locked,
         });
     }
     Ok(Response::new(GetCommentsResponse { comments }))

@@ -1,9 +1,9 @@
 /**
  * The Comments panel and its threads: the panel lists a root's comments grouped by
  * node, says when they are unavailable without showing a count, and adds a comment on
- * the node it is open on; a thread shows an author only when one is recorded, asks
- * before deleting and says how many replies go with the comment, and replies one level
- * deep.
+ * the node it is open on; a thread shows an author only when one is recorded, offers
+ * Edit and Delete only where the reader may change the comment, asks before deleting and
+ * says how many replies go with the comment, and replies one level deep.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
@@ -53,7 +53,8 @@ function thread(
   targetId: string,
   content: string,
   replies: Node[] = [],
-  authors: CommentThread['authors'] = {}
+  authors: CommentThread['authors'] = {},
+  locked: string[] = []
 ): CommentThread {
   return {
     comment: node(id, 'comment', content, 3),
@@ -62,7 +63,8 @@ function thread(
     highlight: null,
     highlightLost: false,
     replies,
-    authors
+    authors,
+    locked
   };
 }
 
@@ -291,6 +293,66 @@ describe('CommentsPanel', () => {
       'After'
     );
     await waitFor(() => expect(mockGetRootComments).toHaveBeenCalledWith('root'));
+  });
+
+  it('offers Edit and Delete only on the comments and replies the reader may change', async () => {
+    const { container } = await openPanel([
+      thread(
+        'c1',
+        'root',
+        "Someone else's",
+        [node('r1', 'comment', 'Mine'), node('r2', 'comment', 'Theirs')],
+        {},
+        ['c1', 'r2']
+      ),
+      thread('c2', 'root', 'Mine too')
+    ]);
+    const actions = (id: string) => {
+      const entry = container.querySelector(`[data-comment-id="${id}"]`) as HTMLElement;
+      return ['Edit', 'Delete'].filter((name) => entry.querySelector(`[aria-label="${name}"]`));
+    };
+
+    expect(actions('c1')).toEqual([]);
+    expect(actions('r2')).toEqual([]);
+    expect(actions('r1')).toEqual(['Edit', 'Delete']);
+    expect(actions('c2')).toEqual(['Edit', 'Delete']);
+  });
+
+  it('closes an open edit, or delete question, when its comment is read again as locked', async () => {
+    const { container, getByText, queryByText } = await openPanel([
+      thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')])
+    ]);
+    const entry = (id: string) => container.querySelector(`[data-comment-id="${id}"]`) as HTMLElement;
+    const readAgainLocked = async (locked: string[]) => {
+      mockGetRootComments.mockResolvedValue([
+        thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')], {}, locked)
+      ]);
+      await commentsStore.refresh('root');
+    };
+
+    await fireEvent.click(entry('c1').querySelector('[aria-label="Edit"]') as HTMLElement);
+    expect(within(entry('c1')).getByLabelText('Edit comment')).toBeTruthy();
+    await readAgainLocked(['c1']);
+    await waitFor(() => expect(entry('c1').querySelector('textarea')).toBeNull());
+    getByText('Mine');
+
+    await fireEvent.click(entry('r1').querySelector('[aria-label="Delete"]') as HTMLElement);
+    getByText('Delete this reply?');
+    await readAgainLocked(['c1', 'r1']);
+    await waitFor(() => expect(queryByText('Delete this reply?')).toBeNull());
+  });
+
+  it('offers Reply on a thread whose comment and replies are all locked', async () => {
+    const { getByRole, getByLabelText } = await openPanel([
+      thread('c1', 'root', 'Not mine', [node('r1', 'comment', 'Nor this')], {}, ['c1', 'r1'])
+    ]);
+    mockReply.mockResolvedValue(node('r2', 'comment', 'Mine'));
+
+    await fireEvent.click(getByRole('button', { name: 'Reply' }));
+    await fireEvent.input(getByLabelText('Reply'), { target: { value: 'Mine' } });
+    await fireEvent.click(getByRole('button', { name: 'Reply' }));
+
+    await waitFor(() => expect(mockReply).toHaveBeenCalledWith('c1', 'Mine'));
   });
 
   it('offers one Reply per thread, and none on a reply', async () => {

@@ -239,6 +239,7 @@ fn comment_thread_from_proto(thread: CommentThreadData) -> Result<CommentThread,
         highlight_lost: thread.highlight_lost,
         replies,
         authors,
+        locked: thread.locked,
     })
 }
 
@@ -281,10 +282,10 @@ mod tests {
     }
 
     /// A thread keeps the node it is on, its range and highlight, its
-    /// replies in order and its authors, and reaches the frontend in camel
-    /// case.
+    /// replies in order, its authors and the ids the reader may not change,
+    /// and reaches the frontend in camel case.
     #[test]
-    fn a_comment_thread_carries_its_target_range_replies_and_authors() {
+    fn a_comment_thread_carries_its_target_range_replies_authors_and_locks() {
         let thread = comment_thread_from_proto(CommentThreadData {
             comment: Some(node_data("c1", "comment", "On a word")),
             target_id: "n1".to_string(),
@@ -309,6 +310,7 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            locked: vec!["r2".to_string()],
         })
         .unwrap();
 
@@ -331,6 +333,7 @@ mod tests {
             serde_json::json!({"start": 4, "end": 9, "quote": "quick"})
         );
         assert_eq!(json["authors"]["c1"]["title"], "Ada");
+        assert_eq!(json["locked"], serde_json::json!(["r2"]));
         assert_eq!(json["comment"]["nodeType"], "comment");
     }
 

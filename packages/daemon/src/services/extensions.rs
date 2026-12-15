@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use nodespace_core::behaviors::NodeBehavior;
 use nodespace_core::extensions::{
-    is_extension_id, CurrentPerson, DataExtensions, DataExtensionsError, EdgeFieldDeclaration,
-    WriteAuthor,
+    is_extension_id, CommentEditors, CurrentPerson, DataExtensions, DataExtensionsError,
+    EdgeFieldDeclaration, WriteAuthor,
 };
 
 /// What a build composing the daemon adds to it. Built once and handed to
@@ -142,9 +142,19 @@ impl DaemonExtensions {
         self
     }
 
+    /// Sets which comments the person using each database the daemon opens
+    /// may edit and delete: the ids `GetComments` and `GetRootComments` mark
+    /// as locked, on which the app offers neither. Core sets none, so every
+    /// comment may be changed. See [`CommentEditors`] for when the hook is
+    /// asked and what it answers.
+    pub fn comment_editors(mut self, editors: Arc<dyn CommentEditors>) -> Self {
+        self.data = self.data.comment_editors(editors);
+        self
+    }
+
     /// What this value adds to each database's data model: the subtype
-    /// behaviours, the edge fields, the author of its writes and the current
-    /// person.
+    /// behaviours, the edge fields, the author of its writes, the current
+    /// person and which comments that person may change.
     pub fn data(&self) -> &DataExtensions {
         &self.data
     }
