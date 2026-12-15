@@ -3054,4 +3054,192 @@ mod tests {
             .unwrap();
         assert_eq!(related(&svc, &mine, "created_by").await, vec![me]);
     }
+
+    // Cascade deletes, parent first
+    // =========================================================================
+
+    /// A note `ffff…`, a child `eeee…` filed under it, two comments on each
+    /// with two replies to each comment, every comment and reply with an id
+    /// that sorts before the node it hangs off, so an order taken from the
+    /// ids would put it first. Returns each node's id with the id of the
+    /// node it hangs off (`None` for the note).
+    async fn thread_tree(svc: &Arc<NodeService>) -> Vec<(String, Option<String>)> {
+        let note = "ffffffff-0000-4000-8000-000000000000".to_string();
+        let child = "eeeeeeee-0000-4000-8000-000000000000".to_string();
+        for (id, parent) in [(&note, None), (&child, Some(&note))] {
+            svc.create_node_with_parent(CreateNodeParams {
+                id: Some(id.clone()),
+                node_type: "text".to_string(),
+                content: "commented on".to_string(),
+                parent_id: parent.cloned(),
+                position: crate::services::InsertPositionOwned::End,
+                properties: json!({}),
+                lifecycle_status: None,
+            })
+            .await
+            .unwrap();
+        }
+        let mut tree = vec![(note.clone(), None), (child.clone(), Some(note.clone()))];
+        let by = authors(svc).await;
+        for (n, target) in [(0u8, &note), (1, &child)] {
+            for c in 0..2u8 {
+                let mut comment = replicated("a comment");
+                comment.id = format!("{:x}{c}000000-0000-4000-8000-000000000000", n + 2);
+                svc.create_replicated_comment(comment.clone(), target, json!({}), by.clone())
+                    .await
+                    .unwrap();
+                tree.push((comment.id.clone(), Some(target.clone())));
+                for r in 0..2u8 {
+                    let mut reply = replicated("a reply");
+                    reply.id = format!("{:x}{c}{r}00000-0000-4000-8000-000000000000", n);
+                    svc.create_replicated_reply(reply.clone(), &comment.id, by.clone())
+                        .await
+                        .unwrap();
+                    tree.push((reply.id, Some(comment.id.clone())));
+                }
+            }
+        }
+        tree
+    }
+
+    /// The ids of the nodes deleted since `events` was subscribed, in the
+    /// order their `NodeDeleted` events came.
+    fn deleted_in_order(
+        events: &mut tokio::sync::broadcast::Receiver<crate::db::events::EventEnvelope>,
+    ) -> Vec<String> {
+        let mut deleted = Vec::new();
+        while let Ok(envelope) = events.try_recv() {
+            if let crate::db::events::DomainEvent::NodeDeleted { id, .. } = envelope.event {
+                deleted.push(id);
+            }
+        }
+        deleted
+    }
+
+    /// Every deleted node whose parent, comment target or comment was
+    /// deleted with it comes after it.
+    fn assert_parent_first(
+        path: &str,
+        deleted: &[String],
+        tree: &[(String, Option<String>)],
+        expected: usize,
+    ) {
+        assert_eq!(deleted.len(), expected, "{path}: {deleted:?}");
+        let at = |id: &str| deleted.iter().position(|d| d == id);
+        for (id, parent) in tree {
+            if let (Some(child_at), Some(parent_at)) = (at(id), parent.as_deref().and_then(&at)) {
+                assert!(
+                    parent_at < child_at,
+                    "{path}: {id} was deleted before what it hangs off: {deleted:?}"
+                );
+            }
+        }
+    }
+
+    /// Every delete that takes other nodes with it announces them parent
+    /// first: a note before its children and its comments, a comment before
+    /// its replies. A replicating reader that applies the deletes in the
+    /// order they come never deletes a comment while its note is still
+    /// there, nor a reply before its comment. Each path starts from the
+    /// same tree, whose comments and replies all have ids that sort before
+    /// what they hang off.
+    #[tokio::test]
+    async fn a_cascade_delete_announces_each_node_after_what_it_hangs_off() {
+        let note = "ffffffff-0000-4000-8000-000000000000";
+        let child = "eeeeeeee-0000-4000-8000-000000000000";
+        let comment = "20000000-0000-4000-8000-000000000000";
+        // The note with its child: 2 notes, 4 comments, 8 replies.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_node(note, version(&svc, note).await)
+            .await
+            .unwrap();
+        assert_parent_first("delete_node", &deleted_in_order(&mut events), &tree, 14);
+
+        // A comment with its replies.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_comment(comment, version(&svc, comment).await)
+            .await
+            .unwrap();
+        assert_parent_first("delete_comment", &deleted_in_order(&mut events), &tree, 3);
+
+        // The note without its child, with a version check.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_with_version_check(note, version(&svc, note).await)
+            .await
+            .unwrap();
+        assert_parent_first(
+            "delete_with_version_check",
+            &deleted_in_order(&mut events),
+            &tree,
+            7,
+        );
+
+        // The child as a leaf.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_leaf_node(child, version(&svc, child).await)
+            .await
+            .unwrap();
+        assert_parent_first("delete_leaf_node", &deleted_in_order(&mut events), &tree, 7);
+
+        // The note and its child in one batch, the child named first.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.bulk_delete(vec![child.to_string(), note.to_string()])
+            .await
+            .unwrap();
+        assert_parent_first("bulk_delete", &deleted_in_order(&mut events), &tree, 14);
+
+        // The note without its child or a version check.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_node_unchecked(note).await.unwrap();
+        assert_parent_first(
+            "delete_node_unchecked",
+            &deleted_in_order(&mut events),
+            &tree,
+            7,
+        );
+
+        // The note and its child inside a caller's transaction, which
+        // announces the nodes in the order the store reports them.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let request = vec![child.to_string(), note.to_string()];
+        let deleted = svc
+            .store()
+            .with_transaction(move |tx| {
+                Box::pin(async move { SqliteStore::delete_nodes_in_tx(tx, &request).await })
+            })
+            .await
+            .unwrap();
+        let deleted: Vec<String> = deleted.into_iter().map(|(id, _)| id).collect();
+        assert_parent_first("delete_nodes_in_tx", &deleted, &tree, 14);
+
+        // A merged block: the child merged into a new block before the note
+        // keeps nothing of its own; its comments move, so only it goes.
+        // Merging the note itself takes the child, its comments and replies.
+        let (svc, _tmp) = service().await;
+        let tree = thread_tree(&svc).await;
+        let survivor = text(&svc, "survivor", None).await;
+        let mut events = svc.subscribe_to_events();
+        svc.delete_merged_node(note, version(&svc, note).await, &survivor)
+            .await
+            .unwrap();
+        assert_parent_first(
+            "delete_merged_node",
+            &deleted_in_order(&mut events),
+            &tree,
+            8,
+        );
+    }
 }

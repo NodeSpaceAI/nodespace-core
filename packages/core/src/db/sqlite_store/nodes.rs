@@ -635,6 +635,136 @@ async fn nodes_by_ids_on(conn: &libsql::Connection, ids: &[String]) -> Result<Ve
     Ok(nodes)
 }
 
+/// The edges that hang one node of the JSON array `?1` off another: each
+/// row the parent's id, the child's id, the child's sibling order when the
+/// edge is a `has_child` edge, and whether it is one. A child hangs off its `has_child` parent,
+/// a comment off the node it is on (`comment_on`), and a reply off its
+/// comment (`reply_to`). `CROSS JOIN` keeps the id list outside, so each
+/// node's edges are found once through the index led by `in_node` and
+/// type; the unary `+` keeps `out_node` out of the index key, which would
+/// otherwise probe every pair of ids and make a large delete quadratic.
+fn delete_set_edges_sql() -> String {
+    format!(
+        "SELECT CASE WHEN r.relationship_type = 'has_child' THEN r.in_node ELSE r.out_node END, \
+                CASE WHEN r.relationship_type = 'has_child' THEN r.out_node ELSE r.in_node END, \
+                CASE WHEN r.relationship_type = 'has_child' \
+                     THEN json_extract(r.properties, '$.order') END, \
+                r.relationship_type = 'has_child' \
+         FROM json_each(?1) s CROSS JOIN relationship r \
+             ON r.in_node = s.value AND r.relationship_type IN ('has_child', '{comment_on}', '{reply_to}') \
+         WHERE +r.out_node IN (SELECT value FROM json_each(?1))",
+        comment_on = crate::models::COMMENT_ON,
+        reply_to = crate::models::REPLY_TO,
+    )
+}
+
+/// The stored rows of `ids`, parent first: every node comes after every
+/// node of `ids` it hangs off, so a reader that applies the deletes in this
+/// order never sees a comment deleted while the node it is on is still
+/// there, nor a reply before its comment, nor a child before its parent
+/// (both of its parents, when a malformed `has_child` edge gives it two).
+/// An id with no row is left out.
+///
+/// The order is fixed by the data, not by the ids' random values: the nodes
+/// that hang off no other node of `ids` come in the order `ids` names them,
+/// and each is followed by what hangs off it, depth first, a node coming
+/// once the last of its parents has. A node's comments come first, oldest
+/// first and then by id, each followed by its replies the same way; then
+/// its children in their sibling order, a child with no stored order first,
+/// and then by id. Nodes whose edges form a cycle, which no root reaches,
+/// come last, the cycle entered at its smallest id. Read before the delete,
+/// since the delete removes the edges with the rows.
+async fn nodes_parent_first_on(conn: &libsql::Connection, ids: &[String]) -> Result<Vec<Node>> {
+    let mut by_id: HashMap<String, Node> = nodes_by_ids_on(conn, ids)
+        .await?
+        .into_iter()
+        .map(|node| (node.id.clone(), node))
+        .collect();
+    if by_id.len() < 2 {
+        return Ok(by_id.into_values().collect());
+    }
+    let ids_json = serde_json::to_string(ids).context("Failed to encode ids")?;
+    let mut rows = conn
+        .query(&delete_set_edges_sql(), libsql::params![ids_json])
+        .await
+        .context("Failed to read the edges of the nodes to delete")?;
+    // Per parent: its children, each with whether it is a has_child child,
+    // its sibling order and its id. Per child: how many of its parents have
+    // not come yet.
+    let mut hanging: HashMap<String, Vec<(bool, Option<f64>, String)>> = HashMap::new();
+    let mut waiting: HashMap<String, usize> = HashMap::new();
+    let mut pairs: HashSet<(String, String)> = HashSet::new();
+    while let Some(row) = rows.next().await? {
+        let parent: String = row.get(0)?;
+        let child: String = row.get(1)?;
+        // An order stored as a whole number reads back as an integer.
+        let order = edge_order(&row, 2)?;
+        if parent == child
+            || !by_id.contains_key(&parent)
+            || !by_id.contains_key(&child)
+            || !pairs.insert((parent.clone(), child.clone()))
+        {
+            continue;
+        }
+        let is_child = row.get::<i64>(3)? == 1;
+        *waiting.entry(child.clone()).or_default() += 1;
+        hanging
+            .entry(parent)
+            .or_default()
+            .push((is_child, order, child));
+    }
+    drop(rows);
+    for children in hanging.values_mut() {
+        children.sort_by(|(a_child, a_order, a_id), (b_child, b_order, b_id)| {
+            a_child.cmp(b_child).then_with(|| {
+                if *a_child {
+                    match (a_order, b_order) {
+                        (Some(a), Some(b)) => a.total_cmp(b),
+                        (a, b) => a.is_some().cmp(&b.is_some()),
+                    }
+                } else {
+                    by_id[a_id].created_at.cmp(&by_id[b_id].created_at)
+                }
+                .then_with(|| a_id.cmp(b_id))
+            })
+        });
+    }
+    // Roots in the order the ids name them; then, for nodes on a cycle that
+    // no root reaches, every id in order, each started even though a parent
+    // has not come.
+    let mut starts: Vec<&String> = ids
+        .iter()
+        .filter(|id| by_id.contains_key(*id) && !waiting.contains_key(*id))
+        .collect();
+    let mut rest: Vec<&String> = by_id.keys().collect();
+    rest.sort();
+    starts.extend(rest);
+    let mut ordered: Vec<String> = Vec::with_capacity(by_id.len());
+    let mut emitted: HashSet<String> = HashSet::new();
+    for start in starts {
+        let mut stack = vec![start.clone()];
+        while let Some(id) = stack.pop() {
+            if !emitted.insert(id.clone()) {
+                continue;
+            }
+            if let Some(children) = hanging.get(&id) {
+                for (_, _, child) in children.iter().rev() {
+                    let left = waiting.entry(child.clone()).or_default();
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        stack.push(child.clone());
+                    }
+                }
+            }
+            ordered.push(id);
+        }
+    }
+    Ok(ordered
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect())
+}
+
 /// Delete the rows of `ids`; their relationship and embedding rows go with
 /// them (FK CASCADE).
 async fn delete_ids_on(conn: &libsql::Connection, ids: &[String]) -> Result<()> {
@@ -1939,10 +2069,9 @@ impl SqliteStore {
             .transaction()
             .await
             .context("Failed to begin node delete transaction")?;
-        let threads = comment_threads_of(&tx, &[id.to_string()]).await?;
-        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
-        let mut ids = threads;
-        ids.push(id.to_string());
+        let mut ids = vec![id.to_string()];
+        ids.extend(comment_threads_of(&tx, &ids).await?);
+        let deleted = nodes_parent_first_on(&tx, &ids).await?;
         delete_ids_on(&tx, &ids)
             .await
             .context("Failed to delete node")?;
@@ -1950,7 +2079,6 @@ impl SqliteStore {
             .await
             .context("Failed to commit node delete transaction")?;
         drop(db);
-        deleted.push(node);
 
         let deleted_count = deleted.len() as u64;
         for node in deleted {
@@ -1976,8 +2104,9 @@ impl SqliteStore {
     /// been deleted. FK CASCADE removes each node's relationships + embeddings (same
     /// as `delete_node`); the comments on each node and their replies are deleted with
     /// it; children not in `ids` are left in place (edges cascade).
-    /// Emits one `Deleted` notification per node that existed, AFTER commit. Returns
-    /// the nodes that were deleted.
+    /// Emits one `Deleted` notification per node that existed, AFTER commit, each
+    /// after the node it hangs off (see `nodes_parent_first_on`). Returns the nodes
+    /// that were deleted, in that order.
     pub async fn bulk_delete(
         &self,
         ids: &[String],
@@ -2011,9 +2140,8 @@ impl SqliteStore {
         // back the whole batch rather than leaving it half-deleted.
         let mut ids: Vec<String> = to_delete.iter().map(|n| n.id.clone()).collect();
         let threads = comment_threads_of(&tx, &ids).await?;
-        let mut to_delete = to_delete;
-        to_delete.extend(nodes_by_ids_on(&tx, &threads).await?);
         ids.extend(threads);
+        let to_delete = nodes_parent_first_on(&tx, &ids).await?;
         delete_ids_on(&tx, &ids)
             .await
             .context("Failed to delete nodes in bulk")?;
@@ -2166,7 +2294,8 @@ impl SqliteStore {
     /// back the entire transaction — no partial deletion is possible.
     ///
     /// **Event emission:** Emits one `NodeDeleted` notification per deleted node (target +
-    /// every descendant) after the commit, so the frontend store reconciles each removal.
+    /// every descendant) after the commit, so the frontend store reconciles each removal,
+    /// each after the node it hangs off (see `nodes_parent_first_on`).
     ///
     /// `subtree_ids`: the target + all descendants, as previously computed by
     /// `collect_subtree_ids`, the set a caller's pre-delete access gate checked. The caller
@@ -2298,7 +2427,7 @@ impl SqliteStore {
         // rows the delete removes. Every chunk runs against the same `tx`, so
         // a failure partway through rolls back the whole delete rather than
         // leaving the subtree half-deleted.
-        let nodes_to_delete = nodes_by_ids_on(&tx, &all_ids)
+        let nodes_to_delete = nodes_parent_first_on(&tx, &all_ids)
             .await
             .context("Failed to fetch subtree nodes for deletion")?;
         delete_ids_on(&tx, &all_ids)
@@ -2338,7 +2467,8 @@ impl SqliteStore {
     /// precedes the children check.
     ///
     /// **Events:** one `NodeDeleted` notification per deleted node (the node, its comments and
-    /// their replies) after commit, only when the node was deleted.
+    /// their replies) after commit, only when the node was deleted, the node first and each
+    /// reply after its comment.
     pub async fn delete_leaf_atomic(
         &self,
         node_id: &str,
@@ -2400,10 +2530,9 @@ impl SqliteStore {
         }
 
         // The comments on the node and their replies go with it.
-        let threads = comment_threads_of(&tx, &[node_id.to_string()]).await?;
-        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
-        let mut ids = threads;
-        ids.push(node_id.to_string());
+        let mut ids = vec![node_id.to_string()];
+        ids.extend(comment_threads_of(&tx, &ids).await?);
+        let deleted = nodes_parent_first_on(&tx, &ids).await?;
         delete_ids_on(&tx, &ids)
             .await
             .context("Failed to delete leaf node")?;
@@ -2411,7 +2540,6 @@ impl SqliteStore {
             .await
             .context("Failed to commit leaf delete transaction")?;
         drop(db);
-        deleted.push(node);
 
         for node in deleted {
             self.notify(StoreChange {
@@ -2641,7 +2769,8 @@ impl SqliteStore {
     /// decides is read under the guard, in the delete's transaction, so an
     /// edit that commits while this call waits for the guard is never
     /// deleted. A `NodeDeleted` notification follows for each node deleted,
-    /// carrying the row read under the guard.
+    /// carrying the row read under the guard, the node first and each reply
+    /// after its comment.
     pub async fn delete_with_version_check(
         &self,
         id: &str,
@@ -2670,14 +2799,15 @@ impl SqliteStore {
             )
             .await
             .context("Failed to re-read node before a versioned delete")?;
-        let node = match rows.next().await? {
-            Some(row) => Self::row_to_node(&row)?,
-            None => return Ok(0),
-        };
+        if rows.next().await?.is_none() {
+            return Ok(0);
+        }
         drop(rows);
         // The comments on the node and their replies go with it.
         let threads = comment_threads_of(&tx, &[id.to_string()]).await?;
-        let mut deleted = nodes_by_ids_on(&tx, &threads).await?;
+        let mut ids = vec![id.to_string()];
+        ids.extend(threads.iter().cloned());
+        let deleted = nodes_parent_first_on(&tx, &ids).await?;
         delete_ids_on(&tx, &threads).await?;
         tx.execute(
             "DELETE FROM node WHERE id = ?1 AND version = ?2",
@@ -2689,7 +2819,6 @@ impl SqliteStore {
             .await
             .context("Failed to commit versioned delete transaction")?;
         drop(db);
-        deleted.push(node);
 
         for node in deleted {
             self.notify(StoreChange {
@@ -4583,8 +4712,9 @@ impl SqliteStore {
 
     /// Delete the rows named by `ids` that exist, with the comments on them
     /// and their replies, in the caller's `tx`, and
-    /// return each deleted node's `(id, node_type)` so the caller can buffer
-    /// its `Deleted` events. Does not notify, like every `_in_tx` store method.
+    /// return each deleted node's `(id, node_type)`, each after the node it
+    /// hangs off (see `nodes_parent_first_on`), so the caller can buffer its
+    /// `Deleted` events in that order. Does not notify, like every `_in_tx` store method.
     pub(crate) async fn delete_nodes_in_tx(
         tx: &Tx<'_>,
         ids: &[String],
@@ -4592,7 +4722,7 @@ impl SqliteStore {
         // The comments on the nodes and their replies go with them.
         let mut ids = ids.to_vec();
         ids.extend(comment_threads_of(tx.conn(), &ids).await?);
-        let deleted = nodes_by_ids_on(tx.conn(), &ids)
+        let deleted = nodes_parent_first_on(tx.conn(), &ids)
             .await
             .context("Failed to read nodes to delete")?;
         delete_ids_on(tx.conn(), &ids)
@@ -5622,6 +5752,51 @@ mod comment_thread_plan_tests {
         assert!(
             !detail.contains("idx_rel_type"),
             "the comment-thread walk must not scan idx_rel_type; plan was: {detail}"
+        );
+        Ok(())
+    }
+
+    /// The edges a delete set is ordered by are found from each node of the
+    /// set through `idx_rel_in`, by `in_node` and type: never by scanning
+    /// every edge of a type through `idx_rel_type`, and never by probing every
+    /// pair of ids through an index keyed on `out_node` as well, which makes
+    /// a large delete quadratic.
+    #[tokio::test]
+    async fn the_delete_set_edges_do_not_scan_idx_rel_type() -> Result<()> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut rows = store
+            .read()
+            .await?
+            .query(
+                &format!("EXPLAIN QUERY PLAN {}", delete_set_edges_sql()),
+                libsql::params!["[\"x\"]".to_string()],
+            )
+            .await
+            .context("Failed to run EXPLAIN QUERY PLAN")?;
+        let mut detail = String::new();
+        while let Some(row) = rows.next().await? {
+            let d: String = row.get(3)?; // (id, parent, notused, detail)
+            detail.push_str(&d);
+            detail.push(' ');
+        }
+        assert!(
+            !detail.contains("idx_rel_type"),
+            "the delete-set edges must not scan idx_rel_type; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("SCAN r "),
+            "the delete-set edges must not scan the relationship table; plan was: {detail}"
+        );
+        // Each node's edges are found once by `in_node` and type; a key on
+        // `out_node` too would probe every pair of ids.
+        assert!(
+            detail.contains("idx_rel_in (in_node=? AND relationship_type=?)"),
+            "the delete-set edges must be found through idx_rel_in by in_node and type; plan was: {detail}"
+        );
+        assert!(
+            !detail.contains("out_node=?"),
+            "the delete-set edges must not search by out_node; plan was: {detail}"
         );
         Ok(())
     }
@@ -7649,6 +7824,123 @@ mod knowledge_listing_tests {
                 "the root walk must not drive off idx_rel_type; plan was: {detail}"
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod delete_order_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A store with a node `name` for each name, as roots.
+    async fn store_with(names: &[&str]) -> Result<(SqliteStore, TempDir, Vec<String>)> {
+        let temp_dir = TempDir::new()?;
+        let store = SqliteStore::new(temp_dir.path().join("test.db")).await?;
+        let mut ids = Vec::new();
+        for name in names {
+            let node = store
+                .create_node(
+                    Node::new("text".to_string(), name.to_string(), serde_json::json!({})),
+                    None,
+                    None,
+                )
+                .await?;
+            ids.push(node.id);
+        }
+        Ok((store, temp_dir, ids))
+    }
+
+    /// Writes `has_child` edges with the given properties straight into the
+    /// table, as older databases and malformed data hold them.
+    async fn raw_has_child(
+        store: &SqliteStore,
+        edges: Vec<(String, String, &'static str)>,
+    ) -> Result<()> {
+        store
+            .with_transaction(move |tx| {
+                Box::pin(async move {
+                    for (parent, child, properties) in edges {
+                        tx.conn()
+                            .execute(
+                                "INSERT INTO relationship (id, in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
+                                 VALUES (?1, ?2, ?3, 'has_child', 'child_of', ?4, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                                libsql::params![
+                                    uuid::Uuid::new_v4().to_string(),
+                                    parent,
+                                    child,
+                                    properties
+                                ],
+                            )
+                            .await?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    fn contents(nodes: &[Node]) -> Vec<&str> {
+        nodes.iter().map(|n| n.content.as_str()).collect()
+    }
+
+    /// A child edge whose order is stored as a whole number (older databases
+    /// hold such edges) is ordered by it like any other, and the delete does
+    /// not fail reading it: the note first, then the child with no order,
+    /// then the others by order.
+    #[tokio::test]
+    async fn a_whole_number_sibling_order_is_read_and_ordered_by() -> Result<()> {
+        let (store, _t, ids) = store_with(&["note", "second", "first", "unordered"]).await?;
+        raw_has_child(
+            &store,
+            vec![
+                (ids[0].clone(), ids[1].clone(), r#"{"order":2}"#),
+                (ids[0].clone(), ids[2].clone(), r#"{"order":1}"#),
+                (ids[0].clone(), ids[3].clone(), "{}"),
+            ],
+        )
+        .await?;
+        let subtree = store.collect_subtree_ids(&ids[0]).await?;
+        let version = store.get_node(&ids[0]).await?.expect("note").version;
+        let outcome = store
+            .delete_subtree_atomic(
+                &ids[0],
+                version,
+                &subtree,
+                None,
+                None,
+                WriteContext::default(),
+            )
+            .await?
+            .expect("no version conflict");
+        let SubtreeDeleteOutcome::Deleted(deleted) = outcome else {
+            panic!("the subtree is deleted: {outcome:?}");
+        };
+        assert_eq!(contents(&deleted), ["note", "unordered", "first", "second"]);
+        Ok(())
+    }
+
+    /// A node with two parents in the delete set (a malformed pair of
+    /// `has_child` edges) comes after both, whichever is named first.
+    #[tokio::test]
+    async fn a_node_with_two_parents_comes_after_both() -> Result<()> {
+        let (store, _t, ids) = store_with(&["a", "b", "shared"]).await?;
+        raw_has_child(
+            &store,
+            vec![
+                (ids[0].clone(), ids[2].clone(), r#"{"order":1.0}"#),
+                (ids[1].clone(), ids[2].clone(), r#"{"order":1.0}"#),
+            ],
+        )
+        .await?;
+        let deleted = store
+            .bulk_delete(
+                &[ids[0].clone(), ids[2].clone(), ids[1].clone()],
+                None,
+                WriteContext::default(),
+            )
+            .await?;
+        assert_eq!(contents(&deleted), ["a", "b", "shared"]);
         Ok(())
     }
 }
