@@ -1,10 +1,13 @@
 <script lang="ts">
   /**
-   * Non-blocking "an update is available" banner. Renders only when the update
-   * store says a newer version exists and the user hasn't dismissed it. "Download"
-   * opens the location the update source named (the app ships no in-app installer —
-   * see `update-status.svelte.ts`) and is shown only when the source named one;
-   * "Later" is always shown, and dismissal is per-version.
+   * Non-blocking update banner, in one of three states (`updateStatus.banner`):
+   * - `available`: a newer version exists. "Download" opens the location the
+   *   update source named and is shown only when it named one.
+   * - `ready`: the app has downloaded an update it can install itself.
+   *   "Restart to update" applies it and relaunches.
+   * - `failed`: installing it failed. A short message, and "Download" as above.
+   * Nothing shows while the app downloads an update. "Later" is always shown,
+   * and dismissal is per version.
    */
   import { updateStatus } from '$lib/stores/update-status.svelte';
 
@@ -23,12 +26,27 @@
 {#if updateStatus.showBanner}
   <div class="update-banner" role="status" aria-live="polite">
     <span class="msg">
-      NodeSpace <strong>{updateStatus.latest}</strong> is available
-      <span class="cur">(you have {updateStatus.current})</span>
+      {#if updateStatus.banner === 'ready'}
+        NodeSpace <strong>{updateStatus.bannerVersion}</strong> is ready to install
+      {:else if updateStatus.banner === 'failed'}
+        NodeSpace <strong>{updateStatus.bannerVersion}</strong> could not be installed.
+        <span class="cur">Download it to install it yourself.</span>
+      {:else}
+        NodeSpace <strong>{updateStatus.bannerVersion}</strong> is available
+        <span class="cur">(you have {updateStatus.current})</span>
+      {/if}
     </span>
     <span class="actions">
-      {#if updateStatus.canDownload}
-        <button class="download" onclick={onDownload} disabled={downloading}>
+      {#if updateStatus.banner === 'ready'}
+        <button
+          class="primary"
+          onclick={() => updateStatus.restartToUpdate()}
+          disabled={updateStatus.restarting}
+        >
+          {updateStatus.restarting ? 'Restarting…' : 'Restart to update'}
+        </button>
+      {:else if updateStatus.canDownload}
+        <button class="primary" onclick={onDownload} disabled={downloading}>
           {downloading ? 'Opening…' : 'Download'}
         </button>
       {/if}
@@ -77,14 +95,14 @@
     cursor: pointer;
     border: 1px solid transparent;
   }
-  .download {
+  .primary {
     background: hsl(var(--primary));
     color: hsl(var(--primary-foreground));
   }
-  .download:hover:not(:disabled) {
+  .primary:hover:not(:disabled) {
     background: hsl(var(--primary-hover));
   }
-  .download:disabled {
+  .primary:disabled {
     opacity: 0.6;
     cursor: default;
   }

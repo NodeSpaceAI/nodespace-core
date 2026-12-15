@@ -129,3 +129,43 @@ describe('DiagnosticsSettings — version row', () => {
     expect(screen.queryByText('Development Build')).not.toBeInTheDocument();
   });
 });
+
+describe('DiagnosticsSettings — automatic updates toggle', () => {
+  afterEach(() => {
+    updateStatus.installerSupplied = false;
+    updateStatus.automatic = false;
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    settingsStore.appSettings = null;
+    mockInvoke.mockResolvedValue(false);
+  });
+
+  it('is not shown when the app supplies no installer', async () => {
+    updateStatus.installerSupplied = false;
+    render(DiagnosticsSettings);
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('windows_autorun_present'));
+    expect(screen.queryByRole('switch', { name: 'Automatic updates' })).not.toBeInTheDocument();
+  });
+
+  it('shows the saved setting when the app supplies an installer', async () => {
+    updateStatus.installerSupplied = true;
+    updateStatus.automatic = true;
+    render(DiagnosticsSettings);
+    const toggle = await screen.findByRole('switch', { name: 'Automatic updates' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('saves the setting when turned off', async () => {
+    updateStatus.installerSupplied = true;
+    updateStatus.automatic = true;
+    render(DiagnosticsSettings);
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Automatic updates' }));
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith('set_automatic_updates_command', { enabled: false })
+    );
+    await waitFor(() => expect(updateStatus.automatic).toBe(false));
+  });
+});

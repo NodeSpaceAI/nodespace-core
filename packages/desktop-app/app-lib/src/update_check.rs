@@ -1,6 +1,8 @@
 //! App update check — detect when a newer NodeSpace release is available.
 //!
-//! Detection only, no auto-update: the running version comes from Tauri's
+//! This module detects an update; installing one is
+//! [`update_install`](crate::update_install)'s, and happens only when an app
+//! crate supplies an installer. The running version comes from Tauri's
 //! `PackageInfo` (i.e. `tauri.conf.json`, the version the bundle actually ships
 //! as), the latest published version is read from the app's [`UpdateSource`],
 //! and the two are compared with semver semantics (so `0.10.0` correctly beats
@@ -26,7 +28,9 @@
 //! [`check_for_update_command`] Tauri command directly. The payload also names
 //! where to download the update ([`UpdateStatus::download_url`]), so the banner
 //! opens whatever location the source that found the update gave it; a source that
-//! names none leaves it `None` and the banner offers no download.
+//! names none leaves it `None` and the banner offers no download. A version
+//! endpoint may also name the update's package and its checksum
+//! ([`UpdateStatus::package`]), which an installer needs and the banner does not.
 
 use serde::Serialize;
 use std::time::Duration;
@@ -86,7 +90,11 @@ pub enum LatestVersionSource {
     },
     /// An endpoint that answers a GET with a JSON object whose `version`
     /// string is the latest version, as semver with or without a leading `v`,
-    /// for example `{"version": "v1.4.0"}`. Other fields are ignored.
+    /// for example `{"version": "v1.4.0"}`. It may also name the version's
+    /// package as `url` and that package's SHA-256 as `sha256`, both non-empty
+    /// strings, as in `{"version": "1.4.0", "url": "https://…/x.pkg",
+    /// "sha256": "ab12…"}`; the package is read only when both are present.
+    /// Other fields are ignored.
     VersionEndpoint {
         /// The endpoint's full URL.
         url: &'static str,
@@ -121,18 +129,48 @@ pub(crate) fn update_source_for_app<R: Runtime>(app: &AppHandle<R>) -> UpdateSou
         .map_or_else(builtin_update_source, |state| state.0.clone())
 }
 
+/// The package of a found update, as the update source named it: what an
+/// installer downloads and the checksum it must match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatePackage {
+    /// Where the package is downloaded from.
+    pub url: String,
+    /// The package's SHA-256, as the source wrote it (hex).
+    pub sha256: String,
+}
+
+/// What a source reported as its latest release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LatestRelease {
+    version: String,
+    package: Option<UpdatePackage>,
+}
+
+impl LatestRelease {
+    fn version_only(version: String) -> Self {
+        Self {
+            version,
+            package: None,
+        }
+    }
+}
+
 /// The outcome of an update check. `latest` is `None` when the check could not
 /// determine a published version (offline, timeout, no release, bad payload);
 /// `update_available` is only ever `true` when a version was fetched AND parses as
 /// strictly newer than the running version. `download_url` is where the source that
 /// found the update sends the user to get it; it is `None` when there is no update
-/// or the source names no location, and serializes as `null`.
+/// or the source names no location, and serializes as `null`. `package` is the
+/// found update's package when the source named one; it is for an installer and
+/// is not sent to the frontend.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UpdateStatus {
     pub current: String,
     pub latest: Option<String>,
     pub update_available: bool,
     pub download_url: Option<String>,
+    #[serde(skip)]
+    pub package: Option<UpdatePackage>,
 }
 
 impl UpdateStatus {
@@ -144,6 +182,7 @@ impl UpdateStatus {
             latest: None,
             update_available: false,
             download_url: None,
+            package: None,
         }
     }
 }
@@ -182,15 +221,21 @@ fn latest_tag_from_json(body: &str) -> Option<String> {
 }
 
 /// Compare the running version with what a source reported. An update carries the
-/// source's `download_url`; anything else (no version, garbage, equal or older)
-/// is [`UpdateStatus::no_update`] and carries none, even when the source has one.
-fn status_from(current: &str, latest: Option<String>, download_url: Option<&str>) -> UpdateStatus {
+/// source's `download_url` and the package the source named; anything else (no
+/// version, garbage, equal or older) is [`UpdateStatus::no_update`] and carries
+/// neither, even when the source has them.
+fn status_from(
+    current: &str,
+    latest: Option<LatestRelease>,
+    download_url: Option<&str>,
+) -> UpdateStatus {
     match latest {
-        Some(tag) if update_available(current, &tag) => UpdateStatus {
+        Some(release) if update_available(current, &release.version) => UpdateStatus {
             current: current.to_string(),
-            latest: Some(tag),
+            latest: Some(release.version),
             update_available: true,
             download_url: download_url.map(str::to_string),
+            package: release.package,
         },
         _ => UpdateStatus::no_update(current),
     }
@@ -216,12 +261,12 @@ pub async fn check_for_update_for_app<R: Runtime>(app: &AppHandle<R>) -> UpdateS
     status_from(&current, latest, source.download_url)
 }
 
-/// Read the latest version from `source`, swallowing every error to `None`.
-async fn fetch_latest_version(source: &LatestVersionSource) -> Option<String> {
+/// Read the latest release from `source`, swallowing every error to `None`.
+async fn fetch_latest_version(source: &LatestVersionSource) -> Option<LatestRelease> {
     match source {
-        LatestVersionSource::GitHubLatestRelease { repo } => {
-            fetch_github_latest_release(repo).await
-        }
+        LatestVersionSource::GitHubLatestRelease { repo } => fetch_github_latest_release(repo)
+            .await
+            .map(LatestRelease::version_only),
         LatestVersionSource::VersionEndpoint { url } => fetch_version_endpoint(url).await,
     }
 }
@@ -255,25 +300,35 @@ async fn fetch_github_latest_release(repo: &str) -> Option<String> {
     latest_tag_from_json(&body)
 }
 
-/// Extract the `version` from a version endpoint's body. Pure so the parsing is
-/// unit-tested without a live call. An endpoint answers `{ "version": "v0.1.0", … }`
-/// when it knows the latest version; any other body (an `{ "error": "…" }`
-/// document, an empty version, not JSON) yields `None`, so an endpoint that is
-/// unconfigured or failing simply means "no update known".
-fn version_from_endpoint_json(body: &str) -> Option<String> {
+/// Extract the latest release from a version endpoint's body. Pure so the
+/// parsing is unit-tested without a live call. An endpoint answers
+/// `{ "version": "v0.1.0", … }` when it knows the latest version; any other body
+/// (an `{ "error": "…" }` document, an empty version, not JSON) yields `None`, so
+/// an endpoint that is unconfigured or failing simply means "no update known".
+/// The release names a package when the body names
+/// both a non-empty `url` and a non-empty `sha256`. A body with only one of them
+/// names no package, so the update is offered through the banner alone.
+fn release_from_endpoint_json(body: &str) -> Option<LatestRelease> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    value
-        .get("version")?
-        .as_str()
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let version = text("version")?;
+    let package = text("url")
+        .zip(text("sha256"))
+        .map(|(url, sha256)| UpdatePackage { url, sha256 });
+    Some(LatestRelease { version, package })
 }
 
-/// Fetch the latest version from the version endpoint at `url`, swallowing every
+/// Fetch the latest release from the version endpoint at `url`, swallowing every
 /// error to `None` (offline, timeout, a non-success status, a malformed body).
 /// Kept separate from [`check_for_update_for_app`] so
-/// [`version_from_endpoint_json`] is testable without the network.
-async fn fetch_version_endpoint(url: &str) -> Option<String> {
+/// [`release_from_endpoint_json`] is testable without the network.
+async fn fetch_version_endpoint(url: &str) -> Option<LatestRelease> {
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .build()
@@ -289,20 +344,37 @@ async fn fetch_version_endpoint(url: &str) -> Option<String> {
         return None;
     }
     let body = resp.text().await.ok()?;
-    version_from_endpoint_json(&body)
+    release_from_endpoint_json(&body)
 }
 
 /// Tauri command: run an update check on demand (e.g. from a "check for updates"
 /// menu item or on mount), against the same update source as the startup check.
+/// Like the startup check, it hands a found update to the app's installer when
+/// automatic updates apply ([`crate::update_install::start_if_automatic`]); the
+/// frontend then reads the install's progress from
+/// [`crate::update_install::update_install_state_command`].
 /// Never errors — returns [`UpdateStatus`].
 #[tauri::command]
 pub async fn check_for_update_command(app: tauri::AppHandle) -> UpdateStatus {
-    check_for_update_for_app(&app).await
+    let status = check_for_update_for_app(&app).await;
+    crate::update_install::start_if_automatic(&app, &status);
+    status
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn version(v: &str) -> LatestRelease {
+        LatestRelease::version_only(v.to_string())
+    }
+
+    fn package() -> UpdatePackage {
+        UpdatePackage {
+            url: "https://example.test/x-0.3.0.pkg".to_string(),
+            sha256: "ab12".to_string(),
+        }
+    }
 
     #[test]
     fn semver_not_lexicographic() {
@@ -363,11 +435,18 @@ mod tests {
         // other fields are ignored.
         let body =
             r#"{"version":"v0.1.0","name":"Release v0.1.0","published_at":"2026-08-01T12:00:00Z"}"#;
-        assert_eq!(version_from_endpoint_json(body).as_deref(), Some("v0.1.0"));
+        assert_eq!(
+            release_from_endpoint_json(body)
+                .map(|r| r.version)
+                .as_deref(),
+            Some("v0.1.0")
+        );
         // And it feeds the same semver comparison as a GitHub release tag.
         assert!(update_available(
             "0.1.0",
-            &version_from_endpoint_json(r#"{"version":"0.2.0"}"#).unwrap()
+            &release_from_endpoint_json(r#"{"version":"0.2.0"}"#)
+                .unwrap()
+                .version
         ));
     }
 
@@ -375,11 +454,11 @@ mod tests {
     fn version_endpoint_error_body_yields_none() {
         // An unconfigured or failing endpoint answers `error`, not `version`.
         assert_eq!(
-            version_from_endpoint_json(r#"{"error":"release_detection_unconfigured"}"#),
+            release_from_endpoint_json(r#"{"error":"release_detection_unconfigured"}"#),
             None
         );
-        assert_eq!(version_from_endpoint_json(r#"{"version":""}"#), None);
-        assert_eq!(version_from_endpoint_json("not json"), None);
+        assert_eq!(release_from_endpoint_json(r#"{"version":""}"#), None);
+        assert_eq!(release_from_endpoint_json("not json"), None);
     }
 
     #[test]
@@ -427,7 +506,7 @@ mod tests {
     fn an_update_carries_its_sources_download_url() {
         let s = status_from(
             "0.2.0",
-            Some("v0.3.0".to_string()),
+            Some(version("v0.3.0")),
             Some("https://example.test/get"),
         );
         assert!(s.update_available);
@@ -440,7 +519,7 @@ mod tests {
         let url = Some("https://example.test/get");
         // Equal, older, garbage and absent versions are all "no update".
         for latest in [Some("0.2.0"), Some("0.1.0"), Some("latest"), None] {
-            let s = status_from("0.2.0", latest.map(str::to_string), url);
+            let s = status_from("0.2.0", latest.map(version), url);
             assert!(!s.update_available, "latest = {latest:?}");
             assert_eq!(s.download_url, None, "latest = {latest:?}");
         }
@@ -448,7 +527,7 @@ mod tests {
 
     #[test]
     fn an_update_from_a_source_without_a_download_url_has_none() {
-        let s = status_from("0.2.0", Some("0.3.0".to_string()), None);
+        let s = status_from("0.2.0", Some(version("0.3.0")), None);
         assert!(s.update_available);
         assert_eq!(s.download_url, None);
     }
@@ -459,7 +538,7 @@ mod tests {
         // null value must both mean "no download", but the shape stays fixed.
         let with = serde_json::to_value(status_from(
             "0.2.0",
-            Some("0.3.0".to_string()),
+            Some(version("0.3.0")),
             Some("https://example.test/get"),
         ))
         .unwrap();
@@ -467,5 +546,54 @@ mod tests {
 
         let without = serde_json::to_value(UpdateStatus::no_update("0.2.0")).unwrap();
         assert!(without.get("download_url").is_some_and(|v| v.is_null()));
+    }
+
+    #[test]
+    fn a_version_endpoint_names_the_package_with_both_url_and_sha256() {
+        let body =
+            r#"{"version":"0.3.0","url":"https://example.test/x-0.3.0.pkg","sha256":"ab12"}"#;
+        let release = release_from_endpoint_json(body).expect("a release");
+        assert_eq!(release.version, "0.3.0");
+        assert_eq!(release.package, Some(package()));
+    }
+
+    #[test]
+    fn a_version_endpoint_without_both_url_and_sha256_names_no_package() {
+        for body in [
+            r#"{"version":"0.3.0"}"#,
+            r#"{"version":"0.3.0","url":"https://example.test/x.pkg"}"#,
+            r#"{"version":"0.3.0","sha256":"ab12"}"#,
+            r#"{"version":"0.3.0","url":"","sha256":"ab12"}"#,
+            r#"{"version":"0.3.0","url":"https://example.test/x.pkg","sha256":""}"#,
+            r#"{"version":"0.3.0","url":7,"sha256":"ab12"}"#,
+        ] {
+            let release = release_from_endpoint_json(body).expect("a release");
+            assert_eq!(release.version, "0.3.0", "{body}");
+            assert_eq!(release.package, None, "{body}");
+        }
+    }
+
+    #[test]
+    fn an_update_carries_the_package_and_no_update_drops_it() {
+        let release = LatestRelease {
+            version: "0.3.0".to_string(),
+            package: Some(package()),
+        };
+        let found = status_from("0.2.0", Some(release.clone()), None);
+        assert_eq!(found.package, Some(package()));
+
+        let current = status_from("0.3.0", Some(release), None);
+        assert!(!current.update_available);
+        assert_eq!(current.package, None);
+    }
+
+    #[test]
+    fn the_package_is_not_sent_to_the_frontend() {
+        let release = LatestRelease {
+            version: "0.3.0".to_string(),
+            package: Some(package()),
+        };
+        let wire = serde_json::to_value(status_from("0.2.0", Some(release), None)).unwrap();
+        assert!(wire.get("package").is_none(), "{wire}");
     }
 }

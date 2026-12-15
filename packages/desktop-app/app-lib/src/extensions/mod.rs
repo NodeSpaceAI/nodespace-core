@@ -18,6 +18,7 @@
 //!
 //! An extension can also decide where the app's update check looks and what
 //! the update banner's Download button opens ([`AppExtensions::update_source`]),
+//! install the updates that check finds ([`AppExtensions::update_installer`]),
 //! and which daemon the app installs and starts
 //! ([`AppExtensions::daemon_profile`]). `run` installs that profile before it
 //! builds the app, so it is the one part of an extension `assemble` ignores.
@@ -35,9 +36,11 @@ use tauri::{AppHandle, Builder, Manager, Runtime};
 
 use crate::services::GrpcClient;
 use crate::update_check::{builtin_update_source, UpdateSourceState};
+use crate::update_install::UpdateInstallState;
 
 pub use crate::daemon_profile::DaemonProfile;
-pub use crate::update_check::{LatestVersionSource, UpdateSource};
+pub use crate::update_check::{LatestVersionSource, UpdatePackage, UpdateSource};
+pub use crate::update_install::{ProgressSink, StagedUpdate, UpdateInstaller, UpdateOffer};
 pub use tokio_util::sync::CancellationToken;
 pub use tonic::transport::Channel;
 
@@ -126,6 +129,7 @@ pub struct AppExtensions<R: Runtime = tauri::Wry> {
     daemon_ready: Vec<DaemonReadyTask<R>>,
     channel_rebuilt: Vec<ChannelRebuiltHook<R>>,
     update_source: Option<UpdateSource>,
+    update_installer: Option<Arc<dyn UpdateInstaller>>,
     daemon_profile: Option<DaemonProfile>,
 }
 
@@ -162,6 +166,7 @@ impl<R: Runtime> AppExtensions<R> {
             daemon_ready: Vec::new(),
             channel_rebuilt: Vec::new(),
             update_source: None,
+            update_installer: None,
             daemon_profile: None,
         }
     }
@@ -286,6 +291,31 @@ impl<R: Runtime> AppExtensions<R> {
         self
     }
 
+    /// Supplies the installer that installs the updates the update check finds.
+    /// If it is called more than once, the last call wins. Without it the app
+    /// installs nothing and the banner offers the download link, as core alone
+    /// does.
+    ///
+    /// * **Only for an update with a package.** The installer is handed an
+    ///   update only when the update source named its package: a
+    ///   [`LatestVersionSource::VersionEndpoint`] that answers `url` and
+    ///   `sha256` beside `version`. Any other update gets the download banner.
+    /// * **Only while automatic updates are on.** The person turns them off in
+    ///   Settings (they are on by default); off, the installer is not called and
+    ///   the banner offers the download link.
+    /// * **What core does around it.** Core stages a found update in the
+    ///   background ([`UpdateInstaller::stage`]), shows "Restart to update" once
+    ///   it is staged, calls [`UpdateInstaller::apply_and_restart`] when that is
+    ///   clicked and then quits the app, and calls
+    ///   [`UpdateInstaller::apply_on_quit`] when the app quits with an update
+    ///   staged. Any error is shown with the download link, and the app keeps
+    ///   running.
+    #[must_use]
+    pub fn update_installer(mut self, installer: impl UpdateInstaller) -> Self {
+        self.update_installer = Some(Arc::new(installer));
+        self
+    }
+
     /// Names the daemon this app installs, registers and starts, in place of
     /// the build's default profile, [`DaemonProfile::community`]. If it is
     /// called more than once, the last call wins.
@@ -360,7 +390,8 @@ impl<R: Runtime> Default for AppExtensions<R> {
 /// channel-rebuilt hooks where core's startup and channel recovery find them
 /// (`ExtensionHooks`, which is managed even when there are none). It also
 /// manages the update source every update check reads: the extension's, or
-/// core's built-in one when the extension sets none. Core's own plugins,
+/// core's built-in one when the extension sets none, and the extension's update
+/// installer, if any, with the install's state. Core's own plugins,
 /// commands and setup are applied by the desktop entry point, `run`, around
 /// this call.
 ///
@@ -415,6 +446,7 @@ pub fn assemble<R: Runtime>(mut builder: Builder<R>, extensions: AppExtensions<R
             .update_source
             .unwrap_or_else(builtin_update_source),
     ));
+    builder = builder.manage(UpdateInstallState::new(extensions.update_installer));
     builder.manage(ExtensionHooks {
         daemon_ready: Mutex::new(extensions.daemon_ready),
         channel_rebuilt: extensions.channel_rebuilt,

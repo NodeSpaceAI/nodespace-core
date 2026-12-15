@@ -24,6 +24,30 @@ pub struct AppPreferences {
 
     #[serde(default)]
     pub import_sources: ImportSourcePreferences,
+
+    #[serde(default)]
+    pub updates: UpdatePreferences,
+}
+
+/// How the app installs its updates.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UpdatePreferences {
+    /// Whether an update the app can install itself is downloaded in the
+    /// background and installed on restart or quit (default: on). It matters
+    /// only when the app crate supplies an installer (`update_install`); off,
+    /// the banner offers the download link instead.
+    #[serde(default = "default_true")]
+    pub automatic: bool,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Display-related user preferences
@@ -82,6 +106,18 @@ pub async fn load_preferences(app: &AppHandle) -> Result<AppPreferences, String>
         .map_err(|e| format!("Failed to read preferences: {}", e))?;
 
     serde_json::from_str(&contents).map_err(|e| format!("Failed to parse preferences: {}", e))
+}
+
+/// Whether automatic updates are on, read synchronously for the app's setup,
+/// which cannot await. A missing or unreadable preferences file means the
+/// default, on.
+pub fn automatic_updates_enabled(app: &AppHandle) -> bool {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join(PREF_FILE)).ok())
+        .and_then(|contents| serde_json::from_str::<AppPreferences>(&contents).ok())
+        .is_none_or(|prefs| prefs.updates.automatic)
 }
 
 /// Save preferences to config file

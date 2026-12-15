@@ -4,6 +4,7 @@
     import { settingsStore } from '$lib/stores/settings.svelte';
     import { updateStatus } from '$lib/stores/update-status.svelte';
     import { Button } from '$lib/components/ui/button';
+    import { Switch } from '$lib/components/ui/switch';
     import { createLogger } from '$lib/utils/logger';
 
     const log = createLogger('DiagnosticsSettings');
@@ -47,6 +48,22 @@
             <span class="text-muted-foreground text-xs font-medium uppercase tracking-widest">Version</span>
             <span class="text-foreground text-sm">{updateStatus.current || 'Unknown'}</span>
         </div>
+
+        {#if updateStatus.installerSupplied}
+            <div class="flex flex-col gap-1">
+                <span class="text-muted-foreground text-xs font-medium uppercase tracking-widest">Updates</span>
+                <div class="flex items-center justify-between gap-3">
+                    <span class="text-foreground text-sm">
+                        Download updates automatically and install them when NodeSpace restarts.
+                    </span>
+                    <Switch
+                        checked={updateStatus.automatic}
+                        onCheckedChange={(checked) => updateStatus.setAutomatic(checked)}
+                        aria-label="Automatic updates"
+                    />
+                </div>
+            </div>
+        {/if}
 
         <div class="flex flex-col gap-1">
             <span class="text-muted-foreground text-xs font-medium uppercase tracking-widest">Database Path</span>
