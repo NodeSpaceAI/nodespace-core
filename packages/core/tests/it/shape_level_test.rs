@@ -27,8 +27,9 @@ async fn created_database() -> Result<(TempDir, PathBuf)> {
     Ok((dir, path))
 }
 
-/// The database the newest earlier release made, copied into a new folder:
-/// the newest fixture in `shape-record/fixtures/` (`bun run upgrade:fixtures`).
+/// The database the newest release made that stored no level, copied into a
+/// new folder: the newest fixture of level 2 in `shape-record/fixtures/`
+/// (`bun run upgrade:fixtures`). A release from level 3 on records its level.
 fn newest_fixture() -> Result<(TempDir, PathBuf)> {
     use std::io::Read;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("shape-record/fixtures");
@@ -36,7 +37,7 @@ fn newest_fixture() -> Result<(TempDir, PathBuf)> {
         serde_json::from_slice(&std::fs::read(fixtures.join("manifest.json"))?)?;
     let file = manifest["fixtures"]
         .as_array()
-        .and_then(|f| f.last())
+        .and_then(|f| f.iter().rev().find(|x| x["level"] == 2))
         .and_then(|f| f["file"].as_str())
         .expect("a fixture")
         .to_string();

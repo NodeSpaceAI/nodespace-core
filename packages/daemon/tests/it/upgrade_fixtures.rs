@@ -526,7 +526,8 @@ async fn author_replies(db: &Path, replies: &[(&FixtureComment, &FixtureReply)])
 /// parent, keeping its content, times, version and authors.
 #[tokio::test]
 async fn each_reply_becomes_a_comment_replying_to_its_comment() {
-    for fixture in fixtures() {
+    // A release from level 3 on already writes replies as comments.
+    for fixture in fixtures().into_iter().filter(|f| f.level < 3) {
         let release = &fixture.release;
         let home = Home::with(&fixture);
         let replies: Vec<(&FixtureComment, &FixtureReply)> = fixture
@@ -705,8 +706,10 @@ async fn assert_content_as_made(home: &Home, fixture: &Fixture) -> State {
 async fn assert_as_made(home: &Home, fixture: &Fixture) {
     let state = assert_content_as_made(home, fixture).await;
     assert_eq!(state.hash, fixture.hash);
+    // A release before level 3 stored no level; a later one stored its own.
+    let stored = (fixture.level >= 3).then(|| (fixture.level, fixture.hash.clone()));
     assert_eq!(
-        state.stored, None,
+        state.stored, stored,
         "the level row of the upgrade went with it"
     );
 }

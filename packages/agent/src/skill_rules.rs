@@ -947,6 +947,7 @@ pub const PROCEDURE_RULES: &[ProcedureRule] = &[
     procedure_rule!("decision-task-find"),
     procedure_rule!("decision-accept"),
     procedure_rule!("decision-link"),
+    procedure_rule!("decision-shapes"),
     procedure_rule!("decision-supersede"),
     // Asking the User
     procedure_rule!("ask-look-up"),

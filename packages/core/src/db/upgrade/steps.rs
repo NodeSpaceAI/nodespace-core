@@ -40,19 +40,32 @@ pub struct Step {
 
 /// The steps this build carries, by level. Empty while the floor is the
 /// build's own level.
-pub const STEPS: &[Step] = &[Step {
-    level: 3,
-    entries: &[
-        "skill-replaces-within-scope",
-        "replies-are-comments",
-        "task-needs-input-status",
-        "acp-chat-project-link",
-        "acp-chat-task-link",
-        "terminal-chat-wrote-link",
-        "capture-is-one-setting",
-    ],
-    run: level_three,
-}];
+pub const STEPS: &[Step] = &[
+    Step {
+        level: 3,
+        entries: &[
+            "skill-replaces-within-scope",
+            "replies-are-comments",
+            "task-needs-input-status",
+            "acp-chat-project-link",
+            "acp-chat-task-link",
+            "terminal-chat-wrote-link",
+            "capture-is-one-setting",
+        ],
+        run: level_three,
+    },
+    Step {
+        level: 4,
+        entries: &["decision-shapes-design-pages"],
+        run: level_four,
+    },
+];
+
+/// Level 4: the `decision` schema declares `shapes`, the link from a decision
+/// to each design page it shapes.
+fn level_four(conn: &libsql::Connection) -> StepFuture<'_> {
+    Box::pin(async move { declare_schema_relationship(conn, "decision", "shapes").await })
+}
 
 /// Level 3: the seven `migrate` changes the release after 0.3.17 ships, one
 /// after the other in the step's transaction.
@@ -62,9 +75,10 @@ fn level_three(conn: &libsql::Connection) -> StepFuture<'_> {
         let replies = replies_become_comments(conn).await?;
         let needs_input = add_task_needs_input(conn).await?;
         let acp_project =
-            declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_PROJECT).await?;
-        let acp_task = declare_chat_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_TASK).await?;
-        let terminal_wrote = declare_chat_relationship(conn, "ai-chat-pty", AI_CHAT_WROTE).await?;
+            declare_schema_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_PROJECT).await?;
+        let acp_task = declare_schema_relationship(conn, "ai-chat-acp", AI_CHAT_ACP_TASK).await?;
+        let terminal_wrote =
+            declare_schema_relationship(conn, "ai-chat-pty", AI_CHAT_WROTE).await?;
         let capture = capture_is_one_setting(conn).await?;
         Ok(declared + replies + needs_input + acp_project + acp_task + terminal_wrote + capture)
     })
@@ -222,10 +236,10 @@ async fn capture_field_in_stored_schema(conn: &libsql::Connection, now: &str) ->
     Ok(1)
 }
 
-/// Level 3: declare `relationship_name` (the ACP chat's `project` or `task`,
-/// the terminal chat's `wrote`) on the stored chat schema `schema_id`. No chat
-/// holds such an edge yet, so no other row changes.
-async fn declare_chat_relationship(
+/// Declare `relationship_name` (the ACP chat's `project` or `task`, the
+/// terminal chat's `wrote`, the decision's `shapes`) on the stored core schema
+/// `schema_id`. No node holds such an edge yet, so no other row changes.
+async fn declare_schema_relationship(
     conn: &libsql::Connection,
     schema_id: &str,
     relationship_name: &str,

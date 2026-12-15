@@ -105,6 +105,59 @@
           ]
         }
       ]
+    },
+    {
+      "release": "0.3.18",
+      "level": 3,
+      "hash": "1df954de586ad88e46d566bab9f3fc1de7e4f33cb836c8c4ec14ee1e725538af",
+      "file": "0.3.18.sqlite.gz",
+      "nodes": [
+        {
+          "id": "5097737b-1ab5-4a92-85ef-98bcb2c0321a",
+          "nodeType": "text",
+          "content": "Upgrade fixture page"
+        },
+        {
+          "id": "7b7e0d05-1402-4630-a0c9-cf3009d15031",
+          "nodeType": "text",
+          "content": "A first child of the page",
+          "parent": "5097737b-1ab5-4a92-85ef-98bcb2c0321a"
+        },
+        {
+          "id": "114f824a-1aeb-4a62-9f84-9a5f61ac3005",
+          "nodeType": "text",
+          "content": "A second child, with a [link](https://example.com)",
+          "parent": "5097737b-1ab5-4a92-85ef-98bcb2c0321a"
+        },
+        {
+          "id": "8d3384b1-399a-4b24-9c7f-771632535b13",
+          "nodeType": "task",
+          "content": "An upgrade fixture task",
+          "status": "in_progress"
+        }
+      ],
+      "editedSeed": {
+        "id": "3e9a7c14-5d28-4b61-8f0c-6a2d9e4b7c1a",
+        "nodeType": "skill",
+        "content": "A built-in skill the person rewrote"
+      },
+      "comments": [
+        {
+          "id": "5badd5ec-3a17-44c6-a303-61cdc4d73bce",
+          "on": "5097737b-1ab5-4a92-85ef-98bcb2c0321a",
+          "content": "A comment on the page",
+          "replies": [
+            {
+              "id": "c76ceee0-90a8-42a1-8aa4-be9e29a45bde",
+              "content": "A first reply"
+            },
+            {
+              "id": "c0a35498-1a16-43c4-b574-2e611b049fa8",
+              "content": "A second reply"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

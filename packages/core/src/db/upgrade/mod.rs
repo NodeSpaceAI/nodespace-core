@@ -1658,10 +1658,10 @@ mod tests {
         assert!(Path::new(&upgrade.backup_path).exists());
     }
 
-    /// The newest fixture database, made by the newest earlier release
-    /// (`bun run upgrade:fixtures`), copied to `dir`, with the manifest
-    /// entry that describes it.
-    fn newest_fixture(dir: &tempfile::TempDir) -> (PathBuf, serde_json::Value) {
+    /// The newest fixture database below `level`, made by the newest earlier
+    /// release at a lower level (`bun run upgrade:fixtures`), copied to
+    /// `dir`, with the manifest entry that describes it.
+    fn fixture_below(dir: &tempfile::TempDir, level: u64) -> (PathBuf, serde_json::Value) {
         use std::io::Read;
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("shape-record/fixtures");
         let manifest: serde_json::Value = serde_json::from_slice(
@@ -1670,7 +1670,7 @@ mod tests {
         .unwrap();
         let fixture = manifest["fixtures"]
             .as_array()
-            .and_then(|f| f.last())
+            .and_then(|f| f.iter().rev().find(|x| x["level"].as_u64() < Some(level)))
             .expect("a fixture")
             .clone();
         let gz = std::fs::File::open(fixtures.join(fixture["file"].as_str().unwrap())).unwrap();
@@ -1691,7 +1691,7 @@ mod tests {
     #[tokio::test]
     async fn step_three_upgrades_the_database_a_level_two_release_made() {
         let dir = tempfile::tempdir().unwrap();
-        let (path, fixture) = newest_fixture(&dir);
+        let (path, fixture) = fixture_below(&dir, 3);
         assert_eq!(fixture["level"], 2);
         assert_eq!(hash_of(&path).await, fixture["hash"].as_str().unwrap());
         let skill_before = schema_version(&path, "skill").await;
@@ -1702,7 +1702,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the database is upgraded");
-        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!((upgrade.from, upgrade.to), (2, 4));
         assert_eq!(
             hash_of(&path).await,
             crate::db::shape_level::build_hash().unwrap()
@@ -1765,7 +1765,7 @@ mod tests {
     #[tokio::test]
     async fn step_three_moves_a_comments_other_children_to_the_root() {
         let dir = tempfile::tempdir().unwrap();
-        let (path, fixture) = newest_fixture(&dir);
+        let (path, fixture) = fixture_below(&dir, 3);
         let comment = fixture["comments"][0]["id"].as_str().unwrap().to_string();
         let nodes = fixture["nodes"].as_array().unwrap();
         let (first, second) = (
@@ -1794,7 +1794,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the database is upgraded");
-        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!((upgrade.from, upgrade.to), (2, 4));
 
         let conn = connect(&path).await;
         let parent_of = |id: String| {
@@ -1846,7 +1846,7 @@ mod tests {
     #[tokio::test]
     async fn step_three_adds_needs_input_preserving_user_values_and_deduplicating() {
         let dir = tempfile::tempdir().unwrap();
-        let (path, _fixture) = newest_fixture(&dir);
+        let (path, _fixture) = fixture_below(&dir, 3);
         {
             let conn = connect(&path).await;
             let raw: String = conn
@@ -1888,7 +1888,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the database is upgraded");
-        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!((upgrade.from, upgrade.to), (2, 4));
 
         let conn = connect(&path).await;
         let task_raw: String = conn
@@ -1996,7 +1996,7 @@ mod tests {
         };
 
         let dir = tempfile::tempdir().unwrap();
-        let (path, _fixture) = newest_fixture(&dir);
+        let (path, _fixture) = fixture_below(&dir, 3);
         let version_before = schema_version(&path, "ai-chat-acp").await;
 
         {
@@ -2026,7 +2026,7 @@ mod tests {
             .await
             .unwrap()
             .expect("the database is upgraded");
-        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!((upgrade.from, upgrade.to), (2, 4));
 
         let version_after = schema_version(&path, "ai-chat-acp").await;
         assert!(
@@ -2109,6 +2109,74 @@ mod tests {
             version_after,
             "running step 3 a second time must not raise ai-chat-acp version again"
         );
+    }
+
+    /// Upgrade step 4 declares `shapes` on the stored `decision` schema, from
+    /// a database the level 3 release made, and raises that schema node's
+    /// version; a second run adds nothing.
+    #[tokio::test]
+    async fn step_four_declares_decision_shapes() {
+        use crate::models::schema::{
+            RelationshipCardinality, RelationshipDirection, SchemaRelationship,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let (path, fixture) = fixture_below(&dir, 4);
+        assert_eq!(fixture["level"], 3);
+        let version_before = schema_version(&path, "decision").await;
+        assert_eq!(shapes_declarations(&connect(&path).await).await.len(), 0);
+
+        let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+        let upgrade = upgrade_if_needed(&path, &settings)
+            .await
+            .unwrap()
+            .expect("the database is upgraded");
+        assert_eq!((upgrade.from, upgrade.to), (3, 4));
+
+        let version_after = schema_version(&path, "decision").await;
+        assert!(version_after > version_before);
+        let conn = connect(&path).await;
+        let declarations = shapes_declarations(&conn).await;
+        assert_eq!(declarations.len(), 1);
+        let (out_node, reverse, props_raw) = &declarations[0];
+        assert_eq!(out_node, "text");
+        assert_eq!(reverse, "shaped_by");
+        let rel: SchemaRelationship = serde_json::from_str(props_raw).unwrap();
+        assert_eq!(rel.target_type.as_deref(), Some("text"));
+        assert_eq!(rel.direction, RelationshipDirection::Out);
+        assert_eq!(rel.cardinality, RelationshipCardinality::Many);
+        assert_eq!(rel.reverse_cardinality, RelationshipCardinality::Many);
+
+        let step = STEPS.iter().find(|s| s.level == 4).unwrap();
+        let tx = conn.transaction().await.unwrap();
+        assert_eq!(
+            (step.run)(&tx).await.unwrap(),
+            0,
+            "step 4 is safe to run twice"
+        );
+        tx.commit().await.unwrap();
+        assert_eq!(shapes_declarations(&conn).await.len(), 1);
+        assert_eq!(schema_version(&path, "decision").await, version_after);
+    }
+
+    async fn shapes_declarations(conn: &libsql::Connection) -> Vec<(String, String, String)> {
+        let mut rows = conn
+            .query(
+                "SELECT out_node, reverse_relationship_type, properties FROM relationship \
+                 WHERE in_node = 'decision' AND relationship_type = 'shapes'",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            found.push((
+                row.get(0).unwrap(),
+                row.get(1).unwrap(),
+                row.get(2).unwrap(),
+            ));
+        }
+        found
     }
 
     async fn title_of(conn: &libsql::Connection, id: &str) -> Option<String> {

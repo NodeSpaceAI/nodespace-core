@@ -980,14 +980,24 @@ pub fn get_core_schemas() -> Vec<SchemaNode> {
                  once built or a rule in force; superseded once a newer decision replaces it, \
                  which locks it.",
             )],
-            relationships: vec![relationship(
-                "supersedes",
-                CoreNodeType::Decision,
-                RelationshipCardinality::Many,
-                "superseded_by",
-                RelationshipCardinality::Many,
-                "The decisions this one replaces",
-            )],
+            relationships: vec![
+                relationship(
+                    "supersedes",
+                    CoreNodeType::Decision,
+                    RelationshipCardinality::Many,
+                    "superseded_by",
+                    RelationshipCardinality::Many,
+                    "The decisions this one replaces",
+                ),
+                relationship(
+                    "shapes",
+                    CoreNodeType::Text,
+                    RelationshipCardinality::Many,
+                    "shaped_by",
+                    RelationshipCardinality::Many,
+                    "The design pages this decision shapes",
+                ),
+            ],
             title_template: None,
             properties_header_summary_template: None,
             context_paths: Vec::new(),
@@ -3648,6 +3658,7 @@ mod tests {
                 "superseded_by",
                 Many,
             ),
+            ("decision", "shapes", "text", Many, "shaped_by", Many),
         ] {
             let schema = schemas
                 .iter()
@@ -3683,7 +3694,7 @@ mod tests {
         assert_eq!(count("spec"), 2);
         assert_eq!(count("task"), 4);
         assert_eq!(count("issue"), 1);
-        assert_eq!(count("decision"), 1);
+        assert_eq!(count("decision"), 2);
     }
 
     /// ADR-098: the development fields are the subtypes', all optional, and
