@@ -26,6 +26,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+/// The key under which `create_node` and `update_node` return the skills
+/// closest to a skill they saved. The agent loop reads it to tell the user.
+pub const SKILL_COMPARISON_KEY: &str = "skill_comparison";
+
 /// Shared handle to the embedding service.
 ///
 /// The embedding model loads in a background task after daemon startup, so the
@@ -6363,6 +6367,13 @@ impl GraphToolExecutor {
             }
         }
 
+        if let Some(comparison) = self.skill_comparison_json(&ns, None, &output.node_id).await {
+            result
+                .as_object_mut()
+                .expect("literal is an object")
+                .insert(SKILL_COMPARISON_KEY.into(), comparison);
+        }
+
         let result = with_stored_as_note(result, &node_type, &stored_as, false);
         Ok(ok_result(tool_call_id, "create_node", result))
     }
@@ -6557,6 +6568,13 @@ impl GraphToolExecutor {
             return Ok(ok_result(tool_call_id, "update_node", result));
         }
 
+        // What a skill was found by before this write, to tell whether the
+        // write changed it.
+        let skill_before = match ns.get_node(&input.node_id).await {
+            Ok(Some(node)) if CoreNodeType::Skill.is_exactly(&node.node_type) => Some(node),
+            _ => None,
+        };
+
         let output = node_ops::update_node(&ns, input)
             .await
             .map_err(|e| ops_error_to_tool(e, "update_node"))?;
@@ -6591,6 +6609,18 @@ impl GraphToolExecutor {
                      exactly as it was."
                 ),
             );
+        }
+
+        if let Some(before) = &skill_before {
+            if let Some(comparison) = self
+                .skill_comparison_json(&ns, Some(before), &output.node_id)
+                .await
+            {
+                result
+                    .as_object_mut()
+                    .expect("literal is an object")
+                    .insert(SKILL_COMPARISON_KEY.into(), comparison);
+            }
         }
 
         let result = match &node_type {
@@ -8383,6 +8413,46 @@ impl GraphToolExecutor {
                     .map(|value| value.value.clone())
                     .collect()
             }))
+    }
+
+    /// The skills closest to a skill this call just saved, as the result
+    /// carries them, or `None` when the call saved no skill or changed nothing
+    /// a skill is found by (its name, `use_for` or `not_for`).
+    ///
+    /// `before` is the skill as it was before an update, and `None` for a
+    /// create. The comparison never fails the save: a model that is not loaded
+    /// comes back as `{"unavailable": <reason>}`.
+    async fn skill_comparison_json(
+        &self,
+        ns: &NodeService,
+        before: Option<&nodespace_core::models::Node>,
+        saved_id: &str,
+    ) -> Option<Value> {
+        use nodespace_core::ops::skill_ops::{self, SkillComparison};
+        let after = ns.get_node(saved_id).await.ok().flatten()?;
+        if !CoreNodeType::Skill.is_exactly(&after.node_type) {
+            return None;
+        }
+        if before.is_some_and(|b| !skill_ops::skill_text_changed(b, &after)) {
+            return None;
+        }
+        let embedding_service = self.embedding_service.read().await.clone();
+        let comparison = skill_ops::closest_skills(embedding_service.as_deref(), ns, &after).await;
+        Some(match comparison {
+            SkillComparison::Compared(closest) => json!({
+                "closest": closest
+                    .iter()
+                    .map(|c| json!({
+                        "id": node_uri(&c.id),
+                        "name": c.name,
+                        "similarity": c.similarity,
+                        "use_for": c.use_for,
+                        "not_for": c.not_for,
+                    }))
+                    .collect::<Vec<_>>(),
+            }),
+            SkillComparison::Unavailable(reason) => json!({ "unavailable": reason }),
+        })
     }
 
     /// Read the current embedding service from the shared handle.
@@ -13028,6 +13098,65 @@ mod tests {
             assert!(!result.is_error);
             assert_eq!(result.result["property_count"], json!(0));
             assert_eq!(result.result["content_only"], json!(true));
+        }
+
+        /// Saving a skill returns its closest skills under `skill_comparison`, a
+        /// save that changes nothing a skill is found by returns none, and a
+        /// node that is no skill never does. With no embedding model loaded the
+        /// save goes through and the result says the comparison could not run.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn saving_a_skill_returns_its_comparison() {
+            let (ns, _tmp) = make_test_service().await;
+            let executor = plain_executor(ns);
+
+            let created = executor
+                .execute(
+                    "create_node",
+                    json!({
+                        "node_type": "skill",
+                        "content": "Plan a trip",
+                        "field_values": {"use_for": "Planning a holiday"}
+                    }),
+                )
+                .await
+                .unwrap();
+            assert!(!created.is_error, "{:?}", created.result);
+            assert_eq!(
+                created.result[SKILL_COMPARISON_KEY]["unavailable"],
+                json!("the embedding model is not loaded")
+            );
+            let id = created.result["id"].as_str().unwrap().to_string();
+
+            let text_changed = executor
+                .execute(
+                    "update_node",
+                    json!({"id": id, "field_values": {"use_for": "Planning a long holiday"}}),
+                )
+                .await
+                .unwrap();
+            assert!(!text_changed.is_error, "{:?}", text_changed.result);
+            assert!(text_changed.result.get(SKILL_COMPARISON_KEY).is_some());
+
+            let unchanged = executor
+                .execute(
+                    "update_node",
+                    json!({"id": id, "field_values": {"use_for": "Planning a long holiday"}}),
+                )
+                .await
+                .unwrap();
+            assert!(
+                unchanged.result.get(SKILL_COMPARISON_KEY).is_none(),
+                "an update that changes nothing a skill is found by returns no list"
+            );
+
+            let note = executor
+                .execute(
+                    "create_node",
+                    json!({"content": "A note", "node_type": "text"}),
+                )
+                .await
+                .unwrap();
+            assert!(note.result.get(SKILL_COMPARISON_KEY).is_none());
         }
 
         /// A create_node call that leaves out one of its two required arguments is

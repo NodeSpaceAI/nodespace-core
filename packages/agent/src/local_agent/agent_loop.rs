@@ -3155,6 +3155,69 @@ fn field_added_backstop(session: &mut AgentSession, result: &mut AgentTurnResult
     result.response = message;
 }
 
+/// The skills close to a skill the turn saved are shown to the user by text
+/// built here from the save's result, whatever the model replied: the model may
+/// not judge a clash between skills well, and the user settles it. Added after
+/// the reply, never in place of it, and only for a save that returned a list
+/// (see `SKILL_COMPARISON_KEY`). It is advisory and changes nothing.
+fn skill_comparison_backstop(session: &mut AgentSession, result: &mut AgentTurnResult) {
+    if result.clarify.is_some() {
+        return;
+    }
+    let mut notices: Vec<String> = Vec::new();
+    for record in result.tool_calls_made.iter().filter(|r| {
+        matches!(r.name.as_str(), "create_node" | "update_node")
+            && super::deletion_confirmation::landed_write(r)
+    }) {
+        if let Some(notice) = skill_comparison_notice(record) {
+            if !notices.contains(&notice) {
+                notices.push(notice);
+            }
+        }
+    }
+    if notices.is_empty() {
+        return;
+    }
+    let notice = notices.join("\n\n");
+    let message = if result.response.trim().is_empty() {
+        notice
+    } else {
+        format!("{}\n\n{notice}", result.response)
+    };
+    replace_turn_reply(session, &message);
+    result.response = message;
+}
+
+/// The notice for one save's `skill_comparison`: each close skill by name as a
+/// link, with what it is for. `None` for a save that returned no comparison or
+/// found no close skill. A comparison that could not run says so.
+fn skill_comparison_notice(record: &ToolExecutionRecord) -> Option<String> {
+    let comparison = record.result.get(super::tools::SKILL_COMPARISON_KEY)?;
+    if let Some(reason) = comparison.get("unavailable").and_then(|v| v.as_str()) {
+        return Some(format!(
+            "The skills close to this one could not be compared: {reason}."
+        ));
+    }
+    let lines: Vec<String> = comparison
+        .get("closest")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| {
+            let id = c.get("id")?.as_str()?;
+            let name = c.get("name")?.as_str()?;
+            let use_for = c.get("use_for").and_then(|v| v.as_str()).unwrap_or("");
+            Some(format!("- [{name}]({id}): {use_for}"))
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "These skills are closest to the one just saved. Check that none takes the requests it is for:\n{}",
+        lines.join("\n")
+    ))
+}
+
 /// What one `update_schema` that added fields did, from its arguments: the type
 /// and the fields, each only when it is a plain identifier. `None` for a call
 /// that added no field, or whose type is not a plain name.
@@ -4336,6 +4399,7 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
         // follows what the user is asked.
         undeclared_refusal_backstop(session, &mut result, &model_reply);
         field_added_backstop(session, &mut result);
+        skill_comparison_backstop(session, &mut result);
         // Recorded after the guards above, which can turn a reply into a
         // question: the outcome is what the user was finally shown.
         session.prior_turns.push(PriorTurn {
@@ -13704,6 +13768,71 @@ mod tests {
             Some(result.response.as_str()),
             "the history carries what the user was shown"
         );
+    }
+
+    fn skill_save_record(name: &str, result: serde_json::Value) -> ToolExecutionRecord {
+        ToolExecutionRecord {
+            tool_call_id: "tc".into(),
+            name: name.into(),
+            args: json!({"node_type": "skill", "content": "Plan a trip"}),
+            result,
+            is_error: false,
+            duration_ms: 0,
+        }
+    }
+
+    /// A save that returned close skills shows them to the user after the
+    /// model's reply, each by name as a link, whatever the model said.
+    #[test]
+    fn a_skill_save_shows_its_close_skills_to_the_user() {
+        let mut session = new_session();
+        let mut result = turn_with(
+            vec![skill_save_record(
+                "create_node",
+                json!({"id": "nodespace://a", "skill_comparison": {"closest": [
+                    {"id": "nodespace://b", "name": "Book travel", "similarity": 0.8,
+                     "use_for": "Booking flights", "not_for": null}
+                ]}}),
+            )],
+            "Saved the skill.",
+        );
+        skill_comparison_backstop(&mut session, &mut result);
+        assert!(result.response.starts_with("Saved the skill.\n\n"));
+        assert!(result
+            .response
+            .contains("- [Book travel](nodespace://b): Booking flights"));
+        assert_eq!(
+            session.messages.last().map(|m| m.content.as_str()),
+            Some(result.response.as_str())
+        );
+    }
+
+    /// A comparison that could not run is said so; a save that returned none,
+    /// or no close skill, adds nothing.
+    #[test]
+    fn a_skill_save_without_a_list_adds_nothing_and_an_unavailable_one_says_so() {
+        let mut session = new_session();
+        let mut none = turn_with(
+            vec![
+                skill_save_record("update_node", json!({"id": "nodespace://a"})),
+                skill_save_record("update_node", json!({"skill_comparison": {"closest": []}})),
+            ],
+            "Done.",
+        );
+        skill_comparison_backstop(&mut session, &mut none);
+        assert_eq!(none.response, "Done.");
+
+        let mut unavailable = turn_with(
+            vec![skill_save_record(
+                "update_node",
+                json!({"skill_comparison": {"unavailable": "the embedding model is not loaded"}}),
+            )],
+            "Done.",
+        );
+        skill_comparison_backstop(&mut session, &mut unavailable);
+        assert!(unavailable
+            .response
+            .contains("could not be compared: the embedding model is not loaded"));
     }
 
     /// The sentence is added by the turn itself, not only by the function: a
