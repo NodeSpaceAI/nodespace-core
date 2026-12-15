@@ -1200,7 +1200,10 @@ fn handle_run_event<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>, event: 
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Ready => {
             let app = app_handle.clone();
-            terminate_hook::install(std::sync::Arc::new(move || quit_if_window_open(&app)));
+            terminate_hook::install(std::sync::Arc::new(move || {
+                update_install::note_quit_reason(&app, update_install::QuitReason::System);
+                quit_if_window_open(&app)
+            }));
         }
         tauri::RunEvent::ExitRequested { code, .. } => {
             tracing::info!(
@@ -1369,9 +1372,10 @@ pub(crate) fn graceful_shutdown<R: tauri::Runtime>(app_handle: &tauri::AppHandle
 
     shutdown_token.cancel();
 
-    // A staged update is applied as the app quits (`update_install`); the
-    // installer starts what outlives this process and returns.
-    update_install::apply_on_quit(app_handle);
+    // Cancel an update download, and apply a staged update (`update_install`).
+    // The window has flushed and closed by now; the installer starts what
+    // outlives this process and returns, within a bound.
+    update_install::on_quit(app_handle);
 
     #[cfg(unix)]
     if let Some(pid_file) = app_handle.try_state::<daemon_setup::UiPidFile>() {
@@ -1540,6 +1544,7 @@ async fn listen_for_quit_signal<R: tauri::Runtime>(app_handle: tauri::AppHandle<
     // for afterward.
     sigterm.recv().await;
     tracing::info!("SIGTERM received (Tray Quit) — closing window");
+    update_install::note_quit_reason(&app_handle, update_install::QuitReason::Signal);
     initiate_app_quit(&app_handle);
 }
 
@@ -1734,9 +1739,9 @@ mod quit_wiring_tests {
         // very test's own source -- which contains the literal string being
         // asserted for as part of its own `.contains(...)` call -- making
         // the assertion pass even if the real call in the function body
-        // were deleted. 800 bytes comfortably covers the whole function
-        // (it's ~20 lines) without reaching that far.
-        let window = &source[start..(start + 800).min(source.len())];
+        // were deleted. 1000 bytes covers the whole function (about 20
+        // lines) without reaching that far.
+        let window = &source[start..(start + 1000).min(source.len())];
 
         assert!(
             window.contains("initiate_app_quit(&app_handle)"),

@@ -40,7 +40,9 @@ use crate::update_install::UpdateInstallState;
 
 pub use crate::daemon_profile::DaemonProfile;
 pub use crate::update_check::{LatestVersionSource, UpdatePackage, UpdateSource};
-pub use crate::update_install::{ProgressSink, StagedUpdate, UpdateInstaller, UpdateOffer};
+pub use crate::update_install::{
+    ProgressSink, QuitReason, StagedUpdate, UpdateInstaller, UpdateOffer, APPLY_ON_QUIT_TIMEOUT,
+};
 pub use tokio_util::sync::CancellationToken;
 pub use tonic::transport::Channel;
 
@@ -304,12 +306,19 @@ impl<R: Runtime> AppExtensions<R> {
     ///   Settings (they are on by default); off, the installer is not called and
     ///   the banner offers the download link.
     /// * **What core does around it.** Core stages a found update in the
-    ///   background ([`UpdateInstaller::stage`]), shows "Restart to update" once
-    ///   it is staged, calls [`UpdateInstaller::apply_and_restart`] when that is
-    ///   clicked and then quits the app, and calls
-    ///   [`UpdateInstaller::apply_on_quit`] when the app quits with an update
-    ///   staged. Any error is shown with the download link, and the app keeps
-    ///   running.
+    ///   background ([`UpdateInstaller::stage`]) and cancels that when
+    ///   automatic updates are turned off or the app quits. It shows "Restart
+    ///   to update" once the update is staged, and when that is clicked it
+    ///   flushes pending writes, calls [`UpdateInstaller::apply_and_restart`]
+    ///   and then quits the app. When the app quits with an update staged it
+    ///   calls [`UpdateInstaller::apply_on_quit`] with the [`QuitReason`],
+    ///   waiting at most [`APPLY_ON_QUIT_TIMEOUT`]. A newer update staged in
+    ///   place of an older one gets the older one
+    ///   [`UpdateInstaller::discard`]ed. Any error is shown with the download
+    ///   link, and the app keeps running.
+    /// * **The daemon stays up.** No installer method may stop or restart the
+    ///   daemon; the app still writes through it until it exits. See
+    ///   [`UpdateInstaller`].
     #[must_use]
     pub fn update_installer(mut self, installer: impl UpdateInstaller) -> Self {
         self.update_installer = Some(Arc::new(installer));

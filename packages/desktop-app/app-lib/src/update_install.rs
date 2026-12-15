@@ -9,17 +9,22 @@
 //!
 //! 1. **Stage.** The installer downloads and checks the package in the
 //!    background ([`UpdateInstaller::stage`]), reporting progress on
-//!    [`UPDATE_PROGRESS_EVENT`]. The banner stays hidden meanwhile.
+//!    [`UPDATE_PROGRESS_EVENT`]. The banner stays hidden meanwhile. Turning
+//!    automatic updates off, or quitting, cancels the download.
 //! 2. **Ready.** Once staged, [`UPDATE_READY_EVENT`] fires and the banner offers
-//!    "Restart to update".
-//! 3. **Apply.** Clicking it runs [`apply_update_command`], which asks the
-//!    installer to apply the update and relaunch
-//!    ([`UpdateInstaller::apply_and_restart`]) and then quits through the app's
-//!    normal quit path, so pending writes are flushed first. Quitting with an
-//!    update ready applies it without a relaunch ([`UpdateInstaller::apply_on_quit`]).
+//!    "Restart to update". A newer version found later is staged in its place;
+//!    the older one is kept until the newer one is ready, and then discarded
+//!    ([`UpdateInstaller::discard`]).
+//! 3. **Apply.** The banner flushes pending writes, then runs
+//!    [`apply_update_command`], which asks the installer to apply the update and
+//!    relaunch ([`UpdateInstaller::apply_and_restart`]) and then quits through
+//!    the app's normal quit path. Quitting with an update ready applies it
+//!    without a relaunch ([`UpdateInstaller::apply_on_quit`]), after the window
+//!    has flushed and closed, telling the installer why the app is quitting
+//!    ([`QuitReason`]).
 //! 4. **Failure.** A failed stage or apply fires [`UPDATE_FAILED_EVENT`]; the
-//!    banner shows a short message and the source's download link, and the app
-//!    keeps running.
+//!    banner shows the installer's message and the source's download link, and
+//!    the app keeps running.
 //!
 //! Without an installer, with automatic updates off, or for an update whose
 //! source named no package, nothing here runs and the banner offers the download
@@ -29,10 +34,12 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures::FutureExt;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
+use tokio_util::sync::CancellationToken;
 
 use crate::update_check::{update_source_for_app, UpdateStatus};
 
@@ -48,6 +55,11 @@ pub const UPDATE_READY_EVENT: &str = "update://ready";
 /// [`UpdateFailed`].
 pub const UPDATE_FAILED_EVENT: &str = "update://failed";
 
+/// How long the app waits for [`UpdateInstaller::apply_on_quit`] before it
+/// exits without it. The call runs on its own thread; past this the app exits
+/// and the thread ends with the process.
+pub const APPLY_ON_QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// An update handed to an installer: the version found and the package its
 /// source named.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,14 +73,29 @@ pub struct UpdateOffer {
 }
 
 /// An update an installer has downloaded and checked, ready to apply. Core
-/// holds it between [`UpdateInstaller::stage`] and the apply call and never
-/// reads `path`.
+/// holds it between [`UpdateInstaller::stage`] and the apply or discard call
+/// and never reads `path`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagedUpdate {
     /// The version staged, shown in "Restart to update".
     pub version: String,
     /// Where the installer keeps what it staged.
     pub path: PathBuf,
+}
+
+/// Why the app is quitting, as [`UpdateInstaller::apply_on_quit`] is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum QuitReason {
+    /// The person closed the app: its window, Cmd-Q or the app menu's Quit.
+    /// The daemon stays running.
+    Person,
+    /// macOS asked the app to quit: the Dock's Quit, logging out, restarting
+    /// or shutting down. The daemon may be about to stop too.
+    System,
+    /// The process received SIGTERM. The daemon's tray Quit sends it when it
+    /// stops the daemon, so the person may have stopped the daemon on purpose.
+    Signal,
 }
 
 /// Where an installer reports how far a download has got. Each report is sent
@@ -98,36 +125,63 @@ impl ProgressSink {
 /// [`AppExtensions::update_installer`](crate::AppExtensions::update_installer).
 ///
 /// Core calls it only while automatic updates are on, and only for an update
-/// whose source named a package. Every error is shown to the person as a short
-/// message beside the download link, so word it for them; the app keeps running
-/// after any error. A panic in any method is caught and treated as an error.
+/// whose source named a package. The message of every error from `stage` and
+/// `apply_and_restart` is shown to the person beside the download link, cut to
+/// a short length, so word it for them in one plain sentence; the app keeps
+/// running after any error. A panic in any method is caught and treated as an
+/// error.
+///
+/// # The daemon stays up while this process runs
+///
+/// No method may stop or restart the daemon. The app still writes through it
+/// after `apply_and_restart` returns (its window flushes pending writes as it
+/// closes), and quitting the app leaves the daemon running. Stopping the daemon
+/// for the swap, and starting it again, is done by whatever the installer
+/// starts to outlive this process, once this process has exited.
 #[async_trait::async_trait]
 pub trait UpdateInstaller: Send + Sync + 'static {
     /// Downloads `offer`'s package, checks it, and prepares it to be applied.
     ///
-    /// Runs in the background, at most once at a time, and at most once per
-    /// version while the app runs. It must not change the installed app: the
-    /// person may keep working for hours, or turn automatic updates off, before
-    /// anything is applied.
+    /// Runs in the background, one at a time, at most once per version while
+    /// the app runs, and must not change the installed app: the person may keep
+    /// working for hours, or turn automatic updates off, before anything is
+    /// applied.
+    ///
+    /// `cancel` is cancelled when the person turns automatic updates off and
+    /// when the app quits; stop soon after, returning anything (core ignores
+    /// the result). A stage may also be abandoned at any point because the
+    /// process exits, so keep its files resumable: a later `stage` of the same
+    /// version picks them up.
     async fn stage(
         &self,
         offer: UpdateOffer,
         progress: ProgressSink,
+        cancel: CancellationToken,
     ) -> anyhow::Result<StagedUpdate>;
 
     /// Applies `staged` and arranges for the new version to start.
     ///
-    /// Called when the person clicks "Restart to update". When it returns `Ok`,
-    /// core quits the app through its normal quit path, so the relaunch is the
-    /// installer's to arrange (for example a helper it started that waits for
-    /// this process to exit). On `Err` nothing quits.
+    /// Called when the person clicks "Restart to update", after the window has
+    /// flushed its pending writes. When it returns `Ok`, core quits the app
+    /// through its normal quit path, so the swap and the relaunch are the
+    /// installer's to arrange from something that waits for this process to
+    /// exit. It must not stop the daemon (see the trait's docs). On `Err`
+    /// nothing quits.
     async fn apply_and_restart(&self, staged: StagedUpdate) -> anyhow::Result<()>;
 
-    /// Applies `staged` as the app quits, with no relaunch.
+    /// Applies `staged` as the app quits, with no relaunch of the app.
     ///
-    /// Called on the app's event-loop thread during exit, so it must return
-    /// quickly: start whatever outlives the process and return.
-    fn apply_on_quit(&self, staged: StagedUpdate) -> anyhow::Result<()>;
+    /// Called once, during exit, after the window has flushed its pending
+    /// writes and closed. Start whatever outlives the process and return: the
+    /// app waits at most [`APPLY_ON_QUIT_TIMEOUT`] and then exits anyway. It
+    /// must not stop the daemon itself (see the trait's docs). `reason` says
+    /// why the app is quitting; after [`QuitReason::Signal`] the person may
+    /// have stopped the daemon on purpose, so leave it stopped if it is.
+    fn apply_on_quit(&self, staged: StagedUpdate, reason: QuitReason) -> anyhow::Result<()>;
+
+    /// Removes what `stage` left for `staged`, which will not be applied: a
+    /// newer version was staged in its place. Best effort; return quickly.
+    fn discard(&self, staged: StagedUpdate);
 }
 
 /// Payload of [`UPDATE_PROGRESS_EVENT`].
@@ -154,11 +208,15 @@ pub struct UpdateFailed {
 }
 
 /// Where an install stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Phase {
     Idle,
     Downloading {
         version: String,
+        cancel: CancellationToken,
+        /// The update staged before this download started, kept until this one
+        /// is ready.
+        previous: Option<StagedUpdate>,
     },
     Ready(StagedUpdate),
     /// Handed to the installer to apply; nothing more happens in this process.
@@ -171,13 +229,14 @@ enum Phase {
     },
 }
 
-/// The installer, the automatic-updates setting and the install's phase, in
-/// managed state. [`assemble`](crate::assemble) manages it, with no installer
-/// when the app crate supplies none.
+/// The installer, the automatic-updates setting, the install's phase and why
+/// the app is quitting, in managed state. [`assemble`](crate::assemble) manages
+/// it, with no installer when the app crate supplies none.
 pub(crate) struct UpdateInstallState {
     installer: Option<Arc<dyn UpdateInstaller>>,
     automatic: AtomicBool,
     phase: Mutex<Phase>,
+    quit_reason: Mutex<Option<QuitReason>>,
 }
 
 impl UpdateInstallState {
@@ -186,6 +245,7 @@ impl UpdateInstallState {
             installer,
             automatic: AtomicBool::new(true),
             phase: Mutex::new(Phase::Idle),
+            quit_reason: Mutex::new(None),
         }
     }
 
@@ -205,9 +265,39 @@ impl UpdateInstallState {
 
 /// Sets whether automatic updates are on for this process. `run` sets it from
 /// the saved preference at startup, and the Settings toggle changes it.
+/// Turning them off cancels a download in progress.
 pub(crate) fn set_automatic<R: Runtime>(app: &AppHandle<R>, on: bool) {
     if let Some(state) = app.try_state::<UpdateInstallState>() {
         state.automatic.store(on, Ordering::SeqCst);
+        if !on {
+            cancel_download(&state);
+        }
+    }
+}
+
+/// Cancels a download in progress. The phase goes back to the update staged
+/// before it, or to idle, so a later check starts the download again.
+fn cancel_download(state: &UpdateInstallState) {
+    let mut phase = state.phase();
+    if let Phase::Downloading {
+        cancel, previous, ..
+    } = &*phase
+    {
+        cancel.cancel();
+        *phase = previous.clone().map_or(Phase::Idle, Phase::Ready);
+    }
+}
+
+/// Records why the app is quitting, for [`UpdateInstaller::apply_on_quit`].
+/// The first reason recorded wins; with none, the reason is
+/// [`QuitReason::Person`].
+pub(crate) fn note_quit_reason<R: Runtime>(app: &AppHandle<R>, reason: QuitReason) {
+    if let Some(state) = app.try_state::<UpdateInstallState>() {
+        state
+            .quit_reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(reason);
     }
 }
 
@@ -235,24 +325,23 @@ pub(crate) fn start_if_automatic<R: Runtime>(app: &AppHandle<R>, status: &Update
         return false;
     };
 
+    let cancel = CancellationToken::new();
     {
         let mut phase = state.phase();
-        let already = match &*phase {
-            Phase::Idle => false,
-            Phase::Downloading { version: v }
-            | Phase::Applying { version: v }
-            | Phase::Failed { version: v, .. } => v == version,
-            Phase::Ready(staged) => staged.version == *version,
+        let previous = match &*phase {
+            Phase::Idle => None,
+            Phase::Failed { version: v, .. } if v == version => return true,
+            Phase::Failed { .. } => None,
+            Phase::Ready(staged) if staged.version == *version => return true,
+            Phase::Ready(staged) => Some(staged.clone()),
+            // One download at a time, and nothing more once an update is
+            // being applied; another version waits for a later check.
+            Phase::Downloading { .. } | Phase::Applying { .. } => return true,
         };
-        if already {
-            return true;
-        }
-        if matches!(*phase, Phase::Downloading { .. } | Phase::Applying { .. }) {
-            // Another version is in flight; this one waits for a later check.
-            return true;
-        }
         *phase = Phase::Downloading {
             version: version.clone(),
+            cancel: cancel.clone(),
+            previous,
         };
     }
 
@@ -280,22 +369,47 @@ pub(crate) fn start_if_automatic<R: Runtime>(app: &AppHandle<R>, status: &Update
             })
         };
         let version = offer.version.clone();
-        let outcome = AssertUnwindSafe(installer.stage(offer, progress))
+        let outcome = AssertUnwindSafe(installer.stage(offer, progress, cancel.clone()))
             .catch_unwind()
             .await
             .unwrap_or_else(|panic| Err(anyhow::anyhow!(panic_message(&panic))));
-        finish_stage(&app, &version, outcome);
+        finish_stage(&app, &installer, &version, &cancel, outcome);
     });
     true
 }
 
 /// Records how staging `version` ended and tells the frontend.
+///
+/// A cancelled download changes nothing more (the cancel already set the
+/// phase), and anything it staged anyway is discarded. A newly staged update
+/// replaces the one staged before it, which is discarded; a failed one falls
+/// back to that earlier update when there is one, and is reported otherwise.
 fn finish_stage<R: Runtime>(
     app: &AppHandle<R>,
+    installer: &Arc<dyn UpdateInstaller>,
     version: &str,
+    cancel: &CancellationToken,
     outcome: anyhow::Result<StagedUpdate>,
 ) {
     let Some(state) = app.try_state::<UpdateInstallState>() else {
+        return;
+    };
+    let mut phase = state.phase();
+    let current = match &*phase {
+        Phase::Downloading {
+            version: v,
+            cancel: current,
+            previous,
+        } if v == version && !cancel.is_cancelled() && !current.is_cancelled() => {
+            Some(previous.clone())
+        }
+        _ => None,
+    };
+    let Some(previous) = current else {
+        drop(phase);
+        if let Ok(staged) = outcome {
+            installer.discard(staged);
+        }
         return;
     };
     match outcome {
@@ -303,10 +417,33 @@ fn finish_stage<R: Runtime>(
             let ready = UpdateReady {
                 version: staged.version.clone(),
             };
-            *state.phase() = Phase::Ready(staged);
+            *phase = Phase::Ready(staged);
+            drop(phase);
+            if let Some(previous) = previous {
+                installer.discard(previous);
+            }
             crate::window_routing::emit_routed(app, UPDATE_READY_EVENT, ready, None);
         }
-        Err(error) => fail(app, &state, version, &error),
+        Err(error) => match previous {
+            Some(previous) => {
+                tracing::warn!(
+                    version,
+                    error = %format!("{error:#}"),
+                    kept = previous.version,
+                    "staging a newer update failed; the update staged before it is kept"
+                );
+                let ready = UpdateReady {
+                    version: previous.version.clone(),
+                };
+                *phase = Phase::Ready(previous);
+                drop(phase);
+                crate::window_routing::emit_routed(app, UPDATE_READY_EVENT, ready, None);
+            }
+            None => {
+                drop(phase);
+                fail(app, &state, version, &error);
+            }
+        },
     }
 }
 
@@ -368,13 +505,31 @@ pub(crate) async fn apply_update<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
     })
 }
 
-/// Applies a staged update as the app quits, when automatic updates are on.
-/// Runs once: the update is then marked as being applied, so a second exit
-/// event, or an exit after "Restart to update", applies nothing more.
-pub(crate) fn apply_on_quit<R: Runtime>(app: &AppHandle<R>) {
+/// [`apply_update`], then `quit` when it succeeded. "Restart to update" passes
+/// the app's normal quit path.
+pub(crate) async fn apply_update_then_quit<R: Runtime>(
+    app: &AppHandle<R>,
+    quit: impl FnOnce(&AppHandle<R>),
+) -> Result<(), String> {
+    apply_update(app).await?;
+    quit(app);
+    Ok(())
+}
+
+/// What the app does about updates as it quits: cancel a download in progress,
+/// then apply a staged update when automatic updates are on, bounded by
+/// [`APPLY_ON_QUIT_TIMEOUT`]. Runs once: the update is then marked as being
+/// applied, so a second exit event, or an exit after "Restart to update",
+/// applies nothing more.
+pub(crate) fn on_quit<R: Runtime>(app: &AppHandle<R>) {
+    on_quit_within(app, APPLY_ON_QUIT_TIMEOUT);
+}
+
+fn on_quit_within<R: Runtime>(app: &AppHandle<R>, timeout: Duration) {
     let Some(state) = app.try_state::<UpdateInstallState>() else {
         return;
     };
+    cancel_download(&state);
     let Some(installer) = state.active_installer() else {
         return;
     };
@@ -389,14 +544,29 @@ pub(crate) fn apply_on_quit<R: Runtime>(app: &AppHandle<R>) {
         };
         staged
     };
+    let reason = state
+        .quit_reason
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .unwrap_or(QuitReason::Person);
     let version = staged.version.clone();
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| installer.apply_on_quit(staged)))
-        .unwrap_or_else(|panic| Err(anyhow::anyhow!(panic_message(&panic))));
-    match outcome {
-        Ok(()) => tracing::info!(version, "update handed to the installer on quit"),
-        Err(error) => {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome =
+            std::panic::catch_unwind(AssertUnwindSafe(|| installer.apply_on_quit(staged, reason)))
+                .unwrap_or_else(|panic| Err(anyhow::anyhow!(panic_message(&panic))));
+        let _ = sender.send(outcome);
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(())) => tracing::info!(version, ?reason, "update handed to the installer on quit"),
+        Ok(Err(error)) => {
             tracing::error!(version, error = %format!("{error:#}"), "update on quit failed")
         }
+        Err(_) => tracing::error!(
+            version,
+            ?timeout,
+            "the installer did not return in time on quit; exiting without waiting"
+        ),
     }
 }
 
@@ -440,7 +610,7 @@ pub(crate) fn install_view<R: Runtime>(app: &AppHandle<R>) -> UpdateInstallView 
     let phase = state.phase().clone();
     let (name, version, message) = match phase {
         Phase::Idle => ("idle", None, None),
-        Phase::Downloading { version } => ("downloading", Some(version), None),
+        Phase::Downloading { version, .. } => ("downloading", Some(version), None),
         Phase::Ready(staged) => ("ready", Some(staged.version), None),
         Phase::Applying { version } => ("applying", Some(version), None),
         Phase::Failed { version, message } => ("failed", Some(version), Some(message)),
@@ -465,23 +635,22 @@ pub fn update_install_state_command(app: AppHandle) -> UpdateInstallView {
 }
 
 /// Tauri command: apply the staged update and relaunch ("Restart to update").
-/// On success the app quits through its normal quit path, which flushes pending
-/// writes; on failure it returns the message and the app keeps running.
+/// The frontend flushes pending writes before it calls this. On success the
+/// app quits through its normal quit path; on failure it returns the message
+/// and the app keeps running.
 #[tauri::command]
 pub async fn apply_update_command(app: AppHandle) -> Result<(), String> {
-    apply_update(&app).await?;
-    crate::initiate_app_quit(&app);
-    Ok(())
+    apply_update_then_quit(&app, crate::initiate_app_quit).await
 }
 
 /// Tauri command: turn automatic updates on or off, saved in the app's
-/// preferences. Turning them off leaves a staged update unapplied and brings
-/// back the download banner; turning them on again offers it once more.
+/// preferences. Turning them off cancels a download in progress, leaves a
+/// staged update unapplied and brings back the download banner; turning them on
+/// again offers it once more.
 #[tauri::command]
 pub async fn set_automatic_updates_command(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut prefs = crate::preferences::load_preferences(&app).await?;
-    prefs.updates.automatic = enabled;
-    crate::preferences::save_preferences(&app, &prefs).await?;
+    let dir = crate::preferences::config_dir(&app)?;
+    crate::preferences::save_automatic_updates_in(&dir, enabled).await?;
     set_automatic(&app, enabled);
     Ok(())
 }

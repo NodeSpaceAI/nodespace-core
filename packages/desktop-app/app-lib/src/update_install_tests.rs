@@ -2,8 +2,9 @@
 //! `tauri::test::MockRuntime`, with the app built through `assemble` as an app
 //! crate builds it.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
 use tauri::{App, Listener};
@@ -21,6 +22,9 @@ enum Outcome {
     Succeed,
     Fail,
     Panic,
+    /// Stage: wait until cancelled, then return a staged update anyway.
+    /// Apply on quit: never return in time.
+    Hang,
 }
 
 /// An installer that records each call and ends it as told.
@@ -28,6 +32,8 @@ enum Outcome {
 struct FakeInstaller {
     calls: Arc<Mutex<Vec<String>>>,
     stage: Outcome,
+    /// Overrides `stage` for one version.
+    stage_for: HashMap<&'static str, Outcome>,
     apply: Outcome,
 }
 
@@ -36,17 +42,22 @@ impl FakeInstaller {
         Self {
             calls: Arc::default(),
             stage: Outcome::Succeed,
+            stage_for: HashMap::new(),
             apply: Outcome::Succeed,
         }
+    }
+
+    fn record(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
     }
 
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 
-    fn end<T>(&self, outcome: Outcome, value: T, what: &str) -> anyhow::Result<T> {
+    fn end<T>(outcome: Outcome, value: T, what: &str) -> anyhow::Result<T> {
         match outcome {
-            Outcome::Succeed => Ok(value),
+            Outcome::Succeed | Outcome::Hang => Ok(value),
             Outcome::Fail => Err(anyhow::anyhow!("{what} failed")),
             Outcome::Panic => panic!("{what} panicked"),
         }
@@ -59,33 +70,44 @@ impl UpdateInstaller for FakeInstaller {
         &self,
         offer: UpdateOffer,
         progress: ProgressSink,
+        cancel: CancellationToken,
     ) -> anyhow::Result<StagedUpdate> {
-        self.calls.lock().unwrap().push(format!(
+        self.record(format!(
             "stage {} {} {}",
             offer.version, offer.url, offer.sha256
         ));
         progress.report(5, Some(10));
+        let outcome = self
+            .stage_for
+            .get(offer.version.as_str())
+            .copied()
+            .unwrap_or(self.stage);
+        if outcome == Outcome::Hang {
+            cancel.cancelled().await;
+            self.record(format!("stage cancelled {}", offer.version));
+        }
         let staged = StagedUpdate {
             version: offer.version,
             path: PathBuf::from("/staged"),
         };
-        self.end(self.stage, staged, "stage")
+        Self::end(outcome, staged, "stage")
     }
 
     async fn apply_and_restart(&self, staged: StagedUpdate) -> anyhow::Result<()> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("apply_and_restart {}", staged.version));
-        self.end(self.apply, (), "apply")
+        self.record(format!("apply_and_restart {}", staged.version));
+        Self::end(self.apply, (), "apply")
     }
 
-    fn apply_on_quit(&self, staged: StagedUpdate) -> anyhow::Result<()> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("apply_on_quit {}", staged.version));
-        self.end(self.apply, (), "apply")
+    fn apply_on_quit(&self, staged: StagedUpdate, reason: QuitReason) -> anyhow::Result<()> {
+        self.record(format!("apply_on_quit {} {reason:?}", staged.version));
+        if self.apply == Outcome::Hang {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        Self::end(self.apply, (), "apply")
+    }
+
+    fn discard(&self, staged: StagedUpdate) {
+        self.record(format!("discard {}", staged.version));
     }
 }
 
@@ -130,19 +152,30 @@ fn record(app: &App<MockRuntime>, event: &str) -> Arc<Mutex<Vec<serde_json::Valu
     seen
 }
 
-/// Waits until the install leaves `downloading`.
-async fn settled(app: &App<MockRuntime>) -> UpdateInstallView {
+/// Waits until `check` holds.
+async fn until(what: &str, mut check: impl FnMut() -> bool) {
     tokio::time::timeout(PROMPTLY, async {
-        loop {
-            let view = install_view(app.handle());
-            if view.phase != "downloading" {
-                return view;
-            }
+        while !check() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("staging finishes")
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+/// Waits until the install leaves `downloading`.
+async fn settled(app: &App<MockRuntime>) -> UpdateInstallView {
+    until("staging to finish", || {
+        install_view(app.handle()).phase != "downloading"
+    })
+    .await;
+    install_view(app.handle())
+}
+
+/// Stages `version` and waits for it to be ready.
+async fn staged(app: &App<MockRuntime>, version: &str) {
+    assert!(start_if_automatic(app.handle(), &update(version, true)));
+    assert_eq!(settled(app).await.phase, "ready");
 }
 
 #[tokio::test]
@@ -213,8 +246,7 @@ async fn a_second_check_for_the_same_version_stages_nothing_more() {
     let installer = FakeInstaller::new();
     let app = with_installer(&installer);
 
-    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
-    settled(&app).await;
+    staged(&app, "0.2.0").await;
     assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
     settled(&app).await;
 
@@ -239,11 +271,13 @@ async fn a_failed_stage_falls_back_to_the_download_link() {
         assert_eq!(view.download_url.as_deref(), Some(DOWNLOAD_PAGE));
         let message = view.message.expect("a failure message");
         assert!(message.contains("stage"), "{message}");
-        let failed = failed.lock().unwrap();
-        assert_eq!(failed.len(), 1);
-        assert_eq!(failed[0]["version"], "0.2.0");
-        assert_eq!(failed[0]["download_url"], DOWNLOAD_PAGE);
-        assert_eq!(failed[0]["message"], message.as_str());
+        {
+            let failed = failed.lock().unwrap();
+            assert_eq!(failed.len(), 1);
+            assert_eq!(failed[0]["version"], "0.2.0");
+            assert_eq!(failed[0]["download_url"], DOWNLOAD_PAGE);
+            assert_eq!(failed[0]["message"], message.as_str());
+        }
 
         // A later check does not retry the failed version or hide the failure.
         assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
@@ -253,27 +287,157 @@ async fn a_failed_stage_falls_back_to_the_download_link() {
 }
 
 #[tokio::test]
-async fn restart_to_update_applies_the_staged_update_once() {
+async fn turning_automatic_updates_off_cancels_the_download_and_on_starts_it_again() {
+    let installer = FakeInstaller {
+        stage: Outcome::Hang,
+        ..FakeInstaller::new()
+    };
+    let app = with_installer(&installer);
+    let ready = record(&app, UPDATE_READY_EVENT);
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
+    until("the stage to start", || !installer.calls().is_empty()).await;
+
+    set_automatic(app.handle(), false);
+
+    until("the stage to see the cancel", || {
+        installer
+            .calls()
+            .contains(&"stage cancelled 0.2.0".to_string())
+    })
+    .await;
+    // What the cancelled stage returned is not kept: it is discarded.
+    until("the discard", || {
+        installer.calls().contains(&"discard 0.2.0".to_string())
+    })
+    .await;
+    assert_eq!(install_view(app.handle()).phase, "idle");
+    assert!(ready.lock().unwrap().is_empty());
+
+    set_automatic(app.handle(), true);
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
+    until("the second stage", || {
+        installer
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("stage 0.2.0"))
+            .count()
+            == 2
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn quitting_cancels_a_download_in_progress() {
+    let installer = FakeInstaller {
+        stage: Outcome::Hang,
+        ..FakeInstaller::new()
+    };
+    let app = with_installer(&installer);
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
+    until("the stage to start", || !installer.calls().is_empty()).await;
+
+    on_quit(app.handle());
+
+    until("the stage to see the cancel", || {
+        installer
+            .calls()
+            .contains(&"stage cancelled 0.2.0".to_string())
+    })
+    .await;
+    assert!(
+        !installer.calls().iter().any(|c| c.starts_with("apply")),
+        "{:?}",
+        installer.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_newer_staged_update_replaces_and_discards_the_older_one() {
     let installer = FakeInstaller::new();
     let app = with_installer(&installer);
-    assert!(
-        apply_update(app.handle()).await.is_err(),
-        "nothing staged yet"
-    );
+    staged(&app, "0.2.0").await;
 
-    start_if_automatic(app.handle(), &update("0.2.0", true));
-    settled(&app).await;
+    staged(&app, "0.3.0").await;
+
+    assert_eq!(install_view(app.handle()).version.as_deref(), Some("0.3.0"));
+    assert_eq!(installer.calls()[2..], ["discard 0.2.0".to_string()]);
+}
+
+#[tokio::test]
+async fn a_newer_update_that_fails_keeps_the_staged_one() {
+    let installer = FakeInstaller {
+        stage_for: HashMap::from([("0.3.0", Outcome::Fail)]),
+        ..FakeInstaller::new()
+    };
+    let app = with_installer(&installer);
+    let failed = record(&app, UPDATE_FAILED_EVENT);
+    let ready = record(&app, UPDATE_READY_EVENT);
+    staged(&app, "0.2.0").await;
+
+    assert!(start_if_automatic(app.handle(), &update("0.3.0", true)));
+    let view = settled(&app).await;
+
+    assert_eq!(view.phase, "ready");
+    assert_eq!(view.version.as_deref(), Some("0.2.0"));
+    assert!(failed.lock().unwrap().is_empty());
+    // The banner hears that 0.2.0 is ready again after 0.3.0's progress.
+    assert_eq!(
+        ready.lock().unwrap().last(),
+        Some(&serde_json::json!({"version": "0.2.0"}))
+    );
+    assert!(!installer.calls().iter().any(|c| c.starts_with("discard")));
     apply_update(app.handle())
         .await
+        .expect("0.2.0 still applies");
+}
+
+#[tokio::test]
+async fn restart_to_update_applies_the_staged_update_once_and_then_quits() {
+    let installer = FakeInstaller::new();
+    let app = with_installer(&installer);
+    let quits = Arc::new(Mutex::new(0));
+    let count = |quits: &Arc<Mutex<i32>>| {
+        let quits = Arc::clone(quits);
+        move |_: &AppHandle<MockRuntime>| *quits.lock().unwrap() += 1
+    };
+    assert!(
+        apply_update_then_quit(app.handle(), count(&quits))
+            .await
+            .is_err(),
+        "nothing staged yet"
+    );
+    assert_eq!(
+        *quits.lock().unwrap(),
+        0,
+        "no quit without an applied update"
+    );
+
+    staged(&app, "0.2.0").await;
+    apply_update_then_quit(app.handle(), count(&quits))
+        .await
         .expect("the staged update applies");
+    assert_eq!(*quits.lock().unwrap(), 1);
     // The quit that follows must not apply it a second time.
-    apply_on_quit(app.handle());
+    on_quit(app.handle());
 
     assert_eq!(
         installer.calls()[1..],
         ["apply_and_restart 0.2.0".to_string()]
     );
     assert_eq!(install_view(app.handle()).phase, "applying");
+}
+
+#[test]
+fn restart_to_update_quits_through_the_apps_quit_path() {
+    let source = include_str!("update_install.rs");
+    let start = source
+        .find("pub async fn apply_update_command(")
+        .expect("apply_update_command is defined");
+    let body = &source[start..start + source[start..].find("\n}\n").expect("its body ends")];
+    assert!(
+        body.contains("apply_update_then_quit(&app, crate::initiate_app_quit)"),
+        "Restart to update must quit through initiate_app_quit after the apply: {body}"
+    );
 }
 
 #[tokio::test]
@@ -285,14 +449,18 @@ async fn a_failed_apply_reports_and_keeps_the_app_running() {
         };
         let app = with_installer(&installer);
         let failed = record(&app, UPDATE_FAILED_EVENT);
-        start_if_automatic(app.handle(), &update("0.2.0", true));
-        settled(&app).await;
+        staged(&app, "0.2.0").await;
+        let quit = Arc::new(Mutex::new(false));
+        let quit_flag = Arc::clone(&quit);
 
-        let error = apply_update(app.handle())
-            .await
-            .expect_err("the apply fails");
+        let error = apply_update_then_quit(app.handle(), move |_| {
+            *quit_flag.lock().unwrap() = true;
+        })
+        .await
+        .expect_err("the apply fails");
 
         assert!(error.contains("apply"), "{error}");
+        assert!(!*quit.lock().unwrap(), "the app keeps running");
         let view = install_view(app.handle());
         assert_eq!(view.phase, "failed");
         assert_eq!(view.download_url.as_deref(), Some(DOWNLOAD_PAGE));
@@ -301,17 +469,58 @@ async fn a_failed_apply_reports_and_keeps_the_app_running() {
 }
 
 #[tokio::test]
-async fn quitting_with_an_update_ready_applies_it_once() {
+async fn quitting_with_an_update_ready_applies_it_once_for_the_person() {
     let installer = FakeInstaller::new();
     let app = with_installer(&installer);
-    start_if_automatic(app.handle(), &update("0.2.0", true));
-    settled(&app).await;
+    staged(&app, "0.2.0").await;
 
     // Quitting runs this from both `ExitRequested` and `Exit`.
-    apply_on_quit(app.handle());
-    apply_on_quit(app.handle());
+    on_quit(app.handle());
+    on_quit(app.handle());
 
-    assert_eq!(installer.calls()[1..], ["apply_on_quit 0.2.0".to_string()]);
+    assert_eq!(
+        installer.calls()[1..],
+        ["apply_on_quit 0.2.0 Person".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn quitting_tells_the_installer_the_first_reason_noted() {
+    let installer = FakeInstaller::new();
+    let app = with_installer(&installer);
+    staged(&app, "0.2.0").await;
+
+    note_quit_reason(app.handle(), QuitReason::Signal);
+    note_quit_reason(app.handle(), QuitReason::System);
+    on_quit(app.handle());
+
+    assert_eq!(
+        installer.calls()[1..],
+        ["apply_on_quit 0.2.0 Signal".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn a_hanging_apply_on_quit_does_not_hold_up_the_exit() {
+    let installer = FakeInstaller {
+        apply: Outcome::Hang,
+        ..FakeInstaller::new()
+    };
+    let app = with_installer(&installer);
+    staged(&app, "0.2.0").await;
+
+    let started = Instant::now();
+    on_quit_within(app.handle(), Duration::from_millis(100));
+
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "on_quit waited {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        installer.calls()[1..],
+        ["apply_on_quit 0.2.0 Person".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -321,23 +530,24 @@ async fn graceful_shutdown_applies_a_ready_update() {
     let installer = FakeInstaller::new();
     let app = with_installer(&installer);
     app.manage(crate::ShutdownToken::new());
-    start_if_automatic(app.handle(), &update("0.2.0", true));
-    settled(&app).await;
+    staged(&app, "0.2.0").await;
 
     crate::graceful_shutdown(app.handle());
 
-    assert_eq!(installer.calls()[1..], ["apply_on_quit 0.2.0".to_string()]);
+    assert_eq!(
+        installer.calls()[1..],
+        ["apply_on_quit 0.2.0 Person".to_string()]
+    );
 }
 
 #[tokio::test]
 async fn quitting_with_automatic_updates_turned_off_applies_nothing() {
     let installer = FakeInstaller::new();
     let app = with_installer(&installer);
-    start_if_automatic(app.handle(), &update("0.2.0", true));
-    settled(&app).await;
+    staged(&app, "0.2.0").await;
     set_automatic(app.handle(), false);
 
-    apply_on_quit(app.handle());
+    on_quit(app.handle());
     assert!(apply_update(app.handle()).await.is_err());
 
     assert_eq!(installer.calls().len(), 1, "{:?}", installer.calls());
@@ -350,11 +560,11 @@ async fn quitting_with_nothing_staged_or_a_failure_applies_nothing() {
         ..FakeInstaller::new()
     };
     let app = with_installer(&installer);
-    apply_on_quit(app.handle());
-    start_if_automatic(app.handle(), &update("0.2.0", true));
+    on_quit(app.handle());
+    assert!(start_if_automatic(app.handle(), &update("0.2.0", true)));
     settled(&app).await;
 
-    apply_on_quit(app.handle());
+    on_quit(app.handle());
 
     assert_eq!(installer.calls().len(), 1, "{:?}", installer.calls());
 }
@@ -369,4 +579,31 @@ fn automatic_updates_are_on_unless_the_saved_preference_turns_them_off() {
     let off: crate::preferences::AppPreferences =
         serde_json::from_str(r#"{"updates":{"automatic":false}}"#).unwrap();
     assert!(!off.updates.automatic);
+}
+
+/// The quit paths that know their reason note it before they start the quit;
+/// they need the real app, so the wiring is checked in the source.
+#[test]
+fn the_tray_quit_and_macos_terminate_note_their_reasons() {
+    let source = include_str!("lib.rs");
+    let signal = source
+        .find("async fn listen_for_quit_signal")
+        .expect("listen_for_quit_signal is defined");
+    let body = &source[signal..signal + source[signal..].find("\n}\n").expect("its body ends")];
+    let noted = body
+        .find("update_install::note_quit_reason(&app_handle, update_install::QuitReason::Signal)")
+        .expect("a SIGTERM notes QuitReason::Signal");
+    let quit = body
+        .find("initiate_app_quit(&app_handle)")
+        .expect("a SIGTERM quits");
+    assert!(noted < quit, "the reason is noted before the quit starts");
+
+    let ready = source
+        .find("tauri::RunEvent::Ready =>")
+        .expect("the Ready arm exists");
+    let arm = &source[ready..ready + 400];
+    assert!(
+        arm.contains("update_install::note_quit_reason(&app, update_install::QuitReason::System)"),
+        "macOS terminate notes QuitReason::System: {arm}"
+    );
 }

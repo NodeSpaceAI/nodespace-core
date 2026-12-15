@@ -5,7 +5,8 @@
    *   update source named and is shown only when it named one.
    * - `ready`: the app has downloaded an update it can install itself.
    *   "Restart to update" applies it and relaunches.
-   * - `failed`: installing it failed. A short message, and "Download" as above.
+   * - `failed`: installing it failed. The installer's message, cut short and
+   *   rendered as text, and "Download" as above.
    * Nothing shows while the app downloads an update. "Later" is always shown,
    * and dismissal is per version.
    */
@@ -29,8 +30,11 @@
       {#if updateStatus.banner === 'ready'}
         NodeSpace <strong>{updateStatus.bannerVersion}</strong> is ready to install
       {:else if updateStatus.banner === 'failed'}
-        NodeSpace <strong>{updateStatus.bannerVersion}</strong> could not be installed.
-        <span class="cur">Download it to install it yourself.</span>
+        NodeSpace <strong>{updateStatus.bannerVersion}</strong> could not be installed{updateStatus.failureText
+          ? ':'
+          : '.'}
+        {#if updateStatus.failureText}<span class="reason">{updateStatus.failureText}</span>{/if}
+        {#if updateStatus.canDownload}<span class="cur">Download it to install it yourself.</span>{/if}
       {:else}
         NodeSpace <strong>{updateStatus.bannerVersion}</strong> is available
         <span class="cur">(you have {updateStatus.current})</span>

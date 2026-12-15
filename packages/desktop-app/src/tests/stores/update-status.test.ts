@@ -49,6 +49,7 @@ const mockCheck = vi.fn(
   })
 );
 const mockInvoke = vi.fn(async (...args: unknown[]): Promise<unknown> => {
+  order.push(String(args[0]));
   if (args[0] === 'update_install_state_command') return installView;
   if (args[0] === 'check_for_update_command') return mockCheck();
   return undefined;
@@ -64,7 +65,16 @@ vi.mock('@tauri-apps/api/core', () =>
 const mockOpenUrl = vi.fn(async (..._args: unknown[]) => {});
 vi.mock('$lib/utils/external-links', () => ({ openUrl: (...a: unknown[]) => mockOpenUrl(...a) }));
 
-import { updateStatus } from '$lib/stores/update-status.svelte';
+// Records the order of the flush and the apply.
+const order: string[] = [];
+const mockFlush = vi.fn(async () => {
+  order.push('flush');
+});
+vi.mock('$lib/services/shared-node-store.svelte', () => ({
+  sharedNodeStore: { flushAllPending: () => mockFlush() }
+}));
+
+import { updateStatus, FAILURE_MESSAGE_MAX } from '$lib/stores/update-status.svelte';
 
 const DOWNLOAD_URL = 'https://example.test/releases/latest';
 
@@ -91,6 +101,8 @@ describe('updateStatus store', () => {
     eventCbs.clear();
     installView = IDLE;
     mockInvoke.mockClear();
+    mockFlush.mockClear();
+    order.length = 0;
     mockOpenUrl.mockClear();
   });
 
@@ -223,12 +235,51 @@ describe('updateStatus store', () => {
       expect(updateStatus.installerSupplied).toBe(true);
     });
 
-    it('Restart to update asks the app to apply the update', async () => {
+    it('Restart to update flushes pending writes, then asks the app to apply the update', async () => {
       installView = { ...AUTO, phase: 'ready', version: '0.3.0' };
       await updateStatus.init();
+      order.length = 0;
+      await updateStatus.restartToUpdate();
+      expect(order).toEqual(['flush', 'apply_update_command']);
+      expect(updateStatus.restarting).toBe(true);
+    });
+
+    it('Restart to update still applies when the flush fails', async () => {
+      installView = { ...AUTO, phase: 'ready', version: '0.3.0' };
+      await updateStatus.init();
+      mockFlush.mockRejectedValueOnce(new Error('daemon unreachable'));
       await updateStatus.restartToUpdate();
       expect(mockInvoke).toHaveBeenCalledWith('apply_update_command');
-      expect(updateStatus.restarting).toBe(true);
+    });
+
+    it('the failure message is shown on one line and cut short', async () => {
+      installView = AUTO;
+      await updateStatus.init();
+      fire('update://failed', {
+        version: '0.3.0',
+        message: 'checksum\n  mismatch',
+        download_url: DOWNLOAD_URL
+      });
+      expect(updateStatus.failureText).toBe('checksum mismatch');
+      fire('update://failed', { version: '0.3.0', message: 'x'.repeat(500), download_url: null });
+      expect(updateStatus.failureText).toHaveLength(FAILURE_MESSAGE_MAX);
+      expect(updateStatus.failureText?.endsWith('…')).toBe(true);
+    });
+
+    it('dismissing the plain banner does not hide Restart to update for the same version', async () => {
+      mockCheck.mockResolvedValueOnce({
+        current: '0.2.0',
+        latest: '0.3.0',
+        update_available: true,
+        download_url: DOWNLOAD_URL
+      });
+      installView = { ...AUTO, automatic: false };
+      await updateStatus.init();
+      updateStatus.dismiss();
+      expect(updateStatus.banner).toBe('none');
+      updateStatus.automatic = true;
+      fire('update://ready', { version: '0.3.0' });
+      expect(updateStatus.banner).toBe('ready');
     });
 
     it('a rejected apply re-reads the install state and stops restarting', async () => {
@@ -264,7 +315,7 @@ describe('updateStatus store', () => {
       await updateStatus.init();
       updateStatus.dismiss();
       expect(updateStatus.banner).toBe('none');
-      expect(localStorage.getItem('ns:update-dismissed-version')).toBe('0.3.0');
+      expect(localStorage.getItem('ns:update-dismissed-version')).toBe('ready:0.3.0');
     });
 
     it('with automatic updates off a found update gets the download banner', async () => {

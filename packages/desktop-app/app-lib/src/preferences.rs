@@ -3,7 +3,7 @@
 //! Handles loading/saving user preferences for the Tauri app.
 //! Preferences are stored in platform-specific config directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 use tokio::fs;
@@ -81,6 +81,13 @@ fn default_theme() -> String {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImportSourcePreferences {}
 
+/// The directory `preferences.json` lives in.
+pub fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map_err(|e| format!("Failed to get config directory: {}", e))
+}
+
 /// Load preferences from config file
 ///
 /// # Arguments
@@ -90,11 +97,12 @@ pub struct ImportSourcePreferences {}
 /// * `Ok(AppPreferences)` - Loaded preferences or defaults if file doesn't exist
 /// * `Err(String)` - Error if config directory cannot be determined or file parsing fails
 pub async fn load_preferences(app: &AppHandle) -> Result<AppPreferences, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("Failed to get config directory: {}", e))?;
+    load_preferences_from(&config_dir(app)?).await
+}
 
+/// Load preferences from `preferences.json` in `config_dir`, or the defaults
+/// when there is none.
+pub async fn load_preferences_from(config_dir: &Path) -> Result<AppPreferences, String> {
     let pref_file = config_dir.join(PREF_FILE);
 
     if !pref_file.exists() {
@@ -109,15 +117,29 @@ pub async fn load_preferences(app: &AppHandle) -> Result<AppPreferences, String>
 }
 
 /// Whether automatic updates are on, read synchronously for the app's setup,
-/// which cannot await. A missing or unreadable preferences file means the
-/// default, on.
+/// which cannot await. Without a config directory they are on, the default.
 pub fn automatic_updates_enabled(app: &AppHandle) -> bool {
-    app.path()
-        .app_config_dir()
+    match config_dir(app) {
+        Ok(dir) => automatic_updates_enabled_in(&dir),
+        Err(_) => true,
+    }
+}
+
+/// Whether the `preferences.json` in `config_dir` leaves automatic updates on.
+/// A missing or unreadable file means the default, on.
+pub fn automatic_updates_enabled_in(config_dir: &Path) -> bool {
+    std::fs::read_to_string(config_dir.join(PREF_FILE))
         .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join(PREF_FILE)).ok())
         .and_then(|contents| serde_json::from_str::<AppPreferences>(&contents).ok())
         .is_none_or(|prefs| prefs.updates.automatic)
+}
+
+/// Saves whether automatic updates are on in the `preferences.json` in
+/// `config_dir`, keeping its other preferences.
+pub async fn save_automatic_updates_in(config_dir: &Path, enabled: bool) -> Result<(), String> {
+    let mut prefs = load_preferences_from(config_dir).await?;
+    prefs.updates.automatic = enabled;
+    crate::atomic_file::write_json(config_dir, PREF_FILE, &prefs).await
 }
 
 /// Save preferences to config file
@@ -133,10 +155,75 @@ pub fn automatic_updates_enabled(app: &AppHandle) -> bool {
 /// * `Ok(())` on success
 /// * `Err(String)` on failure
 pub async fn save_preferences(app: &AppHandle, prefs: &AppPreferences) -> Result<(), String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("Failed to get config directory: {}", e))?;
+    crate::atomic_file::write_json(&config_dir(app)?, PREF_FILE, prefs).await
+}
 
-    crate::atomic_file::write_json(&config_dir, PREF_FILE, prefs).await
+#[cfg(test)]
+mod automatic_updates_tests {
+    use super::*;
+
+    #[test]
+    fn automatic_updates_are_on_without_a_preferences_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(automatic_updates_enabled_in(dir.path()));
+    }
+
+    #[test]
+    fn a_saved_off_reads_as_off_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(PREF_FILE),
+            r#"{"updates":{"automatic":false}}"#,
+        )
+        .unwrap();
+        assert!(!automatic_updates_enabled_in(dir.path()));
+    }
+
+    #[test]
+    fn a_preferences_file_without_the_setting_or_unreadable_reads_as_on() {
+        let dir = tempfile::tempdir().unwrap();
+        for contents in [
+            r#"{"display":{"theme":"dark"}}"#,
+            r#"{"updates":{}}"#,
+            "not json",
+        ] {
+            std::fs::write(dir.path().join(PREF_FILE), contents).unwrap();
+            assert!(automatic_updates_enabled_in(dir.path()), "{contents}");
+        }
+    }
+
+    /// `automatic_updates_enabled` needs the real app's handle, so its one
+    /// line of wiring is checked in the source: it reads the app's config
+    /// directory through the function the tests above exercise.
+    #[test]
+    fn startup_reads_the_saved_setting_from_the_config_directory() {
+        let source = include_str!("preferences.rs");
+        let start = source
+            .find("pub fn automatic_updates_enabled(app: &AppHandle)")
+            .expect("automatic_updates_enabled is defined");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("its body ends")];
+        assert!(
+            body.contains("match config_dir(app)")
+                && body.contains("Ok(dir) => automatic_updates_enabled_in(&dir)"),
+            "startup must read the saved setting: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_toggle_saves_off_and_on_and_keeps_other_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(PREF_FILE),
+            r#"{"display":{"theme":"dark"}}"#,
+        )
+        .unwrap();
+
+        save_automatic_updates_in(dir.path(), false).await.unwrap();
+        assert!(!automatic_updates_enabled_in(dir.path()));
+        let kept = load_preferences_from(dir.path()).await.unwrap();
+        assert_eq!(kept.display.theme, "dark");
+
+        save_automatic_updates_in(dir.path(), true).await.unwrap();
+        assert!(automatic_updates_enabled_in(dir.path()));
+    }
 }

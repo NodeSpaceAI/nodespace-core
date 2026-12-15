@@ -23,6 +23,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '$lib/utils/external-links';
+import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { createLogger } from '$lib/utils/logger';
 
 const log = createLogger('UpdateStatus');
@@ -58,6 +59,18 @@ export interface UpdateInstallView {
 
 /** What the banner shows: nothing, the download notice, "Restart to update", or a failure. */
 export type BannerKind = 'none' | 'available' | 'ready' | 'failed';
+
+/** The longest failure message the banner shows; a longer one is cut with an ellipsis. */
+export const FAILURE_MESSAGE_MAX = 160;
+
+/**
+ * The persisted dismissal for one banner. The download notice keeps the bare
+ * version, as it always has; "Restart to update" and a failure each have their
+ * own, so dismissing one does not hide another for the same version.
+ */
+function dismissalKey(kind: BannerKind, version: string): string {
+  return kind === 'available' ? version : `${kind}:${version}`;
+}
 
 function readDismissed(): string | null {
   try {
@@ -98,17 +111,31 @@ class UpdateStore {
    * version than the one dismissed shows again.
    */
   get banner(): BannerKind {
-    if (this.phase === 'failed') {
-      return this.dismissedVersion === this.installVersion ? 'none' : 'failed';
+    if (this.phase === 'failed' && this.installVersion !== null) {
+      return this.isDismissed('failed', this.installVersion) ? 'none' : 'failed';
     }
     if (this.automatic && (this.phase === 'downloading' || this.phase === 'applying')) {
       return 'none';
     }
-    if (this.automatic && this.phase === 'ready') {
-      return this.dismissedVersion === this.installVersion ? 'none' : 'ready';
+    if (this.automatic && this.phase === 'ready' && this.installVersion !== null) {
+      return this.isDismissed('ready', this.installVersion) ? 'none' : 'ready';
     }
-    const plain = this.available && this.latest !== null && this.dismissedVersion !== this.latest;
+    const plain = this.available && this.latest !== null && !this.isDismissed('available', this.latest);
     return plain ? 'available' : 'none';
+  }
+
+  private isDismissed(kind: BannerKind, version: string): boolean {
+    return this.dismissedVersion === dismissalKey(kind, version);
+  }
+
+  /**
+   * The installer's failure message as the banner shows it: on one line, and
+   * cut to `FAILURE_MESSAGE_MAX` characters. The banner renders it as text.
+   */
+  get failureText(): string | null {
+    const text = this.failureMessage?.replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    return text.length > FAILURE_MESSAGE_MAX ? `${text.slice(0, FAILURE_MESSAGE_MAX - 1)}…` : text;
   }
 
   get showBanner(): boolean {
@@ -201,12 +228,18 @@ class UpdateStore {
   }
 
   /**
-   * "Restart to update": the app applies the staged update and quits through its
-   * normal quit path; the installer relaunches it. A failure arrives as
-   * `update://failed` and the app keeps running.
+   * "Restart to update": pending writes are flushed to the daemon first, then
+   * the app applies the staged update and quits through its normal quit path;
+   * the installer relaunches it. A failure arrives as `update://failed` and the
+   * app keeps running.
    */
   async restartToUpdate(): Promise<void> {
     this.restarting = true;
+    try {
+      await sharedNodeStore.flushAllPending();
+    } catch (e) {
+      log.warn('flushing pending writes before the update failed', { error: e });
+    }
     try {
       await invoke('apply_update_command');
     } catch (e) {
@@ -234,13 +267,14 @@ class UpdateStore {
   /** Persist a per-version dismissal and hide the banner for the version it names. */
   dismiss(): void {
     const version = this.bannerVersion;
-    if (!version) return;
+    if (!version || this.banner === 'none') return;
+    const key = dismissalKey(this.banner, version);
     try {
-      localStorage?.setItem(DISMISSED_KEY, version);
+      localStorage?.setItem(DISMISSED_KEY, key);
     } catch (e) {
       log.warn('failed to persist update dismissal', { error: e });
     }
-    this.dismissedVersion = version;
+    this.dismissedVersion = key;
   }
 
   /**

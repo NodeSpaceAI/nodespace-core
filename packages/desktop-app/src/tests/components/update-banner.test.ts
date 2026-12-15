@@ -19,6 +19,9 @@ vi.mock('@tauri-apps/api/core', () =>
 );
 
 const mockOpenUrl = vi.fn(async (..._args: unknown[]) => {});
+vi.mock('$lib/services/shared-node-store.svelte', () => ({
+  sharedNodeStore: { flushAllPending: vi.fn(async () => {}) }
+}));
 vi.mock('$lib/utils/external-links', () => ({ openUrl: (...a: unknown[]) => mockOpenUrl(...a) }));
 
 import { updateStatus } from '$lib/stores/update-status.svelte';
@@ -131,8 +134,33 @@ describe('UpdateBanner', () => {
     render(UpdateBanner);
 
     expect(screen.getByText(/could not be installed/)).toBeTruthy();
+    expect(screen.getByText('checksum mismatch')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Restart to update' })).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     await waitFor(() => expect(mockOpenUrl).toHaveBeenCalledWith(DOWNLOAD_URL));
+  });
+
+  it('shows the failure message as text, never as markup', () => {
+    updateStatus.automatic = true;
+    updateStatus.phase = 'failed';
+    updateStatus.installVersion = '0.3.0';
+    updateStatus.failureMessage = '<b>not bold</b>';
+    render(UpdateBanner);
+
+    expect(screen.getByText('<b>not bold</b>')).toBeTruthy();
+    expect(document.querySelector('.update-banner b')).toBeNull();
+  });
+
+  it('after a failure with no download link offers no download', () => {
+    updateStatus.automatic = true;
+    updateStatus.phase = 'failed';
+    updateStatus.installVersion = '0.3.0';
+    updateStatus.failureMessage = 'disk full';
+    updateStatus.downloadUrl = null;
+    render(UpdateBanner);
+
+    expect(screen.getByText('disk full')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
+    expect(screen.queryByText(/Download it to install it yourself/)).toBeNull();
   });
 });
