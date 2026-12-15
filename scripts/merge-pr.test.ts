@@ -182,17 +182,23 @@ describe("mergedNextSteps", () => {
 
 describe("parseArgs", () => {
   test("reads the PR number", () => {
-    expect(parseArgs(["3088"])).toEqual({ pr: 3088, dryRun: false });
+    expect(parseArgs(["3088"])).toEqual({ pr: 3088, dryRun: false, evalOnly: false });
+  });
+
+  test("reads --eval-only, which cannot be combined with --dry-run or --ready", () => {
+    expect(parseArgs(["12", "--eval-only"])).toEqual({ pr: 12, dryRun: false, evalOnly: true });
+    expect(() => parseArgs(["12", "--eval-only", "--dry-run"])).toThrow("usage");
+    expect(() => parseArgs(["--ready", "--eval-only"])).toThrow("usage");
   });
 
   test("reads --dry-run in either position", () => {
-    expect(parseArgs(["--dry-run", "12"])).toEqual({ pr: 12, dryRun: true });
-    expect(parseArgs(["12", "--dry-run"])).toEqual({ pr: 12, dryRun: true });
+    expect(parseArgs(["--dry-run", "12"])).toEqual({ pr: 12, dryRun: true, evalOnly: false });
+    expect(parseArgs(["12", "--dry-run"])).toEqual({ pr: 12, dryRun: true, evalOnly: false });
   });
 
   test("--ready names no PR", () => {
-    expect(parseArgs(["--ready"])).toEqual({ pr: null, dryRun: false });
-    expect(parseArgs(["--ready", "--dry-run"])).toEqual({ pr: null, dryRun: true });
+    expect(parseArgs(["--ready"])).toEqual({ pr: null, dryRun: false, evalOnly: false });
+    expect(parseArgs(["--ready", "--dry-run"])).toEqual({ pr: null, dryRun: true, evalOnly: false });
   });
 
   test("--ready with a PR number is refused", () => {

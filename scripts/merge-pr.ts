@@ -38,7 +38,9 @@
 // stops waiting (Ctrl-C, or MAX_WAIT_MS).
 //
 //   bun run merge <PR#>             queue, then wait for it to land
-//   bun run merge <PR#> --dry-run   gate this PR alone on current main; no queue, push or merge
+//   bun run merge <PR#> --dry-run   gate this PR alone on current main; no queue, push or merge.
+//                                   Checks its eval results first, as a real merge does, and stops on a refusal.
+//   bun run merge <PR#> --eval-only check this PR's eval results and nothing else: no gate, no machine slot
 //   bun run merge --ready           the same for the PR of the first NodeSpace task that is ready to merge.
 //                                   A landed PR leaves its task done, an ejected one leaves it in changes
 //                                   requested with the reason (./merge-task.ts); with no NodeSpace
@@ -133,20 +135,24 @@ export interface MergeArgs {
   /** The PR to merge, or null with `--ready`: the PR of the first task that is ready to merge. */
   pr: number | null;
   dryRun: boolean;
+  /** Check the PR's eval results and stop: no gate, no machine slot, no queue. */
+  evalOnly: boolean;
 }
 
 export function parseArgs(argv: string[]): MergeArgs {
   const dryRun = argv.includes("--dry-run");
+  const evalOnly = argv.includes("--eval-only");
   const ready = argv.includes("--ready");
   const positional = argv.filter((a) => !a.startsWith("--"));
-  const usage = "usage: bun run merge <PR#> [--dry-run] | bun run merge --ready [--dry-run]";
+  const usage = "usage: bun run merge <PR#> [--dry-run | --eval-only] | bun run merge --ready [--dry-run]";
+  if (evalOnly && (dryRun || ready)) throw new Error(usage);
   if (ready) {
     if (positional.length !== 0) throw new Error(usage);
-    return { pr: null, dryRun };
+    return { pr: null, dryRun, evalOnly };
   }
   const pr = Number(positional[0]);
   if (positional.length !== 1 || !Number.isInteger(pr) || pr <= 0) throw new Error(usage);
-  return { pr, dryRun };
+  return { pr, dryRun, evalOnly };
 }
 
 /**
@@ -797,6 +803,26 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
   return moved;
 }
 
+/**
+ * Fails unless PR `pr`, at `pushedHead`, has the eval results its changes
+ * require, checked against the current baselines (the PRs ahead of it in the
+ * queue are not known yet).
+ */
+async function checkOwnEvalResults(here: string, pr: number, pushedHead: string, repo: string): Promise<void> {
+  try {
+    // Git can only tell whether a result's commit is in the PR's history once the head is here.
+    await ensureHeadLocal(here, "origin", `refs/pull/${pr}/head`, pushedHead);
+    const refusals = checkEvalResults(
+      { prUrl: `https://github.com/${repo}/pull/${pr}`, head: pushedHead, files: await changedFiles(pr) },
+      workspaceCli,
+      gitIn(here)
+    );
+    if (refusals.length > 0) fail(`PR #${pr} cannot merge yet:\n${refusals.map((r) => `  - ${describeRefusal(r)}`).join("\n")}`);
+  } catch (err) {
+    fail(`PR #${pr}'s eval results could not be checked: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** `--dry-run`: gates this one PR on current main in the gate checkout. */
 async function dryRun(pr: number, info: PullRequest, repoRoot: string): Promise<void> {
   const checkout = await acquireGateLock({ lockPath: MERGE_LOCK_PATH, what: "gate checkout", kind: `merge gate --dry-run #${pr}`, maxWaitMs: GATE_CHECKOUT_WAIT_MS });
@@ -886,26 +912,20 @@ async function main(): Promise<void> {
   if (process.env[DISABLE_ENV_VAR]) fail(`${DISABLE_ENV_VAR} is set; a merge always takes its locks. Unset it and re-run.`);
   const repoRoot = resolve(dirname(await git(here, "rev-parse", "--path-format=absolute", "--git-common-dir")));
 
+  // The eval check for this PR alone, before anything is gated, queued or
+  // marked: a refusal here costs no wait, and --dry-run shows it too. The round
+  // checks it again at its place in the stack, against the baselines the PRs
+  // ahead of it leave.
+  await checkOwnEvalResults(here, pr, pushedHead, repo);
+  if (args.evalOnly) {
+    console.log(`\n✓ PR #${pr}'s eval results are enough to merge. Nothing gated, queued, pushed or merged.\n`);
+    return;
+  }
+
   if (args.dryRun) return dryRun(pr, info, repoRoot);
 
   const stale = await staleCheckoutRefusal(here);
   if (stale !== null) fail(stale);
-
-  // The eval check again, for this PR alone, before anything is queued or
-  // marked: a refusal here costs no wait. The round checks it again at its
-  // place in the stack, against the baselines the PRs ahead of it leave.
-  try {
-    // Git can only tell whether a result's commit is in the PR's history once the head is here.
-    await ensureHeadLocal(here, "origin", `refs/pull/${pr}/head`, pushedHead);
-    const refusals = checkEvalResults(
-      { prUrl: `https://github.com/${repo}/pull/${pr}`, head: pushedHead, files: await changedFiles(pr) },
-      workspaceCli,
-      gitIn(here)
-    );
-    if (refusals.length > 0) fail(`PR #${pr} cannot merge yet:\n${refusals.map((r) => `  - ${describeRefusal(r)}`).join("\n")}`);
-  } catch (err) {
-    fail(`PR #${pr}'s eval results could not be checked: ${err instanceof Error ? err.message : String(err)}`);
-  }
 
   const queue = new MergeQueue(here);
 

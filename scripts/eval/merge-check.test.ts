@@ -194,6 +194,31 @@ describe("a pull request behind another in the merge stack", () => {
   });
 });
 
+describe("a pull request compared against the one ahead of it, after that one landed", () => {
+  const scenarios = [scenario("a"), scenario("b", { passedAll: false, passedReps: 2 })];
+  const aheadPr = "https://github.com/o/r/pull/8";
+  // Promotion copies the landed result's measurements and pull request onto a new baseline node.
+  const promoted = run("base-2", scenarios, { kind: "baseline", pull_request: { title: "ahead", url: aheadPr } });
+  const aheadResult = run("res-ahead", scenarios, { kind: "pull_request_result", pull_request: { title: "ahead", url: aheadPr } });
+  const world = (over: Partial<World> = {}): World => ({ baseline: promoted, result: goodResult, comparedAgainst: "res-ahead", byId: { "res-ahead": aheadResult }, ...over });
+
+  test("passes when the current baseline was promoted from the result it was compared against", () => {
+    expect(checkEvalResults(reach(), cliFor(world()).cli, git())).toEqual([]);
+  });
+
+  test("is refused when the compared result is not what the baseline was promoted from", () => {
+    const other = run("res-other", [scenario("a")], { kind: "pull_request_result", pull_request: { title: "ahead", url: aheadPr } });
+    const [r] = checkEvalResults(reach(), cliFor(world({ comparedAgainst: "res-other", byId: { "res-other": other } })).cli, git());
+    expect(r.reason).toContain("not the current routing baseline base-2");
+  });
+
+  test("is refused when the compared result belongs to a pull request that never landed", () => {
+    const ejected = run("res-ahead", scenarios, { kind: "pull_request_result", pull_request: { title: "x", url: "https://github.com/o/r/pull/99" } });
+    const [r] = checkEvalResults(reach(), cliFor(world({ byId: { "res-ahead": ejected } })).cli, git());
+    expect(r.reason).toContain("not the current routing baseline");
+  });
+});
+
 describe("helpers", () => {
   test("regressions ignores setup scenarios and ones that did not pass the baseline", () => {
     expect(regressions([scenario("s", { setup: true }), scenario("f", { passedAll: false })], [])).toEqual([]);

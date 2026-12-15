@@ -38,6 +38,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { headIsOnMain, recordRefusal } from "./eval/baseline.ts";
 import { REPO_ROOT, providerOf } from "./eval/env.ts";
+import { newestResult } from "./eval/merge-check.ts";
 import { changedBranchFiles, suitesForPaths, type EvalSuite } from "./eval/scope.ts";
 import {
   baselineFile,
@@ -48,6 +49,7 @@ import {
   currentPullRequest,
   issueIdForPrefix,
   issueIdPrefixOf,
+  pullRequestUrl,
   recordRun,
   workspaceCli,
   type BaselineNode,
@@ -107,13 +109,15 @@ export interface EvalArgs {
   only?: string;
   baseline?: string;
   recordBaseline?: boolean;
+  /** Compare with the newest result of this pull request instead of the current baseline: the run of a pull request queued behind it. */
+  onTopOf?: number;
   /** One rep, for diagnosing a partial run from its traces; only with `only`. */
   runs?: 1;
 }
 
 export function usage(): string {
   return (
-    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline] [--runs 1]\n` +
+    `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline] [--on-top-of <PR#>] [--runs 1]\n` +
     `       bun run eval --suites [--base <ref>]\n` +
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
     `  --suites prints the eval suites reached by this branch's changes (scripts/eval/scope.ts) and exits.\n` +
@@ -123,6 +127,9 @@ export function usage(): string {
     `  Rep 1 stops at the first scenario that fails and that the baseline does not list in known_failures,\n` +
     `  prints which and why, writes and records nothing, and exits 1. Reps 2 and 3 run to the end.\n` +
     `  A full run compares with the suite's current baseline in the workspace graph unless --baseline names a results file.\n` +
+    `  --on-top-of <PR#> compares with that pull request's newest result of the suite and not the current baseline,\n` +
+    `  for a pull request that reaches the same suite and queues behind it: the merge queue lands that one first,\n` +
+    `  so its result is the baseline this one lands on.\n` +
     `  A full run is recorded in the graph: a pull request result linked to its issue and pull request,\n` +
     `  or with --record-baseline the suite's new baseline, which supersedes the one before it; HEAD must be on origin/main.\n` +
     `  A run with --only is partial and recorded nowhere.`
@@ -154,13 +161,18 @@ export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
   const only = take("--only");
   const baseline = take("--baseline");
   const runsFlag = take("--runs");
+  const onTopOfFlag = take("--on-top-of");
   const recordAt = rest.indexOf("--record-baseline");
   const recordBaseline = recordAt >= 0;
   if (recordBaseline) rest.splice(recordAt, 1);
-  if (only === null || baseline === null || runsFlag === null) return `a flag is missing its value\n\n${usage()}`;
+  if (only === null || baseline === null || runsFlag === null || onTopOfFlag === null) return `a flag is missing its value\n\n${usage()}`;
   if (runsFlag !== undefined) {
     if (runsFlag !== "1") return `--runs is fixed by this command (${EVAL_RUNS} reps); only --runs 1 is allowed, with --only\n\n${usage()}`;
     if (only === undefined) return `--runs 1 is allowed only together with --only: a full run is always ${EVAL_RUNS} reps\n\n${usage()}`;
+  }
+  const onTopOf = onTopOfFlag === undefined ? undefined : Number(onTopOfFlag);
+  if (onTopOf !== undefined && (!Number.isInteger(onTopOf) || onTopOf <= 0)) {
+    return `--on-top-of takes a pull request number (got ${onTopOfFlag})\n\n${usage()}`;
   }
   const unknown = rest.find((a) => a.startsWith("--"));
   if (unknown !== undefined) {
@@ -176,6 +188,9 @@ export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
   if (only !== undefined && baseline !== undefined) {
     return `--only cannot be combined with --baseline: a partial run is not comparable\n\n${usage()}`;
   }
+  if (onTopOf !== undefined && (only !== undefined || baseline !== undefined || recordBaseline)) {
+    return `--on-top-of needs a full run compared with a pull request's result: drop --only, --baseline and --record-baseline\n\n${usage()}`;
+  }
   if (recordBaseline && (only !== undefined || baseline !== undefined)) {
     return `--record-baseline needs a full run compared with the current baseline: drop --only and --baseline\n\n${usage()}`;
   }
@@ -186,6 +201,7 @@ export function parseArgs(argv: string[]): EvalArgs | SuitesArgs | string {
     only,
     baseline,
     ...(recordBaseline ? { recordBaseline } : {}),
+    ...(onTopOf !== undefined ? { onTopOf } : {}),
     ...(runsFlag === "1" ? { runs: 1 as const } : {}),
   };
 }
@@ -462,13 +478,17 @@ export function baselineFilePath(out: string): string {
  */
 export function prepareRun(
   plan: Plan,
-  deps: { read: (suite: string) => BaselineNode | null; write: (path: string, body: string) => void; onMain: () => boolean },
+  deps: {
+    read: (suite: string) => BaselineNode | null;
+    /** The newest result of pull request `pr` for `suite`; throws when it has none. */
+    readOnTopOf: (suite: string, pr: number) => BaselineNode;
+    write: (path: string, body: string) => void; onMain: () => boolean },
 ): Prepared {
   const { args } = plan;
   if (args.recordBaseline) {
     if (!deps.onMain()) throw new Error("--record-baseline needs HEAD on origin/main: a baseline is measured on main");
   }
-  const baseline = deps.read(args.suite);
+  const baseline = args.onTopOf !== undefined ? deps.readOnTopOf(args.suite, args.onTopOf) : deps.read(args.suite);
   const knownFailures = baseline === null ? [] : knownFailureIds(baseline);
   // A partial run and a run against a named file compare with nothing, and
   // still read the baseline for the scenarios rep 1 must not stop on.
@@ -705,6 +725,14 @@ async function main(): Promise<number> {
     prepare: (p) =>
       prepareRun(p, {
         read: (suite) => currentBaseline(workspaceCli, suite),
+        readOnTopOf: (suite, pr) => {
+          const url = pullRequestUrl(pr);
+          if (url === null) throw new Error(`--on-top-of: could not find pull request #${pr}`);
+          const result = newestResult(workspaceCli, suite as EvalSuite, url);
+          if (typeof result === "string") throw new Error(`--on-top-of: ${result}`);
+          if (result === null) throw new Error(`--on-top-of: pull request #${pr} has no ${suite} eval result; its author runs \`bun run eval ${suite}\` first`);
+          return result;
+        },
         write: (path, body) => writeFileSync(path, body),
         onMain: headIsOnMain,
       }),

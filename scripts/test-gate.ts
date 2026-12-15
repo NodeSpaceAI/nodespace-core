@@ -50,7 +50,7 @@ import { join, resolve } from "node:path";
 import { AGENT_CRATES, isSeedSkillTextOnly, parseBase, parsePrs, SEED_SKILL_DIR } from "./gate-scope";
 import { acquireGateLock, DISABLE_ENV_VAR, formatBusyRefusal, isPidAlive, MACHINE_LOCK_PATH, MACHINE_SLOT_WHAT, MODEL_LOCK_PATH, MODEL_SLOT_WHAT, MODEL_WAIT_CAP_MS, registerLockRelease } from "./gate-lock";
 import { runSeamStages } from "./gate-seam";
-import { SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
+import { ensureSccacheServer, SCCACHE_CACHE_SIZE, sccacheServerUds } from "./gate-sccache";
 import {
   crateTests,
   createLogDir,
@@ -134,6 +134,9 @@ if (existsSync(sccache)) {
   process.env.SCCACHE_DIR = join(realpathOrSelf(TOOLS_DIR), "sccache-cache");
   process.env.SCCACHE_CACHE_SIZE = SCCACHE_CACHE_SIZE;
   process.env.SCCACHE_SERVER_UDS = sccacheServerUds(process.getuid?.() ?? 0);
+  // One start here, before the parallel stages: clients that each start the
+  // server race for its socket and fail with "Server startup failed: File exists".
+  ensureSccacheServer(sccache, process.env);
 }
 
 // A disk too full or read-only for the stage logs is this machine's fault.
