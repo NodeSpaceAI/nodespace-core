@@ -147,7 +147,9 @@ pub struct ShownComment {
 /// changed. The hook decides who the person is and what they may do; it may
 /// read the database through `service`, which it must not write. It cannot
 /// fail a read: a hook that cannot decide returns no id, and a change the
-/// build then refuses is refused where the build enforces its rule.
+/// build then refuses is refused where the build enforces its rule. Core
+/// waits two seconds for the answer; a hook that takes longer, or panics,
+/// locks nothing for that read.
 ///
 /// ```
 /// use std::collections::HashSet;

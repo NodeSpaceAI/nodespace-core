@@ -318,6 +318,30 @@ describe('CommentsPanel', () => {
     expect(actions('c2')).toEqual(['Edit', 'Delete']);
   });
 
+  it('closes an open edit, or delete question, when its comment is read again as locked', async () => {
+    const { container, getByText, queryByText } = await openPanel([
+      thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')])
+    ]);
+    const entry = (id: string) => container.querySelector(`[data-comment-id="${id}"]`) as HTMLElement;
+    const readAgainLocked = async (locked: string[]) => {
+      mockGetRootComments.mockResolvedValue([
+        thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')], {}, locked)
+      ]);
+      await commentsStore.refresh('root');
+    };
+
+    await fireEvent.click(entry('c1').querySelector('[aria-label="Edit"]') as HTMLElement);
+    expect(within(entry('c1')).getByLabelText('Edit comment')).toBeTruthy();
+    await readAgainLocked(['c1']);
+    await waitFor(() => expect(entry('c1').querySelector('textarea')).toBeNull());
+    getByText('Mine');
+
+    await fireEvent.click(entry('r1').querySelector('[aria-label="Delete"]') as HTMLElement);
+    getByText('Delete this reply?');
+    await readAgainLocked(['c1', 'r1']);
+    await waitFor(() => expect(queryByText('Delete this reply?')).toBeNull());
+  });
+
   it('offers Reply on a thread whose comment and replies are all locked', async () => {
     const { getByRole, getByLabelText } = await openPanel([
       thread('c1', 'root', 'Not mine', [node('r1', 'comment', 'Nor this')], {}, ['c1', 'r1'])

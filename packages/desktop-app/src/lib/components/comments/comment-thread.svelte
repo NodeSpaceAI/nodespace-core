@@ -5,7 +5,8 @@
   the raw text. A range comment shows the text it quoted above it, struck through with "text changed"
   when that text is no longer in the node. Each comment and reply shows its author when
   one is recorded, and its time. Edit and delete show on hover or focus, on each comment
-  and reply the reader may change (one the thread marks locked offers neither); a delete
+  and reply the reader may change (one the thread marks locked offers neither, and an
+  edit or delete question open on it closes when it is read again as locked); a delete
   asks first, saying how many replies go with a comment. Reply is offered to every reader.
   Replies are one level deep: only the comment takes replies.
 
@@ -116,6 +117,8 @@
 
 {#snippet entry(item: NodeEnvelope, isReply: boolean)}
   {@const author = authorOf(item.id)}
+  <!-- A comment read again as locked closes its open edit or delete question. -->
+  {@const locked = thread.locked.includes(item.id)}
   <div class="comment" class:comment--reply={isReply} data-comment-id={item.id}>
     <div class="comment__meta">
       {#if author}
@@ -126,8 +129,8 @@
         {relativeCommentTime(item.createdAt)}
       </time>
     </div>
-    {#if editingId !== item.id}
-      {#if !thread.locked.includes(item.id)}
+    {#if editingId !== item.id || locked}
+      {#if !locked}
         <div class="comment__actions">
           <button type="button" class="comment__icon" aria-label="Edit" title="Edit" onclick={() => startEdit(item)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z" /></svg>
@@ -168,7 +171,7 @@
         </div>
       </div>
     {/if}
-    {#if confirmingDeleteId === item.id}
+    {#if confirmingDeleteId === item.id && !locked}
       <div class="comment__confirm" role="alert">
         {deleteQuestion(isReply)}
         <div class="comment__row comment__row--start">

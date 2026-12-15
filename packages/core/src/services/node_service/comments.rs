@@ -16,7 +16,12 @@ use crate::extensions::ShownComment;
 use crate::models::schema::CREATED_BY_RELATIONSHIP;
 use crate::models::{CommentRange, CommentTarget, CommentThread, CoreNodeType, NodeReference};
 use crate::utils::QuoteSearch;
+use futures::FutureExt;
 use std::collections::HashMap;
+
+/// How long a comments read waits for the build's
+/// [`crate::extensions::CommentEditors`] before it locks nothing.
+pub(crate) const COMMENT_EDITORS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How many comments are on a node and how many replies they have, as
 /// [`NodeService::count_comments`] returns it.
@@ -609,7 +614,9 @@ impl NodeService {
 
     /// Marks in each thread the comment and the replies the person using the
     /// database may not change, as the build's
-    /// [`crate::extensions::CommentEditors`] says; with none, nothing.
+    /// [`crate::extensions::CommentEditors`] says; with none, nothing. A rule
+    /// that panics or does not answer within [`COMMENT_EDITORS_TIMEOUT`]
+    /// locks nothing, so the read still succeeds.
     async fn mark_locked(&self, threads: &mut [CommentThread]) {
         let Some(editors) = &self.comment_editors else {
             return;
@@ -634,7 +641,22 @@ impl NodeService {
                 )
             })
             .collect();
-        let locked = editors.locked(self, &comments).await;
+        let asked = std::panic::AssertUnwindSafe(editors.locked(self, &comments));
+        let locked = match tokio::time::timeout(COMMENT_EDITORS_TIMEOUT, asked.catch_unwind()).await
+        {
+            Ok(Ok(locked)) => locked,
+            Ok(Err(_)) => {
+                tracing::warn!("the comment rule panicked; no comment is locked");
+                return;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    timeout = ?COMMENT_EDITORS_TIMEOUT,
+                    "the comment rule did not answer in time; no comment is locked"
+                );
+                return;
+            }
+        };
         for thread in threads {
             thread.locked = std::iter::once(&thread.comment)
                 .chain(&thread.replies)
@@ -1487,8 +1509,28 @@ mod tests {
             .await
             .unwrap();
         let reply = signing.reply_to_comment(&signed, "a reply").await.unwrap();
-        let other_reply = signing.reply_to_comment(&signed, "another").await.unwrap();
+        let other = signing
+            .create_node(Node::new(
+                "person".to_string(),
+                String::new(),
+                json!({ "person": { "first_name": "Grace" } }),
+            ))
+            .await
+            .unwrap();
         drop(signing);
+        // A reply written by a second person is reported with its own author.
+        let other_signing = NodeService::new_with_extensions(
+            &mut store,
+            &crate::extensions::DataExtensions::none()
+                .write_author(Arc::new(Always(other.clone()))),
+        )
+        .await
+        .unwrap();
+        let other_reply = other_signing
+            .reply_to_comment(&signed, "another")
+            .await
+            .unwrap();
+        drop(other_signing);
 
         // Core on its own locks nothing.
         let plain = NodeService::new(&mut store).await.unwrap();
@@ -1539,7 +1581,7 @@ mod tests {
                 shown(&unsigned, None, &root, None),
                 shown(&signed, me, &child, None),
                 shown(&reply, me, &child, Some(&signed)),
-                shown(&other_reply, me, &child, Some(&signed)),
+                shown(&other_reply, Some(other.as_str()), &child, Some(&signed)),
             ]],
             "asked once, about every comment and reply with its author, its thread's node and \
              the comment a reply replies to"
@@ -1553,6 +1595,59 @@ mod tests {
         let bare = text(&svc, "no comments", None).await;
         assert!(svc.get_comments(&bare).await.unwrap().is_empty());
         assert_eq!(rule.asked.lock().unwrap().len(), before);
+    }
+
+    /// A comment rule that never answers in time, or panics.
+    enum Broken {
+        Slow,
+        Panics,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::extensions::CommentEditors for Broken {
+        async fn locked(
+            &self,
+            _service: &NodeService,
+            comments: &[crate::extensions::ShownComment],
+        ) -> std::collections::HashSet<String> {
+            match self {
+                Broken::Slow => {
+                    tokio::time::sleep(COMMENT_EDITORS_TIMEOUT * 30).await;
+                }
+                Broken::Panics => panic!("the rule broke"),
+            }
+            comments.iter().map(|c| c.id.clone()).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_comment_rule_that_is_too_slow_or_panics_locks_nothing_and_the_read_succeeds() {
+        for rule in [Broken::Slow, Broken::Panics] {
+            let tmp = TempDir::new().unwrap();
+            let mut store = Arc::new(SqliteStore::new(tmp.path().join("test.db")).await.unwrap());
+            let svc = NodeService::new_with_extensions(
+                &mut store,
+                &crate::extensions::DataExtensions::none().comment_editors(Arc::new(rule)),
+            )
+            .await
+            .unwrap();
+            let target = text(&svc, "commented on", None).await;
+            let comment = svc
+                .create_comment(&target, "a comment", None)
+                .await
+                .unwrap();
+            svc.reply_to_comment(&comment, "a reply").await.unwrap();
+
+            let started = std::time::Instant::now();
+            let threads = svc.get_comments(&target).await.unwrap();
+            assert!(
+                started.elapsed() < COMMENT_EDITORS_TIMEOUT * 5,
+                "the read waited {:?}",
+                started.elapsed()
+            );
+            assert_eq!(threads.len(), 1);
+            assert!(threads[0].locked.is_empty(), "{:?}", threads[0].locked);
+        }
     }
 
     #[tokio::test]
