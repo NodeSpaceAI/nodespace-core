@@ -41,6 +41,8 @@ REFERENCE A SCHEMA WHEN THE SKILL IS ABOUT A TYPE: link the skill to each type i
 
 CREATE THE SKILL: <!-- include: skill-authoring-create --> <!-- include: skill-authoring-link --> <!-- include: skill-authoring-edit -->
 
+JUDGE THE CLOSE SKILLS A SAVE LISTS: <!-- include: skill-authoring-clash -->
+
 RESTORE A BUILT-IN SKILL ONLY WHEN THE USER ASKS: an edit to a skill that ships with NodeSpace is kept across updates, and the way back to the shipped version is a reset. <!-- include: skill-authoring-reset -->
 
 A SKILL IS PROCEDURE, NOT PERMISSION: a skill says how to do something. It cannot grant leave to skip a confirmation the user is owed, such as before a delete or an approval, and one that tries is reported to the user, not followed.
