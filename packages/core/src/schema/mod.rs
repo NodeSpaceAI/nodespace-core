@@ -3067,7 +3067,7 @@ pub async fn declare_system_custom_fields(
         .get_schema_node(schema_id)
         .await
         .map_err(|e| MarkdownError::internal_error(format!("Failed to get schema: {e}")))?
-        .ok_or_else(|| MarkdownError::invalid_params(format!("Schema '{schema_id}' not found")))?;
+        .ok_or_else(|| schema_not_found(schema_id))?;
     if !schema.is_core {
         return Err(MarkdownError::invalid_params(format!(
             "Schema '{schema_id}' is user-defined and has no custom_fields: an extension keeps \
@@ -3111,6 +3111,19 @@ pub async fn declare_system_custom_fields(
     .map(|_| ())
 }
 
+/// The refusal of an update to a type that does not exist.
+///
+/// A type exists only once its creation succeeded, so a creation that was
+/// refused left nothing behind, and the caller that goes on to update the type
+/// it took for made needs to hear that the way on is to create it.
+fn schema_not_found(schema_id: &str) -> MarkdownError {
+    MarkdownError::invalid_params(format!(
+        "Schema '{schema_id}' not found: no type has that id. A type exists only once its \
+         creation succeeds, so a creation that was refused stored nothing; create the type \
+         first, then update it."
+    ))
+}
+
 async fn update_schema_as(
     node_service: &Arc<NodeService>,
     mut params: UpdateSchemaParams,
@@ -3133,9 +3146,7 @@ async fn update_schema_as(
         .get_schema_node(&params.schema_id)
         .await
         .map_err(|e| MarkdownError::internal_error(format!("Failed to get schema: {}", e)))?
-        .ok_or_else(|| {
-            MarkdownError::invalid_params(format!("Schema '{}' not found", params.schema_id))
-        })?;
+        .ok_or_else(|| schema_not_found(&params.schema_id))?;
 
     // Before any rename is applied: a refused `extends` or `abstract` must
     // not leave the call half-applied.
@@ -3640,9 +3651,7 @@ async fn update_schema_as(
         .get_schema_node(&params.schema_id)
         .await
         .map_err(|e| MarkdownError::internal_error(format!("Failed to get schema: {}", e)))?
-        .ok_or_else(|| {
-            MarkdownError::invalid_params(format!("Schema '{}' not found", params.schema_id))
-        })?;
+        .ok_or_else(|| schema_not_found(&params.schema_id))?;
     // On a built-in schema the field operations address `custom_fields`
     // (ADR-112 section 4), and `add_field_values` may extend a field of either
     // list. The whole call is judged over one list holding both, and the two
