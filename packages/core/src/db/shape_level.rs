@@ -479,7 +479,7 @@ impl Ladder<'_> {
 
     /// [`Self::knows`] for either form of a measured shape.
     pub(crate) fn knows_measured(&self, level: u32, measured: &MeasuredShape) -> bool {
-        self.knows(level, &measured.hash) || self.knows(level, &measured.completed_hash)
+        measured.forms().iter().any(|hash| self.knows(level, hash))
     }
 }
 
@@ -541,7 +541,18 @@ pub(crate) async fn place_with(
                     ),
                 }));
             }
-            let held = if m.is(&hash) { hash } else { m.hash.clone() };
+            // A shape holding only a workspace's own declarations on top of a
+            // known one is recorded as the known one.
+            let held = if m.is(&hash) {
+                hash
+            } else if !ladder.knows(level, &m.hash)
+                && !ladder.knows(level, &m.completed_hash)
+                && ladder.knows(level, &m.shipped_hash)
+            {
+                m.shipped_hash.clone()
+            } else {
+                m.hash.clone()
+            };
             (level, held, true)
         }
         None => {
@@ -553,11 +564,11 @@ pub(crate) async fn place_with(
             if build <= HIGHEST_UNRECORDED_LEVEL && measured.is(build_hash) {
                 (build, build_hash.clone(), false)
             } else {
-                match releases
-                    .iter()
-                    .find(|r| r.level <= HIGHEST_UNRECORDED_LEVEL && r.hash == measured.hash)
-                {
-                    Some(release) => (release.level, measured.hash, false),
+                match releases.iter().find(|r| {
+                    r.level <= HIGHEST_UNRECORDED_LEVEL
+                        && (r.hash == measured.hash || r.hash == measured.shipped_hash)
+                }) {
+                    Some(release) => (release.level, release.hash.clone(), false),
                     None => return Ok(Placement::Unknown(measured.hash)),
                 }
             }

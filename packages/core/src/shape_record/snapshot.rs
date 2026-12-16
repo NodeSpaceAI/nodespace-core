@@ -404,6 +404,33 @@ fn hashed_schema_view(view: &Value, inherited: &[&Value]) -> Value {
     view
 }
 
+/// `schemas` with each core type's relationship declarations that `shipped`
+/// does not hold taken out. Both are [`schemas_view`]s. A workspace may add a
+/// declaration to a core type (`set_schema_relationships`) as it may add a
+/// custom field, so one the shipped record does not hold is the workspace's,
+/// not a difference in shape. A shipped declaration is never taken out:
+/// removing one still changes the shape. A type `shipped` does not list is
+/// left whole.
+pub fn without_unshipped_declarations(schemas: &Value, shipped: &Value) -> Value {
+    let mut schemas = schemas.clone();
+    let Some(map) = schemas.as_object_mut() else {
+        return schemas;
+    };
+    for (id, view) in map.iter_mut() {
+        let Some(held) = shipped
+            .get(id)
+            .and_then(|s| s.get("relationships"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        if let Some(rels) = view.get_mut("relationships").and_then(Value::as_object_mut) {
+            rels.retain(|key, _| held.contains_key(key));
+        }
+    }
+    schemas
+}
+
 /// The fields `view` inherits through its `extends` chain, as `schemas` lists
 /// its ancestors.
 fn inherited_fields<'a>(schemas: &'a Value, view: &Value) -> Vec<&'a Value> {
