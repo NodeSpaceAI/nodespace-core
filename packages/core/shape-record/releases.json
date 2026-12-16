@@ -59,6 +59,12 @@
       "hash": "87a8d1bb01632aacff6faa0648b0cd2f8b2cbcfdc7e5dd59ebd53dd4d27aac00",
       "level": 4,
       "name": "0.3.20"
+    },
+    {
+      "floor": 2,
+      "hash": "87a8d1bb01632aacff6faa0648b0cd2f8b2cbcfdc7e5dd59ebd53dd4d27aac00",
+      "level": 4,
+      "name": "0.3.21"
     }
   ]
 }
