@@ -314,3 +314,174 @@ async fn the_stored_hash_follows_what_seeding_took_up() -> Result<()> {
     assert_eq!(stored, build_hash()?);
     Ok(())
 }
+
+/// A workspace adds a declaration to the core type `spec` the way the app
+/// does (`set_schema_relationships`), on a database this build created. `spec`
+/// ships no `tasks` declaration, so this one is the workspace's.
+async fn add_user_declaration(path: &Path) -> Result<()> {
+    let mut store = Arc::new(SqliteStore::new(path.to_path_buf()).await?);
+    let service = NodeService::new(&mut store).await?;
+    let mut declarations = store.get_schema_declarations("spec").await?;
+    assert!(declarations.iter().all(|d| d.name != "tasks"));
+    declarations.push(serde_json::from_value(serde_json::json!({
+        "name": "tasks",
+        "targetType": "task",
+        "direction": "out",
+        "cardinality": "many",
+        "reverseName": "spec",
+        "reverseCardinality": "many",
+        "description": "Tasks this spec governs, linked directly."
+    }))?);
+    service
+        .set_schema_relationships("spec", &declarations)
+        .await?;
+    Ok(())
+}
+
+/// The `spec` rows of the relationship table, as one comparable text.
+async fn spec_declaration_rows(path: &Path) -> Result<String> {
+    let db = libsql::Builder::new_local(path).build().await?;
+    let mut rows = db
+        .connect()?
+        .query(
+            "SELECT relationship_type || '|' || out_node || '|' || properties
+             FROM relationship WHERE in_node = 'spec' ORDER BY relationship_type, out_node",
+            (),
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        out.push(row.get::<String>(0)?);
+    }
+    Ok(out.join("\n"))
+}
+
+/// Copy the `spec.tasks` declaration row of `from` into the database at `to`:
+/// the row sync brings to every device bound to the workspace.
+async fn copy_user_declaration(from: &Path, to: &Path) -> Result<()> {
+    let source = libsql::Builder::new_local(from).build().await?;
+    let mut rows = source
+        .connect()?
+        .query(
+            "SELECT id, in_node, out_node, relationship_type, reverse_relationship_type,
+                    properties, version, created_at, modified_at
+             FROM relationship WHERE in_node = 'spec' AND relationship_type = 'tasks'",
+            (),
+        )
+        .await?;
+    let row = rows.next().await?.expect("the declaration row");
+    nodespace_core::db::ensure_sqlite_vec_registered().await;
+    let target = libsql::Builder::new_local(to).build().await?;
+    target
+        .connect()?
+        .execute(
+            "INSERT INTO relationship (id, in_node, out_node, relationship_type,
+                 reverse_relationship_type, properties, version, created_at, modified_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            libsql::params![
+                row.get::<String>(0)?,
+                row.get::<String>(1)?,
+                row.get::<String>(2)?,
+                row.get::<String>(3)?,
+                row.get::<Option<String>>(4)?,
+                row.get::<String>(5)?,
+                row.get::<i64>(6)?,
+                row.get::<String>(7)?,
+                row.get::<String>(8)?
+            ],
+        )
+        .await?;
+    Ok(())
+}
+
+/// A relationship a workspace adds to a core type is the workspace's, not a
+/// difference in shape: a database with no stored level that holds one is
+/// still placed by its hash, upgraded, and the declaration is left alone.
+#[tokio::test]
+async fn a_user_declaration_on_a_core_type_does_not_stop_a_levelless_database_upgrading(
+) -> Result<()> {
+    let (_source_dir, source) = created_database().await?;
+    add_user_declaration(&source).await?;
+    let (dir, path) = newest_fixture()?;
+    copy_user_declaration(&source, &path).await?;
+
+    let refusal = refused_for_level(&path).await?;
+    assert_eq!(
+        refusal,
+        LevelRefusal::NeedsUpgrade {
+            level: 2,
+            build: build_level()?,
+        }
+    );
+    let settings = UpgradeSettings::new(dir.path().join("backups"), "test");
+    let upgrade = upgrade_if_needed(&path, &settings)
+        .await?
+        .expect("the database is upgraded");
+    assert_eq!((upgrade.from, upgrade.to), (2, build_level()?));
+    let store = SqliteStore::new(path.clone()).await?;
+    let level = store.shape_level().await?;
+    assert_eq!((level.level, level.stored), (build_level()?, true));
+    drop(store);
+    assert!(
+        spec_declaration_rows(&path).await?.contains("tasks|task|"),
+        "the workspace's declaration survives the upgrade"
+    );
+    Ok(())
+}
+
+/// The same for a database that stores its level: the declaration arrives
+/// after the level was recorded, and the next open does not call it damaged.
+#[tokio::test]
+async fn a_user_declaration_on_a_core_type_does_not_make_a_stored_level_damaged() -> Result<()> {
+    let (_dir, path) = created_database().await?;
+    let before = spec_declaration_rows(&path).await?;
+    add_user_declaration(&path).await?;
+    assert_ne!(spec_declaration_rows(&path).await?, before);
+
+    let mut store = Arc::new(SqliteStore::new(path.clone()).await?);
+    drop(NodeService::new(&mut store).await?);
+    let level = store.shape_level().await?;
+    assert_eq!((level.level, level.hash), (build_level()?, build_hash()?));
+    drop(store);
+    // And once more, after seeding and the hash refresh of that open.
+    let store = SqliteStore::new(path.clone()).await?;
+    assert_eq!(store.shape_level().await?.level, build_level()?);
+    Ok(())
+}
+
+/// A user's declaration does not hide a shipped one going missing: with both a
+/// user's added and a shipped declaration removed, the database is still a
+/// shape no release made.
+#[tokio::test]
+async fn a_user_declaration_does_not_excuse_a_shipped_one_removed() -> Result<()> {
+    let (_dir, path) = created_database().await?;
+    add_user_declaration(&path).await?;
+    alter(
+        &path,
+        "DROP TABLE database_shape;
+         DELETE FROM relationship WHERE in_node = 'task' AND relationship_type NOT IN
+             ('has_child', 'member_of', 'mentions', 'has_role', 'created_by', 'modified_by');",
+    )
+    .await?;
+    let refusal = refused_for_level(&path).await?;
+    assert!(
+        matches!(refusal, LevelRefusal::UnknownShape { .. }),
+        "{refusal:?}"
+    );
+
+    // With a stored level, removing a shipped declaration is damage.
+    let (_dir, path) = created_database().await?;
+    add_user_declaration(&path).await?;
+    alter(
+        &path,
+        "DELETE FROM relationship WHERE in_node = 'task' AND relationship_type NOT IN
+             ('has_child', 'member_of', 'mentions', 'has_role', 'created_by', 'modified_by');",
+    )
+    .await?;
+    let refusal = refused_for_level(&path).await?;
+    assert!(
+        matches!(refusal, LevelRefusal::Damaged { level: Some(l), .. } if l == build_level()?),
+        "{refusal:?}"
+    );
+    Ok(())
+}

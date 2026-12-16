@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 
-use super::snapshot::{schemas_view, shape_hash, tables_view};
+use super::snapshot::{schemas_view, shape_hash, tables_view, without_unshipped_declarations};
 use crate::db::SqliteStore;
 use crate::models::core_schemas::get_core_schemas;
 
@@ -26,12 +26,30 @@ pub struct MeasuredShape {
     /// read before seeding has run, has this build's hash here and not in
     /// [`Self::hash`].
     pub completed_hash: String,
+    /// [`Self::hash`] with the relationship declarations a core type holds
+    /// that this build's core schemas do not taken out: a workspace may add
+    /// one, and it is not a difference in shape. A release whose core types
+    /// held a declaration this build no longer ships is matched by
+    /// [`Self::hash`], which leaves every declaration in.
+    pub shipped_hash: String,
+    /// [`Self::completed_hash`] with the same taken out.
+    pub shipped_completed_hash: String,
 }
 
 impl MeasuredShape {
-    /// Whether `hash` is this database's shape, either way it is measured.
+    /// Every form of this database's shape hash.
+    pub fn forms(&self) -> [&str; 4] {
+        [
+            &self.hash,
+            &self.completed_hash,
+            &self.shipped_hash,
+            &self.shipped_completed_hash,
+        ]
+    }
+
+    /// Whether `hash` is this database's shape, in any form it is measured.
     pub fn is(&self, hash: &str) -> bool {
-        self.hash == hash || self.completed_hash == hash
+        self.forms().contains(&hash)
     }
 }
 
@@ -50,9 +68,17 @@ pub async fn measure(conn: &libsql::Connection) -> Result<MeasuredShape> {
             .into_iter()
             .filter(|s| !held.contains(&s.envelope.id)),
     );
+    let shipped = schemas_view(&get_core_schemas());
+    let held = schemas_view(&core);
+    let completed = schemas_view(&completed);
     Ok(MeasuredShape {
-        hash: shape_hash(&tables, &schemas_view(&core)),
-        completed_hash: shape_hash(&tables, &schemas_view(&completed)),
+        hash: shape_hash(&tables, &held),
+        completed_hash: shape_hash(&tables, &completed),
+        shipped_hash: shape_hash(&tables, &without_unshipped_declarations(&held, &shipped)),
+        shipped_completed_hash: shape_hash(
+            &tables,
+            &without_unshipped_declarations(&completed, &shipped),
+        ),
     })
 }
 
