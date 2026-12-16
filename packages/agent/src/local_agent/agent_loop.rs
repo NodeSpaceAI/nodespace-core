@@ -577,8 +577,44 @@ fn repair_parsed_tool_arguments(args: &mut serde_json::Value) {
     repair_over_quoted_keys(args);
     repair_leaked_special_token_keys(args);
     repair_spliced_object_values(args);
+    repair_run_on_field_types(args);
     repair_scalar_in_operator_values(args);
     repair_arrays_of_empty_objects(args);
+}
+
+/// Read a field type that runs on past a type name (`text"},{friendlyName:`)
+/// as the type it starts with.
+///
+/// The locked model closes a type's string with a bare quote instead of the
+/// string delimiter, so the value takes in the rest of the call up to the next
+/// delimiter. Measured in the routing eval's `multi-schema-and-search`: the
+/// refused call stayed in the history, and every retry copied the `text"}` it
+/// read there, so no type was ever created. The malformation is mechanical,
+/// the types are a closed set of names, and the value starts with exactly one
+/// of them, so the type is the one it starts with and the repaired call is what
+/// enters the history.
+///
+/// Only the `type` of an entry of the top-level `fields` or `add_fields`, the
+/// structural slots that carry field declarations; a value that starts with no
+/// type name is left for the tool to refuse.
+fn repair_run_on_field_types(args: &mut serde_json::Value) {
+    let Some(object) = args.as_object_mut() else {
+        return;
+    };
+    for key in ["fields", "add_fields"] {
+        let Some(fields) = object.get_mut(key).and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        for field in fields.iter_mut().filter_map(|f| f.as_object_mut()) {
+            let read = field
+                .get("type")
+                .and_then(|t| t.as_str())
+                .and_then(nodespace_core::models::SchemaFieldType::run_on_from);
+            if let Some(read) = read {
+                field.insert("type".to_string(), serde_json::json!(read.as_str()));
+            }
+        }
+    }
 }
 
 /// Remove a top-level argument whose value is a non-empty array holding only
@@ -18766,6 +18802,35 @@ mod tests {
     /// A well-formed call must come back byte-identical, not silently
     /// re-serialised into serde's key order — the loop-breaker compares raw
     /// emitted text elsewhere, and a gratuitous rewrite would churn it.
+    /// The locked model closed a field's type with a bare quote, so the type
+    /// read as `text"},{friendlyName:`. The repaired call is what enters the
+    /// history, so the retry does not copy the malformed type it would read.
+    #[test]
+    fn repair_reads_a_field_type_that_runs_on_as_the_type_it_starts_with() {
+        let mut create = String::from(
+            r#"{"name":"API Deprecation Record","fields":[{"friendlyName":"Reason","name":"deprecation_reason","type":"text\"},{friendlyName:"},{"name":"on","type":"datetime}"}]}"#,
+        );
+        repair_tool_call_arguments(&mut create);
+        let create: serde_json::Value = serde_json::from_str(&create).unwrap();
+        assert_eq!(create["fields"][0]["type"], "text");
+        assert_eq!(create["fields"][1]["type"], "datetime");
+        assert_eq!(create["fields"][0]["name"], "deprecation_reason");
+
+        let mut update =
+            String::from(r#"{"schema_id":"x","add_fields":[{"name":"d","type":"date\"},{"}]}"#);
+        repair_tool_call_arguments(&mut update);
+        let update: serde_json::Value = serde_json::from_str(&update).unwrap();
+        assert_eq!(update["add_fields"][0]["type"], "date");
+
+        // No type name at the start, or a longer word, or another slot: left.
+        let mut other = String::from(
+            r#"{"fields":[{"name":"a","type":"moment"},{"name":"b","type":"textarea"}],"field_values":{"type":"text\"},"}}"#,
+        );
+        let before = other.clone();
+        repair_tool_call_arguments(&mut other);
+        assert_eq!(other, before);
+    }
+
     #[test]
     fn repair_entry_point_leaves_clean_arguments_byte_identical() {
         let clean = r#"{"query":"tasks","node_type":"task","filters":[]}"#;

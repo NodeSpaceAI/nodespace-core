@@ -20,8 +20,9 @@
 //! database.
 
 use nodespace_core::db::SqliteStore;
-use nodespace_core::schema::handle_create_schema;
+use nodespace_core::schema::{handle_create_schema, handle_update_schema};
 use nodespace_core::services::{NodeService, WriteVerificationFault};
+use serde_json::json;
 use std::sync::Arc;
 
 async fn test_service() -> (Arc<NodeService>, tempfile::TempDir) {
@@ -323,4 +324,42 @@ async fn two_sequential_creates_both_persist_and_both_results_are_accurate() {
             "'{expected_id}' was reported created but is absent from the database"
         );
     }
+}
+
+/// A `create_schema` whose field type ran on past `text` (the model closed a
+/// string with a bare quote and went on) is refused and stores nothing. The
+/// model then updated the type it took for made; each refusal has to point the
+/// way back: the first at the misplaced quote, the second at creating the type.
+#[tokio::test]
+async fn a_refused_create_and_the_update_after_it_each_point_to_the_fix() {
+    let (svc, _tmp) = test_service().await;
+
+    let refused = handle_create_schema(
+        &svc,
+        json!({
+            "name": "API Deprecation Record",
+            "fields": [{ "name": "deprecation_reason", "type": "text\"},{friendlyName:" }],
+        }),
+    )
+    .await
+    .expect_err("a field type that runs on past `text` is refused")
+    .to_string();
+    assert!(refused.contains("starts with 'text'"), "{refused}");
+    assert!(refused.contains("send the call again"), "{refused}");
+
+    let update = handle_update_schema(
+        &svc,
+        json!({
+            "schema_id": "api-deprecation-record",
+            "add_fields": [{ "name": "deprecation_reason", "type": "text" }],
+        }),
+    )
+    .await
+    .expect_err("nothing was stored, so there is no type to update")
+    .to_string();
+    assert!(
+        update.contains("Schema 'api-deprecation-record' not found"),
+        "{update}"
+    );
+    assert!(update.contains("create the type first"), "{update}");
 }

@@ -280,6 +280,28 @@ impl std::fmt::Display for SchemaFieldType {
     }
 }
 
+impl SchemaFieldType {
+    /// The type `value` begins with when it runs on past that type's name:
+    /// `text"},{friendlyName:` begins with `text`, `datetime}` with `datetime`
+    /// and not `date`. `None` for a value that is a type, one that begins with
+    /// no type name, and one whose name continues (`textarea`).
+    ///
+    /// A call whose string was closed in the wrong place carries such a value.
+    /// The type is a closed set of names, so the one the value begins with is
+    /// the type it meant.
+    pub fn run_on_from(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|t| {
+                value
+                    .strip_prefix(t.as_str())
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|next| !next.is_alphanumeric() && next != '_')
+            })
+            .max_by_key(|t| t.as_str().len())
+    }
+}
+
 impl std::str::FromStr for SchemaFieldType {
     type Err = String;
 
@@ -291,6 +313,14 @@ impl std::str::FromStr for SchemaFieldType {
         if s == "string" {
             return Err(format!(
                 "'string' is not a field type; use 'text'. Valid field types: {valid}"
+            ));
+        }
+        let run_on = Self::run_on_from(s);
+        if let Some(prefix) = run_on {
+            return Err(format!(
+                "unknown field type '{s}': it starts with '{prefix}', so a closing quote or \
+                 bracket is probably missing or misplaced; check the whole call and send the \
+                 call again. Valid field types: {valid}"
             ));
         }
         Err(format!(
@@ -1496,6 +1526,27 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(unknown.contains("unknown field type 'record'"), "{unknown}");
+        // A value that runs on past a valid type name is a call whose string
+        // was closed in the wrong place, and the refusal says so; a plain
+        // unknown type keeps the short message.
+        let run_on = "text\"},{friendlyName:";
+        let hint = run_on
+            .parse::<SchemaFieldType>()
+            .expect_err("a value that runs on is not a type");
+        assert!(
+            hint.contains("unknown field type 'text\"},{friendlyName:'"),
+            "{hint}"
+        );
+        assert!(hint.contains("starts with 'text'"), "{hint}");
+        assert!(hint.contains("send the call again"), "{hint}");
+        let longest = "datetime}"
+            .parse::<SchemaFieldType>()
+            .expect_err("a value that runs on is not a type");
+        assert!(longest.contains("starts with 'datetime'"), "{longest}");
+        for plain in ["record", "textarea", "datetimes"] {
+            let message = plain.parse::<SchemaFieldType>().expect_err(plain);
+            assert!(!message.contains("starts with"), "{plain}: {message}");
+        }
 
         let string = serde_json::from_value::<EdgeField>(json!({ "name": "f", "type": "string" }))
             .unwrap_err()
