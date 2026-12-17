@@ -96,4 +96,34 @@ describe('aria-invalid classes in the UI kit', () => {
     expect(dark).toContain('--tw-ring-color');
     expect(dark).toContain('var(--destructive)');
   });
+
+  it.each([
+    'busy',
+    'checked',
+    'disabled',
+    'expanded',
+    'hidden',
+    'pressed',
+    'readonly',
+    'required',
+    'selected'
+  ])('keeps the built-in aria-%s variant', async (name) => {
+    const cls = `aria-${name}:opacity-50`;
+    const root = await compile(cls);
+    let found = false;
+    root.walkRules((rule) => {
+      if (rule.selector.includes(`.${escape(cls)}[aria-${name}="true"]`)) found = true;
+    });
+    expect(found).toBe(true);
+  });
+
+  it('keeps the button base aria-disabled classes compiling', async () => {
+    const root = await compile('aria-disabled:pointer-events-none aria-disabled:opacity-50');
+    const sel: string[] = [];
+    root.walkRules((r) => {
+      sel.push(r.selector);
+    });
+    expect(sel).toHaveLength(2);
+    expect(sel.every((s) => s.includes('[aria-disabled="true"]'))).toBe(true);
+  });
 });

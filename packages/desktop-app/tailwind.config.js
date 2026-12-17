@@ -39,13 +39,6 @@ export default {
     )
   ],
   theme: {
-    // Tailwind 3.4 ships no `aria-invalid` variant (only busy, checked,
-    // disabled, expanded, hidden, pressed, readonly, required, selected), so
-    // the UI kit's `aria-invalid:*` classes compiled to nothing. Declaring it
-    // here makes them match `[aria-invalid="true"]`.
-    aria: {
-      invalid: 'invalid="true"'
-    },
     container: {
       center: true,
       padding: "2rem",
@@ -54,6 +47,13 @@ export default {
       }
     },
     extend: {
+      // Tailwind 3.4 ships no `aria-invalid` variant (only busy, checked,
+      // disabled, expanded, hidden, pressed, readonly, required, selected), so
+      // the UI kit's `aria-invalid:*` classes compiled to nothing. Declaring it
+      // here makes them match `[aria-invalid="true"]`.
+      aria: {
+        invalid: 'invalid="true"'
+      },
       colors: {
         border: withTokenAlpha("--border"),
         input: withTokenAlpha("--input"),
