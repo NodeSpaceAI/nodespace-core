@@ -14,7 +14,7 @@ GitHub issues are the public intake only, and the team's work is tracked in Node
 ## Triage an outside report
 
 1. Read it: `bun run gh:view <number>` (run from the repository root, never from a subdirectory).
-2. Shape it into a NodeSpace task, or a spec for something large, following the skills "Filing and Editing an Issue in nodespace-core" and "Working an Issue in nodespace-core". Put the issue's URL in the task's `## Source` section.
+2. Shape it into a NodeSpace task, or a spec for something large, following the skills "Filing and Editing an Issue in nodespace-core" and "Working an Issue in a NodeSpace Repository". Put the issue's URL in the task's `## Source` section.
 3. Reply on the issue with where the work lives, then close it: `bun run gh:comment <number> --body "..."`, then close it: `gh issue close <number> -c "<comment>"` (no `gh:` script closes an issue now).
 4. Do not report a duplicate or a report that is not wanted without saying why in the reply.
 
