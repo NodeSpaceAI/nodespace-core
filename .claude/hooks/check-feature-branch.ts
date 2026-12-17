@@ -32,8 +32,9 @@ if (branch === 'main') {
 ⚠️  REMINDER: You are editing on the \`main\` branch of the primary checkout.
 
 Work on an issue belongs in an isolated worktree. If this edit is issue work,
-stop and follow the skill "Working an Issue in nodespace-core" from step 1
-(\`nodespace skill get "Working an Issue in nodespace-core"\`), then make the edit
+stop and follow the skill "Working an Issue in a NodeSpace Repository" from step 1,
+with the core commands in "NodeSpace Core standards"
+(\`nodespace skill get "Working an Issue in a NodeSpace Repository"\`), then make the edit
 inside the worktree it creates. If it is not issue work, ignore this reminder.
 `);
 }
