@@ -58,7 +58,6 @@ const args = {
   runDate,
   coreRepo: repos.coreRepo,
   syncRepo: repos.syncRepo,
-  docsRepo: repos.docsRepo,
   units,
   reuseCandidates: allFind && existsSync(`${S}/candidates.json`),
   done: { find, verify, review, filed },

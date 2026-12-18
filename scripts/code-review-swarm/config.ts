@@ -28,7 +28,7 @@ export function stateDirFor(part: number, env: Record<string, string | undefined
   return join(env.HOME ?? homedir(), "nodespace-swarm", part ? `night-${part}` : "night-all");
 }
 
-export type SwarmConfig = { coreRepo?: string; syncRepo?: string; docsRepo?: string };
+export type SwarmConfig = { coreRepo?: string; syncRepo?: string };
 
 export function readConfig(dir: string): SwarmConfig {
   const file = join(dir, "config.json");
@@ -51,6 +51,5 @@ export function resolveRepos(dir: string, env: Record<string, string | undefined
   return {
     coreRepo: env.CORE_REPO || saved.coreRepo || gitToplevel(KIT_DIR),
     syncRepo: env.SYNC_REPO || saved.syncRepo,
-    docsRepo: env.DOCS_REPO || saved.docsRepo,
   };
 }

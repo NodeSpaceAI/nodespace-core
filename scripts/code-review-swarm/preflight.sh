@@ -8,7 +8,6 @@
 # env:   SWARM_DIR  state dir, one per night
 #        CORE_REPO  core checkout (default: the git toplevel containing this kit)
 #        SYNC_REPO  sync checkout (default: $HOME/nodespace/sync, then a sibling of core named like the sync repo)
-#        DOCS_REPO  a checkout of design documents, optional (no default)
 #        BASE_REF   ref to pin in both repos (default: origin/main)
 set -euo pipefail
 
@@ -50,15 +49,12 @@ if [ -z "${SYNC_REPO:-}" ] || { [ ! -d "$SYNC_REPO/.git" ] && [ ! -f "$SYNC_REPO
   exit 1
 fi
 
-DOCS_REPO="${DOCS_REPO:-}"
-[ -n "$DOCS_REPO" ] || echo "note: DOCS_REPO is not set; reviewers will skip the ADR checks" >&2
-
 mkdir -p "$S"/{findings,verdicts,review,filed,scratch,logs}
 S="$(cd "$S" && pwd)"
 
 # Remember which checkouts this night uses, so make-args.ts and teardown.sh agree.
-jq -n --arg core "$CORE_REPO" --arg sync "$SYNC_REPO" --arg docs "$DOCS_REPO" \
-  '{coreRepo:$core, syncRepo:$sync} + (if $docs == "" then {} else {docsRepo:$docs} end)' > "$S/config.json"
+jq -n --arg core "$CORE_REPO" --arg sync "$SYNC_REPO" \
+  '{coreRepo:$core, syncRepo:$sync}' > "$S/config.json"
 
 for r in core sync; do
   if [ "$r" = core ]; then repo="$CORE_REPO"; else repo="$SYNC_REPO"; fi

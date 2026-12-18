@@ -71,7 +71,7 @@ const units = [
   { key: "core-p2-critical-01", repo: "core", tier: "critical", model: "opus", lenses: ["deep", "hygiene"], loc: 1 },
   { key: "sync-p3-tests-01", repo: "sync", tier: "tests", model: "sonnet", lenses: ["tests"], loc: 1 },
 ];
-const base = { stateDir: "/state/night-2", units, maxCandidates: 60, docsRepo: "/docs/checkout", runDate: "2030-01-02" };
+const base = { stateDir: "/state/night-2", units, maxCandidates: 60, runDate: "2030-01-02" };
 
 describe("swarm.workflow.js mock run", () => {
   test("fresh run: finders by tier and lens, then consolidate, verify, review, file, report", async () => {
@@ -101,12 +101,10 @@ describe("swarm.workflow.js mock run", () => {
     const find = calls.find((c) => c.phase === "Find")!;
     expect(find.prompt).toContain("/state/night-2/src-core");
     expect(find.prompt).toContain("/state/night-2/findings/core-p2-critical-01__deep.json");
-    expect(find.prompt).toContain("/docs/checkout");
     expect(find.prompt).toContain("Read-only on the code");
     expect(find.prompt).toContain("report at most 12 candidates");
     const review = calls.find((c) => c.label === "review:F-001")!;
     expect(review.prompt).toContain("APPROVE only if you personally confirm it from the code");
-    expect(review.prompt).toContain("/docs/checkout");
     const coreIssue = calls.find((c) => c.label === "file:F-001")!;
     expect(coreIssue.prompt).toContain("End the body with this exact last line: 🤖 Generated with [Claude Code](https://claude.com/claude-code)");
     expect(coreIssue.prompt).toContain("on 2030-01-02");
@@ -123,12 +121,6 @@ describe("swarm.workflow.js mock run", () => {
   test("without a runDate the script falls back to a plain string and does not throw", async () => {
     const { calls } = await runWorkflow({ ...base, runDate: undefined });
     expect(calls.find((c) => c.label === "file:F-001")!.prompt).toContain("on (date not given);");
-  });
-
-  test("without a docs checkout the prompts say so instead of naming a path", async () => {
-    const { calls } = await runWorkflow({ ...base, docsRepo: undefined });
-    const find = calls.find((c) => c.phase === "Find")!;
-    expect(find.prompt).toContain("No docs checkout is available on this machine");
   });
 
   test("resume: finished work is skipped, unfinished work continues", async () => {
@@ -368,9 +360,8 @@ describe("make-args.ts", () => {
 
   test("passes the repository paths through, from the environment or the saved config", () => {
     const dir = stateDir();
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ coreRepo: "/saved/core", syncRepo: "/saved/sync", docsRepo: "/saved/docs" }));
-    expect(make(dir, ["--part", "1"])).toMatchObject({ coreRepo: "/saved/core", syncRepo: "/saved/sync", docsRepo: "/saved/docs" });
-    expect(make(dir, ["--part", "1"], { DOCS_REPO: "/env/docs" }).docsRepo).toBe("/env/docs");
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ coreRepo: "/saved/core", syncRepo: "/saved/sync" }));
+    expect(make(dir, ["--part", "1"])).toMatchObject({ coreRepo: "/saved/core", syncRepo: "/saved/sync" });
     expect(make(dir, ["--part", "1"]).runDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
@@ -427,7 +418,7 @@ describe.skipIf(!haveTools)("preflight.sh and teardown.sh", () => {
     const core = makeRepoWithOrigin("core");
     const sync = makeRepoWithOrigin("sync");
     const dir = join(tmp, "night");
-    const env = { SWARM_DIR: dir, CORE_REPO: core, SYNC_REPO: sync, DOCS_REPO: "" };
+    const env = { SWARM_DIR: dir, CORE_REPO: core, SYNC_REPO: sync };
     const first = preflight(env);
     expect(first.status).toBe(0);
     const shas = JSON.parse(readFileSync(join(dir, "shas.json"), "utf8"));
