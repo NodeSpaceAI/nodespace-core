@@ -30,14 +30,10 @@ const LEAN = args.profile === 'lean'
 const RUN_DATE = args.runDate || '(date not given)'
 const CORE_REPO = args.coreRepo || 'the live core checkout'
 const SYNC_REPO = args.syncRepo || 'the live sync checkout'
-const DOCS_TEXT = args.docsRepo
-  ? `The architecture docs and ADRs are in ${args.docsRepo} (a git checkout; run git -C ${args.docsRepo} fetch origin main and read origin/main versions with git show).`
-  : 'No docs checkout is available on this machine: skip the ADR checks and say in your result that you could not check the docs.'
-const DOCS_REF = args.docsRepo || 'the docs checkout (not available on this machine)'
 
 const RULES = `HARD RULES for every agent in this swarm:
 - Read-only on the code. Never edit, commit, push, branch, merge or comment on any PR or issue. Only the FILE role may create one GitHub issue.
-- Code snapshots are pinned read-only checkouts: core at ${S}/src-core and sync at ${S}/src-sync (detached at the SHAs in ${S}/shas.json). Read code from there, never from ${CORE_REPO} or ${SYNC_REPO}. ${DOCS_TEXT}
+- Code snapshots are pinned read-only checkouts: core at ${S}/src-core and sync at ${S}/src-sync (detached at the SHAs in ${S}/shas.json). Read code from there, never from ${CORE_REPO} or ${SYNC_REPO}.
 - Each repo has a CLAUDE.md with the project rules and invariants: read the one for your repo first.
 - No cargo builds or tests, no bun test or vitest runs, no model loading or GPU work. Static reading, grep or rg, git log and git blame, jq, and small throwaway scripts under ${S}/scratch/<your-key>/ only.
 - Never read any .env file or any credentials. Never touch files or processes of any other macOS user. Never signal or kill a process.
@@ -248,7 +244,7 @@ Decide whether this is a REAL, actionable issue and not a hoax. Read the code yo
 - APPROVE only if you personally confirm it from the code, at least one verifier confirmed with evidence you checked, no verifier refuted it with evidence you cannot answer, and it is not already tracked.
 - REJECT if it is wrong, unreachable, already guarded, or too speculative.
 - DUPLICATE if an open or closed issue in ${S}/existing-issues.json covers it (give duplicateOf as repo#number); also run gh issue list --repo <repo> --state all --search "<keywords>" read-only.
-- BY_DESIGN if an ADR, the docs in ${DOCS_REF}, a code comment or CLAUDE.md says this is intended (cite it).
+- BY_DESIGN if an ADR cited in the code, a code comment or CLAUDE.md says this is intended (cite it).
 - NEEDS_DECISION if it is real but the right behaviour is a product or architecture choice that only the team can make.
 Set finalSeverity from the evidence, not from the finder's claim. Dead-code findings are APPROVE only if the proof of no callers holds in both repos.
 ${SEV}
