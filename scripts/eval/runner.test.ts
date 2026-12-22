@@ -18,9 +18,14 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   aggregateReps,
+  baselineChange,
   baselineVerdictLine,
+  compareToBaseline,
   buildTraceLines,
   checkGuidanceDrift,
   checkUniformity,
@@ -1339,6 +1344,79 @@ describe("baselineVerdictLine", () => {
   test("reports regressions and a clean comparison for a scored run", () => {
     expect(baselineVerdictLine("e", 3, 2)).toContain("✗ 2 regression(s)");
     expect(baselineVerdictLine("e", 3, 0)).toContain("✓ No regressions");
+  });
+});
+
+describe("baselineChange", () => {
+  /** The reliability of scenario "s" over reps that pass or fail as `verdicts` says. */
+  const over = (...verdicts: boolean[]) =>
+    aggregateReps(verdicts.map((passed) => [result({ id: "s", passed })])).scenarios[0];
+
+  test("a scenario that passed every baseline rep and fails a rep now is a regression", () => {
+    expect(baselineChange(over(true, true, true), over(true, false, true))).toBe("regression");
+    expect(baselineChange(over(true, true, true), over(false, false, false))).toBe("regression");
+  });
+
+  test("a scenario that flipped on main is a known flip, not a regression, whether it flips or fails now", () => {
+    expect(baselineChange(over(true, false, true), over(true, false, true))).toBe("known-flip");
+    expect(baselineChange(over(true, false, true), over(false, false, false))).toBe("known-flip");
+  });
+
+  test("a scenario that failed every baseline rep and still fails is a known failure", () => {
+    expect(baselineChange(over(false, false, false), over(false, false, false))).toBe("known-failure");
+  });
+
+  test("a scenario that did not pass every baseline rep and now passes every rep is fixed", () => {
+    expect(baselineChange(over(true, false, true), over(true, true, true))).toBe("fixed");
+    expect(baselineChange(over(false, false, false), over(true, true, true))).toBe("fixed");
+  });
+
+  test("a scenario that passes every rep both times is unchanged", () => {
+    expect(baselineChange(over(true, true, true), over(true, true, true))).toBe("unchanged");
+  });
+});
+
+describe("compareToBaseline", () => {
+  /** Run the comparison of `now` against a baseline file of `before`; the count and what it printed. */
+  async function compare(before: boolean[][], now: boolean[][]) {
+    const dir = mkdtempSync(join(tmpdir(), "baseline-compare-"));
+    const logged: string[] = [];
+    const log = console.log;
+    try {
+      const rep = (verdicts: boolean[][], i: number) => verdicts.map((v, n) => result({ id: `s${n}`, passed: v[i] }));
+      const file = join(dir, "baseline.json");
+      writeFileSync(file, JSON.stringify({ reps: before[0].map((_, i) => ({ rep: i + 1, results: rep(before, i) })) }));
+      console.log = (line: string) => void logged.push(String(line));
+      const aggregate = aggregateReps(now[0].map((_, i) => rep(now, i)));
+      const regressions = await compareToBaseline("e", aggregate, file);
+      return { regressions, out: logged.join("\n") };
+    } finally {
+      console.log = log;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a scenario that flipped on main is reported as a known flip and is not counted as a regression", async () => {
+    const { regressions, out } = await compare([[true, false, true]], [[false, false, false]]);
+    expect(regressions).toBe(0);
+    expect(out).toContain("KNOWN FLIP  s0");
+    expect(out).toContain("✓ No regressions");
+  });
+
+  test("a scenario that passed every baseline rep and fails now is a regression", async () => {
+    const { regressions, out } = await compare([[true, true, true]], [[true, false, true]]);
+    expect(regressions).toBe(1);
+    expect(out).toContain("REGRESSION  s0");
+  });
+
+  test("a regression is counted beside a known flip in the same run", async () => {
+    const { regressions, out } = await compare(
+      [[true, false, true], [true, true, true]],
+      [[false, false, false], [true, true, false]],
+    );
+    expect(regressions).toBe(1);
+    expect(out).toContain("KNOWN FLIP  s0");
+    expect(out).toContain("REGRESSION  s1");
   });
 });
 

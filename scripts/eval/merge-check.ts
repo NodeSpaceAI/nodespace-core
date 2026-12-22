@@ -7,18 +7,25 @@
  * `bun run eval --suites` prints), the newest pull request result of that suite
  * must
  * 1. exist,
- * 2. have been produced from the branch: its commit is an ancestor of the pull
- *    request's head and nothing under the suite's mapped paths differs from it
- *    (the guidance stamps in the result are provenance only),
+ * 2. still describe the branch: nothing under the suite's mapped paths differs
+ *    between the commit the result was run at and the pull request's head (the
+ *    guidance stamps in the result are provenance only). The commit need not be
+ *    in the head's history: a rebase onto a `main` that changed nothing the suite
+ *    reaches gives the branch new commits and leaves the measured code as it was,
+ *    so the stored result stands. A `main` that changed those paths leaves a
+ *    difference, and the suite is refused alone,
  * 3. have been compared against the baseline the suite will have when this pull
  *    request lands: the current one, or, for a pull request behind another that
  *    reaches the same suite in the merge stack, that pull request's result
  *    (`bun run eval <suite> --on-top-of <PR#>` records the comparison, which
  *    still holds once that pull request has landed and its result became the
- *    baseline),
+ *    baseline). A `main` that re-recorded the suite's baseline since refuses
+ *    that suite alone,
  * 4. fail no scenario that passed every rep of that baseline, lose none of its
  *    scenarios, and leave none unscored, unless the result records the
- *    regression as accepted with the user's sign-off.
+ *    regression as accepted with the user's sign-off. A scenario that did not
+ *    pass every baseline rep (it flips on `main`, or fails there) is a known
+ *    flip or failure, never a regression.
  *
  * It reads the workspace graph and git and runs no model. A refusal names the
  * suite, the reason and the command to run.
@@ -37,7 +44,7 @@ export interface Refusal {
 
 /** What git says about a commit and a head, run in the checkout that holds the pull request's head. */
 export interface Git {
-  /** Whether `ancestor` is an ancestor of `head`; null when git cannot tell (the commit is unknown here). */
+  /** Whether `ancestor` is an ancestor of `head`; null when git cannot tell (the commit is unknown here). Only words a refusal. */
   isAncestor(ancestor: string, head: string): boolean | null;
   /** Whether `from` and `to` differ under `paths`; null when git cannot tell. */
   differs(from: string, to: string, paths: string[]): boolean | null;
@@ -269,22 +276,15 @@ export function checkEvalResults(input: CheckInput, cli: Cli, git: Git): Refusal
       refuse(`result ${result.id} names no commit`);
       continue;
     }
-    const ancestor = git.isAncestor(sha, input.head);
-    if (ancestor !== true) {
-      refuse(
-        ancestor === null
-          ? `result ${result.id} was run at ${sha.slice(0, 8)}, which this checkout does not have (was it pushed?)`
-          : `result ${result.id} was run at ${sha.slice(0, 8)}, which is not in this pull request's history`,
-        `rerun \`bun run eval ${suite}\` from the pushed branch`,
-      );
-      continue;
-    }
     const differs = git.differs(sha, input.head, pathsForSuite(suite));
     if (differs !== false) {
+      const ancestor = git.isAncestor(sha, input.head);
       refuse(
         differs === null
-          ? `could not compare ${sha.slice(0, 8)} with the pull request's head`
-          : `the branch changed what the ${suite} suite reaches after result ${result.id} was run at ${sha.slice(0, 8)}`,
+          ? `result ${result.id} was run at ${sha.slice(0, 8)}, which this checkout does not have (was it pushed?)`
+          : ancestor === true
+            ? `the branch changed what the ${suite} suite reaches after result ${result.id} was run at ${sha.slice(0, 8)}`
+            : `a rebase moved what the ${suite} suite reaches: result ${result.id} was run at ${sha.slice(0, 8)}, which is no longer in this pull request's history, and the suite's paths differ between that commit and the head (main changed them, or the branch did)`,
         `bun run eval ${suite}`,
       );
       continue;
@@ -320,7 +320,7 @@ export function checkEvalResults(input: CheckInput, cli: Cli, git: Git): Refusal
       refuse(
         aheadId !== undefined
           ? `result ${result.id} was compared against ${compared ?? "no baseline"}, but a pull request ahead of it in the merge queue will change the ${suite} baseline to ${aheadId}; it can be run once that one has landed`
-          : `result ${result.id} was compared against ${compared ?? "no baseline"}, not the current ${suite} baseline ${expected?.id ?? "(none)"}`,
+          : `main re-recorded the ${suite} baseline: result ${result.id} was compared against ${compared ?? "no baseline"}, not the current ${suite} baseline ${expected?.id ?? "(none)"}`,
         rerun(suite),
       );
       continue;

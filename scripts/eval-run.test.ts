@@ -267,14 +267,15 @@ describe("suiteCommand", () => {
     expect(suiteCommand(full, "/tmp/h")).toContain("--between-runs");
   });
 
-  test("asks the suite to stop rep 1 at an unexpected failure, naming the known failures", () => {
+  test("a scenario that fails never stops a rep: no run, baseline or not, is asked to stop short", () => {
     const plan: Plan = { args: { suite: "routing", label: "l" }, model: MODEL, modelsDir: "/m", daemonBin: "/d", cliBin: "/c" };
-    const cmd = suiteCommand(plan, "/tmp/h", undefined, ["a", "b"]);
-    expect(cmd).toContain("--fail-fast");
-    expect(cmd[cmd.indexOf("--known-failures") + 1]).toBe("a,b");
-    expect(suiteCommand(plan, "/tmp/h")).not.toContain("--known-failures");
-    const baseline: Plan = { ...plan, args: { ...plan.args, recordBaseline: true } };
-    expect(suiteCommand(baseline, "/tmp/h", undefined, ["a"])).not.toContain("--fail-fast");
+    for (const p of [plan, { ...plan, args: { ...plan.args, recordBaseline: true } }, { ...plan, args: { ...plan.args, only: "a" } }]) {
+      const cmd = suiteCommand(p, "/tmp/h", "/tmp/b.json");
+      expect(cmd).not.toContain("--fail-fast");
+      expect(cmd).not.toContain("--known-failures");
+    }
+    const full = suiteCommand(plan, "/tmp/h");
+    expect(full[full.indexOf("--runs") + 1]).toBe("3");
   });
 
   test("never passes --record-baseline to the suite, which records nothing", () => {
@@ -306,7 +307,7 @@ describe("runEvalCommand", () => {
       cleanHome: () => events.push("clean"),
       prepare: () => {
         events.push("prepare");
-        return { baselinePath: null, baseline: null, knownFailures: [] };
+        return { baselinePath: null, baseline: null };
       },
       runSuite: async () => {
         events.push("run");
@@ -438,7 +439,7 @@ describe("prepareRun", () => {
 
   test("writes the current baseline beside the results file", () => {
     const { written, deps } = io();
-    expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node, knownFailures: [] });
+    expect(prepareRun(plan(), deps)).toEqual({ baselinePath: "/tmp/r.json.baseline.json", baseline: node });
     expect(JSON.parse(written["/tmp/r.json.baseline.json"])).toEqual({ aggregate: { reps: 3, scenarios: [] } });
   });
 
@@ -455,22 +456,14 @@ describe("prepareRun", () => {
   });
 
   test("compares with nothing when the suite has no baseline yet", () => {
-    expect(prepareRun(plan(), io({ read: () => null }).deps)).toEqual({ baselinePath: null, baseline: null, knownFailures: [] });
+    expect(prepareRun(plan(), io({ read: () => null }).deps)).toEqual({ baselinePath: null, baseline: null });
   });
 
   test("a partial run and a run against a named file compare with nothing", () => {
     const { written, deps } = io();
-    expect(prepareRun(plan({ only: "a" }), deps)).toMatchObject({ baselinePath: null, baseline: null, knownFailures: [] });
-    expect(prepareRun(plan({ baseline: "x.json" }), deps)).toMatchObject({ baselinePath: null, baseline: null, knownFailures: [] });
+    expect(prepareRun(plan({ only: "a" }), deps)).toMatchObject({ baselinePath: null, baseline: null });
+    expect(prepareRun(plan({ baseline: "x.json" }), deps)).toMatchObject({ baselinePath: null, baseline: null });
     expect(written).toEqual({});
-  });
-
-  test("every run reads the baseline's known failures, a partial one included", () => {
-    const withKnown = { id: "base", properties: { runs: 3, scenarios: "[]", known_failures: JSON.stringify([{ id: "x" }, { id: "y" }]) } };
-    const deps = io({ read: () => withKnown }).deps;
-    expect(prepareRun(plan(), deps).knownFailures).toEqual(["x", "y"]);
-    expect(prepareRun(plan({ only: "a" }), deps).knownFailures).toEqual(["x", "y"]);
-    expect(prepareRun(plan({ baseline: "x.json" }), deps).knownFailures).toEqual(["x", "y"]);
   });
 
   test("a baseline refuses a HEAD off main before any run, and needs no clean tree", () => {
@@ -501,29 +494,29 @@ describe("recordFinishedRun", () => {
 
   test("a branch's result links its issue, its pull request and the baseline it was compared with", () => {
     const recorded: RunRecord[] = [];
-    recordFinishedRun(plan(), { baselinePath: "b", baseline: base, knownFailures: [] }, results(), io(recorded));
+    recordFinishedRun(plan(), { baselinePath: "b", baseline: base }, results(), io(recorded));
     expect(recorded[0]).toMatchObject({ kind: "pull_request_result", issueId: "issue", comparedAgainst: "base", supersedes: null, pullRequest: { url: "https://x/pull/1" } });
     expect(recorded[0].commit.url).toBe(`https://x/commit/${SHA}`);
   });
 
   test("a baseline supersedes the previous one and links no issue or pull request", () => {
     const recorded: RunRecord[] = [];
-    recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: "b", baseline: base, knownFailures: [] }, results(), io(recorded));
+    recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: "b", baseline: base }, results(), io(recorded));
     expect(recorded[0]).toMatchObject({ kind: "baseline", issueId: null, pullRequest: null, comparedAgainst: null, supersedes: "base" });
   });
 
   test("a baseline needs three reps on main and no clean tree", () => {
     const recorded: RunRecord[] = [];
-    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null, knownFailures: [] }, results(true), io(recorded))).not.toThrow();
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(true), io(recorded))).not.toThrow();
     recorded.length = 0;
-    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null, knownFailures: [] }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
+    expect(() => recordFinishedRun(plan({ recordBaseline: true }), { baselinePath: null, baseline: null }, results(false), io(recorded, { onMain: () => false }))).toThrow("origin/main");
     expect(recorded).toEqual([]);
   });
 
   test("a partial run or a run against a named file is recorded nowhere", () => {
     const recorded: RunRecord[] = [];
-    expect(recordFinishedRun(plan({ only: "a" }), { baselinePath: null, baseline: null, knownFailures: [] }, results(), io(recorded))).toBeNull();
-    expect(recordFinishedRun(plan({ baseline: "x" }), { baselinePath: null, baseline: null, knownFailures: [] }, results(), io(recorded))).toBeNull();
+    expect(recordFinishedRun(plan({ only: "a" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
+    expect(recordFinishedRun(plan({ baseline: "x" }), { baselinePath: null, baseline: null }, results(), io(recorded))).toBeNull();
     expect(recorded).toEqual([]);
   });
 });
