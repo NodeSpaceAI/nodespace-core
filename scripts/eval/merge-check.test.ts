@@ -284,6 +284,22 @@ describe("gitIn on a branch rebased onto a moved main", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("a result whose commit this checkout does not have cannot be compared, and is refused as one the checkout does not have", () => {
+    const { dir, head } = rebasedRepo((d) => write(d, "README.md", "changed on main\n"));
+    try {
+      const g = gitIn(dir);
+      // SHA is a commit this repository never had: git fails on it, which is neither "same" nor "different".
+      expect(g.differs(SHA, head, ["scripts/eval/fixtures/routing.ts"])).toBeNull();
+      expect(g.isAncestor(SHA, head)).toBeNull();
+      const refusals = checkEvalResults({ prUrl: PR, head, files: ["scripts/eval/fixtures/routing.ts"] }, cliFor(good()).cli, g);
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toMatchObject({ suite: "routing" });
+      expect(refusals[0].reason).toContain("does not have");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("a pull request behind another in the merge stack", () => {
