@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { SUITES } from "../eval-run";
 import { REPO_ROOT } from "./env";
 import {
@@ -24,6 +24,7 @@ import {
   suitesForPaths,
   TOOL_PATHS,
   type EvalSuite,
+  UNMAPPED_FIXTURE_IMPORTS,
   type SuiteDeclaration,
 } from "./scope";
 
@@ -64,6 +65,27 @@ describe("each suite declares what it exercises", () => {
       for (const file of SUITE_DECLARATIONS[suite].fixtures) {
         expect(existsSync(join(REPO_ROOT, file)), `${suite} declares a missing file: ${file}`).toBe(true);
       }
+    }
+  });
+
+  test("a fixture imports only modules its suite declares or the unmapped list names, so a new helper forces a declaration", () => {
+    const importOf = /(?:from|import)\s+["'](\.{1,2}\/[^"']+)["']/g;
+    for (const suite of ALL_SUITES) {
+      for (const file of SUITE_DECLARATIONS[suite].fixtures) {
+        const text = readFileSync(join(REPO_ROOT, file), "utf8");
+        for (const m of text.matchAll(importOf)) {
+          const target = relative(REPO_ROOT, resolve(dirname(join(REPO_ROOT, file)), m[1]));
+          const known = SUITE_DECLARATIONS[suite].fixtures.includes(target) || UNMAPPED_FIXTURE_IMPORTS.includes(target);
+          expect(known, `${file} (${suite}) imports ${target}, which no declaration or unmapped list names`).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("the unmapped imports exist and no suite also declares one", () => {
+    for (const file of UNMAPPED_FIXTURE_IMPORTS) {
+      expect(existsSync(join(REPO_ROOT, file)), `unmapped import missing: ${file}`).toBe(true);
+      for (const suite of ALL_SUITES) expect(SUITE_DECLARATIONS[suite].fixtures).not.toContain(file);
     }
   });
 
@@ -182,35 +204,60 @@ describe("suitesForPaths", () => {
   });
 
   test("pathsForSuite excludes the tool files carved out of a directory that reaches the suite", () => {
-    const carved = ":(exclude)packages/agent/src/local_agent/deletion_confirmation.rs";
-    expect(pathsForSuite("tasks")).toContain("packages/agent/src/local_agent/");
-    expect(pathsForSuite("tasks")).toContain(carved);
-    expect(pathsForSuite("routing")).not.toContain(carved);
-    expect(pathsForSuite("tasks")).toContain(":(exclude)packages/agent/src/local_agent/remote_tools.rs");
-  });
-
-  test.each<[string, string, EvalSuite[]]>([
-    ["deleting a node needs the user's yes", "packages/agent/src/local_agent/deletion_confirmation.rs", ["routing"]],
-  ])("a change confined to one tool, %s (%s), reaches only the suites that declare it", (_label, file, expected) => {
-    expect(suitesForPaths([file])).toEqual(expected);
+    for (const suite of ALL_SUITES) {
+      expect(pathsForSuite(suite)).toContain("packages/agent/src/local_agent/");
+      expect(pathsForSuite(suite)).toContain(":(exclude)packages/agent/src/local_agent/cli_runner.rs");
+      expect(pathsForSuite(suite)).toContain(":(exclude)packages/agent/src/local_agent/test_http.rs");
+      expect(pathsForSuite(suite)).not.toContain(":(exclude)packages/agent/src/local_agent/remote_tools.rs");
+    }
   });
 
   test.each([
-    ["remote tool gate", "packages/agent/src/local_agent/remote_tools.rs"],
+    ["the deletion confirmation, whose landed_write guards every write", "packages/agent/src/local_agent/deletion_confirmation.rs"],
+    ["the remote tool host, which wraps the executor of every turn", "packages/agent/src/local_agent/remote_tools.rs"],
+    ["the redaction routing uses", "packages/agent/src/local_agent/redaction.rs"],
+    ["a new file nobody has mapped", "packages/agent/src/local_agent/brand_new.rs"],
+  ])("%s (%s) is part of the shared runtime and reaches every suite", (_label, file) => {
+    expect(suitesForPaths([file])).toEqual([...ALL_SUITES]);
+  });
+
+  test.each([
     ["remote tool approval", "packages/agent/src/local_agent/tool_approval.rs"],
     ["tool-cli runner", "packages/agent/src/local_agent/cli_runner.rs"],
     ["tool-mcp runner", "packages/agent/src/local_agent/mcp_runner.rs"],
     ["tool-rest runner", "packages/agent/src/local_agent/rest_runner.rs"],
     ["runner network policy", "packages/agent/src/local_agent/net_policy.rs"],
     ["runner process launcher", "packages/agent/src/local_agent/process.rs"],
-    ["runner redaction", "packages/agent/src/local_agent/redaction.rs"],
+    ["test-only HTTP server of the runners", "packages/agent/src/local_agent/test_http.rs"],
   ])("a change confined to the remote tools (%s, %s) reaches no suite: none sets one up", (_label, file) => {
     expect(suitesForPaths([file])).toEqual([]);
     expect(reachesLocalAgent([file])).toBe(false);
   });
 
+  test("every file in TOOL_PATHS is pinned by name above, so dropping one fails a test", () => {
+    const pinned = [
+      "tool_approval.rs",
+      "cli_runner.rs",
+      "mcp_runner.rs",
+      "rest_runner.rs",
+      "net_policy.rs",
+      "process.rs",
+      "test_http.rs",
+    ].map((f) => `packages/agent/src/local_agent/${f}`);
+    expect(TOOL_PATHS.map((t) => t.path).sort()).toEqual([...pinned].sort());
+    for (const path of pinned) expect(suitesForPaths([path]), path).toEqual([]);
+  });
+
+  test("an exact-file rule matches that file and not one whose name starts with it", () => {
+    expect(suitesForPaths(["packages/agent/src/local_agent/process.rs"])).toEqual([]);
+    // Falls to the shared directory, not to the carved-out file's reach.
+    expect(suitesForPaths(["packages/agent/src/local_agent/process.rs.orig"])).toEqual([...ALL_SUITES]);
+    expect(suitesForPaths(["packages/agent/src/local_agent/process.rsx"])).toEqual([...ALL_SUITES]);
+    expect(suitesForPaths(["scripts/eval/fixtures/routing.ts.bak"])).toEqual([]);
+  });
+
   test("the rest of the local-agent runtime still reaches every suite, next to the carved-out tool files", () => {
-    expect(suitesForPaths(["packages/agent/src/local_agent/agent_loop.rs", "packages/agent/src/local_agent/deletion_confirmation.rs"])).toEqual([...ALL_SUITES]);
+    expect(suitesForPaths(["packages/agent/src/local_agent/agent_loop.rs", "packages/agent/src/local_agent/cli_runner.rs"])).toEqual([...ALL_SUITES]);
   });
 
   test.each([
@@ -300,31 +347,29 @@ describe("changedBranchFiles", () => {
     }
   });
 
-  test("a branch confined to one tool reaches only that tool's suites, and git agrees with the exclusions of pathsForSuite", () => {
+  test("a branch confined to the remote tools reaches no suite, and git agrees with the exclusions of pathsForSuite", () => {
     const repo = mkdtempSync(join(tmpdir(), "eval-scope-tool-"));
-    const file = "packages/agent/src/local_agent/deletion_confirmation.rs";
+    const file = "packages/agent/src/local_agent/cli_runner.rs";
     try {
       git(repo, "init", "-b", "main");
       git(repo, "config", "user.email", "test@example.com");
       git(repo, "config", "user.name", "Test");
       mkdirSync(join(repo, "packages/agent/src/local_agent"), { recursive: true });
       writeFileSync(join(repo, file), "// before\n");
-      writeFileSync(join(repo, "packages/agent/src/local_agent/agent_loop.rs"), "// loop\n");
+      writeFileSync(join(repo, "packages/agent/src/local_agent/deletion_confirmation.rs"), "// held\n");
       git(repo, "add", "-A");
       git(repo, "commit", "-m", "base");
       const base = git(repo, "rev-parse", "HEAD");
       git(repo, "checkout", "-b", "feature");
       writeFileSync(join(repo, file), "// after\n");
-      git(repo, "commit", "-am", "change one tool");
+      git(repo, "commit", "-am", "change one runner");
 
-      expect(suitesForPaths(changedBranchFiles("main", repo))).toEqual(["routing"]);
-
+      expect(suitesForPaths(changedBranchFiles("main", repo))).toEqual([]);
       const differs = (suite: EvalSuite) => spawnSync("git", ["-C", repo, "diff", "--quiet", base, "HEAD", "--", ...pathsForSuite(suite)]).status;
-      expect(differs("routing")).toBe(1);
-      for (const suite of ALL_SUITES.filter((s) => s !== "routing")) expect(differs(suite)).toBe(0);
+      for (const suite of ALL_SUITES) expect(differs(suite)).toBe(0);
 
-      writeFileSync(join(repo, "packages/agent/src/local_agent/agent_loop.rs"), "// loop changed\n");
-      git(repo, "commit", "-am", "change the loop");
+      writeFileSync(join(repo, "packages/agent/src/local_agent/deletion_confirmation.rs"), "// held, changed\n");
+      git(repo, "commit", "-am", "change the shared deletion confirmation");
       expect(suitesForPaths(changedBranchFiles("main", repo))).toEqual([...ALL_SUITES]);
       for (const suite of ALL_SUITES) expect(differs(suite)).toBe(1);
     } finally {

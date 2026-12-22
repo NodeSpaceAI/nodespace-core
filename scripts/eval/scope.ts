@@ -32,15 +32,35 @@ export type EvalSuite = (typeof ALL_SUITES)[number];
 
 /** What a suite exercises: the files it is made of and the built-in tools its scenarios name. */
 export interface SuiteDeclaration {
-  /** Repository files whose change moves the suite: its fixture and the helpers it imports. */
+  /**
+   * Repository files whose change moves the suite: its fixture and the helpers
+   * it imports. The scope test fails when a fixture imports a relative module
+   * that is neither listed here nor in `UNMAPPED_FIXTURE_IMPORTS`.
+   */
   fixtures: readonly string[];
   /**
    * Built-in tools (the wire names of `Tool::name` in tools.rs) the suite's
-   * scenarios name when they assert or score a call. The scope test fails when
-   * a fixture names a tool that is not listed here, or lists one it never names.
+   * scenarios name, in quotes, when they assert or score a call. The scope test
+   * fails when a fixture quotes a tool that is not listed here, or lists one it
+   * never quotes. A tool a scenario reaches by a built name or a pattern, or a
+   * tool the model calls that no scenario scores, is not seen.
    */
   tools: readonly string[];
 }
+
+/**
+ * Modules the fixtures import that no suite declares: the shared eval types,
+ * environment, graph capture and end-state scoring. A change to one reaches no
+ * suite through this map (it did not before the declarations either). Listed
+ * so that a fixture importing a new helper fails the scope test until the
+ * helper is declared or named here.
+ */
+export const UNMAPPED_FIXTURE_IMPORTS: readonly string[] = [
+  "scripts/eval/types.ts",
+  "scripts/eval/env.ts",
+  "scripts/eval/graph.ts",
+  "scripts/eval/end-state.ts",
+];
 
 /**
  * The remote tools (`tool-cli`, `tool-mcp`, `tool-rest` nodes) as one tool for
@@ -148,19 +168,25 @@ export interface ToolPath {
  * Files confined to one tool. The map treats the file as the tool's and not as
  * part of the shared runtime around it: it reaches the suites that declare the
  * tool.
+ *
+ * The repository has few such files: the built-in tools are all in tools.rs,
+ * which every turn runs, and the other `local_agent/` files that look
+ * tool-specific are called from the turn loop (`deletion_confirmation.rs` holds
+ * `landed_write`, `remote_tools.rs` wraps the executor of every turn,
+ * `redaction.rs` is used by routing). What remains is code reached only when a
+ * remote tool is called, which no suite sets up. These files reach NO suite, so
+ * a change confined to them also skips the model-loading seam tests and the
+ * promotion of eval results to baselines (`gate-seam.ts`), not only the evals.
  */
 export const TOOL_PATHS: readonly ToolPath[] = [
-  // Holds `delete_node` for the user's yes (ADR-041).
-  { path: "packages/agent/src/local_agent/deletion_confirmation.rs", tool: "delete_node" },
-  // The remote tools: the gate that offers them, their approval, the runner of each kind and what the runners share.
-  { path: "packages/agent/src/local_agent/remote_tools.rs", tool: REMOTE_TOOL },
+  // Reached only through `call_remote`: the approval of a remote tool, the runner of each kind, what the runners share.
   { path: "packages/agent/src/local_agent/tool_approval.rs", tool: REMOTE_TOOL },
   { path: "packages/agent/src/local_agent/cli_runner.rs", tool: REMOTE_TOOL },
   { path: "packages/agent/src/local_agent/mcp_runner.rs", tool: REMOTE_TOOL },
   { path: "packages/agent/src/local_agent/rest_runner.rs", tool: REMOTE_TOOL },
   { path: "packages/agent/src/local_agent/net_policy.rs", tool: REMOTE_TOOL },
   { path: "packages/agent/src/local_agent/process.rs", tool: REMOTE_TOOL },
-  { path: "packages/agent/src/local_agent/redaction.rs", tool: REMOTE_TOOL },
+  // Compiled only for tests of the runners.
   { path: "packages/agent/src/local_agent/test_http.rs", tool: REMOTE_TOOL },
 ];
 
