@@ -810,7 +810,8 @@ async function runRound(queue: MergeQueue, lockSha: string, repoRoot: string, re
  */
 async function checkOwnEvalResults(here: string, pr: number, pushedHead: string, repo: string): Promise<void> {
   try {
-    // Git can only tell whether a result's commit is in the PR's history once the head is here.
+    // Git can only compare a result's commit with the head once the head is here. A result run before a rebase
+    // names a commit the branch no longer holds: it is read from the repository's own objects, which every worktree shares.
     await ensureHeadLocal(here, "origin", `refs/pull/${pr}/head`, pushedHead);
     const refusals = checkEvalResults(
       { prUrl: `https://github.com/${repo}/pull/${pr}`, head: pushedHead, files: await changedFiles(pr) },

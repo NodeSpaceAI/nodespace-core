@@ -114,13 +114,6 @@ export function baselineFile(node: BaselineNode): { aggregate: { reps: number; s
   return { aggregate: { reps, scenarios } };
 }
 
-/** The ids of the scenarios a baseline records as failing on main. */
-export function knownFailureIds(node: BaselineNode): string[] {
-  const known = jsonField(node.properties, "known_failures");
-  if (!Array.isArray(known)) return [];
-  return known.flatMap((k) => (typeof (k as { id?: unknown })?.id === "string" ? [(k as { id: string }).id] : []));
-}
-
 /** The properties of an `eval-run` node for `results`, which was run as `suite`. */
 export function runProperties(
   suite: string,
