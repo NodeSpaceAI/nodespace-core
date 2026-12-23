@@ -3865,14 +3865,6 @@ fn conditions(word: &str) -> bool {
     CONDITIONALS.iter().any(|(c, _)| *c == word)
 }
 
-/// Where the words governing `at` start: after the last contrast before it.
-fn governing_start(words: &[&str], at: usize) -> usize {
-    words[..at]
-        .iter()
-        .rposition(|w| CONTRASTS.contains(w))
-        .map_or(0, |p| p + 1)
-}
-
 /// What one clause says about a type being made.
 struct TypeClause {
     claims: bool,
@@ -3880,19 +3872,68 @@ struct TypeClause {
     made_a_pronoun: bool,
 }
 
-/// A type named at `t` whose maker or state word is at `at`: "the Ticket type
-/// has been created", "the Ticket schema is ready". Only words that join the
-/// two may stand between them (so "was not created" is no claim), and nothing
-/// before the type may deny or condition it.
-fn type_then(words: &[&str], t: usize, at: usize) -> bool {
-    let start = governing_start(words, t);
-    !words[start..t]
-        .iter()
-        .any(|w| denies_a_type(w) || conditions(w))
-        && words[t + 1..at].iter().all(|w| FILL_WORDS.contains(w))
+/// A clause's words with what is asked of them again and again worked out once,
+/// so that reading a clause costs its length and not its length times the
+/// number of verbs in it (a long, repetitive reply must not stall a turn).
+struct ClauseWords<'a> {
+    words: &'a [&'a str],
+    /// Where the words governing position `i` start: after the last contrast
+    /// before it.
+    governing_start: Vec<usize>,
+    /// `denied_before[i]` is how many of `words[..i]` deny or condition a verb.
+    denied_before: Vec<usize>,
+    /// `blocked_before[i]` is how many of `words[..i]` deny or condition a type.
+    blocked_before: Vec<usize>,
+}
+
+impl<'a> ClauseWords<'a> {
+    fn new(words: &'a [&'a str]) -> Self {
+        let mut governing_start = Vec::with_capacity(words.len());
+        let mut denied_before = vec![0];
+        let mut blocked_before = vec![0];
+        let mut start = 0;
+        for (i, w) in words.iter().enumerate() {
+            governing_start.push(start);
+            if CONTRASTS.contains(w) {
+                start = i + 1;
+            }
+            denied_before.push(denied_before[i] + usize::from(denies(w) || conditions(w)));
+            blocked_before.push(blocked_before[i] + usize::from(denies_a_type(w) || conditions(w)));
+        }
+        Self {
+            words,
+            governing_start,
+            denied_before,
+            blocked_before,
+        }
+    }
+
+    /// Whether a type is named before `at`, joined to it only by words that may
+    /// join them: "the Ticket type has been created", "the Ticket schema is
+    /// ready". Words that join a type to its verb are never type words, so the
+    /// first word that is not one, going back from `at`, is the only type that
+    /// can be meant. A word that denies the verb between them ("was not
+    /// created") is no joining word, and nothing before the type may deny or
+    /// condition it.
+    fn type_before(&self, at: usize) -> bool {
+        let mut t = at;
+        while t > 0 {
+            t -= 1;
+            let word = self.words[t];
+            if TYPE_WORDS.contains(&word) {
+                let start = self.governing_start[t];
+                return self.blocked_before[t] == self.blocked_before[start];
+            }
+            if !FILL_WORDS.contains(&word) {
+                return false;
+            }
+        }
+        false
+    }
 }
 
 fn type_clause(words: &[&str]) -> TypeClause {
+    let clause_words = ClauseWords::new(words);
     let mut clause = TypeClause {
         claims: false,
         made_a_pronoun: false,
@@ -3911,8 +3952,8 @@ fn type_clause(words: &[&str]) -> TypeClause {
         };
         if len > 0 {
             // The type is what the verb makes: "I created the Ticket type".
-            let start = governing_start(words, at);
-            let governed = !words[start..at].iter().any(|w| denies(w) || conditions(w));
+            let start = clause_words.governing_start[at];
+            let governed = clause_words.denied_before[at] == clause_words.denied_before[start];
             let after = &words[at + len..];
             if governed {
                 let object = after
@@ -3932,12 +3973,10 @@ fn type_clause(words: &[&str]) -> TypeClause {
                 }
             }
             // The type is what is made: "the Ticket type has been created".
-            if (0..at).any(|t| TYPE_WORDS.contains(&words[t]) && type_then(words, t, at)) {
+            if clause_words.type_before(at) {
                 clause.claims = true;
             }
-        } else if STATE_WORDS.contains(&words[at])
-            && (0..at).any(|t| TYPE_WORDS.contains(&words[t]) && type_then(words, t, at))
-        {
+        } else if STATE_WORDS.contains(&words[at]) && clause_words.type_before(at) {
             clause.claims = true;
         }
     }
@@ -14565,6 +14604,11 @@ mod tests {
             "I couldn't add the field but I created the Ticket type.",
             "The search failed, though the Ticket schema is set up.",
             "Nothing else was saved. The Ticket type was created.",
+            // The comma and the dash each end what a denial governs.
+            "I couldn't read the notes, and I've created the Bug type.",
+            "I couldn't read the notes \u{2014} I've created the Bug type.",
+            // A claim is a claim in the middle of a long reply.
+            "Done. The notes were long, with many lines, and I read them all. I created the Bug type.",
         ];
         for text in claims {
             assert!(claims_a_type_was_set_up(text), "should be a claim: {text}");
@@ -14582,6 +14626,9 @@ mod tests {
             "Has the Ticket type been created?",
             "Is the Ticket schema ready?",
             "Does the Ticket schema exist?",
+            // Asked, so not said: each reads as a claim without the question mark.
+            "Have I created the Bug type?",
+            "Is the Bug type set up?",
             // A note, a record or a field about the type is not the type.
             "I created a note about the type system.",
             "I added a note about the schema to your inbox.",
@@ -14775,6 +14822,36 @@ mod tests {
             ["about", "with", "to", "in", "into", "for", "from", "as", "on", "like"]
         );
         assert_eq!(OBJECT_WORDS, 8);
+    }
+
+    /// A long reply, or a repetitive one, is read in time that grows with its
+    /// length: it is read inside a turn, on the path where a tool failed. Each
+    /// shape below once took seconds at a few kilobytes (verbs and types
+    /// repeated, a run of joining words, a long clause of one kind of word).
+    #[test]
+    fn a_long_reply_is_read_in_time_that_grows_with_its_length() {
+        let shapes = [
+            "schema created ",
+            "I created the type, ",
+            "The schema is is is created. ",
+            "created ",
+            "schema ",
+            "is ",
+            "I set up ",
+            "the schema is ready and ",
+        ];
+        for shape in shapes {
+            for len in [15_000, 100_000] {
+                let text = shape.repeat(len / shape.len() + 1);
+                let started = std::time::Instant::now();
+                let _ = claims_a_type_was_set_up(&text);
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(5),
+                    "{shape:?} x {len} bytes took {:?}",
+                    started.elapsed()
+                );
+            }
+        }
     }
 
     /// A word that ends in "n't" denies, whichever it is, and a contrast word
