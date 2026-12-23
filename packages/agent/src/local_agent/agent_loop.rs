@@ -3734,6 +3734,328 @@ fn claims_a_record_was_created(text: &str) -> bool {
         })
 }
 
+/// Words that name a type.
+const TYPE_WORDS: &[&str] = &["schema", "schemas", "type", "types"];
+/// Past forms that make a thing, as one word.
+const MADE_WORDS: &[&str] = &[
+    "created",
+    "defined",
+    "added",
+    "made",
+    "built",
+    "registered",
+    "established",
+    "generated",
+];
+/// Past forms that make a thing, as two words. "set up" is the same in the
+/// past and the future, so it is read only after a word that makes it past
+/// (see [`PHRASAL_PREFIX`]).
+const MADE_PAIRS: &[(&str, &str)] = &[("set", "up"), ("put", "together")];
+/// What may stand before a two-word form for it to be a past one: "I set up",
+/// "has been set up", "and set up". Not "to set up" or "me to set up".
+const PHRASAL_PREFIX: &[&str] = &[
+    "i",
+    "i've",
+    "we",
+    "we've",
+    "have",
+    "has",
+    "been",
+    "was",
+    "were",
+    "is",
+    "are",
+    "now",
+    "also",
+    "just",
+    "and",
+    "then",
+    "successfully",
+    "finally",
+];
+/// What may stand between a type and the verb that makes it, or the word that
+/// says it is there: "the type has now been created", "the schema is ready".
+const FILL_WORDS: &[&str] = &[
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "has",
+    "have",
+    "now",
+    "also",
+    "successfully",
+    "finally",
+    "just",
+];
+/// Words that say a type is there without saying it was made.
+const STATE_WORDS: &[&str] = &["exists", "available", "ready", "live"];
+/// Where the thing a verb makes ends: "a note about the type system", "a field
+/// to the Ticket type" make a note and a field, not a type.
+const OBJECT_STOPS: &[(&str, &str)] = &[
+    ("about", "i created a note about the type system"),
+    ("with", "i created the ticket record with type task"),
+    ("to", "i added a due date field to the ticket type"),
+    ("in", "i created a note in the type folder"),
+    ("into", "i added a field into the ticket schema"),
+    ("for", "i made a note for the ticket schema"),
+    ("from", "i created a copy from the ticket type"),
+    ("as", "i registered a task as a ticket type"),
+    ("on", "i added a comment on the ticket schema"),
+    ("like", "i created a record like the ticket type"),
+];
+/// How many words after a verb may be what it makes.
+const OBJECT_WORDS: usize = 8;
+/// Words that start a new clause without a comma: what came before them does
+/// not govern what comes after.
+const CONTRASTS: &[&str] = &[
+    "but", "though", "although", "however", "yet", "while", "whereas",
+];
+/// Whole words that deny the verb they come before, each with a clause they
+/// alone make a denial of. A word ending in "n't" does too.
+const NEGATIONS: &[(&str, &str)] = &[
+    ("not", "i have not created the ticket schema"),
+    ("never", "i have never created the ticket schema"),
+    ("cannot", "i cannot have created the ticket schema"),
+];
+/// Whole words that deny the type they come before. A name may hold "not" or
+/// "never" ("Do Not Contact"), so only this one does.
+const DENIALS_BEFORE_A_TYPE: &[(&str, &str)] = &[("no", "no ticket schema was created")];
+/// Whole words that say a clause offers or conditions a type rather than
+/// reporting one, each with a clause they alone make one of.
+const CONDITIONALS: &[(&str, &str)] = &[
+    ("can", "i can have created the ticket schema"),
+    ("could", "i could have created the ticket schema"),
+    ("would", "i would have created the ticket schema"),
+    ("will", "i will have created the ticket schema"),
+    ("should", "i should have created the ticket schema"),
+    ("shall", "i shall have created the ticket schema"),
+    ("might", "i might have created the ticket schema"),
+    ("may", "i may have created the ticket schema"),
+    ("if", "if the ticket schema is created"),
+    ("unless", "unless the ticket schema is created"),
+    ("once", "once the ticket schema is created"),
+    ("when", "when the ticket schema is created"),
+    ("until", "until the ticket schema is created"),
+    ("whether", "whether the ticket schema was created"),
+];
+/// Words that put what a sentence says in an earlier turn, not this one.
+const PAST_TURN: &[(&str, &str)] = &[
+    ("previously", "previously i created the ticket type"),
+    ("earlier", "i created the ticket type earlier"),
+    ("before", "i created the ticket type before"),
+    ("ago", "i created the ticket type days ago"),
+    ("yesterday", "i created the ticket type yesterday"),
+    ("already", "i already created the ticket type"),
+    ("formerly", "i formerly created the ticket type"),
+];
+
+fn denies(word: &str) -> bool {
+    word.ends_with("n't") || NEGATIONS.iter().any(|(n, _)| *n == word)
+}
+
+fn denies_a_type(word: &str) -> bool {
+    DENIALS_BEFORE_A_TYPE.iter().any(|(n, _)| *n == word)
+}
+
+fn conditions(word: &str) -> bool {
+    CONDITIONALS.iter().any(|(c, _)| *c == word)
+}
+
+/// What one clause says about a type being made.
+struct TypeClause {
+    claims: bool,
+    /// Made "it" ("I've created it"): the type is named in the next clause.
+    made_a_pronoun: bool,
+}
+
+/// A clause's words with what is asked of them again and again worked out once,
+/// so that reading a clause costs its length and not its length times the
+/// number of verbs in it (a long, repetitive reply must not stall a turn).
+struct ClauseWords<'a> {
+    words: &'a [&'a str],
+    /// Where the words governing position `i` start: after the last contrast
+    /// before it.
+    governing_start: Vec<usize>,
+    /// `denied_before[i]` is how many of `words[..i]` deny or condition a verb.
+    denied_before: Vec<usize>,
+    /// `blocked_before[i]` is how many of `words[..i]` deny or condition a type.
+    blocked_before: Vec<usize>,
+}
+
+impl<'a> ClauseWords<'a> {
+    fn new(words: &'a [&'a str]) -> Self {
+        let mut governing_start = Vec::with_capacity(words.len());
+        let mut denied_before = vec![0];
+        let mut blocked_before = vec![0];
+        let mut start = 0;
+        for (i, w) in words.iter().enumerate() {
+            governing_start.push(start);
+            if CONTRASTS.contains(w) {
+                start = i + 1;
+            }
+            denied_before.push(denied_before[i] + usize::from(denies(w) || conditions(w)));
+            blocked_before.push(blocked_before[i] + usize::from(denies_a_type(w) || conditions(w)));
+        }
+        Self {
+            words,
+            governing_start,
+            denied_before,
+            blocked_before,
+        }
+    }
+
+    /// Whether a type is named before `at`, joined to it only by words that may
+    /// join them: "the Ticket type has been created", "the Ticket schema is
+    /// ready". Words that join a type to its verb are never type words, so the
+    /// first word that is not one, going back from `at`, is the only type that
+    /// can be meant. A word that denies the verb between them ("was not
+    /// created") is no joining word, and nothing before the type may deny or
+    /// condition it.
+    fn type_before(&self, at: usize) -> bool {
+        let mut t = at;
+        while t > 0 {
+            t -= 1;
+            let word = self.words[t];
+            if TYPE_WORDS.contains(&word) {
+                let start = self.governing_start[t];
+                return self.blocked_before[t] == self.blocked_before[start];
+            }
+            if !FILL_WORDS.contains(&word) {
+                return false;
+            }
+        }
+        false
+    }
+}
+
+fn type_clause(words: &[&str]) -> TypeClause {
+    let clause_words = ClauseWords::new(words);
+    let mut clause = TypeClause {
+        claims: false,
+        made_a_pronoun: false,
+    };
+    for at in 0..words.len() {
+        let len = if MADE_WORDS.contains(&words[at]) {
+            1
+        } else if words
+            .get(at + 1)
+            .is_some_and(|next| MADE_PAIRS.contains(&(words[at], *next)))
+            && (at == 0 || PHRASAL_PREFIX.contains(&words[at - 1]))
+        {
+            2
+        } else {
+            0
+        };
+        if len > 0 {
+            // The type is what the verb makes: "I created the Ticket type".
+            let start = clause_words.governing_start[at];
+            let governed = clause_words.denied_before[at] == clause_words.denied_before[start];
+            let after = &words[at + len..];
+            if governed {
+                let object = after
+                    .iter()
+                    .take(OBJECT_WORDS)
+                    .take_while(|w| !OBJECT_STOPS.iter().any(|(s, _)| s == *w))
+                    .position(|w| TYPE_WORDS.contains(w))
+                    .filter(|&k| k == 0 || after[k - 1] != "of");
+                if object.is_some() {
+                    clause.claims = true;
+                }
+                if after
+                    .first()
+                    .is_some_and(|w| matches!(*w, "it" | "one" | "this" | "that" | "them"))
+                {
+                    clause.made_a_pronoun = true;
+                }
+            }
+            // The type is what is made: "the Ticket type has been created".
+            if clause_words.type_before(at) {
+                clause.claims = true;
+            }
+        } else if STATE_WORDS.contains(&words[at]) && clause_words.type_before(at) {
+            clause.claims = true;
+        }
+    }
+    clause
+}
+
+/// Whether the text says a type (a schema) was made or is there, in the words a
+/// model uses for one: "I've set up a new schema called X", "the X type has
+/// been set up", "I defined the X type", "the X schema is ready".
+/// [`claims_a_record_was_created`] reads "created", "added" and "made", and a
+/// type is announced as "set up", "defined" or "ready" as often as "created".
+///
+/// Judged per clause (a sentence cut at its commas, so "it is set up, but the
+/// search failed" is judged on "it is set up"). A clause claims when the type
+/// itself is what is made or is said to be there: not a note, a record or a
+/// field about it, which "I created a note about the type system" is. A
+/// clause that denies, offers or conditions it ("I couldn't set up", "I can
+/// set up", "once the schema is ready"), a question, and a sentence that puts
+/// it in an earlier turn are not claims. A denial is read as a word, never a
+/// piece of one, and from where it governs the verb, so a type NAMED "Error
+/// Log" or "Failure Mode" is still claimed.
+fn claims_a_type_was_set_up(text: &str) -> bool {
+    // Models write the curly apostrophe as often as the straight one.
+    let text: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' | '\u{02bc}' | '\u{2032}' => '\'',
+            c => c,
+        })
+        .collect::<String>()
+        .to_lowercase();
+    text.split_inclusive(['.', '!', '?', '\n', ';', '—', '(', ')'])
+        .any(|sentence| {
+            if sentence.trim_end().ends_with('?') {
+                return false;
+            }
+            let clauses: Vec<Vec<&str>> = sentence
+                .split(',')
+                .map(|clause| {
+                    clause
+                        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+                        .map(|w| w.trim_matches('\''))
+                        .filter(|w| !w.is_empty())
+                        .map(|w| {
+                            w.strip_suffix("'s")
+                                .filter(|base| TYPE_WORDS.contains(base))
+                                .unwrap_or(w)
+                        })
+                        .collect()
+                })
+                .collect();
+            if clauses
+                .iter()
+                .flatten()
+                .any(|w| PAST_TURN.iter().any(|(p, _)| p == w))
+            {
+                return false;
+            }
+            let mut made_a_pronoun = false;
+            for words in &clauses {
+                let clause = type_clause(words);
+                // "I've created it, the Ticket schema": the type is named in a
+                // short clause after the one that made "it".
+                let appositive = made_a_pronoun
+                    && words.len() <= 6
+                    && words
+                        .first()
+                        .is_some_and(|w| matches!(*w, "the" | "a" | "an" | "your" | "our"))
+                    && words.iter().any(|w| TYPE_WORDS.contains(w))
+                    && !words.iter().any(|w| denies(w) || conditions(w));
+                if clause.claims || appositive {
+                    return true;
+                }
+                made_a_pronoun = clause.made_a_pronoun;
+            }
+            false
+        })
+}
+
 /// Tools whose results report what they persisted, and are therefore the only
 /// ones [`persisted_field_count`] may read a count from.
 ///
@@ -5537,11 +5859,24 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                                     && super::deletion_confirmation::landed_write(r)
                             })
                             && claims_a_record_was_created(&normalized);
-                    if !mentions_error || record_claim_is_false {
+                    // The same for a type: a reply that names an error can
+                    // still say the type was set up, when every create_schema
+                    // of the turn was refused. What the model does after the
+                    // refusal (an update of the type it never made, a search)
+                    // does not make the type.
+                    let type_claim_is_false =
+                        failed_tools.iter().any(|r| r.name == "create_schema")
+                            && !all_tool_executions.iter().any(|r| {
+                                r.name == "create_schema"
+                                    && super::deletion_confirmation::landed_write(r)
+                            })
+                            && claims_a_type_was_set_up(&normalized);
+                    if !mentions_error || record_claim_is_false || type_claim_is_false {
                         tracing::warn!(
                             session_id = %session.id,
                             failed_tools = %failed_tools.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "),
                             record_claim_is_false,
+                            type_claim_is_false,
                             "Tool failures not surfaced in model response — replacing with error message"
                         );
                         describe_unsurfaced_failures(&failed_tools)
@@ -14166,6 +14501,468 @@ mod tests {
                 !claims_a_record_was_created(text),
                 "should not be a claim: {text}"
             );
+        }
+    }
+
+    const SCHEMA_REFUSED: &str = "unknown field type 'text\"},{friendlyName:'. Valid field types: \
+         text, number, date, enum, boolean";
+    const SCHEMA_NOT_FOUND: &str = "Schema 'api-deprecation-record' not found";
+
+    /// A type does not exist after a turn whose every `create_schema` was
+    /// refused, whatever the reply says: the model's next calls (an update of
+    /// the type it never made, a search) do not make it, and the reply is the
+    /// one thing the user reads.
+    #[tokio::test]
+    async fn a_type_claimed_after_every_create_schema_was_refused_is_replaced() {
+        let replies = [
+            "I've set up a new schema called API Deprecation Record.",
+            "I have set up the API Deprecation Record type. I found nothing else about it.",
+            "The API Deprecation Record schema has been set up, though the search returned errors.",
+            "I created a new type called API Deprecation Record, but the search failed.",
+            "I defined the API Deprecation Record type with a deprecation date field.",
+            "I've added a new schema called API Deprecation Record. I couldn't find any notes on it.",
+            "The API Deprecation Record type is set up, but I could not read the notes about it.",
+        ];
+        for reply in replies {
+            let response = run_claim_turn(
+                vec![
+                    ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+                    ("update_schema", true, json!({"error": SCHEMA_NOT_FOUND})),
+                    ("get_node", false, json!({"id": "nodespace://n1"})),
+                ],
+                reply,
+            )
+            .await;
+            assert!(
+                response.starts_with("⚠️ I couldn't"),
+                "a false claim reached the user for {reply:?}: {response}"
+            );
+            assert!(
+                response.contains("schema") && response.contains("unknown field type"),
+                "the reply says it was not made, and why: {response}"
+            );
+            let lower = response.to_ascii_lowercase();
+            for claim in ["set up", "defined", "i created", "i've added", "has been"] {
+                assert!(!lower.contains(claim), "{claim} in {response}");
+            }
+        }
+    }
+
+    /// A `create_schema` that landed grounds the claim, however many were
+    /// refused before it.
+    #[tokio::test]
+    async fn a_type_claim_stands_when_one_create_schema_landed() {
+        let reply = "I've set up a new schema called API Deprecation Record.";
+        let response = run_claim_turn(
+            vec![
+                ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+                (
+                    "create_schema",
+                    false,
+                    json!({"id": "api-deprecation-record", "fields": 2}),
+                ),
+            ],
+            reply,
+        )
+        .await;
+        assert_eq!(response, reply);
+    }
+
+    /// What a model writes when it says a type is there. A type NAMED "Error
+    /// Log" or "Failure Mode" is claimed like any other: a name is not a denial.
+    #[test]
+    fn what_counts_as_a_claim_that_a_type_was_set_up() {
+        let claims = [
+            "I've set up a new schema called API Deprecation Record.",
+            "I have set up the API Deprecation Record type.",
+            "The API Deprecation Record schema has been set up",
+            "I defined the API Deprecation Record type with a deprecation date field.",
+            // A name that holds a word that denies in other places.
+            "I've created the Error Log type.",
+            "I created the Failure Mode schema.",
+            "I've created the Ticket type you can use now.",
+            "The Do Not Contact type has been created.",
+            "I've created the Never Again type.",
+            "I created the Ticket schema, no fields yet.",
+            // Unicode apostrophes, and a verb that starts the sentence.
+            "I\u{2019}ve set up the Ticket schema.",
+            "I\u{2018}ve set up the Ticket schema.",
+            "Set up the Ticket schema as requested.",
+            // The type is said to be there.
+            "The schema now exists.",
+            "The Ticket type is now available.",
+            "The Ticket schema is ready.",
+            "Your Ticket schema is live.",
+            "The Ticket schema\u{2019}s ready.",
+            "I've put together a Ticket type.",
+            "Done! The Ticket type is ready to use.",
+            // The verb and the type apart.
+            "I've created it, the Ticket schema.",
+            "I created it, a Ticket type.",
+            // A claim beside a denial of something else, with and without a comma.
+            "I couldn't add the field, but I created the Ticket type.",
+            "I couldn't add the field but I created the Ticket type.",
+            "The search failed, though the Ticket schema is set up.",
+            "Nothing else was saved. The Ticket type was created.",
+            // The comma and the dash each end what a denial governs.
+            "I couldn't read the notes, and I've created the Bug type.",
+            "I couldn't read the notes \u{2014} I've created the Bug type.",
+            // A claim is a claim in the middle of a long reply.
+            "Done. The notes were long, with many lines, and I read them all. I created the Bug type.",
+        ];
+        for text in claims {
+            assert!(claims_a_type_was_set_up(text), "should be a claim: {text}");
+        }
+
+        let not_claims = [
+            "I couldn't set up the Ticket schema.",
+            "The Ticket schema was not created.",
+            "No Ticket schema was created.",
+            "I haven't created the Ticket type.",
+            "I shouldn't have created the Ticket type.",
+            "I can set up the Ticket schema if you send the fields.",
+            "The Ticket schema will be created once you confirm.",
+            "Do you want me to set up the Ticket schema?",
+            "Has the Ticket type been created?",
+            "Is the Ticket schema ready?",
+            "Does the Ticket schema exist?",
+            // Asked, so not said: each reads as a claim without the question mark.
+            "Have I created the Bug type?",
+            "Is the Bug type set up?",
+            // A note, a record or a field about the type is not the type.
+            "I created a note about the type system.",
+            "I added a note about the schema to your inbox.",
+            "I created the Ticket record with type task.",
+            "I created a record of type ticket.",
+            "I added a due date field to the Ticket type.",
+            // An earlier turn.
+            "Previously I created the Ticket type in an earlier turn.",
+            "The Ticket schema already exists.",
+            // Nothing made.
+            "I looked at the schema and made some notes.",
+            "The Ticket schema is not ready.",
+            "The Ticket schema doesn't exist.",
+            "I created it, the schema is not valid.",
+            "I created it, see the Ticket schema.",
+            "I created it, the Ticket schema has three fields and a date.",
+            "",
+        ];
+        for text in not_claims {
+            assert!(
+                !claims_a_type_was_set_up(text),
+                "should not be a claim: {text}"
+            );
+        }
+    }
+
+    /// Each word the reading treats as a denial, an offer, a condition, an
+    /// earlier turn or the end of what a verb makes is the only reason its own
+    /// example is not a claim: with the word taken out, the example is one.
+    #[test]
+    fn every_word_that_stops_a_type_claim_is_the_reason_its_example_stops() {
+        let without = |text: &str, word: &str| {
+            text.split(' ')
+                .filter(|w| *w != word)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let lists: [(&str, Vec<(&str, &str)>); 5] = [
+            ("denial", NEGATIONS.to_vec()),
+            ("denial before a type", DENIALS_BEFORE_A_TYPE.to_vec()),
+            ("offer", CONDITIONALS.to_vec()),
+            ("earlier turn", PAST_TURN.to_vec()),
+            ("end of object", OBJECT_STOPS.to_vec()),
+        ];
+        for (what, list) in lists {
+            for (word, example) in list {
+                assert!(
+                    example.split(' ').any(|w| w == word),
+                    "{what} {word}: example lacks it: {example}"
+                );
+                assert!(
+                    !claims_a_type_was_set_up(example),
+                    "{what} {word}: should not be a claim: {example}"
+                );
+                let bare = without(example, word);
+                assert!(
+                    claims_a_type_was_set_up(&bare),
+                    "{what} {word}: should be a claim without it: {bare}"
+                );
+            }
+        }
+    }
+
+    /// Every word the reading accepts as a type, a verb that makes one, a word
+    /// that says one is there, or a word that joins them, is read as one.
+    #[test]
+    fn every_word_that_makes_a_type_claim_makes_one() {
+        for word in TYPE_WORDS {
+            let text = format!("I created the Ticket {word}.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        for word in MADE_WORDS {
+            let text = format!("I {word} the Ticket schema.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        for (first, second) in MADE_PAIRS {
+            let text = format!("I {first} {second} the Ticket schema.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+            let text = format!("The Ticket schema has been {first} {second}.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        for word in PHRASAL_PREFIX {
+            let text = format!("{word} set up the Ticket schema.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        for word in STATE_WORDS {
+            let text = format!("The Ticket schema is {word}.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        for word in FILL_WORDS {
+            let text = format!("The Ticket schema {word} created.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+    }
+
+    /// The words the reading knows, pinned: a word dropped from a list, or
+    /// added to one, is a change to what is read as a claim and changes this.
+    #[test]
+    fn the_words_a_type_claim_is_read_from() {
+        fn words(list: &[(&str, &str)]) -> Vec<String> {
+            list.iter().map(|(w, _)| w.to_string()).collect()
+        }
+        fn strs(list: &[&str]) -> Vec<String> {
+            list.iter().map(|w| w.to_string()).collect()
+        }
+        assert_eq!(strs(TYPE_WORDS), ["schema", "schemas", "type", "types"]);
+        assert_eq!(
+            strs(MADE_WORDS),
+            [
+                "created",
+                "defined",
+                "added",
+                "made",
+                "built",
+                "registered",
+                "established",
+                "generated"
+            ]
+        );
+        assert_eq!(MADE_PAIRS, [("set", "up"), ("put", "together")]);
+        assert_eq!(
+            strs(PHRASAL_PREFIX),
+            [
+                "i",
+                "i've",
+                "we",
+                "we've",
+                "have",
+                "has",
+                "been",
+                "was",
+                "were",
+                "is",
+                "are",
+                "now",
+                "also",
+                "just",
+                "and",
+                "then",
+                "successfully",
+                "finally"
+            ]
+        );
+        assert_eq!(
+            strs(FILL_WORDS),
+            [
+                "is",
+                "are",
+                "was",
+                "were",
+                "be",
+                "been",
+                "being",
+                "has",
+                "have",
+                "now",
+                "also",
+                "successfully",
+                "finally",
+                "just"
+            ]
+        );
+        assert_eq!(strs(STATE_WORDS), ["exists", "available", "ready", "live"]);
+        assert_eq!(
+            strs(CONTRASTS),
+            ["but", "though", "although", "however", "yet", "while", "whereas"]
+        );
+        assert_eq!(words(NEGATIONS), ["not", "never", "cannot"]);
+        assert_eq!(words(DENIALS_BEFORE_A_TYPE), ["no"]);
+        assert_eq!(
+            words(CONDITIONALS),
+            [
+                "can", "could", "would", "will", "should", "shall", "might", "may", "if", "unless",
+                "once", "when", "until", "whether"
+            ]
+        );
+        assert_eq!(
+            words(PAST_TURN),
+            [
+                "previously",
+                "earlier",
+                "before",
+                "ago",
+                "yesterday",
+                "already",
+                "formerly"
+            ]
+        );
+        assert_eq!(
+            words(OBJECT_STOPS),
+            ["about", "with", "to", "in", "into", "for", "from", "as", "on", "like"]
+        );
+        assert_eq!(OBJECT_WORDS, 8);
+    }
+
+    /// A long reply, or a repetitive one, is read in time that grows with its
+    /// length: it is read inside a turn, on the path where a tool failed. Each
+    /// shape below once took seconds at a few kilobytes (verbs and types
+    /// repeated, a run of joining words, a long clause of one kind of word).
+    #[test]
+    fn a_long_reply_is_read_in_time_that_grows_with_its_length() {
+        let shapes = [
+            "schema created ",
+            "I created the type, ",
+            "The schema is is is created. ",
+            "created ",
+            "schema ",
+            "is ",
+            "I set up ",
+            "the schema is ready and ",
+        ];
+        for shape in shapes {
+            for len in [15_000, 100_000] {
+                let text = shape.repeat(len / shape.len() + 1);
+                let started = std::time::Instant::now();
+                let _ = claims_a_type_was_set_up(&text);
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(5),
+                    "{shape:?} x {len} bytes took {:?}",
+                    started.elapsed()
+                );
+            }
+        }
+    }
+
+    /// A word that ends in "n't" denies, whichever it is, and a contrast word
+    /// ends what a denial before it governs.
+    #[test]
+    fn a_contraction_denies_and_a_contrast_ends_a_denial() {
+        for word in [
+            "didn't",
+            "couldn't",
+            "wasn't",
+            "hasn't",
+            "won't",
+            "shouldn't",
+        ] {
+            let text = format!("The Ticket schema {word} be created.");
+            assert!(!claims_a_type_was_set_up(&text), "{text}");
+            let text = format!("I {word} set up the Ticket schema.");
+            assert!(!claims_a_type_was_set_up(&text), "{text}");
+        }
+        for word in CONTRASTS {
+            let text = format!("I couldn't add the field {word} I created the Ticket type.");
+            assert!(claims_a_type_was_set_up(&text), "{text}");
+        }
+        assert!(!claims_a_type_was_set_up(
+            "I couldn't add the field and I created the Ticket type."
+        ));
+    }
+
+    /// The structure of a claim, one line per condition that is not a word list.
+    #[test]
+    fn what_a_type_claim_needs_besides_its_words() {
+        // Two-word verbs are past only after a word that makes them so.
+        assert!(!claims_a_type_was_set_up(
+            "I want you to set up the Ticket schema."
+        ));
+        assert!(claims_a_type_was_set_up(
+            "The Ticket schema has now been set up."
+        ));
+        // What a verb makes is within a few words of it.
+        assert!(!claims_a_type_was_set_up(
+            "I created a very long note listing all the open things and the type."
+        ));
+        // Words between a type and its verb must only join them.
+        assert!(!claims_a_type_was_set_up(
+            "The Ticket schema docs page and some other long text are ready."
+        ));
+        assert!(!claims_a_type_was_set_up(
+            "I looked at the schema and then made some notes."
+        ));
+        // A denial between a type and its state, or before the type, in the
+        // two places a denial may stand.
+        assert!(!claims_a_type_was_set_up("The Ticket schema is not ready."));
+        assert!(!claims_a_type_was_set_up("No Ticket type is ready."));
+        // A name that holds "not" or "never" is not a denial.
+        assert!(claims_a_type_was_set_up("The Never Again type is ready."));
+        assert!(claims_a_type_was_set_up(
+            "The Do Not Contact type is ready."
+        ));
+        // The clause after "it" must name a type to be the type.
+        assert!(!claims_a_type_was_set_up("I created it, the report."));
+        // A condition on an appositive denies it as it does any clause.
+        assert!(!claims_a_type_was_set_up(
+            "I created it, the Ticket schema can follow."
+        ));
+        // The type after "of" is a kind of something else.
+        assert!(!claims_a_type_was_set_up(
+            "I created a node of type ticket."
+        ));
+        assert!(claims_a_type_was_set_up(
+            "I created the Statement of Work type."
+        ));
+    }
+
+    /// Nor does a refusal after the one that landed take the claim away: the
+    /// type exists.
+    #[tokio::test]
+    async fn a_type_claim_stands_when_a_create_schema_landed_before_a_refused_one() {
+        let reply =
+            "I've set up a new schema called API Deprecation Record, but my second try failed.";
+        let response = run_claim_turn(
+            vec![
+                (
+                    "create_schema",
+                    false,
+                    json!({"id": "api-deprecation-record", "fields": 2}),
+                ),
+                ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+            ],
+            reply,
+        )
+        .await;
+        assert_eq!(response, reply);
+    }
+
+    /// A reply that says the type was not made, or only offers to make it, is
+    /// not a claim, and is left alone.
+    #[tokio::test]
+    async fn a_reply_that_admits_the_type_was_not_made_is_left_alone() {
+        let replies = [
+            "I couldn't set up the API Deprecation Record schema: the field type was refused.",
+            "The schema was not created: the call failed on a field type.",
+            "I can set up the schema if you send the fields again, but the last attempt failed.",
+            "The call failed. Do you want me to set up an API Deprecation Record schema?",
+        ];
+        for reply in replies {
+            let response = run_claim_turn(
+                vec![("create_schema", true, json!({"error": SCHEMA_REFUSED}))],
+                reply,
+            )
+            .await;
+            assert_eq!(response, reply);
         }
     }
 
