@@ -3734,6 +3734,55 @@ fn claims_a_record_was_created(text: &str) -> bool {
         })
 }
 
+/// Whether the text says a type (a schema) was made, in the words a model uses
+/// for one: "I've set up a new schema called X", "the X type has been set up",
+/// "I defined the X type". [`claims_a_record_was_created`] reads "created",
+/// "added" and "made", and a type is announced as "set up" or "defined" as
+/// often as "created".
+///
+/// Judged per clause (a sentence cut at its commas, so "it is set up, but the
+/// search failed" is judged on "it is set up"): a clause is a claim when it
+/// names a type, uses a past form of making one, and neither asks, nor refuses,
+/// nor reports a failure ("I couldn't set up the schema", "the schema was not created",
+/// "Do you want me to set up a schema?", "I can set up the schema").
+fn claims_a_type_was_set_up(text: &str) -> bool {
+    // Past forms only. "set up" is the one verb that is the same word in the
+    // past and the future, so it is read only with a past auxiliary.
+    const MADE: &[&str] = &[
+        "created",
+        "defined",
+        "added",
+        "made",
+        "built",
+        "registered",
+        "i set up",
+        "i've set up",
+        "i have set up",
+        "been set up",
+        "was set up",
+        "were set up",
+        "is set up",
+        "now set up",
+    ];
+    const NOT_A_CLAIM: &[&str] = &[
+        " not ", "n't", " no ", "nothing", "never", "unable", "cannot", "fail", "refus", "reject",
+        "error", " if ", " would ", " will ", " could ", " should ", " can ", " unless ",
+    ];
+    let lower = text.to_ascii_lowercase();
+    lower
+        .split_inclusive(['.', '!', '?', '\n', ';', ','])
+        .any(|sentence| {
+            let padded = format!(" {} ", sentence.trim());
+            let names_a_type = padded
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| matches!(w, "schema" | "schemas" | "type" | "types"));
+            names_a_type
+                && !padded.ends_with("? ")
+                && !NOT_A_CLAIM.iter().any(|n| padded.contains(n))
+                && MADE.iter().any(|m| padded.contains(m))
+        })
+}
+
 /// Tools whose results report what they persisted, and are therefore the only
 /// ones [`persisted_field_count`] may read a count from.
 ///
@@ -5537,11 +5586,24 @@ impl<E: ChatInferenceEngine + ?Sized, T: AgentToolExecutor + ?Sized> LocalAgentL
                                     && super::deletion_confirmation::landed_write(r)
                             })
                             && claims_a_record_was_created(&normalized);
-                    if !mentions_error || record_claim_is_false {
+                    // The same for a type: a reply that names an error can
+                    // still say the type was set up, when every create_schema
+                    // of the turn was refused. What the model does after the
+                    // refusal (an update of the type it never made, a search)
+                    // does not make the type.
+                    let type_claim_is_false =
+                        failed_tools.iter().any(|r| r.name == "create_schema")
+                            && !all_tool_executions.iter().any(|r| {
+                                r.name == "create_schema"
+                                    && super::deletion_confirmation::landed_write(r)
+                            })
+                            && claims_a_type_was_set_up(&normalized);
+                    if !mentions_error || record_claim_is_false || type_claim_is_false {
                         tracing::warn!(
                             session_id = %session.id,
                             failed_tools = %failed_tools.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "),
                             record_claim_is_false,
+                            type_claim_is_false,
                             "Tool failures not surfaced in model response — replacing with error message"
                         );
                         describe_unsurfaced_failures(&failed_tools)
@@ -14166,6 +14228,111 @@ mod tests {
                 !claims_a_record_was_created(text),
                 "should not be a claim: {text}"
             );
+        }
+    }
+
+    const SCHEMA_REFUSED: &str = "unknown field type 'text\"},{friendlyName:'. Valid field types: \
+         text, number, date, enum, boolean";
+    const SCHEMA_NOT_FOUND: &str = "Schema 'api-deprecation-record' not found";
+
+    /// A type does not exist after a turn whose every `create_schema` was
+    /// refused, whatever the reply says: the model's next calls (an update of
+    /// the type it never made, a search) do not make it, and the reply is the
+    /// one thing the user reads.
+    #[tokio::test]
+    async fn a_type_claimed_after_every_create_schema_was_refused_is_replaced() {
+        let replies = [
+            "I've set up a new schema called API Deprecation Record.",
+            "I have set up the API Deprecation Record type. I found nothing else about it.",
+            "The API Deprecation Record schema has been set up, though the search returned errors.",
+            "I created a new type called API Deprecation Record, but the search failed.",
+            "I defined the API Deprecation Record type with a deprecation date field.",
+            "I've added a new schema called API Deprecation Record. I couldn't find any notes on it.",
+            "The API Deprecation Record type is set up, but I could not read the notes about it.",
+        ];
+        for reply in replies {
+            let response = run_claim_turn(
+                vec![
+                    ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+                    ("update_schema", true, json!({"error": SCHEMA_NOT_FOUND})),
+                    ("get_node", false, json!({"id": "nodespace://n1"})),
+                ],
+                reply,
+            )
+            .await;
+            assert!(
+                response.starts_with("⚠️ I couldn't"),
+                "a false claim reached the user for {reply:?}: {response}"
+            );
+            assert!(
+                response.contains("schema") && response.contains("unknown field type"),
+                "the reply says it was not made, and why: {response}"
+            );
+            let lower = response.to_ascii_lowercase();
+            for claim in ["set up", "defined", "i created", "i've added", "has been"] {
+                assert!(!lower.contains(claim), "{claim} in {response}");
+            }
+        }
+    }
+
+    /// A `create_schema` that landed grounds the claim, however many were
+    /// refused before it.
+    #[tokio::test]
+    async fn a_type_claim_stands_when_one_create_schema_landed() {
+        let reply = "I've set up a new schema called API Deprecation Record.";
+        let response = run_claim_turn(
+            vec![
+                ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+                (
+                    "create_schema",
+                    false,
+                    json!({"id": "api-deprecation-record", "fields": 2}),
+                ),
+            ],
+            reply,
+        )
+        .await;
+        assert_eq!(response, reply);
+    }
+
+    /// Nor does a refusal after the one that landed take the claim away: the
+    /// type exists.
+    #[tokio::test]
+    async fn a_type_claim_stands_when_a_create_schema_landed_before_a_refused_one() {
+        let reply =
+            "I've set up a new schema called API Deprecation Record, but my second try failed.";
+        let response = run_claim_turn(
+            vec![
+                (
+                    "create_schema",
+                    false,
+                    json!({"id": "api-deprecation-record", "fields": 2}),
+                ),
+                ("create_schema", true, json!({"error": SCHEMA_REFUSED})),
+            ],
+            reply,
+        )
+        .await;
+        assert_eq!(response, reply);
+    }
+
+    /// A reply that says the type was not made, or only offers to make it, is
+    /// not a claim, and is left alone.
+    #[tokio::test]
+    async fn a_reply_that_admits_the_type_was_not_made_is_left_alone() {
+        let replies = [
+            "I couldn't set up the API Deprecation Record schema: the field type was refused.",
+            "The schema was not created: the call failed on a field type.",
+            "I can set up the schema if you send the fields again, but the last attempt failed.",
+            "The call failed. Do you want me to set up an API Deprecation Record schema?",
+        ];
+        for reply in replies {
+            let response = run_claim_turn(
+                vec![("create_schema", true, json!({"error": SCHEMA_REFUSED}))],
+                reply,
+            )
+            .await;
+            assert_eq!(response, reply);
         }
     }
 
