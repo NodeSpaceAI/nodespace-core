@@ -120,7 +120,9 @@ export function usage(): string {
     `usage: bun run eval <suite> [label] [out.json] [--only <id,id,...>] [--baseline <path>] [--record-baseline] [--on-top-of <PR#>] [--runs 1]\n` +
     `       bun run eval --suites [--base <ref>]\n` +
     `  suites: ${Object.keys(SUITES).join(", ")}\n` +
-    `  --suites prints the eval suites reached by this branch's changes (scripts/eval/scope.ts) and exits.\n` +
+    `  --suites prints the eval suites reached by this branch's changes and exits. Each suite declares what it exercises\n` +
+    `  (its fixtures and the built-in tools its scenarios name, scripts/eval/scope.ts): a change to shared guidance, the prompt or the\n` +
+    `  local-agent runtime reaches every suite, and a change confined to one tool only the suites that declare it.\n` +
     `  Runs the suite ${EVAL_RUNS} reps against an isolated daemon this command starts and stops.\n` +
     `  --only runs part of a suite for iterating; the result is marked partial, not a baseline.\n` +
     `  --runs 1 is allowed only with --only: one rep, for reading traces. A full run is always ${EVAL_RUNS} reps.\n` +

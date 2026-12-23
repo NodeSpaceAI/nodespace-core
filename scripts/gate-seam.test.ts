@@ -81,6 +81,29 @@ describe("seamPlan", () => {
     expect(plan.suites).toEqual(["decisions"]);
   });
 
+  test("skips model-loading seam tests for a change confined to the remote tools, which reach no suite", () => {
+    for (const file of [
+      "packages/agent/src/local_agent/cli_runner.rs",
+      "packages/agent/src/local_agent/mcp_runner.rs",
+      "packages/agent/src/local_agent/rest_runner.rs",
+      "packages/agent/src/local_agent/tool_approval.rs",
+    ]) {
+      const plan = seamPlan([file]);
+      expect(plan.runModelTests, file).toBe(false);
+      expect(plan.suites, file).toEqual([]);
+    }
+  });
+
+  test.each([
+    "packages/agent/src/local_agent/remote_tools.rs",
+    "packages/agent/src/local_agent/deletion_confirmation.rs",
+    "packages/agent/src/local_agent/redaction.rs",
+  ])("still runs model-loading seam tests for %s, which every turn runs", (file) => {
+    const plan = seamPlan([file]);
+    expect(plan.runModelTests).toBe(true);
+    expect(plan.suites).toEqual([...ALL_SUITES]);
+  });
+
   test.each([...MODEL_SEAM_TEST_FILES])(
     "runs model-loading seam tests when the stack edits %s",
     (file) => {
