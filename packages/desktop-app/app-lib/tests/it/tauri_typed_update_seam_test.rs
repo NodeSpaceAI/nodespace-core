@@ -49,6 +49,11 @@ async fn ipc_app(daemon: &SpawnedDaemon) -> IpcTestApp {
             nodespace_app_lib::commands::nodes::update_collection_node,
             nodespace_app_lib::commands::nodes::update_skill_node,
             nodespace_app_lib::commands::nodes::update_database_settings_node,
+            nodespace_app_lib::commands::nodes::update_issue_node,
+            nodespace_app_lib::commands::nodes::update_project_node,
+            nodespace_app_lib::commands::nodes::update_software_project_node,
+            nodespace_app_lib::commands::nodes::update_spec_node,
+            nodespace_app_lib::commands::nodes::update_decision_node,
         ],
     )
     .await
@@ -81,15 +86,90 @@ fn version_of(node: &Value) -> i64 {
     node["version"].as_i64().expect("version must be a number")
 }
 
-/// A recorded call that no test in this file sends would pin nothing.
+/// A field a clear removed: absent, or null.
+fn is_gone(node: &Value, field: &str) -> bool {
+    node.get(field).is_none_or(Value::is_null)
+}
+
+/// The names of the recorded calls this file sends: the string after
+/// `send(&app,` at a real call site. Whole-line comments are skipped, so a
+/// name that is only mentioned in a comment does not count.
+fn sent_cases() -> Vec<String> {
+    let code: String = SOURCE
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let needle = ["send", "("].concat();
+    let mut cases = Vec::new();
+    let mut rest = code.as_str();
+    while let Some(at) = rest.find(&needle) {
+        let before = &rest[..at];
+        rest = &rest[at + needle.len()..];
+        if before.ends_with("fn ") {
+            continue;
+        }
+        let args = rest.trim_start();
+        let Some(args) = args.strip_prefix("&app") else {
+            continue;
+        };
+        let Some(args) = args.trim_start().strip_prefix(',') else {
+            continue;
+        };
+        let Some(args) = args.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        if let Some(end) = args.find('"') {
+            cases.push(args[..end].to_string());
+        }
+    }
+    cases
+}
+
+/// A recorded call that no test in this file sends would pin nothing, and a
+/// test cannot send a call the frontend does not record.
 #[test]
 fn every_recorded_frontend_call_is_sent_by_a_seam_test() {
-    for case in recorded_calls().keys() {
+    let sent = sent_cases();
+    let recorded = recorded_calls();
+    for case in recorded.keys() {
         assert!(
-            SOURCE.contains(&format!("\"{case}\"")),
+            sent.contains(case),
             "no seam test sends the recorded frontend call `{case}`"
         );
     }
+    for case in &sent {
+        assert!(
+            recorded.contains_key(case),
+            "a seam test sends `{case}`, which the frontend test does not record"
+        );
+    }
+}
+
+/// Creates a node of `node_type` with `properties`, as a test's setup.
+async fn create_typed(
+    state: &tauri::State<'_, nodespace_app_lib::services::GrpcClient>,
+    node_type: &str,
+    content: &str,
+    properties: Value,
+) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    create_node(
+        state.clone(),
+        CreateNodeInput {
+            id: id.clone(),
+            node_type: node_type.to_string(),
+            content: content.to_string(),
+            parent_id: None,
+            insert_position: None,
+            properties,
+            collection_id: None,
+            compare_skills: false,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("create {node_type} failed: {}", e.message));
+    id
 }
 
 fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeInput {
@@ -139,6 +219,9 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
     );
     assert_eq!(updated["priority"], json!("high"));
     assert_eq!(updated["status"], json!("in_progress"));
+    assert_eq!(updated["dueDate"], json!("2026-12-24"));
+    assert_eq!(updated["startedAt"], json!("2026-12-01"));
+    assert_eq!(updated["completedAt"], json!("2026-12-20"));
     let version_after_set = version_of(&updated);
 
     // Clear: priority -> None must round-trip to "no priority", not the
@@ -146,7 +229,7 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
     // regression the tri-state encoding exists to prevent.
     let cleared = send(
         &app,
-        "task_clear_priority",
+        "task_clear",
         &[("id", json!(id)), ("version", json!(version_after_set))],
     );
     assert!(
@@ -154,6 +237,10 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
         "cleared priority must be null, got: {:?}",
         cleared["priority"]
     );
+    // The date clears: each date is gone, not left as it was.
+    for field in ["dueDate", "startedAt", "completedAt"] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
     // No-change: status must still be in_progress — clearing priority must
     // not have touched a field the update didn't mention.
     assert_eq!(cleared["status"], json!("in_progress"));
@@ -200,14 +287,12 @@ async fn person_typed_update_through_the_command_layer() {
 
     let cleared = send(
         &app,
-        "person_clear_email",
+        "person_clear",
         &[("id", json!(id)), ("version", json!(version))],
     );
-    assert!(
-        cleared.get("email").is_none(),
-        "cleared email must be absent"
-    );
-    assert_eq!(cleared["lastName"], json!("Lovelace"));
+    for field in ["firstName", "lastName", "email"] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
 }
 
 /// create → typed query update → read back carries typed fields
@@ -248,6 +333,9 @@ async fn query_typed_update_through_the_command_layer() {
     assert_eq!(updated["targetType"], json!("task"));
     assert_eq!(updated["filters"][0]["property"], json!("status"));
     assert_eq!(updated["viewConfig"]["kanban"]["groupBy"], json!("status"));
+    assert_eq!(updated["sorting"][0]["field"], json!("status"));
+    assert_eq!(updated["limit"], json!(25));
+    assert_eq!(updated["generatorContext"], json!("made by hand"));
     assert_eq!(updated["properties"], json!({}));
     let version = updated["version"]
         .as_i64()
@@ -255,12 +343,16 @@ async fn query_typed_update_through_the_command_layer() {
 
     let cleared = send(
         &app,
-        "query_clear_view_config",
+        "query_clear",
         &[("id", json!(id)), ("version", json!(version))],
     );
-    assert!(
-        cleared.get("viewConfig").is_none(),
-        "cleared viewConfig must be absent"
+    for field in ["sorting", "generatorContext", "viewConfig"] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
+    assert_ne!(
+        cleared["limit"],
+        json!(25),
+        "cleared limit must not stay 25"
     );
 
     let reread = get_node(state.clone(), id.clone())
@@ -313,7 +405,7 @@ async fn play_typed_update_through_the_command_layer() {
 
     let cleared = send(
         &app,
-        "play_clear_description",
+        "play_clear",
         &[("id", json!(id)), ("version", json!(version))],
     );
     assert!(
@@ -367,7 +459,7 @@ async fn collection_typed_update_through_the_command_layer() {
 
     let cleared = send(
         &app,
-        "collection_clear_description",
+        "collection_clear",
         &[("id", json!(id)), ("version", json!(version))],
     );
     assert!(
@@ -730,4 +822,176 @@ async fn move_node_to_root_with_null_parent_through_the_command_layer() {
         .await
         .expect("get_children failed");
     assert!(children.is_empty(), "the moved node left its parent");
+}
+
+/// An issue's typed update: the fields it shares with a task, and its pull
+/// request and commits. The update crosses a second JSON hop (the command
+/// re-encodes it for the daemon), so a clear read back from the daemon covers
+/// both hops.
+#[tokio::test(flavor = "multi_thread")]
+async fn issue_typed_update_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = create_typed(&state, "issue", "contract issue", json!({})).await;
+
+    let updated = send(
+        &app,
+        "issue_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
+    assert_eq!(updated["status"], json!("in_review"));
+    assert_eq!(updated["priority"], json!("high"));
+    assert_eq!(updated["dueDate"], json!("2026-12-24"));
+    assert_eq!(updated["startedAt"], json!("2026-12-01"));
+    assert_eq!(updated["completedAt"], json!("2026-12-20"));
+    assert_eq!(
+        updated["pullRequest"],
+        json!({ "title": "PR 7", "url": "https://example.com/pull/7" })
+    );
+    assert_eq!(updated["commits"][0]["title"], json!("PR 7"));
+    let version = version_of(&updated);
+
+    let cleared = send(
+        &app,
+        "issue_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
+    for field in [
+        "priority",
+        "dueDate",
+        "startedAt",
+        "completedAt",
+        "pullRequest",
+        "commits",
+    ] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
+    assert_eq!(cleared["status"], json!("in_review"));
+}
+
+/// A project's typed update: status, priority and the two dates.
+#[tokio::test(flavor = "multi_thread")]
+async fn project_typed_update_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = create_typed(&state, "project", "contract project", json!({})).await;
+
+    let updated = send(
+        &app,
+        "project_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
+    assert_eq!(updated["status"], json!("active"));
+    assert_eq!(updated["priority"], json!("high"));
+    assert_eq!(updated["startDate"], json!("2026-12-01"));
+    assert_eq!(updated["endDate"], json!("2026-12-31"));
+    let version = version_of(&updated);
+
+    let cleared = send(
+        &app,
+        "project_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
+    for field in ["priority", "startDate", "endDate"] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
+    assert_eq!(cleared["status"], json!("active"));
+}
+
+/// A software project's typed update: a project's fields, its repository and
+/// its checkout folder. Re-encoded for the daemon like an issue's.
+#[tokio::test(flavor = "multi_thread")]
+async fn software_project_typed_update_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = create_typed(&state, "software-project", "contract software", json!({})).await;
+
+    let updated = send(
+        &app,
+        "software_project_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
+    assert_eq!(updated["status"], json!("active"));
+    assert_eq!(updated["priority"], json!("high"));
+    assert_eq!(updated["startDate"], json!("2026-12-01"));
+    assert_eq!(updated["endDate"], json!("2026-12-31"));
+    assert_eq!(
+        updated["repository"],
+        json!({ "title": "apollo", "url": "https://example.com/apollo" })
+    );
+    assert_eq!(updated["checkoutPath"], json!("/work/apollo"));
+    let version = version_of(&updated);
+
+    let cleared = send(
+        &app,
+        "software_project_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
+    for field in [
+        "priority",
+        "startDate",
+        "endDate",
+        "repository",
+        "checkoutPath",
+    ] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
+}
+
+/// A spec's typed update: objective and boundaries (clearable) and its status.
+#[tokio::test(flavor = "multi_thread")]
+async fn spec_typed_update_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = create_typed(&state, "spec", "contract spec", json!({})).await;
+
+    let updated = send(
+        &app,
+        "spec_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
+    assert_eq!(updated["objective"], json!("Ship it"));
+    assert_eq!(updated["boundaries"], json!("Do not touch the gate"));
+    assert_eq!(updated["specStatus"], json!("draft"));
+    let version = version_of(&updated);
+
+    let cleared = send(
+        &app,
+        "spec_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
+    for field in ["objective", "boundaries"] {
+        assert!(is_gone(&cleared, field), "cleared {field} must be gone");
+    }
+    assert_eq!(cleared["specStatus"], json!("draft"));
+}
+
+/// A decision's typed update: its status, which has no clear.
+#[tokio::test(flavor = "multi_thread")]
+async fn decision_typed_update_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = create_typed(&state, "decision", "contract decision", json!({})).await;
+
+    let updated = send(
+        &app,
+        "decision_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
+    assert_eq!(updated["decisionStatus"], json!("superseded"));
 }

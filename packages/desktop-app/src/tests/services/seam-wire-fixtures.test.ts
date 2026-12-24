@@ -23,16 +23,21 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type {
   CollectionNodeUpdate,
   DatabaseSettingsNodeUpdate,
+  DecisionNodeUpdate,
+  IssueNodeUpdate,
   Node,
   PersonNodeUpdate,
   PlayNodeUpdate,
+  ProjectNodeUpdate,
   QueryNodeUpdate,
   SkillNodeUpdate,
+  SoftwareProjectNodeUpdate,
+  SpecNodeUpdate,
   TaskNodeUpdate
 } from '$lib/types';
 
-// Vitest runs from packages/desktop-app.
-const FIXTURE_PATH = resolve(process.cwd(), 'app-lib/tests/fixtures/frontend-wire.json');
+// Relative to this file, so it does not depend on where vitest is started from.
+const FIXTURE_PATH = resolve(__dirname, '../../../app-lib/tests/fixtures/frontend-wire.json');
 
 /** Stand-ins for the ids and versions the seam test replaces with real ones. */
 const ID = 'node-1';
@@ -106,136 +111,383 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
   }
 
   const viewer = { type: 'viewer' as const, viewerId: 'seam-wire-fixtures' };
+  const link = { title: 'PR 7', url: 'https://example.com/pull/7' };
+
+  /**
+   * Every typed update the store sends. A `set` case sets every field of its
+   * type that the form can set; a `clear` case clears every field that the form
+   * can clear, so a seam test can check that each one is cleared.
+   */
+  const typedCases: Array<{
+    name: string;
+    nodeType: string;
+    initial: Record<string, unknown>;
+    send: (store: import('$lib/services/shared-node-store.svelte').SharedNodeStore) => void;
+  }> = [
+    {
+      name: 'task_set',
+      nodeType: 'task',
+      initial: { status: 'open' },
+      send: (s) =>
+        s.updateTaskNode(
+          ID,
+          {
+            priority: 'high',
+            status: 'in_progress',
+            dueDate: '2026-12-24',
+            startedAt: '2026-12-01',
+            completedAt: '2026-12-20'
+          } satisfies TaskNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'task_clear',
+      nodeType: 'task',
+      initial: { status: 'open', priority: 'high', dueDate: '2026-12-24' },
+      send: (s) =>
+        s.updateTaskNode(
+          ID,
+          {
+            priority: null,
+            dueDate: null,
+            startedAt: null,
+            completedAt: null
+          } satisfies TaskNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'issue_set',
+      nodeType: 'issue',
+      initial: { status: 'open' },
+      send: (s) =>
+        s.updateIssueNode(
+          ID,
+          {
+            status: 'in_review',
+            priority: 'high',
+            dueDate: '2026-12-24',
+            startedAt: '2026-12-01',
+            completedAt: '2026-12-20',
+            pullRequest: link,
+            commits: [link]
+          } satisfies IssueNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'issue_clear',
+      nodeType: 'issue',
+      initial: { status: 'open', pullRequest: link },
+      send: (s) =>
+        s.updateIssueNode(
+          ID,
+          {
+            priority: null,
+            dueDate: null,
+            startedAt: null,
+            completedAt: null,
+            pullRequest: null,
+            commits: null
+          } satisfies IssueNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'project_set',
+      nodeType: 'project',
+      initial: { status: 'planning' },
+      send: (s) =>
+        s.updateProjectNode(
+          ID,
+          {
+            status: 'active',
+            priority: 'high',
+            startDate: '2026-12-01',
+            endDate: '2026-12-31'
+          } satisfies ProjectNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'project_clear',
+      nodeType: 'project',
+      initial: { status: 'planning', priority: 'high' },
+      send: (s) =>
+        s.updateProjectNode(
+          ID,
+          { priority: null, startDate: null, endDate: null } satisfies ProjectNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'software_project_set',
+      nodeType: 'software-project',
+      initial: { status: 'planning' },
+      send: (s) =>
+        s.updateSoftwareProjectNode(
+          ID,
+          {
+            status: 'active',
+            priority: 'high',
+            startDate: '2026-12-01',
+            endDate: '2026-12-31',
+            repository: { title: 'apollo', url: 'https://example.com/apollo' },
+            checkoutPath: '/work/apollo'
+          } satisfies SoftwareProjectNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'software_project_clear',
+      nodeType: 'software-project',
+      initial: { status: 'planning', checkoutPath: '/work/apollo' },
+      send: (s) =>
+        s.updateSoftwareProjectNode(
+          ID,
+          {
+            priority: null,
+            startDate: null,
+            endDate: null,
+            repository: null,
+            checkoutPath: null
+          } satisfies SoftwareProjectNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'spec_set',
+      nodeType: 'spec',
+      initial: {},
+      send: (s) =>
+        s.updateSpecNode(
+          ID,
+          {
+            objective: 'Ship it',
+            boundaries: 'Do not touch the gate',
+            specStatus: 'draft'
+          } satisfies SpecNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'spec_clear',
+      nodeType: 'spec',
+      initial: { objective: 'Ship it' },
+      send: (s) =>
+        s.updateSpecNode(
+          ID,
+          { objective: null, boundaries: null } satisfies SpecNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'decision_set',
+      nodeType: 'decision',
+      initial: { decisionStatus: 'proposed' },
+      send: (s) =>
+        s.updateDecisionNode(
+          ID,
+          { decisionStatus: 'superseded' } satisfies DecisionNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'person_set',
+      nodeType: 'person',
+      initial: { firstName: 'Ada' },
+      send: (s) =>
+        s.updatePersonNode(
+          ID,
+          {
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            email: 'ada@example.com'
+          } satisfies PersonNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'person_clear',
+      nodeType: 'person',
+      initial: { firstName: 'Ada', lastName: 'L', email: 'a@b.c' },
+      send: (s) =>
+        s.updatePersonNode(
+          ID,
+          { firstName: null, lastName: null, email: null } satisfies PersonNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'query_set',
+      nodeType: 'query',
+      initial: { targetType: 'task', filters: [] },
+      send: (s) =>
+        s.updateQueryNode(
+          ID,
+          {
+            filters: [
+              { type: 'property', operator: 'equals', property: 'status', value: 'open' }
+            ],
+            sorting: [{ field: 'status', direction: 'asc' }],
+            limit: 25,
+            generatorContext: 'made by hand',
+            viewConfig: { lastView: 'kanban', kanban: { groupBy: 'status' } }
+          } as QueryNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'query_clear',
+      nodeType: 'query',
+      initial: { targetType: 'task', filters: [] },
+      send: (s) =>
+        s.updateQueryNode(
+          ID,
+          {
+            sorting: null,
+            limit: null,
+            generatorContext: null,
+            viewConfig: null
+          } satisfies QueryNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'play_set',
+      nodeType: 'play',
+      initial: { rules: [] },
+      send: (s) =>
+        s.updatePlayNode(
+          ID,
+          {
+            rules: [
+              {
+                name: 'greet',
+                description: 'Test rule',
+                trigger: {
+                  type: 'graph_event',
+                  on: 'node_created',
+                  select: { target_type: 'task' }
+                },
+                conditions: [{ expr: "node.content == 'hello'", description: 'Test condition' }],
+                actions: []
+              }
+            ],
+            description: 'Greets new tasks'
+          } as PlayNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'play_clear',
+      nodeType: 'play',
+      initial: { rules: [] },
+      send: (s) =>
+        s.updatePlayNode(ID, { description: null } satisfies PlayNodeUpdate, viewer)
+    },
+    {
+      name: 'collection_set',
+      nodeType: 'collection',
+      initial: {},
+      send: (s) =>
+        s.updateCollectionNode(
+          ID,
+          { description: 'Accounts we bill' } satisfies CollectionNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'collection_clear',
+      nodeType: 'collection',
+      initial: { description: 'x' },
+      send: (s) =>
+        s.updateCollectionNode(ID, { description: null } satisfies CollectionNodeUpdate, viewer)
+    },
+    // The store decides compareSkills from what changed.
+    {
+      name: 'skill_set',
+      nodeType: 'skill',
+      initial: { useFor: 'Update a record' },
+      send: (s) =>
+        s.updateSkillNode(
+          ID,
+          {
+            toolWhitelist: ['update_node', 'get_node'],
+            maxIterations: 4
+          } satisfies SkillNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'skill_clear',
+      nodeType: 'skill',
+      initial: { useFor: 'Update a record', notFor: 'x' },
+      send: (s) =>
+        s.updateSkillNode(
+          ID,
+          { notFor: null, maxIterations: null } satisfies SkillNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'skill_change_use_for',
+      nodeType: 'skill',
+      initial: { useFor: 'File an expense report' },
+      send: (s) =>
+        s.updateSkillNode(
+          ID,
+          { useFor: 'File and submit an expense report' } satisfies SkillNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'database_settings_set',
+      nodeType: 'database-settings',
+      initial: {},
+      send: (s) =>
+        s.updateDatabaseSettingsNode(
+          ID,
+          {
+            requiredExtensions: ['contract-fixture'],
+            captureEnabled: true,
+            providers: [
+              {
+                id: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+                name: 'Local',
+                base_url: 'http://127.0.0.1:1/v1',
+                api_key: '',
+                model: 'm',
+                routing_ok: {}
+              }
+            ]
+          } satisfies DatabaseSettingsNodeUpdate,
+          viewer
+        )
+    },
+    {
+      name: 'database_settings_clear',
+      nodeType: 'database-settings',
+      initial: {},
+      send: (s) =>
+        s.updateDatabaseSettingsNode(
+          ID,
+          {
+            requiredExtensions: null,
+            captureEnabled: null,
+            providers: null
+          } satisfies DatabaseSettingsNodeUpdate,
+          viewer
+        )
+    }
+  ];
 
   it('records every case', async () => {
-    // --- task -------------------------------------------------------------
-    const taskSet = { priority: 'high', status: 'in_progress' } satisfies TaskNodeUpdate;
-    await viaStore('task_set', 'task', { status: 'open' }, (s) =>
-      s.updateTaskNode(ID, taskSet, viewer)
-    );
-    calls = [];
-    const taskClear = { priority: null } satisfies TaskNodeUpdate;
-    await viaStore('task_clear_priority', 'task', { status: 'open', priority: 'high' }, (s) =>
-      s.updateTaskNode(ID, taskClear, viewer)
-    );
-
-    // --- person (an emptied field is sent as null, as the form does) -------
-    calls = [];
-    const personSet = {
-      lastName: 'Lovelace',
-      email: 'ada@example.com'
-    } satisfies PersonNodeUpdate;
-    await viaStore('person_set', 'person', { firstName: 'Ada' }, (s) =>
-      s.updatePersonNode(ID, personSet, viewer)
-    );
-    calls = [];
-    const personClear = { email: null } satisfies PersonNodeUpdate;
-    await viaStore('person_clear_email', 'person', { firstName: 'Ada', email: 'a@b.c' }, (s) =>
-      s.updatePersonNode(ID, personClear, viewer)
-    );
-
-    // --- query -------------------------------------------------------------
-    calls = [];
-    const querySet = {
-      filters: [
-        { type: 'property', operator: 'equals', property: 'status', value: 'open' }
-      ],
-      viewConfig: { lastView: 'kanban', kanban: { groupBy: 'status' } }
-    } satisfies QueryNodeUpdate;
-    await viaStore('query_set', 'query', { targetType: 'task', filters: [] }, (s) =>
-      s.updateQueryNode(ID, querySet, viewer)
-    );
-    calls = [];
-    const queryClear = { viewConfig: null } satisfies QueryNodeUpdate;
-    await viaStore('query_clear_view_config', 'query', { targetType: 'task', filters: [] }, (s) =>
-      s.updateQueryNode(ID, queryClear, viewer)
-    );
-
-    // --- play ----------------------------------------------------------------
-    calls = [];
-    const playSet = {
-      rules: [
-        {
-          name: 'greet',
-          description: 'Test rule',
-          trigger: {
-            type: 'graph_event',
-            on: 'node_created',
-            select: { target_type: 'task' }
-          },
-          conditions: [{ expr: "node.content == 'hello'", description: 'Test condition' }],
-          actions: []
-        }
-      ],
-      description: 'Greets new tasks'
-    } as PlayNodeUpdate;
-    await viaStore('play_set', 'play', { rules: [] }, (s) => s.updatePlayNode(ID, playSet, viewer));
-    calls = [];
-    const playClear = { description: null } satisfies PlayNodeUpdate;
-    await viaStore('play_clear_description', 'play', { rules: [] }, (s) =>
-      s.updatePlayNode(ID, playClear, viewer)
-    );
-
-    // --- collection ---------------------------------------------------------
-    calls = [];
-    const collectionSet = { description: 'Accounts we bill' } satisfies CollectionNodeUpdate;
-    await viaStore('collection_set', 'collection', {}, (s) =>
-      s.updateCollectionNode(ID, collectionSet, viewer)
-    );
-    calls = [];
-    const collectionClear = { description: null } satisfies CollectionNodeUpdate;
-    await viaStore('collection_clear_description', 'collection', { description: 'x' }, (s) =>
-      s.updateCollectionNode(ID, collectionClear, viewer)
-    );
-
-    // --- skill (the store decides compareSkills from what changed) -----------
-    calls = [];
-    const skillSet = {
-      toolWhitelist: ['update_node', 'get_node'],
-      maxIterations: 4
-    } satisfies SkillNodeUpdate;
-    await viaStore('skill_set', 'skill', { useFor: 'Update a record' }, (s) =>
-      s.updateSkillNode(ID, skillSet, viewer)
-    );
-    calls = [];
-    const skillClear = { notFor: null, maxIterations: null } satisfies SkillNodeUpdate;
-    await viaStore('skill_clear', 'skill', { useFor: 'Update a record', notFor: 'x' }, (s) =>
-      s.updateSkillNode(ID, skillClear, viewer)
-    );
-    calls = [];
-    const skillUseFor = { useFor: 'File and submit an expense report' } satisfies SkillNodeUpdate;
-    await viaStore('skill_change_use_for', 'skill', { useFor: 'File an expense report' }, (s) =>
-      s.updateSkillNode(ID, skillUseFor, viewer)
-    );
-
-    // --- database settings -----------------------------------------------------
-    calls = [];
-    const settingsSet = {
-      requiredExtensions: ['contract-fixture'],
-      captureEnabled: true,
-      providers: [
-        {
-          id: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
-          name: 'Local',
-          base_url: 'http://127.0.0.1:1/v1',
-          api_key: '',
-          model: 'm',
-          routing_ok: {}
-        }
-      ]
-    } satisfies DatabaseSettingsNodeUpdate;
-    await viaStore('database_settings_set', 'database-settings', {}, (s) =>
-      s.updateDatabaseSettingsNode(ID, settingsSet, viewer)
-    );
-    calls = [];
-    const settingsClear = {
-      requiredExtensions: null,
-      captureEnabled: null,
-      providers: null
-    } satisfies DatabaseSettingsNodeUpdate;
-    await viaStore('database_settings_clear', 'database-settings', {}, (s) =>
-      s.updateDatabaseSettingsNode(ID, settingsClear, viewer)
-    );
+    for (const c of typedCases) {
+      calls = [];
+      await viaStore(c.name, c.nodeType, c.initial, c.send);
+    }
 
     // --- calls that do not go through a typed update: the adapter's own -----------
     const { backendAdapter } = await import('$lib/services/backend-adapter');

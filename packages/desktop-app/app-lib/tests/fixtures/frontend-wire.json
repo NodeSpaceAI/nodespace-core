@@ -1,5 +1,5 @@
 {
-  "collection_clear_description": {
+  "collection_clear": {
     "command": "update_collection_node",
     "args": {
       "id": "node-1",
@@ -86,6 +86,55 @@
       }
     }
   },
+  "decision_set": {
+    "command": "update_decision_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "decisionStatus": "superseded"
+      }
+    }
+  },
+  "issue_clear": {
+    "command": "update_issue_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "dueDate": null,
+        "startedAt": null,
+        "completedAt": null,
+        "pullRequest": null,
+        "commits": null
+      }
+    }
+  },
+  "issue_set": {
+    "command": "update_issue_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "in_review",
+        "priority": "high",
+        "dueDate": "2026-12-24",
+        "startedAt": "2026-12-01",
+        "completedAt": "2026-12-20",
+        "pullRequest": {
+          "title": "PR 7",
+          "url": "https://example.com/pull/7"
+        },
+        "commits": [
+          {
+            "title": "PR 7",
+            "url": "https://example.com/pull/7"
+          }
+        ]
+      }
+    }
+  },
   "move_node_insert_beginning": {
     "command": "move_node",
     "args": {
@@ -106,12 +155,14 @@
       "insertPosition": null
     }
   },
-  "person_clear_email": {
+  "person_clear": {
     "command": "update_person_node",
     "args": {
       "id": "node-1",
       "version": 1,
       "update": {
+        "firstName": null,
+        "lastName": null,
         "email": null
       }
     }
@@ -122,12 +173,13 @@
       "id": "node-1",
       "version": 1,
       "update": {
+        "firstName": "Ada",
         "lastName": "Lovelace",
         "email": "ada@example.com"
       }
     }
   },
-  "play_clear_description": {
+  "play_clear": {
     "command": "update_play_node",
     "args": {
       "id": "node-1",
@@ -167,12 +219,40 @@
       }
     }
   },
-  "query_clear_view_config": {
+  "project_clear": {
+    "command": "update_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "startDate": null,
+        "endDate": null
+      }
+    }
+  },
+  "project_set": {
+    "command": "update_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "active",
+        "priority": "high",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31"
+      }
+    }
+  },
+  "query_clear": {
     "command": "update_query_node",
     "args": {
       "id": "node-1",
       "version": 1,
       "update": {
+        "sorting": null,
+        "limit": null,
+        "generatorContext": null,
         "viewConfig": null
       }
     }
@@ -191,6 +271,14 @@
             "value": "open"
           }
         ],
+        "sorting": [
+          {
+            "field": "status",
+            "direction": "asc"
+          }
+        ],
+        "limit": 25,
+        "generatorContext": "made by hand",
         "viewConfig": {
           "lastView": "kanban",
           "kanban": {
@@ -238,13 +326,71 @@
       "compareSkills": false
     }
   },
-  "task_clear_priority": {
+  "software_project_clear": {
+    "command": "update_software_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "startDate": null,
+        "endDate": null,
+        "repository": null,
+        "checkoutPath": null
+      }
+    }
+  },
+  "software_project_set": {
+    "command": "update_software_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "active",
+        "priority": "high",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31",
+        "repository": {
+          "title": "apollo",
+          "url": "https://example.com/apollo"
+        },
+        "checkoutPath": "/work/apollo"
+      }
+    }
+  },
+  "spec_clear": {
+    "command": "update_spec_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "objective": null,
+        "boundaries": null
+      }
+    }
+  },
+  "spec_set": {
+    "command": "update_spec_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "objective": "Ship it",
+        "boundaries": "Do not touch the gate",
+        "specStatus": "draft"
+      }
+    }
+  },
+  "task_clear": {
     "command": "update_task_node",
     "args": {
       "id": "node-1",
       "version": 1,
       "update": {
-        "priority": null
+        "priority": null,
+        "dueDate": null,
+        "startedAt": null,
+        "completedAt": null
       }
     }
   },
@@ -255,7 +401,10 @@
       "version": 1,
       "update": {
         "priority": "high",
-        "status": "in_progress"
+        "status": "in_progress",
+        "dueDate": "2026-12-24",
+        "startedAt": "2026-12-01",
+        "completedAt": "2026-12-20"
       }
     }
   },
