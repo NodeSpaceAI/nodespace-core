@@ -13,3 +13,4 @@ tempfile = "3"
 tracing = "0.1"
 libc = "0.2"
 nodespace-proto = { workspace = true }
+serde_json = { workspace = true }

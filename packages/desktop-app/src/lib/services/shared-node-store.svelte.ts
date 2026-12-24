@@ -2281,11 +2281,16 @@ export class SharedNodeStore {
     this.unsentTypedWrites.delete(nodeId);
     if (!pending || pending.patches.length === 0) return 'sent';
     // The patches also carry `modifiedAt` for readers; the typed update sends the fields.
+    // A cleared field is held as `undefined` locally (it reads as unset); on the wire it
+    // is an explicit `null`, because JSON drops `undefined` and an absent field means
+    // "leave it unchanged" to the handler.
     const payload: Record<string, unknown> = Object.assign(
       {},
       ...pending.patches.map((patch) => {
         const { modifiedAt: _modifiedAt, ...fields } = patch.changes;
-        return fields;
+        return Object.fromEntries(
+          Object.entries(fields).map(([key, value]) => [key, value === undefined ? null : value])
+        );
       })
     );
     const base = this.state.getConfirmed(nodeId) ?? this.nodes.get(nodeId);

@@ -3583,6 +3583,7 @@ dependencies = [
  "nodespace-app-build",
  "nodespace-app-lib",
  "nodespace-proto",
+ "serde_json",
  "tauri",
  "tempfile",
  "tokio",

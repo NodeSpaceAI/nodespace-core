@@ -5,18 +5,92 @@
 //! core types, and InsertPosition on both create and move through the
 //! `#[tauri::command]` functions themselves against a real daemon. With one
 //! adapter (ADR-103) this is the contract test: the Tauri seam alone.
+//!
+//! The command under test receives the JSON the frontend sends. The frontend
+//! test `seam-wire-fixtures.test.ts` records that JSON (the shared node
+//! store's typed updates and the backend adapter's own calls) in
+//! `tests/fixtures/frontend-wire.json`; each test here sends one recorded
+//! call through Tauri's own command dispatch, so the command name, the
+//! argument names and the shape of every field are the frontend's. Only the
+//! node id and version, which the frontend has no way to know, are filled in.
+//! Tests that build a node first use the typed command structs for that setup.
 
 use nodespace_app_lib::commands::nodes::{
-    create_node, get_children, get_node, move_node, update_collection_node,
-    update_database_settings_node, update_node, update_person_node, update_play_node,
-    update_query_node, update_skill_node, update_task_node, CreateNodeInput, InsertPositionInput,
+    create_node, get_children, get_node, update_node, update_skill_node, CreateNodeInput,
 };
-use nodespace_app_lib::types::{
-    CollectionNodeUpdate, DatabaseSettingsNodeUpdate, NodeUpdate, PersonNodeUpdate, PlayNodeUpdate,
-    Priority, QueryNodeUpdate, SkillNodeUpdate, TaskNodeUpdate, TaskStatus,
-};
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
-use serde_json::json;
+use nodespace_app_lib::types::{NodeUpdate, SkillNodeUpdate};
+use nodespace_app_test_support::{IpcTestApp, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use serde_json::{json, Value};
+
+const SOURCE: &str = include_str!("tauri_typed_update_seam_test.rs");
+
+const FIXTURE: &str = include_str!("../fixtures/frontend-wire.json");
+
+fn recorded_calls() -> serde_json::Map<String, Value> {
+    match serde_json::from_str(FIXTURE).expect("frontend-wire.json is JSON") {
+        Value::Object(map) => map,
+        other => panic!("frontend-wire.json must be an object, got {other}"),
+    }
+}
+
+/// An app whose command handler is the real one for each command a test sends.
+async fn ipc_app(daemon: &SpawnedDaemon) -> IpcTestApp {
+    IpcTestApp::connect(
+        daemon,
+        DAEMON_CONNECT_TIMEOUT,
+        tauri::generate_handler![
+            nodespace_app_lib::commands::nodes::create_node,
+            nodespace_app_lib::commands::nodes::move_node,
+            nodespace_app_lib::commands::nodes::update_node,
+            nodespace_app_lib::commands::nodes::update_task_node,
+            nodespace_app_lib::commands::nodes::update_person_node,
+            nodespace_app_lib::commands::nodes::update_query_node,
+            nodespace_app_lib::commands::nodes::update_play_node,
+            nodespace_app_lib::commands::nodes::update_collection_node,
+            nodespace_app_lib::commands::nodes::update_skill_node,
+            nodespace_app_lib::commands::nodes::update_database_settings_node,
+        ],
+    )
+    .await
+}
+
+/// Sends the frontend's recorded call `case` and returns the reply. `fill`
+/// names the arguments the frontend cannot know (a node id, a version, a
+/// parent); each must already be in the recorded call, as a dotted path.
+fn send(app: &IpcTestApp, case: &str, fill: &[(&str, Value)]) -> Value {
+    let calls = recorded_calls();
+    let call = calls
+        .get(case)
+        .unwrap_or_else(|| panic!("no recorded frontend call `{case}`"));
+    let command = call["command"].as_str().expect("a command name");
+    let mut args = call["args"].clone();
+    for (path, value) in fill {
+        let mut slot = &mut args;
+        for part in path.split('.') {
+            slot = slot
+                .get_mut(part)
+                .unwrap_or_else(|| panic!("`{case}` has no argument `{path}`"));
+        }
+        *slot = value.clone();
+    }
+    app.invoke(command, args)
+        .unwrap_or_else(|e| panic!("`{case}` ({command}) failed: {e}"))
+}
+
+fn version_of(node: &Value) -> i64 {
+    node["version"].as_i64().expect("version must be a number")
+}
+
+/// A recorded call that no test in this file sends would pin nothing.
+#[test]
+fn every_recorded_frontend_call_is_sent_by_a_seam_test() {
+    for case in recorded_calls().keys() {
+        assert!(
+            SOURCE.contains(&format!("\"{case}\"")),
+            "no seam test sends the recorded frontend call `{case}`"
+        );
+    }
+}
 
 fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeInput {
     CreateNodeInput {
@@ -45,11 +119,12 @@ fn task_input(id: &str) -> CreateNodeInput {
 }
 
 /// create → update task fields with tri-state clear/set/no-change → read back matches
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(state.clone(), task_input(&id))
@@ -57,38 +132,23 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
         .expect("create task failed");
 
     // Set: priority -> "high", status -> in_progress.
-    let updated = update_task_node(
-        state.clone(),
-        id.clone(),
-        1,
-        TaskNodeUpdate {
-            priority: Some(Some(Priority::High)),
-            status: Some(TaskStatus::InProgress),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("update_task_node (set) failed");
+    let updated = send(
+        &app,
+        "task_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
     assert_eq!(updated["priority"], json!("high"));
     assert_eq!(updated["status"], json!("in_progress"));
-    let version_after_set = updated["version"]
-        .as_i64()
-        .expect("version must be a number");
+    let version_after_set = version_of(&updated);
 
     // Clear: priority -> None must round-trip to "no priority", not the
     // literal string "null" or an unset-vs-cleared ambiguity — the exact
     // regression the tri-state encoding exists to prevent.
-    let cleared = update_task_node(
-        state.clone(),
-        id.clone(),
-        version_after_set,
-        TaskNodeUpdate {
-            priority: Some(None),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("update_task_node (clear) failed");
+    let cleared = send(
+        &app,
+        "task_clear_priority",
+        &[("id", json!(id)), ("version", json!(version_after_set))],
+    );
     assert!(
         cleared["priority"].is_null(),
         "cleared priority must be null, got: {:?}",
@@ -100,11 +160,12 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
 }
 
 /// create → typed person update → read back carries typed fields and the templated title
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn person_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
@@ -123,18 +184,11 @@ async fn person_typed_update_through_the_command_layer() {
     .await
     .expect("create person failed");
 
-    let updated = update_person_node(
-        state.clone(),
-        id.clone(),
-        1,
-        PersonNodeUpdate {
-            last_name: Some(Some("Lovelace".to_string())),
-            email: Some(Some("ada@example.com".to_string())),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("update_person_node (set) failed");
+    let updated = send(
+        &app,
+        "person_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
     assert_eq!(updated["firstName"], json!("Ada"));
     assert_eq!(updated["lastName"], json!("Lovelace"));
     assert_eq!(updated["email"], json!("ada@example.com"));
@@ -144,17 +198,11 @@ async fn person_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_person_node(
-        state.clone(),
-        id.clone(),
-        version,
-        PersonNodeUpdate {
-            email: Some(None),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("update_person_node (clear) failed");
+    let cleared = send(
+        &app,
+        "person_clear_email",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert!(
         cleared.get("email").is_none(),
         "cleared email must be absent"
@@ -163,11 +211,12 @@ async fn person_typed_update_through_the_command_layer() {
 }
 
 /// create → typed query update → read back carries typed fields
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn query_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
@@ -191,16 +240,11 @@ async fn query_typed_update_through_the_command_layer() {
     .await
     .expect("create query failed");
 
-    let update: QueryNodeUpdate = serde_json::from_value(json!({
-        "filters": [
-            { "type": "property", "operator": "equals", "property": "status", "value": "open" }
-        ],
-        "viewConfig": { "lastView": "kanban", "kanban": { "groupBy": "status" } },
-    }))
-    .unwrap();
-    let updated = update_query_node(state.clone(), id.clone(), 1, update)
-        .await
-        .expect("update_query_node (set) failed");
+    let updated = send(
+        &app,
+        "query_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
     assert_eq!(updated["targetType"], json!("task"));
     assert_eq!(updated["filters"][0]["property"], json!("status"));
     assert_eq!(updated["viewConfig"]["kanban"]["groupBy"], json!("status"));
@@ -209,14 +253,11 @@ async fn query_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_query_node(
-        state.clone(),
-        id.clone(),
-        version,
-        serde_json::from_value(json!({ "viewConfig": null })).unwrap(),
-    )
-    .await
-    .expect("update_query_node (clear) failed");
+    let cleared = send(
+        &app,
+        "query_clear_view_config",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert!(
         cleared.get("viewConfig").is_none(),
         "cleared viewConfig must be absent"
@@ -230,11 +271,12 @@ async fn query_typed_update_through_the_command_layer() {
 }
 
 /// create → typed play update → read back carries typed fields
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn play_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
@@ -253,24 +295,11 @@ async fn play_typed_update_through_the_command_layer() {
     .await
     .expect("create play failed");
 
-    let update: PlayNodeUpdate = serde_json::from_value(json!({
-        "rules": [{
-            "name": "greet",
-            "description": "Test rule",
-            "trigger": {
-                "type": "graph_event",
-                "on": "node_created",
-                "select": { "target_type": "task" }
-            },
-            "conditions": [{ "expr": "node.content == 'hello'", "description": "Test condition" }],
-            "actions": []
-        }],
-        "description": "Greets new tasks",
-    }))
-    .unwrap();
-    let updated = update_play_node(state.clone(), id.clone(), 1, update)
-        .await
-        .expect("update_play_node (set) failed");
+    let updated = send(
+        &app,
+        "play_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
     assert_eq!(updated["rules"][0]["name"], json!("greet"));
     assert_eq!(
         updated["rules"][0]["trigger"]["select"],
@@ -282,14 +311,11 @@ async fn play_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_play_node(
-        state.clone(),
-        id.clone(),
-        version,
-        serde_json::from_value(json!({ "description": null })).unwrap(),
-    )
-    .await
-    .expect("update_play_node (clear) failed");
+    let cleared = send(
+        &app,
+        "play_clear_description",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert!(
         cleared.get("description").is_none(),
         "cleared description must be absent"
@@ -303,11 +329,12 @@ async fn play_typed_update_through_the_command_layer() {
 }
 
 /// create → typed collection update → read back carries the typed description
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn collection_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
@@ -326,16 +353,11 @@ async fn collection_typed_update_through_the_command_layer() {
     .await
     .expect("create collection failed");
 
-    let updated = update_collection_node(
-        state.clone(),
-        id.clone(),
-        1,
-        CollectionNodeUpdate {
-            description: Some(Some("Accounts we bill".to_string())),
-        },
-    )
-    .await
-    .expect("update_collection_node (set) failed");
+    let updated = send(
+        &app,
+        "collection_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    );
     assert_eq!(updated["description"], json!("Accounts we bill"));
     assert_eq!(updated["content"], json!("contract-clients"));
     assert_eq!(updated["properties"], json!({}));
@@ -343,16 +365,11 @@ async fn collection_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_collection_node(
-        state.clone(),
-        id.clone(),
-        version,
-        CollectionNodeUpdate {
-            description: Some(None),
-        },
-    )
-    .await
-    .expect("update_collection_node (clear) failed");
+    let cleared = send(
+        &app,
+        "collection_clear_description",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert!(
         cleared.get("description").is_none(),
         "cleared description must be absent"
@@ -360,11 +377,12 @@ async fn collection_typed_update_through_the_command_layer() {
 }
 
 /// create → typed skill update → read back carries typed fields
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn skill_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
@@ -387,20 +405,12 @@ async fn skill_typed_update_through_the_command_layer() {
     .await
     .expect("create skill failed");
 
-    let updated = update_skill_node(
-        state.clone(),
-        id.clone(),
-        1,
-        SkillNodeUpdate {
-            tool_whitelist: Some(vec!["update_node".to_string(), "get_node".to_string()]),
-            max_iterations: Some(Some(4)),
-            ..Default::default()
-        },
-        false,
-    )
-    .await
-    .expect("update_skill_node (set) failed")
-    .node;
+    let updated = send(
+        &app,
+        "skill_set",
+        &[("id", json!(id)), ("version", json!(1))],
+    )["node"]
+        .clone();
     assert_eq!(updated["useFor"], json!("Update a record"));
     assert_eq!(updated["notFor"], json!("Delete records"));
     assert_eq!(updated["toolWhitelist"], json!(["update_node", "get_node"]));
@@ -410,20 +420,12 @@ async fn skill_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_skill_node(
-        state.clone(),
-        id.clone(),
-        version,
-        SkillNodeUpdate {
-            not_for: Some(None),
-            max_iterations: Some(None),
-            ..Default::default()
-        },
-        false,
-    )
-    .await
-    .expect("update_skill_node (clear) failed")
-    .node;
+    let cleared = send(
+        &app,
+        "skill_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    )["node"]
+        .clone();
     assert!(
         cleared.get("notFor").is_none(),
         "cleared not_for must be absent"
@@ -439,11 +441,12 @@ async fn skill_typed_update_through_the_command_layer() {
 /// generic update. A save that does not ask, or that changes something else,
 /// returns none. The daemon here may have no embedding model, so the
 /// comparison can be the "could not run" kind; either kind is returned.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn skill_saves_return_the_closest_skills_when_asked() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let skill_input = |id: &str, compare_skills: bool| CreateNodeInput {
         id: id.to_string(),
@@ -494,41 +497,27 @@ async fn skill_saves_return_the_closest_skills_when_asked() {
         "a save that changes only the tools gets no comparison"
     );
 
-    let use_for = update_skill_node(
-        state.clone(),
-        id.clone(),
-        2,
-        SkillNodeUpdate {
-            use_for: Some("File and submit an expense report".to_string()),
-            ..Default::default()
-        },
-        true,
-    )
-    .await
-    .expect("update_skill_node (use_for) failed");
+    let use_for = send(
+        &app,
+        "skill_change_use_for",
+        &[("id", json!(id)), ("version", json!(2))],
+    );
     assert!(
-        use_for.skill_comparison.is_some(),
+        !use_for["skillComparison"].is_null(),
         "a typed save that changes use_for and asks gets a comparison"
     );
     assert_eq!(
-        use_for.node["useFor"],
+        use_for["node"]["useFor"],
         json!("File and submit an expense report")
     );
 
-    let renamed = update_node(
-        state.clone(),
-        id.clone(),
-        3,
-        NodeUpdate {
-            content: Some("Expense Reports".to_string()),
-            ..Default::default()
-        },
-        true,
-    )
-    .await
-    .expect("update_node (rename) failed");
+    let renamed = send(
+        &app,
+        "update_node_rename_comparing_skills",
+        &[("id", json!(id)), ("version", json!(3))],
+    );
     assert!(
-        renamed.skill_comparison.is_some(),
+        !renamed["skillComparison"].is_null(),
         "a rename that asks gets a comparison"
     );
 
@@ -553,11 +542,12 @@ async fn skill_saves_return_the_closest_skills_when_asked() {
 
 /// typed database-settings update → read back carries the typed list. The list is cleared again before the daemon
 /// goes away, so nothing later opens a database that requires an extension.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn database_settings_typed_update_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let id = "database-settings-singleton".to_string();
     let settings = get_node(state.clone(), id.clone())
@@ -571,25 +561,11 @@ async fn database_settings_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let updated = update_database_settings_node(
-        state.clone(),
-        id.clone(),
-        version,
-        DatabaseSettingsNodeUpdate {
-            required_extensions: Some(Some(vec!["contract-fixture".to_string()])),
-            capture_enabled: Some(Some(true)),
-            providers: Some(Some(vec![nodespace_types::ProviderConfig {
-                id: "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d".to_string(),
-                name: "Local".to_string(),
-                base_url: "http://127.0.0.1:1/v1".to_string(),
-                api_key: String::new(),
-                model: "m".to_string(),
-                routing_ok: Default::default(),
-            }])),
-        },
-    )
-    .await
-    .expect("update_database_settings_node (set) failed");
+    let updated = send(
+        &app,
+        "database_settings_set",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert_eq!(updated["requiredExtensions"], json!(["contract-fixture"]));
     assert_eq!(updated["captureEnabled"], json!(true));
     assert_eq!(
@@ -601,29 +577,23 @@ async fn database_settings_typed_update_through_the_command_layer() {
         .as_i64()
         .expect("version must be a number");
 
-    let cleared = update_database_settings_node(
-        state.clone(),
-        id.clone(),
-        version,
-        DatabaseSettingsNodeUpdate {
-            required_extensions: Some(None),
-            capture_enabled: Some(None),
-            providers: Some(None),
-        },
-    )
-    .await
-    .expect("update_database_settings_node (clear) failed");
+    let cleared = send(
+        &app,
+        "database_settings_clear",
+        &[("id", json!(id)), ("version", json!(version))],
+    );
     assert_eq!(cleared["requiredExtensions"], json!([]));
     assert_eq!(cleared["captureEnabled"], json!(false));
     assert_eq!(cleared["providers"], json!([]));
 }
 
 /// createNode honors an explicit InsertPosition the same way move/reorder do
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn create_node_insert_position_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let parent_id = uuid::Uuid::new_v4().to_string();
     let first_id = uuid::Uuid::new_v4().to_string();
@@ -639,11 +609,14 @@ async fn create_node_insert_position_through_the_command_layer() {
     .await
     .expect("create first failed");
 
-    let mut second_input = text_input(&second_id, "inserted-before-first", Some(parent_id.clone()));
-    second_input.insert_position = Some(InsertPositionInput::Beginning);
-    create_node(state.clone(), second_input)
-        .await
-        .expect("create second (Beginning) failed");
+    send(
+        &app,
+        "create_node_insert_beginning",
+        &[
+            ("node.id", json!(second_id)),
+            ("node.parentId", json!(parent_id)),
+        ],
+    );
 
     let children = get_children(state.clone(), parent_id)
         .await
@@ -656,11 +629,12 @@ async fn create_node_insert_position_through_the_command_layer() {
 }
 
 /// moveNode honors an explicit InsertPosition
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn move_node_insert_position_through_the_command_layer() {
     let daemon = SpawnedDaemon::spawn();
     let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
     let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
 
     let parent_a_id = uuid::Uuid::new_v4().to_string();
     let parent_b_id = uuid::Uuid::new_v4().to_string();
@@ -686,15 +660,15 @@ async fn move_node_insert_position_through_the_command_layer() {
     .await
     .expect("create staying failed");
 
-    move_node(
-        state.clone(),
-        moving_id.clone(),
-        1,
-        Some(parent_b_id.clone()),
-        Some(InsertPositionInput::Beginning),
-    )
-    .await
-    .expect("move_node failed");
+    send(
+        &app,
+        "move_node_insert_beginning",
+        &[
+            ("nodeId", json!(moving_id)),
+            ("version", json!(1)),
+            ("newParentId", json!(parent_b_id)),
+        ],
+    );
 
     let children = get_children(state.clone(), parent_b_id)
         .await
@@ -704,4 +678,56 @@ async fn move_node_insert_position_through_the_command_layer() {
         .map(|n| n["id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(child_ids, vec![moving_id, staying_id]);
+}
+
+/// A create with no parent and no position: the frontend sends explicit nulls,
+/// and the node lands at the root.
+#[tokio::test(flavor = "multi_thread")]
+async fn create_node_with_null_parent_and_position_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    send(&app, "create_node_root_defaults", &[("node.id", json!(id))]);
+
+    let created = get_node(state.clone(), id.clone())
+        .await
+        .expect("get_node failed")
+        .expect("the node must exist");
+    assert_eq!(created["content"], json!("at the root"));
+}
+
+/// A move to the root: the frontend sends explicit nulls for the parent and
+/// the position.
+#[tokio::test(flavor = "multi_thread")]
+async fn move_node_to_root_with_null_parent_through_the_command_layer() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+    let app = ipc_app(&daemon).await;
+
+    let parent_id = uuid::Uuid::new_v4().to_string();
+    let child_id = uuid::Uuid::new_v4().to_string();
+    create_node(state.clone(), text_input(&parent_id, "parent", None))
+        .await
+        .expect("create parent failed");
+    create_node(
+        state.clone(),
+        text_input(&child_id, "child", Some(parent_id.clone())),
+    )
+    .await
+    .expect("create child failed");
+
+    send(
+        &app,
+        "move_node_to_root",
+        &[("nodeId", json!(child_id)), ("version", json!(1))],
+    );
+
+    let children = get_children(state.clone(), parent_id)
+        .await
+        .expect("get_children failed");
+    assert!(children.is_empty(), "the moved node left its parent");
 }
