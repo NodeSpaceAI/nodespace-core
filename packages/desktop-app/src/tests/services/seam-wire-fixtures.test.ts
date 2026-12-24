@@ -265,11 +265,18 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
           ID,
           {
             objective: 'Ship it',
-            boundaries: 'Do not touch the gate',
-            specStatus: 'draft'
+            boundaries: 'Do not touch the gate'
           } satisfies SpecNodeUpdate,
           viewer
         )
+    },
+    {
+      // A status that differs from the one a new spec starts with.
+      name: 'spec_supersede',
+      nodeType: 'spec',
+      initial: {},
+      send: (s) =>
+        s.updateSpecNode(ID, { specStatus: 'superseded' } satisfies SpecNodeUpdate, viewer)
     },
     {
       name: 'spec_clear',
@@ -327,6 +334,8 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
         s.updateQueryNode(
           ID,
           {
+            targetType: 'issue',
+            generatedBy: 'ai',
             filters: [
               { type: 'property', operator: 'equals', property: 'status', value: 'open' }
             ],
@@ -375,7 +384,8 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
                 actions: []
               }
             ],
-            description: 'Greets new tasks'
+            description: 'Greets new tasks',
+            enabled: false
           } as PlayNodeUpdate,
           viewer
         )
@@ -415,7 +425,8 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
           ID,
           {
             toolWhitelist: ['update_node', 'get_node'],
-            maxIterations: 4
+            maxIterations: 4,
+            role: 'procedure'
           } satisfies SkillNodeUpdate,
           viewer
         )

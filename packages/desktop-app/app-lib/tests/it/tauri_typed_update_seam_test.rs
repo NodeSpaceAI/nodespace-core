@@ -91,39 +91,145 @@ fn is_gone(node: &Value, field: &str) -> bool {
     node.get(field).is_none_or(Value::is_null)
 }
 
-/// The names of the recorded calls this file sends: the string after
-/// `send(&app,` at a real call site. Whole-line comments are skipped, so a
-/// name that is only mentioned in a comment does not count.
-fn sent_cases() -> Vec<String> {
-    let code: String = SOURCE
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let needle = ["send", "("].concat();
-    let mut cases = Vec::new();
-    let mut rest = code.as_str();
-    while let Some(at) = rest.find(&needle) {
-        let before = &rest[..at];
-        rest = &rest[at + needle.len()..];
-        if before.ends_with("fn ") {
-            continue;
+/// One token of Rust source, enough to find `send(&app, "case"` call sites.
+#[derive(Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Str(String),
+    Punct(char),
+}
+
+/// Splits Rust source into identifiers, string literals (ordinary and raw) and
+/// punctuation. Line and block comments are dropped, so a name that only a
+/// comment or a string mentions is never taken for a call.
+fn tokenize(src: &str) -> Vec<Tok> {
+    let b: Vec<char> = src.chars().collect();
+    let at = |i: usize| b.get(i).copied();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == '/' && at(i + 1) == Some('/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && at(i + 1) == Some('*') {
+            let mut depth = 1;
+            i += 2;
+            while i < b.len() && depth > 0 {
+                if b[i] == '/' && at(i + 1) == Some('*') {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == '*' && at(i + 1) == Some('/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if c == 'r' && matches!(at(i + 1), Some('"') | Some('#')) && {
+            let mut j = i + 1;
+            while at(j) == Some('#') {
+                j += 1;
+            }
+            at(j) == Some('"')
+        } {
+            let mut j = i + 1;
+            let mut hashes = 0;
+            while at(j) == Some('#') {
+                hashes += 1;
+                j += 1;
+            }
+            j += 1;
+            let start = j;
+            while j < b.len() && !(b[j] == '"' && (0..hashes).all(|k| at(j + 1 + k) == Some('#'))) {
+                j += 1;
+            }
+            out.push(Tok::Str(b[start..j.min(b.len())].iter().collect()));
+            i = j + 1 + hashes;
+        } else if c == '"' {
+            let mut j = i + 1;
+            let mut text = String::new();
+            while j < b.len() && b[j] != '"' {
+                if b[j] == '\\' && j + 1 < b.len() {
+                    text.push(b[j]);
+                    j += 1;
+                }
+                text.push(b[j]);
+                j += 1;
+            }
+            out.push(Tok::Str(text));
+            i = j + 1;
+        } else if c == '\'' && at(i + 1) == Some('\\') {
+            // An escaped char literal such as '\n' or '\''.
+            i += 3;
+            while i < b.len() && b[i - 1] != '\'' {
+                i += 1;
+            }
+        } else if c == '\'' && at(i + 2) == Some('\'') {
+            i += 3;
+        } else if c.is_alphanumeric() || c == '_' {
+            let start = i;
+            while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_') {
+                i += 1;
+            }
+            out.push(Tok::Ident(b[start..i].iter().collect()));
+        } else {
+            if !c.is_whitespace() {
+                out.push(Tok::Punct(c));
+            }
+            i += 1;
         }
-        let args = rest.trim_start();
-        let Some(args) = args.strip_prefix("&app") else {
-            continue;
-        };
-        let Some(args) = args.trim_start().strip_prefix(',') else {
-            continue;
-        };
-        let Some(args) = args.trim_start().strip_prefix('"') else {
-            continue;
-        };
-        if let Some(end) = args.find('"') {
-            cases.push(args[..end].to_string());
+    }
+    out
+}
+
+/// The names of the recorded calls `src` sends: the string after
+/// `send(&app,` at a real call site (not the definition, not a comment, not
+/// text inside a string).
+fn sent_cases_in(src: &str) -> Vec<String> {
+    let toks = tokenize(src);
+    let mut cases = Vec::new();
+    for (i, w) in toks.windows(6).enumerate() {
+        if let [Tok::Ident(f), Tok::Punct('('), Tok::Punct('&'), Tok::Ident(a), Tok::Punct(','), Tok::Str(name)] =
+            w
+        {
+            let defined = i > 0 && toks[i - 1] == Tok::Ident("fn".to_string());
+            if f == "send" && a == "app" && !defined {
+                cases.push(name.clone());
+            }
         }
     }
     cases
+}
+
+fn sent_cases() -> Vec<String> {
+    sent_cases_in(SOURCE)
+}
+
+/// The call-site check is not fooled by a name in a comment (line, trailing or
+/// block), in a string or in a raw string, nor by the definition of `send`.
+#[test]
+fn the_call_site_check_reads_only_real_calls() {
+    let src = r##"
+        // send(&app, "line_comment", &[]);
+        /* send(&app, "block_comment", &[]); */
+        fn send(app: &IpcTestApp, case: &str) {}
+        fn test() {
+            send(&app, "real_call", &[]); // send(&app, "trailing_comment", &[]);
+            let s = "send(&app, \"in_string\", &[])";
+            let r = r#"send(&app, "in_raw_string", &[])"#;
+            send(
+                &app ,
+                "real_multiline_call",
+                &[],
+            );
+        }
+    "##;
+    assert_eq!(
+        sent_cases_in(src),
+        vec!["real_call".to_string(), "real_multiline_call".to_string()]
+    );
 }
 
 /// A recorded call that no test in this file sends would pin nothing, and a
@@ -330,7 +436,8 @@ async fn query_typed_update_through_the_command_layer() {
         "query_set",
         &[("id", json!(id)), ("version", json!(1))],
     );
-    assert_eq!(updated["targetType"], json!("task"));
+    assert_eq!(updated["targetType"], json!("issue"));
+    assert_eq!(updated["generatedBy"], json!("ai"));
     assert_eq!(updated["filters"][0]["property"], json!("status"));
     assert_eq!(updated["viewConfig"]["kanban"]["groupBy"], json!("status"));
     assert_eq!(updated["sorting"][0]["field"], json!("status"));
@@ -398,6 +505,7 @@ async fn play_typed_update_through_the_command_layer() {
         json!({ "target_type": "task" })
     );
     assert_eq!(updated["description"], json!("Greets new tasks"));
+    assert_eq!(updated["enabled"], json!(false));
     assert_eq!(updated["properties"], json!({}));
     let version = updated["version"]
         .as_i64()
@@ -507,6 +615,7 @@ async fn skill_typed_update_through_the_command_layer() {
     assert_eq!(updated["notFor"], json!("Delete records"));
     assert_eq!(updated["toolWhitelist"], json!(["update_node", "get_node"]));
     assert_eq!(updated["maxIterations"], json!(4));
+    assert_eq!(updated["role"], json!("procedure"));
     assert_eq!(updated["properties"], json!({}));
     let version = updated["version"]
         .as_i64()
@@ -964,7 +1073,6 @@ async fn spec_typed_update_through_the_command_layer() {
     );
     assert_eq!(updated["objective"], json!("Ship it"));
     assert_eq!(updated["boundaries"], json!("Do not touch the gate"));
-    assert_eq!(updated["specStatus"], json!("draft"));
     let version = version_of(&updated);
 
     let cleared = send(
@@ -976,6 +1084,15 @@ async fn spec_typed_update_through_the_command_layer() {
         assert!(is_gone(&cleared, field), "cleared {field} must be gone");
     }
     assert_eq!(cleared["specStatus"], json!("draft"));
+
+    // The status moves off its default: a status the update drops or never
+    // delivers would leave the spec a draft.
+    let superseded = send(
+        &app,
+        "spec_supersede",
+        &[("id", json!(id)), ("version", json!(version_of(&cleared)))],
+    );
+    assert_eq!(superseded["specStatus"], json!("superseded"));
 }
 
 /// A decision's typed update: its status, which has no clear.
