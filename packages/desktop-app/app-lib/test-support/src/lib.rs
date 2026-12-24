@@ -503,6 +503,68 @@ impl TauriTestApp {
     }
 }
 
+/// A mock app that dispatches commands the way the webview does: a command
+/// name and a JSON arguments object go through Tauri's own IPC, so Tauri
+/// matches the argument names to the handler's parameters and deserializes
+/// each one. Use it to send a handler the exact JSON the frontend sends.
+///
+/// `invoke` blocks the calling thread while the handler runs on Tauri's async
+/// runtime, so a test that uses it must run on a multi-thread runtime
+/// (`#[tokio::test(flavor = "multi_thread")]`).
+pub struct IpcTestApp {
+    _app: tauri::App<tauri::test::MockRuntime>,
+    webview: tauri::WebviewWindow<tauri::test::MockRuntime>,
+}
+
+impl IpcTestApp {
+    /// Build a mock app with `handler` (a `tauri::generate_handler!` list) as
+    /// its command handler and a `GrpcClient` connected to `daemon` as state.
+    pub async fn connect<F>(daemon: &SpawnedDaemon, timeout: Duration, handler: F) -> Self
+    where
+        F: Fn(tauri::ipc::Invoke<tauri::test::MockRuntime>) -> bool + Send + Sync + 'static,
+    {
+        let client = connected_client(daemon, timeout).await;
+        let app = tauri::test::mock_builder()
+            .invoke_handler(handler)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the mock app builds");
+        app.manage(client);
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the main window builds");
+        Self { _app: app, webview }
+    }
+
+    /// Invoke `command` with `args` as the webview's `invoke(command, args)`
+    /// does. `Ok` is the command's JSON reply, `Err` its JSON error.
+    pub fn invoke(
+        &self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        let url = if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let request = tauri::webview::InvokeRequest {
+            cmd: command.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: url.parse().expect("a valid URL"),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        };
+        tokio::task::block_in_place(|| tauri::test::get_ipc_response(&self.webview, request)).map(
+            |body| {
+                body.deserialize::<serde_json::Value>()
+                    .expect("a JSON reply")
+            },
+        )
+    }
+}
+
 /// Sets an env var and restores its prior value on drop — including on a
 /// panicking test, where plain "restore at the end of the function" code
 /// never runs. Tests that mutate a process-global env var (like

@@ -1,0 +1,435 @@
+{
+  "collection_clear": {
+    "command": "update_collection_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "description": null
+      }
+    }
+  },
+  "collection_set": {
+    "command": "update_collection_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "description": "Accounts we bill"
+      }
+    }
+  },
+  "create_node_insert_beginning": {
+    "command": "create_node",
+    "args": {
+      "node": {
+        "id": "node-1",
+        "nodeType": "text",
+        "content": "inserted-before-first",
+        "properties": {},
+        "mentions": [],
+        "parentId": "parent-1",
+        "insertPosition": {
+          "type": "beginning"
+        },
+        "compareSkills": false
+      }
+    }
+  },
+  "create_node_root_defaults": {
+    "command": "create_node",
+    "args": {
+      "node": {
+        "id": "node-1",
+        "nodeType": "text",
+        "content": "at the root",
+        "properties": {},
+        "mentions": [],
+        "parentId": null,
+        "insertPosition": null,
+        "compareSkills": false
+      }
+    }
+  },
+  "database_settings_clear": {
+    "command": "update_database_settings_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "requiredExtensions": null,
+        "captureEnabled": null,
+        "providers": null
+      }
+    }
+  },
+  "database_settings_set": {
+    "command": "update_database_settings_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "requiredExtensions": [
+          "contract-fixture"
+        ],
+        "captureEnabled": true,
+        "providers": [
+          {
+            "id": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+            "name": "Local",
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key": "",
+            "model": "m",
+            "routing_ok": {}
+          }
+        ]
+      }
+    }
+  },
+  "decision_set": {
+    "command": "update_decision_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "decisionStatus": "superseded"
+      }
+    }
+  },
+  "issue_clear": {
+    "command": "update_issue_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "dueDate": null,
+        "startedAt": null,
+        "completedAt": null,
+        "pullRequest": null,
+        "commits": null
+      }
+    }
+  },
+  "issue_set": {
+    "command": "update_issue_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "in_review",
+        "priority": "high",
+        "dueDate": "2026-12-24",
+        "startedAt": "2026-12-01",
+        "completedAt": "2026-12-20",
+        "pullRequest": {
+          "title": "PR 7",
+          "url": "https://example.com/pull/7"
+        },
+        "commits": [
+          {
+            "title": "PR 7",
+            "url": "https://example.com/pull/7"
+          }
+        ]
+      }
+    }
+  },
+  "move_node_insert_beginning": {
+    "command": "move_node",
+    "args": {
+      "nodeId": "node-1",
+      "version": 1,
+      "newParentId": "parent-2",
+      "insertPosition": {
+        "type": "beginning"
+      }
+    }
+  },
+  "move_node_to_root": {
+    "command": "move_node",
+    "args": {
+      "nodeId": "node-1",
+      "version": 1,
+      "newParentId": null,
+      "insertPosition": null
+    }
+  },
+  "person_clear": {
+    "command": "update_person_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "firstName": null,
+        "lastName": null,
+        "email": null
+      }
+    }
+  },
+  "person_set": {
+    "command": "update_person_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "firstName": "Ada",
+        "lastName": "Lovelace",
+        "email": "ada@example.com"
+      }
+    }
+  },
+  "play_clear": {
+    "command": "update_play_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "description": null
+      }
+    }
+  },
+  "play_set": {
+    "command": "update_play_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "rules": [
+          {
+            "name": "greet",
+            "description": "Test rule",
+            "trigger": {
+              "type": "graph_event",
+              "on": "node_created",
+              "select": {
+                "target_type": "task"
+              }
+            },
+            "conditions": [
+              {
+                "expr": "node.content == 'hello'",
+                "description": "Test condition"
+              }
+            ],
+            "actions": []
+          }
+        ],
+        "description": "Greets new tasks",
+        "enabled": false
+      }
+    }
+  },
+  "project_clear": {
+    "command": "update_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "startDate": null,
+        "endDate": null
+      }
+    }
+  },
+  "project_set": {
+    "command": "update_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "active",
+        "priority": "high",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31"
+      }
+    }
+  },
+  "query_clear": {
+    "command": "update_query_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "sorting": null,
+        "limit": null,
+        "generatorContext": null,
+        "viewConfig": null
+      }
+    }
+  },
+  "query_set": {
+    "command": "update_query_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "targetType": "issue",
+        "generatedBy": "ai",
+        "filters": [
+          {
+            "type": "property",
+            "operator": "equals",
+            "property": "status",
+            "value": "open"
+          }
+        ],
+        "sorting": [
+          {
+            "field": "status",
+            "direction": "asc"
+          }
+        ],
+        "limit": 25,
+        "generatorContext": "made by hand",
+        "viewConfig": {
+          "lastView": "kanban",
+          "kanban": {
+            "groupBy": "status"
+          }
+        }
+      }
+    }
+  },
+  "skill_change_use_for": {
+    "command": "update_skill_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "useFor": "File and submit an expense report"
+      },
+      "compareSkills": true
+    }
+  },
+  "skill_clear": {
+    "command": "update_skill_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "notFor": null,
+        "maxIterations": null
+      },
+      "compareSkills": true
+    }
+  },
+  "skill_set": {
+    "command": "update_skill_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "toolWhitelist": [
+          "update_node",
+          "get_node"
+        ],
+        "maxIterations": 4,
+        "role": "procedure"
+      },
+      "compareSkills": false
+    }
+  },
+  "software_project_clear": {
+    "command": "update_software_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "startDate": null,
+        "endDate": null,
+        "repository": null,
+        "checkoutPath": null
+      }
+    }
+  },
+  "software_project_set": {
+    "command": "update_software_project_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "status": "active",
+        "priority": "high",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-31",
+        "repository": {
+          "title": "apollo",
+          "url": "https://example.com/apollo"
+        },
+        "checkoutPath": "/work/apollo"
+      }
+    }
+  },
+  "spec_clear": {
+    "command": "update_spec_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "objective": null,
+        "boundaries": null
+      }
+    }
+  },
+  "spec_set": {
+    "command": "update_spec_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "objective": "Ship it",
+        "boundaries": "Do not touch the gate"
+      }
+    }
+  },
+  "spec_supersede": {
+    "command": "update_spec_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "specStatus": "superseded"
+      }
+    }
+  },
+  "task_clear": {
+    "command": "update_task_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": null,
+        "dueDate": null,
+        "startedAt": null,
+        "completedAt": null
+      }
+    }
+  },
+  "task_set": {
+    "command": "update_task_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "priority": "high",
+        "status": "in_progress",
+        "dueDate": "2026-12-24",
+        "startedAt": "2026-12-01",
+        "completedAt": "2026-12-20"
+      }
+    }
+  },
+  "update_node_rename_comparing_skills": {
+    "command": "update_node",
+    "args": {
+      "id": "node-1",
+      "version": 1,
+      "update": {
+        "content": "Expense Reports"
+      },
+      "compareSkills": true
+    }
+  }
+}
