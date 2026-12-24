@@ -102,6 +102,8 @@ describe("the merge gate's clippy stage", () => {
     expect(/\s(-p|--package|--exclude)\s/.test(workspace)).toBe(false);
     expect(types).toContain("cargo clippy -p nodespace-types --all-targets --features ts");
     for (const half of [workspace, types]) expect(half).toContain("-D warnings");
+    // An ignored test carries a reason string, so the one without is an error.
+    for (const half of [workspace, types]) expect(half).toContain("-D clippy::ignore_without_reason");
   });
 
   test("is in merge mode only, and under the machine slot", () => {
