@@ -1,12 +1,11 @@
 /**
  * Mounts the real pane-content.svelte and drives the daemon-reconnect path.
  *
- * The sibling `pane-content-hydration` suite exercises a local copy of
- * hydrateNode()'s logic, so it cannot catch the wiring regressing — if the
- * component stopped subscribing to `onDaemonReconnect`, or subscribed with a
- * callback that no longer re-hydrates, every one of those tests would still
- * pass. These tests mount the component itself and assert the observable
- * contract instead: a hydration fetch that fails inside the daemon's boot
+ * These tests mount the component itself, so they catch the wiring
+ * regressing (the component no longer subscribing to `onDaemonReconnect`, or
+ * subscribing with a callback that no longer re-hydrates) and the not-found
+ * handling (a missing node closes its tab, but only while the tab still shows
+ * that node). They assert the observable contract: a hydration fetch that fails inside the daemon's boot
  * window (fresh install — the webview renders while the sidecar is still
  * seeding its DB and binding the socket) is retried when the daemon reports
  * healthy, and the pane leaves its "Loading..." state.
@@ -32,7 +31,10 @@ const { PANE_ID, TAB_ID, NODE_ID, h } = vi.hoisted(() => ({
     staleIds: new Set<string>(),
     ensureCalls: [] as string[],
     /** Queue of outcomes for successive ensureNode() calls. */
-    ensureOutcomes: [] as Array<'boot-window-failure' | 'success'>,
+    ensureOutcomes: [] as Array<'boot-window-failure' | 'success' | 'not-found' | 'held-not-found'>,
+    /** Resolvers of fetches parked by a 'held-not-found' outcome, so a test can
+     *  settle the fetch after the tab has moved on. */
+    heldResolvers: [] as Array<(node: undefined) => void>,
     closedTabs: [] as string[]
   }
 }));
@@ -61,6 +63,10 @@ vi.mock('$lib/services/shared-node-store.svelte', () => ({
         // What the daemon boot window actually looks like to the webview: the
         // fetch rejects (socket not yet bound) rather than resolving "absent".
         throw new Error('daemon socket not ready');
+      }
+      if (outcome === 'not-found') return undefined;
+      if (outcome === 'held-not-found') {
+        return new Promise<undefined>((resolve) => h.heldResolvers.push(resolve));
       }
       const node = { id };
       h.nodes.set(id, node);
@@ -109,7 +115,7 @@ vi.mock('$lib/components/settings/settings-pane.svelte', () => ({ default: () =>
 vi.mock('$lib/components/search/search-pane.svelte', () => ({ default: () => {} }));
 
 import PaneContent from '$lib/components/layout/pane-content.svelte';
-import type { Pane } from '$lib/stores/navigation.svelte';
+import { navigationStore, type Pane } from '$lib/stores/navigation.svelte';
 
 const pane: Pane = { id: PANE_ID, width: 100, tabIds: [TAB_ID] };
 
@@ -132,7 +138,9 @@ describe('pane-content daemon-reconnect hydration', () => {
     h.staleIds.clear();
     h.ensureCalls.length = 0;
     h.ensureOutcomes.length = 0;
+    h.heldResolvers.length = 0;
     h.closedTabs.length = 0;
+    navigationStore.state.tabs[0].content!.nodeId = NODE_ID;
   });
 
   afterEach(() => cleanup());
@@ -233,5 +241,41 @@ describe('pane-content daemon-reconnect hydration', () => {
 
     // The unmounted pane must not fetch: its subscription is released on destroy.
     expect(h.ensureCalls).toEqual([NODE_ID]);
+  });
+
+  it('does not fetch a node that is already in the store when the pane mounts', async () => {
+    h.nodes.set(NODE_ID, { id: NODE_ID });
+
+    render(PaneContent, { props: { pane } });
+    await settle();
+
+    expect(h.ensureCalls).toEqual([]);
+    expect(h.closedTabs).toEqual([]);
+  });
+
+  it('closes the tab when the node it points at does not exist', async () => {
+    h.ensureOutcomes.push('not-found');
+
+    render(PaneContent, { props: { pane } });
+    await settle();
+
+    expect(h.ensureCalls).toEqual([NODE_ID]);
+    expect(h.closedTabs).toEqual([TAB_ID]);
+  });
+
+  it('keeps the tab when a not-found answer arrives after the tab moved on to another node', async () => {
+    h.ensureOutcomes.push('held-not-found');
+
+    render(PaneContent, { props: { pane } });
+    await settle();
+    expect(h.ensureCalls).toEqual([NODE_ID]);
+
+    // The tab navigates on while the first fetch is still in flight, then the
+    // stale fetch settles as "not found": it must not close the tab.
+    navigationStore.state.tabs[0].content!.nodeId = 'node-journal-2';
+    h.heldResolvers[0](undefined);
+    await settle();
+
+    expect(h.closedTabs).toEqual([]);
   });
 });
