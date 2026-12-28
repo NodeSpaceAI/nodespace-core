@@ -59,6 +59,8 @@ plist = "1.10"
 libc = "0.2"
 
 [dev-dependencies]
+# One builder per core type for tests (see that crate's docs).
+nodespace-test-builders = { workspace = true }
 nodespace-core = { workspace = true }
 nodespace-nlp-engine = { workspace = true }
 tempfile = "3.0"

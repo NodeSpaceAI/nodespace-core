@@ -48,6 +48,120 @@ pub struct CreateNodeInput {
     pub lifecycle_status: Option<String>,
 }
 
+impl CreateNodeInput {
+    /// Starts a [`CreateNodeInputBuilder`]: a root node of `node_type` with
+    /// `content`, appended, with empty properties and no collections or
+    /// relationships. Tests build their input here instead of spelling out
+    /// every field, so a new field is added in one place.
+    pub fn builder(
+        node_type: impl Into<String>,
+        content: impl Into<String>,
+    ) -> CreateNodeInputBuilder {
+        CreateNodeInputBuilder {
+            id: None,
+            node_type: node_type.into(),
+            content: content.into(),
+            parent_id: None,
+            position: InsertPositionOwned::End,
+            properties: Value::Object(Default::default()),
+            collections: Vec::new(),
+            collection_ids: Vec::new(),
+            relationships: Vec::new(),
+            lifecycle_status: None,
+        }
+    }
+}
+
+/// Builds a [`CreateNodeInput`]; see [`CreateNodeInput::builder`].
+#[derive(Debug)]
+pub struct CreateNodeInputBuilder {
+    id: Option<String>,
+    node_type: String,
+    content: String,
+    parent_id: Option<String>,
+    position: InsertPositionOwned,
+    properties: Value,
+    collections: Vec<String>,
+    collection_ids: Vec<String>,
+    relationships: Vec<NewRelationship>,
+    lifecycle_status: Option<String>,
+}
+
+impl CreateNodeInputBuilder {
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// id, set from a value that may be absent.
+    pub fn id_opt(mut self, id: Option<String>) -> Self {
+        self.id = id;
+        self
+    }
+
+    pub fn parent_id(mut self, parent_id: impl Into<String>) -> Self {
+        self.parent_id = Some(parent_id.into());
+        self
+    }
+
+    /// parent_id, set from a value that may be absent.
+    pub fn parent_id_opt(mut self, parent_id: Option<String>) -> Self {
+        self.parent_id = parent_id;
+        self
+    }
+
+    pub fn position(mut self, position: InsertPositionOwned) -> Self {
+        self.position = position;
+        self
+    }
+
+    pub fn properties(mut self, properties: Value) -> Self {
+        self.properties = properties;
+        self
+    }
+
+    pub fn collections(mut self, collections: Vec<String>) -> Self {
+        self.collections = collections;
+        self
+    }
+
+    pub fn collection_ids(mut self, collection_ids: Vec<String>) -> Self {
+        self.collection_ids = collection_ids;
+        self
+    }
+
+    pub fn relationships(mut self, relationships: Vec<NewRelationship>) -> Self {
+        self.relationships = relationships;
+        self
+    }
+
+    pub fn lifecycle_status(mut self, status: impl Into<String>) -> Self {
+        self.lifecycle_status = Some(status.into());
+        self
+    }
+
+    /// The lifecycle status, set from a value that may be absent.
+    pub fn lifecycle_status_opt(mut self, status: Option<String>) -> Self {
+        self.lifecycle_status = status;
+        self
+    }
+
+    pub fn build(self) -> CreateNodeInput {
+        CreateNodeInput {
+            id: self.id,
+            node_type: self.node_type,
+            content: self.content,
+            parent_id: self.parent_id,
+            position: self.position,
+            properties: self.properties,
+            collections: self.collections,
+            collection_ids: self.collection_ids,
+            relationships: self.relationships,
+            lifecycle_status: self.lifecycle_status,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CreateNodeOutput {
     pub node_id: String,
@@ -1173,18 +1287,9 @@ mod tests {
 
         let err = create_node(
             &ns,
-            CreateNodeInput {
-                id: None,
-                node_type: "Not A Real Type".to_string(),
-                content: "content".to_string(),
-                parent_id: None,
-                position: crate::services::InsertPositionOwned::End,
-                properties: serde_json::json!({}),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                relationships: Vec::new(),
-            },
+            CreateNodeInput::builder("Not A Real Type", "content")
+                .position(crate::services::InsertPositionOwned::End)
+                .build(),
         )
         .await
         .expect_err("an unknown node_type must be rejected");
@@ -1206,18 +1311,11 @@ mod tests {
     }
 
     fn root_text_input(id: &str, collection_ids: Vec<String>) -> CreateNodeInput {
-        CreateNodeInput {
-            id: Some(id.to_string()),
-            node_type: "text".to_string(),
-            content: String::new(),
-            parent_id: None,
-            position: crate::services::InsertPositionOwned::End,
-            properties: serde_json::json!({}),
-            collections: Vec::new(),
-            collection_ids,
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        }
+        CreateNodeInput::builder("text", String::new())
+            .id(id.to_string())
+            .position(crate::services::InsertPositionOwned::End)
+            .collection_ids(collection_ids)
+            .build()
     }
 
     #[tokio::test]

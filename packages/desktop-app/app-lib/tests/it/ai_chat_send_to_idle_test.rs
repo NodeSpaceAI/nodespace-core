@@ -31,7 +31,9 @@ use nodespace_app_lib::commands::nodes::{
     create_node, get_children, get_node, update_node, CreateNodeInput,
 };
 use nodespace_app_lib::types::NodeUpdate;
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 use nodespace_proto::nodespace::EnsureModelReadyRequest;
 use serde_json::json;
 use tokio_stream::StreamExt;
@@ -45,21 +47,15 @@ const MODEL_ID: &str = "gemma-4-e4b-q4km";
 const MODEL_FILENAME: &str = "gemma-4-E4B-it-Q4_K_M.gguf";
 
 fn ai_chat_input(id: &str, provider_model: &str, turn_status: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "ai-chat-native".to_string(),
-        content: "Test chat".to_string(),
-        parent_id: None,
-        insert_position: None,
-        collection_id: None,
-        compare_skills: false,
-        properties: json!({
+    CreateNodeInputBuilder::new(id.to_string(), "ai-chat-native")
+        .content("Test chat")
+        .properties(json!({
             "agent": "nodespace",
             "provider": "native",
             "model": provider_model,
             "turn_status": turn_status
-        }),
-    }
+        }))
+        .build()
 }
 
 /// The chat's messages: its `ai-chat-message` children, in order, as the
@@ -128,16 +124,11 @@ async fn send_user_message(
     // handleSend actually sends: the declared snake_case `turn_status`.
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: uuid::Uuid::new_v4().to_string(),
-            node_type: "ai-chat-message".to_string(),
-            content: "Reply with exactly one word: OK".to_string(),
-            parent_id: Some(id.clone()),
-            insert_position: None,
-            properties: json!({ "role": "user" }),
-            collection_id: None,
-            compare_skills: false,
-        },
+        CreateNodeInputBuilder::new(uuid::Uuid::new_v4().to_string(), "ai-chat-message")
+            .content("Reply with exactly one word: OK")
+            .parent_id(id.clone())
+            .properties(json!({ "role": "user" }))
+            .build(),
     )
     .await
     .expect("create user message failed");

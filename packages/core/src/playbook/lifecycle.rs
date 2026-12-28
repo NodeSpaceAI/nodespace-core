@@ -680,6 +680,7 @@ mod tests {
     use super::*;
     use crate::models::Node;
     use chrono::Utc;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     /// Helper: create a play node with rules JSON.
@@ -694,19 +695,14 @@ mod tests {
         rules_json: serde_json::Value,
         created_at: chrono::DateTime<Utc>,
     ) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: "play".to_string(),
-            content: format!("play {}", id),
-            version: 1,
-            created_at,
-            modified_at: created_at,
-            properties: json!({ "play": { "rules": rules_json } }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: Some(format!("Play {}", id)),
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new("play")
+            .id(id.to_string())
+            .content(format!("play {}", id))
+            .created_at(created_at)
+            .modified_at(created_at)
+            .properties(json!({ "play": { "rules": rules_json } }))
+            .title(format!("Play {}", id))
+            .build()
     }
 
     // -----------------------------------------------------------------------
@@ -1328,19 +1324,11 @@ mod tests {
         let event = crate::db::events::DomainEvent::NodeUpdated {
             node_type: "task".to_string(),
             node_id: "n1".to_string(),
-            node: Node {
-                id: "n1".to_string(),
-                node_type: "task".to_string(),
-                content: String::new(),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties: json!({}),
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: None,
-                lifecycle_status: "active".to_string(),
-            },
+            node: NodeBuilder::new("task")
+                .id("n1")
+                .content(String::new())
+                .properties(json!({}))
+                .build(),
             changed_properties: vec![crate::db::events::PropertyChange {
                 key: "status".to_string(),
                 old_value: Some(json!("open")),
@@ -1369,19 +1357,11 @@ mod tests {
         let event = |changed_properties| crate::db::events::DomainEvent::NodeUpdated {
             node_type: "task".to_string(),
             node_id: "n1".to_string(),
-            node: Node {
-                id: "n1".to_string(),
-                node_type: "task".to_string(),
-                content: String::new(),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties: json!({}),
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: None,
-                lifecycle_status: "active".to_string(),
-            },
+            node: NodeBuilder::new("task")
+                .id("n1")
+                .content(String::new())
+                .properties(json!({}))
+                .build(),
             changed_properties,
         };
 

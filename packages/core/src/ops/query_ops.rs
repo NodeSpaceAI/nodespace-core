@@ -1574,6 +1574,7 @@ mod tests {
     use super::*;
     use crate::db::SqliteStore;
     use crate::services::NodeService;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -1946,19 +1947,12 @@ mod tests {
             if let Some(d) = due_date {
                 props["due_date"] = json!(d);
             }
-            Node {
-                id: id.to_string(),
-                node_type: "task".to_string(),
-                content: format!("Task {}", id),
-                version: 1,
-                created_at: chrono::Utc::now(),
-                modified_at: chrono::Utc::now(),
-                properties: props,
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("Task {}", id)),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new("task")
+                .id(id.to_string())
+                .content(format!("Task {}", id))
+                .properties(props)
+                .title(format!("Task {}", id))
+                .build()
         }
 
         #[tokio::test(flavor = "multi_thread")]
@@ -2031,19 +2025,12 @@ mod tests {
         fn node(id: &str, node_type: &str, props: serde_json::Value) -> Node {
             let mut properties = serde_json::Map::new();
             properties.insert(node_type.to_string(), props);
-            Node {
-                id: id.to_string(),
-                node_type: node_type.to_string(),
-                content: format!("{} content", id),
-                version: 1,
-                created_at: chrono::Utc::now(),
-                modified_at: chrono::Utc::now(),
-                properties: Value::Object(properties),
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("{} title", id)),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(format!("{} content", id))
+                .properties(Value::Object(properties))
+                .title(format!("{} title", id))
+                .build()
         }
 
         /// The issue's own motivating example: tasks belonging to a project

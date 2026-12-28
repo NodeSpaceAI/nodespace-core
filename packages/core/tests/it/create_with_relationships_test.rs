@@ -7,7 +7,7 @@ use nodespace_core::{
     models::Node,
     ops::{node_ops, rel_ops},
     schema::handle_create_schema,
-    services::{InsertPositionOwned, NewRelationship, NodeService},
+    services::{NewRelationship, NodeService},
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -38,18 +38,9 @@ fn link(name: &str, target_id: &str) -> NewRelationship {
 }
 
 fn input(content: &str, relationships: Vec<NewRelationship>) -> node_ops::CreateNodeInput {
-    node_ops::CreateNodeInput {
-        id: None,
-        node_type: "task".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        position: InsertPositionOwned::End,
-        properties: json!({}),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        relationships,
-    }
+    node_ops::CreateNodeInput::builder("task", content.to_string())
+        .relationships(relationships)
+        .build()
 }
 
 async fn related(svc: &Arc<NodeService>, id: &str, name: &str, direction: &str) -> Result<usize> {

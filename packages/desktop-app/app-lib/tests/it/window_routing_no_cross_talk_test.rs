@@ -22,28 +22,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nodespace_app_lib::commands::database::create_database;
-use nodespace_app_lib::commands::nodes::{create_node, CreateNodeInput};
+use nodespace_app_lib::commands::nodes::create_node;
 use nodespace_app_lib::watcher;
 use nodespace_app_lib::window_routing::WindowDatabaseRegistry;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp,
+    DAEMON_CONNECT_TIMEOUT,
 };
-use serde_json::json;
 use tauri::{Listener, Manager};
 use tokio_util::sync::CancellationToken;
-
-fn text_input(id: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 /// Poll `events` for `id` up to `timeout`. Polling (not a one-shot recv)
 /// because delivery is asynchronous relative to the RPC that triggered it.
@@ -155,7 +142,7 @@ async fn events_from_one_database_never_reach_a_window_pinned_to_another() {
     let node_in_a = uuid::Uuid::new_v4().to_string();
     create_node(
         writer_state.clone(),
-        text_input(&node_in_a, "lives in db a"),
+        CreateNodeInputBuilder::text(&node_in_a, "lives in db a").build(),
     )
     .await
     .expect("create_node in db a failed");

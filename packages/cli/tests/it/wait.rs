@@ -19,8 +19,9 @@ use nodespace_cli::commands::wait::{
 };
 use nodespace_cli::{connect, Cli, DatabaseIdInterceptor, NodeClient};
 use nodespace_core::{NodeService as CoreNodeService, SqliteStore};
-use nodespace_daemon::nodespace::{CreateNodeRequest, DeleteNodeRequest, UpdateNodeRequest};
+use nodespace_daemon::nodespace::{DeleteNodeRequest, UpdateNodeRequest};
 use nodespace_daemon::{NodeServiceImpl, NodeServiceServer};
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::runtime::Runtime;
@@ -153,19 +154,11 @@ async fn create(
     properties: &str,
 ) -> String {
     client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: node_type.into(),
-            content: content.into(),
-            parent_id: None,
-            properties: properties.into(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new(node_type, content)
+                .properties_raw(properties)
+                .build(),
+        )
         .await
         .expect("create node")
         .into_inner()

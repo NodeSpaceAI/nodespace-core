@@ -302,6 +302,7 @@ mod tests {
     use super::*;
     use crate::models::schema::EnumValue;
     use crate::models::schema_node::to_node;
+    use nodespace_test_builders::RawNodeInsert;
 
     async fn database() -> (libsql::Connection, tempfile::TempDir) {
         crate::db::ensure_sqlite_vec_registered().await;
@@ -317,18 +318,13 @@ mod tests {
 
     async fn insert(conn: &libsql::Connection, schema: &SchemaNode) {
         let node = to_node(schema);
-        conn.execute(
-            "INSERT OR REPLACE INTO node (id, node_type, content, properties, created_at, modified_at) \
-             VALUES (?1, ?2, ?3, ?4, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            libsql::params![
-                node.id,
-                node.node_type,
-                node.content,
-                node.properties.to_string()
-            ],
-        )
-        .await
-        .unwrap();
+        RawNodeInsert::new(node.id, node.node_type)
+            .content(node.content)
+            .properties(node.properties)
+            .timestamps("2026-01-01T00:00:00Z")
+            .or_replace()
+            .execute(conn)
+            .await;
     }
 
     fn shipped(id: &str) -> SchemaNode {

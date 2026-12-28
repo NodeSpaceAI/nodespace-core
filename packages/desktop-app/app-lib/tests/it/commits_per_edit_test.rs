@@ -10,23 +10,12 @@
 //! just hoped away.
 
 use nodespace_app_lib::commands::nodes::create_node;
-use nodespace_app_lib::commands::nodes::{update_node, CreateNodeInput};
+use nodespace_app_lib::commands::nodes::update_node;
 use nodespace_app_lib::types::NodeUpdate;
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 use serde_json::json;
-
-fn text_input(id: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 /// Simulates typing a word as a coalescing writer would call it: one
 /// `update_node` per pause, always reading the version from the PRIOR
@@ -40,7 +29,7 @@ async fn one_coalesced_edit_produces_exactly_one_version_increment() {
     let state = harness.client_state();
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&id, ""))
+    create_node(state.clone(), CreateNodeInputBuilder::text(&id, "").build())
         .await
         .expect("create_node failed");
 
@@ -84,7 +73,7 @@ async fn second_coalesced_edit_uses_the_confirmed_version_not_a_stale_guess() {
     let state = harness.client_state();
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&id, ""))
+    create_node(state.clone(), CreateNodeInputBuilder::text(&id, "").build())
         .await
         .expect("create_node failed");
 

@@ -10,6 +10,7 @@ use nodespace_daemon::nodespace::{
     BatchUpdateItem, CreateNodeRequest, GetNodeRequest, UpdateNodeRequest, UpdateNodesBatchRequest,
 };
 use nodespace_daemon::{NodeServiceClient, NodeServiceImpl, NodeServiceServer};
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tonic::transport::Server;
@@ -47,19 +48,9 @@ async fn spawn() -> (NodeServiceClient<tonic::transport::Channel>, TempDir) {
 }
 
 fn create_request(properties: &str) -> CreateNodeRequest {
-    CreateNodeRequest {
-        compare_skills: false,
-        node_type: "ai-chat-pty".into(),
-        content: "Session".into(),
-        parent_id: None,
-        properties: properties.into(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    }
+    CreateNodeRequestBuilder::new("ai-chat-pty", "Session")
+        .properties_raw(properties)
+        .build()
 }
 
 fn update_request(id: &str, properties: &str) -> UpdateNodeRequest {

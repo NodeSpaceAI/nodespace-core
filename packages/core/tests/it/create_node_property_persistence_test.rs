@@ -23,7 +23,7 @@
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::Node;
 use nodespace_core::ops::node_ops;
-use nodespace_core::services::{InsertPositionOwned, NodeService};
+use nodespace_core::services::NodeService;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -81,18 +81,9 @@ async fn persists_values_for_declared_schema_fields() -> Result<(), Box<dyn std:
 
     let output = node_ops::create_node(
         &ns,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "equipment".to_string(),
-            content: "Laser cutter".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({ "status": "checked out", "replacement_cost": 2400 }),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("equipment", "Laser cutter")
+            .properties(json!({ "status": "checked out", "replacement_cost": 2400 }))
+            .build(),
     )
     .await?;
 
@@ -122,19 +113,10 @@ async fn refuses_values_for_fields_the_schema_never_declared(
 
     let error = node_ops::create_node(
         &ns,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "equipment".to_string(),
-            content: "Laser cutter".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
+        node_ops::CreateNodeInput::builder("equipment", "Laser cutter")
             // `replacement_cost` is absent from the schema above.
-            properties: json!({ "replacement_cost": 2400 }),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+            .properties(json!({ "replacement_cost": 2400 }))
+            .build(),
     )
     .await
     .expect_err("an undeclared key is refused")
@@ -157,18 +139,7 @@ async fn reports_zero_only_when_given_no_properties() -> Result<(), Box<dyn std:
 
     let output = node_ops::create_node(
         &ns,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "equipment".to_string(),
-            content: "Laser cutter".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({}),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("equipment", "Laser cutter").build(),
     )
     .await?;
 
@@ -197,18 +168,9 @@ async fn rejects_node_type_with_no_schema_and_no_core_behavior(
     // Item Tracker".
     let err = node_ops::create_node(
         &ns,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "Equipment Item Tracker".to_string(),
-            content: "Laser cutter".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({ "replacement_cost": 2400 }),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("Equipment Item Tracker", "Laser cutter")
+            .properties(json!({ "replacement_cost": 2400 }))
+            .build(),
     )
     .await
     .expect_err("an invented node_type with no schema must be rejected, not silently accepted");
@@ -230,18 +192,7 @@ async fn accepts_core_node_type_with_no_schema_node() -> Result<(), Box<dyn std:
 
     let output = node_ops::create_node(
         &ns,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "text".to_string(),
-            content: "A plain note".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({}),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("text", "A plain note").build(),
     )
     .await?;
 

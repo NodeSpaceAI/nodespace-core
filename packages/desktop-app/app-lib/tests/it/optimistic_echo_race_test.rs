@@ -35,28 +35,16 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nodespace_app_lib::commands::nodes::{create_node, update_node, CreateNodeInput};
+use nodespace_app_lib::commands::nodes::{create_node, update_node};
 use nodespace_app_lib::types::NodeUpdate;
 use nodespace_app_lib::watcher;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp,
+    DAEMON_CONNECT_TIMEOUT,
 };
 use serde_json::json;
 use tauri::Listener;
 use tokio_util::sync::CancellationToken;
-
-fn text_input(id: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 /// Wait until at least `count` `node:updated` events carrying `id` have been
 /// observed, or panic after `timeout`. Polling rather than a one-shot recv
@@ -154,9 +142,12 @@ async fn newer_local_write_is_not_clobbered_by_a_late_echo_of_an_older_write() {
     // Window B creates and edits the node — window A never writes to it, only
     // watches.
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state_b.clone(), text_input(&id, "v0"))
-        .await
-        .expect("create_node failed");
+    create_node(
+        state_b.clone(),
+        CreateNodeInputBuilder::text(&id, "v0").build(),
+    )
+    .await
+    .expect("create_node failed");
 
     // First write: content window A's watcher should see as an earlier
     // broadcast for this node.
@@ -244,9 +235,12 @@ async fn watcher_delivers_a_real_node_created_event() {
     });
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state_b.clone(), text_input(&id, "hello"))
-        .await
-        .expect("create_node failed");
+    create_node(
+        state_b.clone(),
+        CreateNodeInputBuilder::text(&id, "hello").build(),
+    )
+    .await
+    .expect("create_node failed");
 
     wait_for_updates(&created, &id, 1, Duration::from_secs(10)).await;
 

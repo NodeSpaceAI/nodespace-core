@@ -78,6 +78,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# One builder per core type for tests (see that crate's docs).
+nodespace-test-builders = { workspace = true }
 tempfile = "3"
 # `#[tokio::test(start_paused = true)]` lets the channel-rebuilt hook timeout be
 # tested without waiting it out.

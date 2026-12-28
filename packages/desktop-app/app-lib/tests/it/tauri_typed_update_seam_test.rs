@@ -16,10 +16,12 @@
 //! Tests that build a node first use the typed command structs for that setup.
 
 use nodespace_app_lib::commands::nodes::{
-    create_node, get_children, get_node, update_node, update_skill_node, CreateNodeInput,
+    create_node, get_children, get_node, update_node, update_skill_node,
 };
 use nodespace_app_lib::types::{NodeUpdate, SkillNodeUpdate};
-use nodespace_app_test_support::{IpcTestApp, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, IpcTestApp, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 use serde_json::{json, Value};
 
 const SOURCE: &str = include_str!("tauri_typed_update_seam_test.rs");
@@ -262,46 +264,14 @@ async fn create_typed(
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: node_type.to_string(),
-            content: content.to_string(),
-            parent_id: None,
-            insert_position: None,
-            properties,
-            collection_id: None,
-            compare_skills: false,
-        },
+        CreateNodeInputBuilder::new(id.clone(), node_type.to_string())
+            .content(content.to_string())
+            .properties(properties)
+            .build(),
     )
     .await
     .unwrap_or_else(|e| panic!("create {node_type} failed: {}", e.message));
     id
-}
-
-fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
-
-fn task_input(id: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "task".to_string(),
-        content: "contract task".to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
 }
 
 /// create → update task fields with tri-state clear/set/no-change → read back matches
@@ -313,9 +283,14 @@ async fn task_tri_state_update_clear_set_no_change_through_the_command_layer() {
     let app = ipc_app(&daemon).await;
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), task_input(&id))
-        .await
-        .expect("create task failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::new(&id, "task")
+            .content("contract task")
+            .build(),
+    )
+    .await
+    .expect("create task failed");
 
     // Set: priority -> "high", status -> in_progress.
     let updated = send(
@@ -363,16 +338,9 @@ async fn person_typed_update_through_the_command_layer() {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: "person".to_string(),
-            content: String::new(),
-            parent_id: None,
-            insert_position: None,
-            properties: json!({ "first_name": "Ada" }),
-            collection_id: None,
-            compare_skills: false,
-        },
+        CreateNodeInputBuilder::new(id.clone(), "person")
+            .properties(json!({ "first_name": "Ada" }))
+            .build(),
     )
     .await
     .expect("create person failed");
@@ -412,21 +380,15 @@ async fn query_typed_update_through_the_command_layer() {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: "query".to_string(),
-            content: "Open tasks".to_string(),
-            parent_id: None,
-            insert_position: None,
-            collection_id: None,
-            compare_skills: false,
-            properties: json!({
+        CreateNodeInputBuilder::new(id.clone(), "query")
+            .content("Open tasks")
+            .properties(json!({
                 "target_type": "task",
                 "filters": [],
                 "generated_by": "user",
                 "view_config": { "lastView": "table" },
-            }),
-        },
+            }))
+            .build(),
     )
     .await
     .expect("create query failed");
@@ -480,16 +442,10 @@ async fn play_typed_update_through_the_command_layer() {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: "play".to_string(),
-            content: "Greet new tasks".to_string(),
-            parent_id: None,
-            insert_position: None,
-            properties: json!({ "rules": [] }),
-            collection_id: None,
-            compare_skills: false,
-        },
+        CreateNodeInputBuilder::new(id.clone(), "play")
+            .content("Greet new tasks")
+            .properties(json!({ "rules": [] }))
+            .build(),
     )
     .await
     .expect("create play failed");
@@ -539,16 +495,9 @@ async fn collection_typed_update_through_the_command_layer() {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: "collection".to_string(),
-            content: "contract-clients".to_string(),
-            parent_id: None,
-            insert_position: None,
-            properties: json!({}),
-            collection_id: None,
-            compare_skills: false,
-        },
+        CreateNodeInputBuilder::new(id.clone(), "collection")
+            .content("contract-clients")
+            .build(),
     )
     .await
     .expect("create collection failed");
@@ -587,20 +536,14 @@ async fn skill_typed_update_through_the_command_layer() {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(
         state.clone(),
-        CreateNodeInput {
-            id: id.clone(),
-            node_type: "skill".to_string(),
-            content: "Contract Skill".to_string(),
-            parent_id: None,
-            insert_position: None,
-            collection_id: None,
-            compare_skills: false,
-            properties: json!({
+        CreateNodeInputBuilder::new(id.clone(), "skill")
+            .content("Contract Skill")
+            .properties(json!({
                 "use_for": "Update a record",
                 "tool_whitelist": ["update_node"],
                 "not_for": "Delete records",
-            }),
-        },
+            }))
+            .build(),
     )
     .await
     .expect("create skill failed");
@@ -649,18 +592,15 @@ async fn skill_saves_return_the_closest_skills_when_asked() {
     let state = harness.client_state();
     let app = ipc_app(&daemon).await;
 
-    let skill_input = |id: &str, compare_skills: bool| CreateNodeInput {
-        id: id.to_string(),
-        node_type: "skill".to_string(),
-        content: "Comparison Skill".to_string(),
-        parent_id: None,
-        insert_position: None,
-        collection_id: None,
-        compare_skills,
-        properties: json!({
-            "use_for": "File an expense report",
-            "tool_whitelist": ["update_node"],
-        }),
+    let skill_input = |id: &str, compare_skills: bool| {
+        CreateNodeInputBuilder::new(id.to_string(), "skill")
+            .content("Comparison Skill")
+            .properties(json!({
+                "use_for": "File an expense report",
+                "tool_whitelist": ["update_node"],
+            }))
+            .compare_skills(compare_skills)
+            .build()
     };
 
     let unasked_id = uuid::Uuid::new_v4().to_string();
@@ -800,12 +740,17 @@ async fn create_node_insert_position_through_the_command_layer() {
     let first_id = uuid::Uuid::new_v4().to_string();
     let second_id = uuid::Uuid::new_v4().to_string();
 
-    create_node(state.clone(), text_input(&parent_id, "parent", None))
-        .await
-        .expect("create parent failed");
     create_node(
         state.clone(),
-        text_input(&first_id, "first", Some(parent_id.clone())),
+        CreateNodeInputBuilder::text(&parent_id, "parent").build(),
+    )
+    .await
+    .expect("create parent failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&first_id, "first")
+            .parent_id(parent_id.clone())
+            .build(),
     )
     .await
     .expect("create first failed");
@@ -842,21 +787,31 @@ async fn move_node_insert_position_through_the_command_layer() {
     let staying_id = uuid::Uuid::new_v4().to_string();
     let moving_id = uuid::Uuid::new_v4().to_string();
 
-    create_node(state.clone(), text_input(&parent_a_id, "parent-a", None))
-        .await
-        .expect("create parent-a failed");
-    create_node(state.clone(), text_input(&parent_b_id, "parent-b", None))
-        .await
-        .expect("create parent-b failed");
     create_node(
         state.clone(),
-        text_input(&moving_id, "moving", Some(parent_a_id.clone())),
+        CreateNodeInputBuilder::text(&parent_a_id, "parent-a").build(),
+    )
+    .await
+    .expect("create parent-a failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&parent_b_id, "parent-b").build(),
+    )
+    .await
+    .expect("create parent-b failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&moving_id, "moving")
+            .parent_id(parent_a_id.clone())
+            .build(),
     )
     .await
     .expect("create moving failed");
     create_node(
         state.clone(),
-        text_input(&staying_id, "staying", Some(parent_b_id.clone())),
+        CreateNodeInputBuilder::text(&staying_id, "staying")
+            .parent_id(parent_b_id.clone())
+            .build(),
     )
     .await
     .expect("create staying failed");
@@ -911,12 +866,17 @@ async fn move_node_to_root_with_null_parent_through_the_command_layer() {
 
     let parent_id = uuid::Uuid::new_v4().to_string();
     let child_id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&parent_id, "parent", None))
-        .await
-        .expect("create parent failed");
     create_node(
         state.clone(),
-        text_input(&child_id, "child", Some(parent_id.clone())),
+        CreateNodeInputBuilder::text(&parent_id, "parent").build(),
+    )
+    .await
+    .expect("create parent failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&child_id, "child")
+            .parent_id(parent_id.clone())
+            .build(),
     )
     .await
     .expect("create child failed");

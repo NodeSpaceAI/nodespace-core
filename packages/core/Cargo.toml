@@ -94,6 +94,8 @@ keyring = { version = "3", features = ["windows-native"] }
 libsql-sys = { version = "0.8", features = ["rusqlite"] }
 
 [dev-dependencies]
+# One builder per core type for tests (see that crate's docs).
+nodespace-test-builders = { workspace = true }
 tokio-test = { workspace = true }
 # "test-util" enables `#[tokio::test(start_paused = true)]` + `tokio::time::advance`,
 # used to verify CronRunner's 60-second poll loop actually ticks without a real

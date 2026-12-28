@@ -8,31 +8,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nodespace_app_lib::commands::nodes::{
-    create_node, get_children_tree, move_node, CreateNodeInput, InsertPositionInput,
+    create_node, get_children_tree, move_node, InsertPositionInput,
 };
 use nodespace_app_lib::watcher;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp,
+    DAEMON_CONNECT_TIMEOUT,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::Listener;
 use tokio_util::sync::CancellationToken;
 
 /// `(event name, parent, child, order)` of every `has_child` event seen.
 type Seen = Arc<Mutex<Vec<(String, String, String, Option<f64>)>>>;
-
-fn text_input(id: &str, parent_id: Option<&str>) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: id.to_string(),
-        parent_id: parent_id.map(str::to_string),
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 async fn wait_for_events(seen: &Seen, count: usize) -> Vec<(String, String, String, Option<f64>)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -78,13 +66,21 @@ async fn a_page_holding_window_learns_of_moves_and_reorders_by_another_client() 
     let page = uuid::Uuid::new_v4().to_string();
     let heading = uuid::Uuid::new_v4().to_string();
     let items: Vec<String> = (0..3).map(|_| uuid::Uuid::new_v4().to_string()).collect();
-    create_node(other.client_state(), text_input(&page, None))
-        .await
-        .expect("create page");
+    create_node(
+        other.client_state(),
+        CreateNodeInputBuilder::text(&page, &page).build(),
+    )
+    .await
+    .expect("create page");
     for id in &items {
-        create_node(other.client_state(), text_input(id, Some(&page)))
-            .await
-            .expect("create item");
+        create_node(
+            other.client_state(),
+            CreateNodeInputBuilder::text(id, id)
+                .parent_id(&page)
+                .build(),
+        )
+        .await
+        .expect("create item");
     }
 
     let seen: Seen = Arc::default();
@@ -147,9 +143,14 @@ async fn a_page_holding_window_learns_of_moves_and_reorders_by_another_client() 
 
     // A heading is added and an item moved under it: a new edge, then the
     // removal of the old one.
-    create_node(other.client_state(), text_input(&heading, Some(&page)))
-        .await
-        .expect("create heading");
+    create_node(
+        other.client_state(),
+        CreateNodeInputBuilder::text(&heading, &heading)
+            .parent_id(&page)
+            .build(),
+    )
+    .await
+    .expect("create heading");
     wait_for_events(&seen, 1).await;
     move_node(
         other.client_state(),

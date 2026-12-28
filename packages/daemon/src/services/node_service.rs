@@ -4787,6 +4787,7 @@ mod tests {
         CollectionService, EmbeddingScheduler, NodeService as CoreNodeService,
     };
     use nodespace_nlp_engine::EmbeddingService;
+    use nodespace_test_builders::CreateNodeRequestBuilder;
     use std::sync::Arc;
     use tempfile::TempDir;
     use tokio::sync::watch;
@@ -4850,19 +4851,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         let node_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "text".to_string(),
-                content: "hello".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("text", "hello")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -4915,19 +4908,11 @@ mod tests {
         .with_playbook_lifecycle(lifecycle);
 
         let node_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "text".to_string(),
-                content: "hello".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("text", "hello")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -5251,20 +5236,14 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         let alice_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "person".to_string(),
-                content: String::new(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
-                    .to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("person", String::new())
+                    .properties_raw(
+                        r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
+                            .to_string(),
+                    )
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -5325,20 +5304,14 @@ mod tests {
         // With a second, genuinely different person holding the same value,
         // excluding the first must still surface the second.
         let bob_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "person".to_string(),
-                content: String::new(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
-                    .to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("person", String::new())
+                    .properties_raw(
+                        r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
+                            .to_string(),
+                    )
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -5368,20 +5341,14 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         let alice_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "person".to_string(),
-                content: String::new(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
-                    .to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("person", String::new())
+                    .properties_raw(
+                        r#"{"person":{"first_name":"Alice","email":"alice@example.com"}}"#
+                            .to_string(),
+                    )
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -5389,20 +5356,14 @@ mod tests {
 
         // A colliding email journals a UniqueFieldCollision naming both.
         let bob_id = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "person".to_string(),
-                content: String::new(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
-                    .to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("person", String::new())
+                    .properties_raw(
+                        r#"{"person":{"first_name":"Bob","email":"alice@example.com"}}"#
+                            .to_string(),
+                    )
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -5936,23 +5897,17 @@ mod tests {
         .await
         .expect("creating the Ticket schema must succeed");
 
-        let create_req = Request::new(CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "ticket".to_string(),
-            content: String::new(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: serde_json::json!({
-                "severity": "P1",
-                "subject": "Disk full"
-            })
-            .to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create_req = Request::new(
+            CreateNodeRequestBuilder::new("ticket", String::new())
+                .properties_raw(
+                    serde_json::json!({
+                        "severity": "P1",
+                        "subject": "Disk full"
+                    })
+                    .to_string(),
+                )
+                .build(),
+        );
         let created = svc.create_node(create_req).await.unwrap().into_inner();
 
         let fetched = svc
@@ -5985,19 +5940,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         let created = svc
-            .create_node(Request::new(CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "task".to_string(),
-                content: "Buy milk".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("task", "Buy milk")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner();
@@ -6099,19 +6046,11 @@ mod tests {
             .clone();
 
         // Create a node while targeting DB2 by header.
-        let mut create = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".into(),
-            content: "in-db2".into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let mut create = Request::new(
+            CreateNodeRequestBuilder::new("text", "in-db2")
+                .properties_raw("{}")
+                .build(),
+        );
         create.extensions_mut().insert(manager.clone());
         create
             .metadata_mut()
@@ -6190,19 +6129,13 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         // --- via RPC handler ---
-        let rpc_req = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".to_string(),
-            content: "parity-test".to_string(),
-            parent_id: None,
-            collections: vec!["test-collection".to_string()],
-            collection_ids: Vec::new(),
-            lifecycle_status: Some("archived".to_string()),
-            properties: "{}".to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let rpc_req = Request::new(
+            CreateNodeRequestBuilder::new("text", "parity-test")
+                .properties_raw("{}")
+                .collections(vec!["test-collection".to_string()])
+                .lifecycle_status("archived".to_string())
+                .build(),
+        );
         let rpc_resp = svc.create_node(rpc_req).await.unwrap().into_inner();
         let rpc_node_id = rpc_resp.node_id.clone();
 
@@ -6263,19 +6196,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         // Create a node first
-        let create_req = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".to_string(),
-            content: "original".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create_req = Request::new(
+            CreateNodeRequestBuilder::new("text", "original")
+                .properties_raw("{}")
+                .build(),
+        );
         let created = svc.create_node(create_req).await.unwrap().into_inner();
         let node_id = created.node_id;
 
@@ -6306,19 +6231,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         let created = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "task".to_string(),
-                content: "Ship it".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("task", "Ship it")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner();
@@ -6379,19 +6296,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
 
         // Create a node
-        let create_req = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".to_string(),
-            content: "membership-test".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create_req = Request::new(
+            CreateNodeRequestBuilder::new("text", "membership-test")
+                .properties_raw("{}")
+                .build(),
+        );
         let created = svc.create_node(create_req).await.unwrap().into_inner();
         let node_id = created.node_id;
 
@@ -6451,19 +6360,11 @@ mod tests {
     async fn delete_node_rpc_confirmed_delete_aborts_on_version_drift() {
         let (svc, _tmp) = make_service().await;
         let created = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "text".to_string(),
-                content: "Quarterly plan".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("text", "Quarterly plan")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner();
@@ -6537,19 +6438,11 @@ mod tests {
         };
         let (svc, _tmp) = make_service().await;
         let target = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                id: None,
-                node_type: "text".to_string(),
-                content: "Commented on".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-                compare_skills: false,
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("text", "Commented on")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner()
@@ -7026,19 +6919,12 @@ mod tests {
     async fn delete_node_rpc_dry_run_counts_the_subtree_it_removes() {
         let (svc, _tmp) = make_service().await;
         let create = |content: &str, parent_id: Option<String>| {
-            Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "text".to_string(),
-                content: content.to_string(),
-                parent_id,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            })
+            Request::new(
+                CreateNodeRequestBuilder::new("text", content.to_string())
+                    .parent_id_opt(parent_id)
+                    .properties_raw("{}")
+                    .build(),
+            )
         };
         let root = svc
             .create_node(create("Project", None))
@@ -7085,19 +6971,11 @@ mod tests {
     async fn delete_node_rpc_confirmed_delete_requires_version() {
         let (svc, _tmp) = make_service().await;
         let created = svc
-            .create_node(Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "text".to_string(),
-                content: "keep me".to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            }))
+            .create_node(Request::new(
+                CreateNodeRequestBuilder::new("text", "keep me")
+                    .properties_raw("{}")
+                    .build(),
+            ))
             .await
             .unwrap()
             .into_inner();
@@ -7332,19 +7210,12 @@ mod tests {
         let task_id = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
         // Step 1: Create a task node via the RPC handler.
-        let create_req = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(task_id.to_string()),
-            node_type: "task".to_string(),
-            content: "Initial task".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create_req = Request::new(
+            CreateNodeRequestBuilder::new("task", "Initial task")
+                .id(task_id.to_string())
+                .properties_raw("{}")
+                .build(),
+        );
         svc.create_node(create_req).await.unwrap();
 
         // Step 2: Advance the version by updating the node directly through the core
@@ -7430,19 +7301,13 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let task_id = "d1b2c3d4-e5f6-7890-abcd-ef1234567890";
         declare_custom_field(&svc, "task", "estimate", "number").await;
-        svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(task_id.to_string()),
-            node_type: "task".to_string(),
-            content: "Retired task".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: Some("archived".to_string()),
-            properties: r#"{"priority":"high","estimate":3}"#.to_string(),
-            position: None,
-            relationships: Vec::new(),
-        }))
+        svc.create_node(Request::new(
+            CreateNodeRequestBuilder::new("task", "Retired task")
+                .id(task_id.to_string())
+                .properties_raw(r#"{"priority":"high","estimate":3}"#.to_string())
+                .lifecycle_status("archived".to_string())
+                .build(),
+        ))
         .await
         .unwrap();
 
@@ -7500,19 +7365,12 @@ mod tests {
     async fn update_task_node_without_a_priority_keeps_it() {
         let (svc, _tmp) = make_service().await;
         let task_id = "e1b2c3d4-e5f6-7890-abcd-ef1234567890";
-        svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(task_id.to_string()),
-            node_type: "task".to_string(),
-            content: "Task".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: r#"{"priority":"high"}"#.to_string(),
-            position: None,
-            relationships: Vec::new(),
-        }))
+        svc.create_node(Request::new(
+            CreateNodeRequestBuilder::new("task", "Task")
+                .id(task_id.to_string())
+                .properties_raw(r#"{"priority":"high"}"#.to_string())
+                .build(),
+        ))
         .await
         .unwrap();
 
@@ -7535,19 +7393,12 @@ mod tests {
     }
 
     fn create_person_request(id: &str) -> Request<crate::nodespace::CreateNodeRequest> {
-        Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(id.to_string()),
-            node_type: "person".to_string(),
-            content: String::new(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: r#"{"first_name":"Ada"}"#.to_string(),
-            position: None,
-            relationships: Vec::new(),
-        })
+        Request::new(
+            CreateNodeRequestBuilder::new("person", String::new())
+                .id(id.to_string())
+                .properties_raw(r#"{"first_name":"Ada"}"#.to_string())
+                .build(),
+        )
     }
 
     fn set_string(value: &str) -> Option<crate::nodespace::OptionalStringClear> {
@@ -7664,19 +7515,12 @@ mod tests {
     async fn update_play_node_writes_typed_fields() {
         let (svc, _tmp) = make_service().await;
         let id = "d1b2c3d4-e5f6-7890-abcd-ef1234567890";
-        svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(id.to_string()),
-            node_type: "play".to_string(),
-            content: "Greet new tasks".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: r#"{"rules":[]}"#.to_string(),
-            position: None,
-            relationships: Vec::new(),
-        }))
+        svc.create_node(Request::new(
+            CreateNodeRequestBuilder::new("play", "Greet new tasks")
+                .id(id.to_string())
+                .properties_raw(r#"{"rules":[]}"#.to_string())
+                .build(),
+        ))
         .await
         .unwrap();
 
@@ -7762,19 +7606,12 @@ mod tests {
         content: &str,
         properties: &str,
     ) -> Request<crate::nodespace::CreateNodeRequest> {
-        Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(id.to_string()),
-            node_type: node_type.to_string(),
-            content: content.to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: properties.to_string(),
-            position: None,
-            relationships: Vec::new(),
-        })
+        Request::new(
+            CreateNodeRequestBuilder::new(node_type.to_string(), content.to_string())
+                .id(id.to_string())
+                .properties_raw(properties.to_string())
+                .build(),
+        )
     }
 
     /// The typed node a stale typed update's conflict header embeds.
@@ -8252,19 +8089,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         let node_id = "c1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
-        svc.create_node(Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(node_id.to_string()),
-            node_type: "text".to_string(),
-            content: "naïve café ☕ 🎉".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: String::new(),
-            position: None,
-            relationships: Vec::new(),
-        }))
+        svc.create_node(Request::new(
+            CreateNodeRequestBuilder::new("text", "naïve café ☕ 🎉")
+                .id(node_id.to_string())
+                .build(),
+        ))
         .await
         .unwrap();
 
@@ -8342,24 +8171,17 @@ mod tests {
 
         let chat_id = "b1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
-        let create_req = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: Some(chat_id.to_string()),
-            node_type: "ai-chat-native".to_string(),
-            // A chat must carry a title; this test is about the
-            // version-conflict payload, not titling, so the sentinel does.
-            content: "Untitled".to_string(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: serde_json::json!({
-                "agent": "nodespace", "turn_status": "processing"
-            })
-            .to_string(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create_req = Request::new(
+            CreateNodeRequestBuilder::new("ai-chat-native", "Untitled")
+                .id(chat_id.to_string())
+                .properties_raw(
+                    serde_json::json!({
+                        "agent": "nodespace", "turn_status": "processing"
+                    })
+                    .to_string(),
+                )
+                .build(),
+        );
         svc.create_node(create_req).await.unwrap();
 
         // Concurrent winner: daemon completes the turn and writes turn_status idle.
@@ -8744,19 +8566,11 @@ mod tests {
         let mut alice_stream = watch_as(&svc, Some("alice")).await;
         let mut bob_stream = watch_as(&svc, Some("bob")).await;
 
-        let mut create = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".into(),
-            content: "alice's node".into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let mut create = Request::new(
+            CreateNodeRequestBuilder::new("text", "alice's node")
+                .properties_raw("{}")
+                .build(),
+        );
         create
             .metadata_mut()
             .insert(nodespace_proto::CLIENT_ID_HEADER, "alice".parse().unwrap());
@@ -8826,19 +8640,11 @@ mod tests {
         let mut alice_stream = watch_as(&svc, Some("alice")).await;
         let mut bob_stream = watch_as(&svc, Some("bob")).await;
 
-        let mut create = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "task".into(),
-            content: "Plan the offsite".into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: r#"{"status":"open"}"#.into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let mut create = Request::new(
+            CreateNodeRequestBuilder::new("task", "Plan the offsite")
+                .properties_raw(r#"{"status":"open"}"#)
+                .build(),
+        );
         create
             .metadata_mut()
             .insert(nodespace_proto::CLIENT_ID_HEADER, "alice".parse().unwrap());
@@ -8880,19 +8686,11 @@ mod tests {
 
         let mut anon_stream = watch_as(&svc, None).await;
 
-        let mut create = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".into(),
-            content: "untagged write".into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let mut create = Request::new(
+            CreateNodeRequestBuilder::new("text", "untagged write")
+                .properties_raw("{}")
+                .build(),
+        );
         // Written through a client-id-tagged connection, but the anonymous
         // subscriber has no id of its own to match against.
         create
@@ -8916,19 +8714,11 @@ mod tests {
         let mut alice_stream = watch_as(&svc, Some("alice")).await;
 
         // No x-ns-client-id header on this write.
-        let create = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".into(),
-            content: "anonymous write".into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let create = Request::new(
+            CreateNodeRequestBuilder::new("text", "anonymous write")
+                .properties_raw("{}")
+                .build(),
+        );
         svc.create_node(create).await.unwrap();
 
         assert!(
@@ -8945,19 +8735,11 @@ mod tests {
         content: &str,
         client_id: Option<&str>,
     ) -> Request<crate::nodespace::CreateNodeRequest> {
-        let mut request = Request::new(crate::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            id: None,
-            node_type: "text".into(),
-            content: content.into(),
-            parent_id: None,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            properties: "{}".into(),
-            position: None,
-            relationships: Vec::new(),
-        });
+        let mut request = Request::new(
+            CreateNodeRequestBuilder::new("text", content)
+                .properties_raw("{}")
+                .build(),
+        );
         if let Some(id) = client_id {
             request
                 .metadata_mut()
@@ -9927,19 +9709,11 @@ mod tests {
         let (svc, _tmp) = make_service().await;
         declare_custom_field(&svc, "decision", "author", "text").await;
         let request = |content: &str| {
-            Request::new(crate::nodespace::CreateNodeRequest {
-                compare_skills: false,
-                id: None,
-                node_type: "decision".to_string(),
-                content: content.to_string(),
-                parent_id: None,
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                properties: "{}".to_string(),
-                position: None,
-                relationships: Vec::new(),
-            })
+            Request::new(
+                CreateNodeRequestBuilder::new("decision", content.to_string())
+                    .properties_raw("{}")
+                    .build(),
+            )
         };
         let text = "---\ndecision_status: accepted\nauthor: ann\n---\n# Pick\n\nbody";
 

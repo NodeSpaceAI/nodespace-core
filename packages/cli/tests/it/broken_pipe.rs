@@ -7,7 +7,7 @@
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
-use nodespace_daemon::nodespace::CreateNodeRequest;
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tokio::process::Command;
 
 use crate::cli_integration::spawn_routing_daemon;
@@ -49,19 +49,10 @@ async fn closed_stdout_exits_quietly_without_a_panic() {
         .expect("connect");
     // Enough output to exceed a pipe buffer if the reader were alive.
     for i in 0..300 {
-        seed.create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: format!("node number {i} {}", "x".repeat(300)),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        seed.create_node(
+            CreateNodeRequestBuilder::new("text", format!("node number {i} {}", "x".repeat(300)))
+                .build(),
+        )
         .await
         .expect("seed node");
     }

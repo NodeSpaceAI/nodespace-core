@@ -141,18 +141,9 @@ async fn every_create_path_refuses_a_system_field() {
         "node_ops::create_node",
         node_ops::create_node(
             &svc,
-            node_ops::CreateNodeInput {
-                id: None,
-                node_type: "ai-chat-pty".into(),
-                content: "Session".into(),
-                parent_id: None,
-                position: InsertPositionOwned::End,
-                properties: props(),
-                collections: vec![],
-                collection_ids: vec![],
-                lifecycle_status: None,
-                relationships: Vec::new(),
-            },
+            node_ops::CreateNodeInput::builder("ai-chat-pty", "Session")
+                .properties(props())
+                .build(),
         )
         .await,
         "summary",

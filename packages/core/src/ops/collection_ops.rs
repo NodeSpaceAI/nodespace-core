@@ -491,18 +491,9 @@ mod tests {
     }
 
     fn generic_create(name: &str, properties: serde_json::Value) -> node_ops::CreateNodeInput {
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "collection".to_string(),
-            content: name.to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        }
+        crate::ops::node_ops::CreateNodeInput::builder("collection", name.to_string())
+            .properties(properties)
+            .build()
     }
 
     #[tokio::test]

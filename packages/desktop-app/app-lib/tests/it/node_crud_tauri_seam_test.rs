@@ -6,24 +6,12 @@
 //! the node create, read, update and delete round-trip through the adapter
 //! that ships in the desktop build.
 
-use nodespace_app_lib::commands::nodes::CreateNodeInput;
 use nodespace_app_lib::commands::nodes::{create_node, delete_node, get_node, update_node};
 use nodespace_app_lib::types::NodeUpdate;
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 use serde_json::json;
-
-fn text_input(id: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 #[tokio::test]
 async fn creates_a_node_and_reads_it_back() {
@@ -32,9 +20,12 @@ async fn creates_a_node_and_reads_it_back() {
     let state = harness.client_state();
 
     let id = uuid::Uuid::new_v4().to_string();
-    let created = create_node(state.clone(), text_input(&id, "hello tauri seam"))
-        .await
-        .expect("create_node failed");
+    let created = create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&id, "hello tauri seam").build(),
+    )
+    .await
+    .expect("create_node failed");
     assert_eq!(created.id, id);
     assert!(
         created.placement.is_none(),
@@ -59,9 +50,12 @@ async fn updates_a_node_and_increments_version_each_time() {
     let state = harness.client_state();
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&id, "v1"))
-        .await
-        .expect("create_node failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&id, "v1").build(),
+    )
+    .await
+    .expect("create_node failed");
 
     let v2 = update_node(
         state.clone(),
@@ -109,9 +103,12 @@ async fn deletes_a_node_and_confirms_it_is_absent() {
     let state = harness.client_state();
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&id, "to delete"))
-        .await
-        .expect("create_node failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&id, "to delete").build(),
+    )
+    .await
+    .expect("create_node failed");
 
     let result = delete_node(state.clone(), id.clone(), 1)
         .await
@@ -133,11 +130,14 @@ async fn creates_a_parent_child_hierarchy_through_the_command_layer() {
     let parent_id = uuid::Uuid::new_v4().to_string();
     let child_id = uuid::Uuid::new_v4().to_string();
 
-    create_node(state.clone(), text_input(&parent_id, "parent"))
-        .await
-        .expect("create parent failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&parent_id, "parent").build(),
+    )
+    .await
+    .expect("create parent failed");
 
-    let mut child_input = text_input(&child_id, "child");
+    let mut child_input = CreateNodeInputBuilder::text(&child_id, "child").build();
     child_input.parent_id = Some(parent_id.clone());
     create_node(state.clone(), child_input)
         .await
@@ -176,7 +176,7 @@ async fn persists_node_properties_through_the_round_trip() {
         .expect("adding custom fields to text failed");
 
     let id = uuid::Uuid::new_v4().to_string();
-    let mut input = text_input(&id, "with props");
+    let mut input = CreateNodeInputBuilder::text(&id, "with props").build();
     input.properties = json!({
         "text": { "rank": "high", "tags": ["a", "b"], "count": 42 }
     });

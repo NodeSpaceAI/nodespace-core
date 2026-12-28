@@ -33,7 +33,7 @@ use nodespace_core::{
     models::{Node, NodeUpdate},
     ops::{node_ops, rel_ops},
     schema::{handle_create_schema, handle_update_schema},
-    services::{InsertPositionOwned, NodeService},
+    services::NodeService,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -72,18 +72,9 @@ const ADDRESS: fn() -> serde_json::Value =
 async fn create_venue(svc: &Arc<NodeService>) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "venue".to_string(),
-            content: "Berghain".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({ "address": ADDRESS(), "capacity": 1500 }),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("venue", "Berghain")
+            .properties(json!({ "address": ADDRESS(), "capacity": 1500 }))
+            .build(),
     )
     .await?;
     Ok(output.node_id)

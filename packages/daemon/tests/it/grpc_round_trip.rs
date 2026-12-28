@@ -16,13 +16,14 @@ use nodespace_core::services::{
 use nodespace_core::{NodeService as CoreNodeService, SqliteStore};
 use nodespace_daemon::nodespace::{
     create_node_request::Position as CreatePos, node_event::Event as NodeEventKind,
-    reorder_node_request::Position as ReorderPos, CreateCollectionRequest, CreateNodeRequest,
-    DeleteNodeRequest, Empty, GetChildrenRequest, GetNodeRequest, NodeCollectionsRequest,
-    ReorderNodeRequest, SearchRequest, UpdateNodeRequest, WatchRequest,
+    reorder_node_request::Position as ReorderPos, CreateCollectionRequest, DeleteNodeRequest,
+    Empty, GetChildrenRequest, GetNodeRequest, NodeCollectionsRequest, ReorderNodeRequest,
+    SearchRequest, UpdateNodeRequest, WatchRequest,
 };
 use nodespace_daemon::services::embeddings_service::EmbeddingReady;
 use nodespace_daemon::{NodeServiceClient, NodeServiceImpl, NodeServiceServer};
 use nodespace_nlp_engine::{EmbeddingConfig as NlpConfig, EmbeddingService};
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -178,19 +179,7 @@ async fn create_then_get_round_trip() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "hello from grpc".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "hello from grpc").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -223,19 +212,7 @@ async fn update_increments_version() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "v1".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "v1").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -274,38 +251,18 @@ async fn get_children_returns_parent_subtree() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let parent = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "parent".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "parent").build())
         .await
         .expect("create parent")
         .into_inner();
 
     for label in ["child-a", "child-b"] {
         client
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: label.into(),
-                parent_id: Some(parent.node_id.clone()),
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(
+                CreateNodeRequestBuilder::new("text", label)
+                    .parent_id(parent.node_id.clone())
+                    .build(),
+            )
             .await
             .expect("create child");
     }
@@ -347,19 +304,7 @@ async fn delete_node_marks_existed() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "doomed".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "doomed").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -749,19 +694,7 @@ async fn watch_nodes_receives_create_update_delete_events() {
 
     // Trigger create → update → delete and observe each event.
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "watched node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "watched node").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -845,19 +778,7 @@ async fn watch_nodes_supports_multiple_concurrent_watchers() {
         .into_inner();
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "broadcast me".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "broadcast me").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -927,19 +848,8 @@ async fn watch_nodes_over_real_transport_suppresses_own_echo_and_delivers_foreig
 
     // window-a creates a node, tagging the write with its own client id —
     // exactly as every routed write RPC does in production.
-    let mut create = tonic::Request::new(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "text".into(),
-        content: "window-a's own write".into(),
-        parent_id: None,
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    });
+    let mut create =
+        tonic::Request::new(CreateNodeRequestBuilder::new("text", "window-a's own write").build());
     create
         .metadata_mut()
         .insert("x-ns-client-id", "window-a".parse().unwrap());
@@ -1001,19 +911,7 @@ async fn watch_nodes_closes_when_client_drops_stream() {
         .into_inner();
 
     client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "post-drop".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "post-drop").build())
         .await
         .expect("create_node failed");
 
@@ -1033,19 +931,11 @@ async fn create_node_rejects_malformed_properties() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let err = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "irrelevant".into(),
-            parent_id: None,
-            properties: "{not valid json".into(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "irrelevant")
+                .properties_raw("{not valid json")
+                .build(),
+        )
         .await
         .expect_err("expected invalid_argument");
 
@@ -1061,19 +951,11 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
 
     // Create parent
     let parent_resp = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "Parent".into(),
-            parent_id: None,
-            properties: "{}".into(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "Parent")
+                .properties_raw("{}")
+                .build(),
+        )
         .await
         .expect("create parent")
         .into_inner();
@@ -1081,19 +963,13 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
 
     // Child A — appended via default (End)
     let child_a_resp = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "Child A".into(),
-            parent_id: Some(parent_id.clone()),
-            properties: "{}".into(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: Some(CreatePos::End(true)),
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "Child A")
+                .parent_id(parent_id.clone())
+                .properties_raw("{}")
+                .position(CreatePos::End(true))
+                .build(),
+        )
         .await
         .expect("create child A")
         .into_inner();
@@ -1101,19 +977,13 @@ async fn test_insert_position_beginning_and_after_proto_decoding() {
 
     // Child B — inserted at Beginning, should become first
     client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "Child B".into(),
-            parent_id: Some(parent_id.clone()),
-            properties: "{}".into(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: Some(CreatePos::Beginning(true)),
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "Child B")
+                .parent_id(parent_id.clone())
+                .properties_raw("{}")
+                .position(CreatePos::Beginning(true))
+                .build(),
+        )
         .await
         .expect("create child B");
 
@@ -1203,19 +1073,12 @@ async fn create_node_with_collection_and_lifecycle_status() {
         .expect("create_collection failed");
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "parity test node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: vec!["test-collection".into()],
-            collection_ids: Vec::new(),
-            lifecycle_status: Some("archived".into()),
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "parity test node")
+                .collections(vec!["test-collection".into()])
+                .lifecycle_status("archived")
+                .build(),
+        )
         .await
         .expect("create_node failed")
         .into_inner();
@@ -1248,19 +1111,7 @@ async fn update_node_auto_fetches_version_when_omitted() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let created = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "before".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "before").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -1308,19 +1159,7 @@ async fn update_node_add_then_remove_collection_membership() {
     let collection_id = _coll.collection_id;
 
     let node = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "membership node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "membership node").build())
         .await
         .expect("create_node failed")
         .into_inner();
@@ -1399,37 +1238,17 @@ async fn move_node_to_root_when_new_parent_id_unset() {
 
     // Create a parent node and a child.
     let parent = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "parent".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "parent").build())
         .await
         .expect("create parent")
         .into_inner();
 
     let child = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "child".into(),
-            parent_id: Some(parent.node_id.clone()),
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "child")
+                .parent_id(parent.node_id.clone())
+                .build(),
+        )
         .await
         .expect("create child")
         .into_inner();
@@ -1485,37 +1304,17 @@ async fn move_node_to_root_when_new_parent_id_empty_string() {
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
     let parent = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "parent2".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "parent2").build())
         .await
         .expect("create parent")
         .into_inner();
 
     let child = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "child2".into(),
-            parent_id: Some(parent.node_id.clone()),
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "child2")
+                .parent_id(parent.node_id.clone())
+                .build(),
+        )
         .await
         .expect("create child")
         .into_inner();
@@ -1564,20 +1363,12 @@ async fn create_and_move_replies_carry_the_store_placement() {
 
     let (mut client, shutdown, _tempdir) = spawn_test_daemon().await;
 
-    let create =
-        |content: &str, parent_id: Option<String>, position: Option<CreatePos>| CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: content.into(),
-            parent_id,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position,
-            relationships: Vec::new(),
-        };
+    let create = |content: &str, parent_id: Option<String>, position: Option<CreatePos>| {
+        CreateNodeRequestBuilder::new("text", content)
+            .parent_id_opt(parent_id)
+            .position_opt(position)
+            .build()
+    };
 
     let parent = client
         .create_node(create("parent", None, None))
@@ -1819,19 +1610,7 @@ async fn query_nodes_simple_pages_tile_full_set_exactly_once_with_default_orderi
     let mut created_ids = std::collections::HashSet::with_capacity(TOTAL);
     for i in 0..TOTAL {
         let node = client
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: format!("{MARKER} {i:03}"),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(CreateNodeRequestBuilder::new("text", format!("{MARKER} {i:03}")).build())
             .await
             .expect("create probe node")
             .into_inner();
@@ -1897,19 +1676,7 @@ async fn query_nodes_simple_clamps_an_oversized_limit_to_the_max_page_size() {
 
     for i in 0..SEEDED {
         client
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: format!("{MARKER} {i:03}"),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(CreateNodeRequestBuilder::new("text", format!("{MARKER} {i:03}")).build())
             .await
             .expect("create probe node");
     }
@@ -1948,19 +1715,7 @@ async fn count_nodes_and_count_roots_report_totals_without_transferring_records(
     const MARKER: &str = "count-probe";
     for i in 0..SEEDED {
         client
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: format!("{MARKER} {i}"),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(CreateNodeRequestBuilder::new("text", format!("{MARKER} {i}")).build())
             .await
             .expect("create probe node");
     }
@@ -2021,19 +1776,7 @@ async fn count_query_reports_exact_total_ignoring_limit_and_sorting() {
     const MARKER: &str = "count-query-probe";
     for i in 0..SEEDED {
         client
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: format!("{MARKER} {i}"),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(CreateNodeRequestBuilder::new("text", format!("{MARKER} {i}")).build())
             .await
             .expect("create probe node");
     }

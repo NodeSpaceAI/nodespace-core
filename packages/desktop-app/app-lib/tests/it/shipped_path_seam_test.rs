@@ -19,7 +19,8 @@ use nodespace_app_lib::commands::nodes::{
 use nodespace_app_lib::services::GrpcClient;
 use nodespace_app_lib::watcher;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp,
+    DAEMON_CONNECT_TIMEOUT,
 };
 use serde_json::{json, Value};
 use tauri::{Listener, Manager};
@@ -32,16 +33,12 @@ fn input(
     position: Option<InsertPositionInput>,
     properties: Value,
 ) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: node_type.to_string(),
-        content: id.to_string(),
-        parent_id: parent_id.map(str::to_string),
-        insert_position: position,
-        properties,
-        collection_id: None,
-        compare_skills: false,
-    }
+    CreateNodeInputBuilder::new(id.to_string(), node_type.to_string())
+        .content(id.to_string())
+        .parent_id_opt(parent_id.map(str::to_string))
+        .insert_position_opt(position)
+        .properties(properties)
+        .build()
 }
 
 fn new_id() -> String {

@@ -784,39 +784,24 @@ async fn walk_path_against_schema(
 mod tests {
     use super::*;
     use crate::playbook::lifecycle::PlaybookLifecycleManager;
-    use chrono::Utc;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     fn make_play_node(id: &str, rules_json: serde_json::Value) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: "play".to_string(),
-            content: format!("play {}", id),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({ "play": { "rules": rules_json } }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: Some(format!("Play {}", id)),
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new("play")
+            .id(id.to_string())
+            .content(format!("play {}", id))
+            .properties(json!({ "play": { "rules": rules_json } }))
+            .title(format!("Play {}", id))
+            .build()
     }
 
     fn make_test_node(node_type: &str, properties: serde_json::Value) -> Node {
-        Node {
-            id: "ac843a66-ff9a-5917-9592-2d200db6f451".to_string(),
-            node_type: node_type.to_string(),
-            content: "Test content".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties,
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new(node_type.to_string())
+            .id("ac843a66-ff9a-5917-9592-2d200db6f451")
+            .content("Test content")
+            .properties(properties)
+            .build()
     }
 
     async fn test_service() -> (Arc<NodeService>, tempfile::TempDir) {

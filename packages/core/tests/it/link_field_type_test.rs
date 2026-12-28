@@ -7,7 +7,7 @@ use nodespace_core::{
     db::SqliteStore,
     ops::node_ops,
     schema::{handle_create_schema, handle_update_schema},
-    services::{InsertPositionOwned, NodeService},
+    services::NodeService,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -40,18 +40,9 @@ async fn seed_repo_schema(svc: &Arc<NodeService>) -> Result<()> {
 async fn create_repo(svc: &Arc<NodeService>, properties: Value) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "repo".to_string(),
-            content: "Core".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("repo", "Core")
+            .properties(properties)
+            .build(),
     )
     .await?;
     Ok(output.node_id)
@@ -303,20 +294,11 @@ async fn a_link_in_a_title_template_renders_as_its_title() -> Result<()> {
 
     let output = node_ops::create_node(
         &svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "bookmark".to_string(),
-            content: String::new(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({
+        node_ops::CreateNodeInput::builder("bookmark", String::new())
+            .properties(json!({
                 "target": { "title": "Docs", "url": "https://example.com/docs" }
-            }),
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+            }))
+            .build(),
     )
     .await?;
     let node = svc.get_node(&output.node_id).await?.expect("bookmark");
