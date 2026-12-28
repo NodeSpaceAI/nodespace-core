@@ -11,7 +11,7 @@
 // DOM-free on purpose: this file runs under `bun test scripts/`, which
 // bypasses the Happy-DOM vitest config (see "Testing a Change in nodespace-core").
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPO_ROOT } from "./eval/env";
@@ -130,12 +130,31 @@ describe("seam stage commands and Rust test names", () => {
     }
   });
 
-  test("modelSeamStage runs only the model-loading seam tests with --exact", () => {
+  test("modelSeamStage runs only the model-loading seam tests, ignored ones included, with --exact", () => {
     const stage = modelSeamStage("/tmp/nodespaced");
     expect(stage.env).toEqual({ NODESPACED_TEST_BIN: "/tmp/nodespaced" });
-    expect(stage.command).toContain("cargo test -p nodespace-app-lib --test it -- --test-threads=1 --exact");
+    expect(stage.command).toContain("cargo test -p nodespace-app-lib --test it -- --test-threads=1 --ignored --exact");
     for (const name of MODEL_SEAM_TESTS) {
       expect(stage.command).toContain(name);
+    }
+  });
+
+  test("every test in MODEL_SEAM_TESTS is #[ignore]d and every ignored seam test is in MODEL_SEAM_TESTS", () => {
+    const itDir = join(REPO_ROOT, "packages/desktop-app/app-lib/tests/it");
+    for (const fullName of MODEL_SEAM_TESTS) {
+      const [mod, fn] = fullName.split("::");
+      const source = readFileSync(join(itDir, `${mod}.rs`), "utf8");
+      expect(source, `${fullName} must be #[ignore]d`).toMatch(
+        new RegExp(`#\\[ignore[^\\]]*\\]\\s*async fn ${fn}\\b`)
+      );
+    }
+    const listed = new Set<string>(MODEL_SEAM_TESTS);
+    for (const file of readdirSync(itDir).filter((f) => f.endsWith(".rs") && f !== "main.rs")) {
+      const mod = file.replace(/\.rs$/, "");
+      const source = readFileSync(join(itDir, file), "utf8");
+      for (const match of source.matchAll(/#\[ignore[^\]]*\]\s*async fn (\w+)/g)) {
+        expect(listed.has(`${mod}::${match[1]}`), `${mod}::${match[1]} is ignored but in no gate lane`).toBe(true);
+      }
     }
   });
 
