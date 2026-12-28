@@ -418,8 +418,10 @@
 
     // Handle date shortcuts (today, tomorrow, yesterday)
     if (result.isShortcut && result.id !== 'date-picker') {
-      const dateStr = getDateFromShortcut(result.id);
-      await handleDateSelection(new Date(dateStr));
+      // Build the date from the local YYYY-MM-DD parts: `new Date('YYYY-MM-DD')` reads
+      // as UTC midnight, which is the previous day west of Greenwich.
+      const [year, month, day] = getDateFromShortcut(result.id).split('-').map(Number);
+      await handleDateSelection(new Date(year, month - 1, day));
       return;
     }
 

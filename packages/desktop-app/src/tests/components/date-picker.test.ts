@@ -1,343 +1,154 @@
 /**
- * Date Picker Integration Tests
- *
- * Comprehensive tests for the date picker functionality covering:
- * - Date formatting with timezone handling
- * - Date shortcut filtering (Today/Tomorrow/Yesterday)
- * - Calendar date selection integration
- * - Virtual date node creation (markdown link without DB)
- * - Accessibility and keyboard navigation
+ * Date references typed with "@" in a node: the autocomplete offers Today, Tomorrow,
+ * Yesterday and "Select date…", filtered by what is typed; choosing a shortcut inserts a
+ * link to that local calendar day (no database node is created), and "Select date…" opens
+ * the calendar dialog. Mounts the real BaseNode inside its service context and types into
+ * its textarea.
  */
+import { describe, it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 
-import { describe, it, expect } from 'vitest';
+vi.mock('$lib/utils/logger', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
+}));
 
-describe('Date Picker Functionality', () => {
-  describe('Date Formatting', () => {
-    /**
-     * Helper function to format dates (duplicated from base-node.svelte for testing)
-     * This ensures we're testing the actual implementation logic
-     */
-    function formatDate(date: Date): string {
-      // Use local date components to avoid timezone conversion
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    }
+import BaseNodeInServices from '../fixtures/base-node-in-services.svelte';
+import { focusManager } from '$lib/services/focus-manager.svelte';
+import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
 
-    it('should format dates correctly in local timezone', () => {
-      const testDate = new Date(2025, 9, 15); // Oct 15, 2025 (month is 0-indexed)
-      const formatted = formatDate(testDate);
-      expect(formatted).toBe('2025-10-15');
+const NODE_ID = 'date-node';
+
+/** Mounts an editing node and types "@<query>" into it. */
+async function typeMention(query: string) {
+  focusManager.focusNode(NODE_ID, DEFAULT_PANE_ID);
+  const result = render(BaseNodeInServices, { props: { nodeId: NODE_ID, content: '' } });
+  await tick();
+  const textarea = await waitFor(() => {
+    const el = document.getElementById(`textarea__${DEFAULT_PANE_ID}__${NODE_ID}`);
+    if (!el) throw new Error('editing textarea not rendered');
+    return el as HTMLTextAreaElement;
+  });
+  const text = `@${query}`;
+  textarea.value = text;
+  textarea.selectionStart = text.length;
+  textarea.selectionEnd = text.length;
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+  return { ...result, textarea };
+}
+
+function titles(options: HTMLElement[]): string[] {
+  return options.map((o) => o.textContent?.trim() ?? '');
+}
+
+async function choose(option: HTMLElement): Promise<void> {
+  await fireEvent.mouseDown(option);
+  await tick();
+}
+
+describe('date references in the @ autocomplete', () => {
+  // A zone west of Greenwich: a date read as UTC midnight lands on the previous local day
+  // there, so a wrong parse of the chosen day shows up whatever the machine's own zone is.
+  let originalTz: string | undefined;
+  beforeAll(() => {
+    originalTz = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+  });
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    focusManager.clearEditing();
+    document.body.innerHTML = '';
+  });
+
+  describe('which shortcuts are offered', () => {
+    it('offers all four with nothing typed after the @', async () => {
+      const { findAllByRole } = await typeMention('');
+      expect(titles(await findAllByRole('option'))).toEqual([
+        'Today',
+        'Tomorrow',
+        'Yesterday',
+        'Select date...'
+      ]);
     });
 
-    it('should pad single-digit months and days with zeros', () => {
-      const testDate = new Date(2025, 0, 5); // Jan 5, 2025
-      const formatted = formatDate(testDate);
-      expect(formatted).toBe('2025-01-05');
+    it('filters by what is typed, ignoring case', async () => {
+      const { findAllByRole } = await typeMention('TOM');
+      expect(titles(await findAllByRole('option'))).toEqual(['Tomorrow']);
     });
 
-    it('should handle year boundaries correctly', () => {
-      const testDate = new Date(2025, 11, 31); // Dec 31, 2025
-      const formatted = formatDate(testDate);
-      expect(formatted).toBe('2025-12-31');
+    it.each([
+      ['tod', 'Today'],
+      ['yes', 'Yesterday'],
+      ['sel', 'Select date...']
+    ])('"%s" leaves only %s', async (query, title) => {
+      const { findAllByRole } = await typeMention(query);
+      expect(titles(await findAllByRole('option'))).toEqual([title]);
     });
 
-    it('should not shift dates due to UTC conversion', () => {
-      // Create a date at 11 PM local time
-      const testDate = new Date(2025, 5, 15, 23, 0, 0); // Jun 15, 2025 at 11 PM
-      const formatted = formatDate(testDate);
-      // Should still be Jun 15 (not shift to Jun 16 due to UTC)
-      expect(formatted).toBe('2025-06-15');
+    it('offers no date shortcut for text that matches none', async () => {
+      const { queryAllByRole, getByRole } = await typeMention('xyz');
+      await waitFor(() => expect(getByRole('listbox')).toBeTruthy());
+      expect(queryAllByRole('option')).toHaveLength(0);
     });
   });
 
-  describe('Date Shortcuts', () => {
-    interface NodeResult {
-      id: string;
-      title: string;
-      type: string;
-      isShortcut?: boolean;
-    }
+  describe('choosing a shortcut inserts a link to that local day', () => {
+    it.each([
+      ['Today', '2025-10-15 12:00', '2025-10-15'],
+      ['Tomorrow', '2025-10-15 12:00', '2025-10-16'],
+      ['Yesterday', '2025-10-15 12:00', '2025-10-14'],
+      // Just after midnight and late evening must not slip to another day through a UTC
+      // conversion.
+      ['Today', '2025-06-15 00:30', '2025-06-15'],
+      ['Today', '2025-06-15 23:30', '2025-06-15'],
+      // Month, year and leap-day boundaries.
+      ['Tomorrow', '2025-01-31 12:00', '2025-02-01'],
+      ['Yesterday', '2025-02-01 12:00', '2025-01-31'],
+      ['Tomorrow', '2025-12-31 12:00', '2026-01-01'],
+      ['Yesterday', '2024-03-01 12:00', '2024-02-29']
+    ])('%s on %s links %s', async (title, now, expected) => {
+      const [date, time] = now.split(' ');
+      const [y, m, d] = date.split('-').map(Number);
+      const [hh, mm] = time.split(':').map(Number);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(y, m - 1, d, hh, mm));
 
-    /**
-     * Memoized date shortcuts (duplicated from base-node.svelte for testing)
-     */
-    const DATE_SHORTCUTS: readonly NodeResult[] = [
-      { id: 'today', title: 'Today', type: 'date', isShortcut: true },
-      { id: 'tomorrow', title: 'Tomorrow', type: 'date', isShortcut: true },
-      { id: 'yesterday', title: 'Yesterday', type: 'date', isShortcut: true },
-      { id: 'date-picker', title: 'Select date...', type: 'date', isShortcut: true }
-    ] as const;
+      const { findAllByRole, textarea } = await typeMention('');
+      const option = (await findAllByRole('option')).find((o) => o.textContent?.trim() === title);
+      await choose(option as HTMLElement);
 
-    function getDateShortcuts(query: string): NodeResult[] {
-      return DATE_SHORTCUTS.filter((shortcut) =>
-        shortcut.title.toLowerCase().includes(query.toLowerCase())
+      await waitFor(() => expect(textarea.value).toContain('nodespace://'));
+      expect(textarea.value).toContain(`](nodespace://${expected})`);
+    });
+
+    it('closes the autocomplete after choosing', async () => {
+      const { findAllByRole, queryAllByRole } = await typeMention('');
+      const options = await findAllByRole('option');
+      await choose(options[0]);
+      await waitFor(() => expect(queryAllByRole('option')).toHaveLength(0));
+    });
+  });
+
+  describe('Select date…', () => {
+    it('opens the calendar dialog without inserting anything', async () => {
+      const { findAllByRole, findByRole, textarea } = await typeMention('sel');
+      const [option] = await findAllByRole('option');
+
+      await choose(option);
+
+      const dialog = await findByRole('dialog');
+      expect(dialog.getAttribute('aria-modal')).toBe('true');
+      expect(dialog.getAttribute('aria-label')).toBe(
+        'Date picker. Use arrow keys to navigate, Enter to select, Escape to close'
       );
-    }
-
-    it('should return all shortcuts for empty query', () => {
-      const shortcuts = getDateShortcuts('');
-      expect(shortcuts).toHaveLength(4);
-      expect(shortcuts.map((s) => s.id)).toEqual(['today', 'tomorrow', 'yesterday', 'date-picker']);
-    });
-
-    it('should filter shortcuts based on query (case insensitive)', () => {
-      const shortcuts = getDateShortcuts('tom');
-      expect(shortcuts).toHaveLength(1);
-      expect(shortcuts[0].id).toBe('tomorrow');
-    });
-
-    it('should filter shortcuts for "today"', () => {
-      const shortcuts = getDateShortcuts('tod');
-      expect(shortcuts).toHaveLength(1);
-      expect(shortcuts[0].id).toBe('today');
-    });
-
-    it('should filter shortcuts for "yesterday"', () => {
-      const shortcuts = getDateShortcuts('yes');
-      expect(shortcuts).toHaveLength(1);
-      expect(shortcuts[0].id).toBe('yesterday');
-    });
-
-    it('should filter shortcuts for "select"', () => {
-      const shortcuts = getDateShortcuts('sel');
-      expect(shortcuts).toHaveLength(1);
-      expect(shortcuts[0].id).toBe('date-picker');
-    });
-
-    it('should handle uppercase queries', () => {
-      const shortcuts = getDateShortcuts('TOM');
-      expect(shortcuts).toHaveLength(1);
-      expect(shortcuts[0].id).toBe('tomorrow');
-    });
-
-    it('should return empty array for non-matching query', () => {
-      const shortcuts = getDateShortcuts('xyz');
-      expect(shortcuts).toHaveLength(0);
-    });
-
-    it('should have consistent structure for all shortcuts', () => {
-      const shortcuts = getDateShortcuts('');
-      shortcuts.forEach((shortcut) => {
-        expect(shortcut).toHaveProperty('id');
-        expect(shortcut).toHaveProperty('title');
-        expect(shortcut).toHaveProperty('type', 'date');
-        expect(shortcut).toHaveProperty('isShortcut', true);
-      });
-    });
-  });
-
-  describe('Date Calculation from Shortcuts', () => {
-    function formatDate(date: Date): string {
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    }
-
-    function getDateFromShortcut(shortcut: string): string {
-      const today = new Date();
-
-      switch (shortcut) {
-        case 'today':
-          return formatDate(today);
-        case 'tomorrow': {
-          const tomorrow = new Date(today);
-          tomorrow.setDate(today.getDate() + 1);
-          return formatDate(tomorrow);
-        }
-        case 'yesterday': {
-          const yesterday = new Date(today);
-          yesterday.setDate(today.getDate() - 1);
-          return formatDate(yesterday);
-        }
-        default:
-          return formatDate(today);
-      }
-    }
-
-    it('should calculate today correctly', () => {
-      const result = getDateFromShortcut('today');
-      const expected = formatDate(new Date());
-      expect(result).toBe(expected);
-    });
-
-    it('should calculate tomorrow correctly', () => {
-      const result = getDateFromShortcut('tomorrow');
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const expected = formatDate(tomorrow);
-      expect(result).toBe(expected);
-    });
-
-    it('should calculate yesterday correctly', () => {
-      const result = getDateFromShortcut('yesterday');
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      const expected = formatDate(yesterday);
-      expect(result).toBe(expected);
-    });
-
-    it('should default to today for unknown shortcut', () => {
-      const result = getDateFromShortcut('unknown');
-      const expected = formatDate(new Date());
-      expect(result).toBe(expected);
-    });
-
-    it('should handle month boundaries for tomorrow', () => {
-      // Test with a specific date at end of month
-      const endOfMonth = new Date(2025, 0, 31); // Jan 31, 2025
-      const nextDay = new Date(endOfMonth);
-      nextDay.setDate(endOfMonth.getDate() + 1);
-
-      // Verify JavaScript correctly handles month boundary
-      expect(nextDay.getMonth()).toBe(1); // February (0-indexed)
-      expect(nextDay.getDate()).toBe(1);
-    });
-
-    it('should handle month boundaries for yesterday', () => {
-      // Test with a specific date at start of month
-      const startOfMonth = new Date(2025, 1, 1); // Feb 1, 2025
-      const prevDay = new Date(startOfMonth);
-      prevDay.setDate(startOfMonth.getDate() - 1);
-
-      // Verify JavaScript correctly handles month boundary
-      expect(prevDay.getMonth()).toBe(0); // January (0-indexed)
-      expect(prevDay.getDate()).toBe(31);
-    });
-  });
-
-  describe('Virtual Date Node Pattern', () => {
-    /**
-     * These tests verify the design pattern where date nodes are "virtual" -
-     * they don't get persisted to the database until children/content are added.
-     * The autocomplete/date picker only creates markdown links.
-     */
-    it('should follow virtual node pattern (documentation test)', () => {
-      // This test documents the expected behavior:
-      // 1. User selects date from shortcuts or calendar
-      // 2. Date is formatted as YYYY-MM-DD
-      // 3. Markdown link is created: [](nodespace://YYYY-MM-DD) - UUID only, no display text
-      // 4. NO database node is created at this point
-      // 5. Database node only created when user adds content to the date page
-      // 6. Display text is fetched at render time from the referenced node
-
-      const dateStr = '2025-10-15';
-      // UUID-only format: display text is empty, fetched at render time
-      const expectedMarkdown = `[](nodespace://${dateStr})`;
-
-      // The actual implementation calls controller.insertNodeReference(dateStr, dateStr)
-      // which generates the markdown link format shown above (title param is ignored)
-      expect(expectedMarkdown).toBe('[](nodespace://2025-10-15)');
-    });
-
-    it('should generate correct nodespace:// URI format', () => {
-      const dateStr = '2025-12-25';
-      const uri = `nodespace://${dateStr}`;
-      expect(uri).toBe('nodespace://2025-12-25');
-      expect(uri).toMatch(/^nodespace:\/\/\d{4}-\d{2}-\d{2}$/);
-    });
-  });
-
-  describe('NodeResult Interface Extension', () => {
-    /**
-     * Tests for the submenuPosition field added to NodeResult interface
-     */
-    interface NodeResult {
-      id: string;
-      title: string;
-      type: string;
-      isShortcut?: boolean;
-      submenuPosition?: { x: number; y: number };
-    }
-
-    it('should support optional submenuPosition field', () => {
-      const result: NodeResult = {
-        id: 'date-picker',
-        title: 'Select date...',
-        type: 'date',
-        isShortcut: true,
-        submenuPosition: { x: 100, y: 200 }
-      };
-
-      expect(result.submenuPosition).toBeDefined();
-      expect(result.submenuPosition?.x).toBe(100);
-      expect(result.submenuPosition?.y).toBe(200);
-    });
-
-    it('should allow NodeResult without submenuPosition', () => {
-      const result: NodeResult = {
-        id: 'today',
-        title: 'Today',
-        type: 'date',
-        isShortcut: true
-      };
-
-      expect(result.submenuPosition).toBeUndefined();
-    });
-
-    it('should validate submenuPosition structure', () => {
-      const result: NodeResult = {
-        id: 'date-picker',
-        title: 'Select date...',
-        type: 'date',
-        submenuPosition: { x: 150, y: 250 }
-      };
-
-      expect(result.submenuPosition).toMatchObject({
-        x: expect.any(Number),
-        y: expect.any(Number)
-      });
-    });
-  });
-
-  describe('Accessibility', () => {
-    /**
-     * Tests for ARIA attributes and keyboard navigation hints
-     */
-    it('should have descriptive ARIA label for date picker', () => {
-      const expectedAriaLabel =
-        'Date picker. Use arrow keys to navigate, Enter to select, Escape to close';
-
-      // Verify the label provides clear keyboard navigation hints
-      expect(expectedAriaLabel).toContain('arrow keys');
-      expect(expectedAriaLabel).toContain('Enter');
-      expect(expectedAriaLabel).toContain('Escape');
-    });
-
-    it('should indicate modal nature for screen readers', () => {
-      // The date picker should have aria-modal="true" to indicate
-      // it's a modal dialog that traps focus
-      const expectedAriaModal = 'true';
-      expect(expectedAriaModal).toBe('true');
-    });
-
-    it('should use role="dialog" for semantic structure', () => {
-      const expectedRole = 'dialog';
-      expect(expectedRole).toBe('dialog');
-    });
-  });
-
-  describe('Edge Cases', () => {
-    it('should handle leap year dates correctly', () => {
-      const leapYearDate = new Date(2024, 1, 29); // Feb 29, 2024 (leap year)
-      const year = leapYearDate.getFullYear();
-      const month = String(leapYearDate.getMonth() + 1).padStart(2, '0');
-      const day = String(leapYearDate.getDate()).padStart(2, '0');
-      const formatted = `${year}-${month}-${day}`;
-
-      expect(formatted).toBe('2024-02-29');
-    });
-
-    it('should handle date shortcuts array immutability', () => {
-      const DATE_SHORTCUTS = [
-        { id: 'today', title: 'Today', type: 'date', isShortcut: true }
-      ] as const;
-
-      // TypeScript should enforce readonly
-      // This is a compile-time check, documented here
-      expect(DATE_SHORTCUTS).toHaveLength(1);
+      expect(textarea.value).not.toContain('nodespace://');
     });
   });
 });
