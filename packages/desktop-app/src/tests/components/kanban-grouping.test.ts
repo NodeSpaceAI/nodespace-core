@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 import type { SchemaField, SchemaFieldType, SchemaNode } from '$lib/types/schema-node';
 import {
   UNASSIGNED,
@@ -24,16 +25,14 @@ function field(name: string, type: SchemaFieldType, extra: Partial<SchemaField> 
 }
 
 function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'invoice',
     content: '',
     createdAt: '2026-01-01T00:00:00.000Z',
     modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {},
     ...overrides
-  } as Node;
+  });
 }
 
 const statusField = field('status', 'enum', {
@@ -46,13 +45,19 @@ const statusField = field('status', 'enum', {
 
 describe('eligibleGroupByFields', () => {
   it('returns only enum fields', () => {
-    const schema = { fields: [field('name', 'text'), statusField, field('count', 'number')] } as SchemaNode;
+    const schema = {
+      fields: [field('name', 'text'), statusField, field('count', 'number')]
+    } as SchemaNode;
     expect(eligibleGroupByFields(schema).map((f) => f.name)).toEqual(['status']);
   });
 
   it('never offers a link field, or a list of links, as a grouping field', () => {
     const schema = {
-      fields: [field('repository', 'link'), field('commits', 'array', { itemType: 'link' }), statusField]
+      fields: [
+        field('repository', 'link'),
+        field('commits', 'array', { itemType: 'link' }),
+        statusField
+      ]
     } as SchemaNode;
     expect(eligibleGroupByFields(schema).map((f) => f.name)).toEqual(['status']);
     expect(resolveActiveGroupBy(eligibleGroupByFields(schema), 'repository')).toBeNull();
@@ -168,7 +173,7 @@ describe('readGroupValueAtScope', () => {
     expect(buckets.get(UNASSIGNED)).toEqual([]);
   });
 
-  it('reads the stored value on a board of the node\'s own type', () => {
+  it("reads the stored value on a board of the node's own type", () => {
     const issue = node('i1', { nodeType: 'issue', status: 'changes_requested' });
     expect(readGroupValueAtScope(issue, issueStatus, undefined)).toBe('changes_requested');
     const task = node('t1', { nodeType: 'task', status: 'in_progress' });

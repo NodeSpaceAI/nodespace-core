@@ -16,22 +16,10 @@ vi.mock('$lib/utils/logger', () => ({
 import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { Node } from '$lib/types/node';
+import { buildChatNode } from '../helpers/builders';
 
 function seedChat(id: string, lifecycleStatus: 'active' | 'archived'): void {
-  const node = {
-    id,
-    nodeType: 'ai-chat-native',
-    content: 'Chat',
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus,
-    agent: 'nodespace',
-    provider: 'native',
-    model: 'test-model',
-    turnStatus: 'idle'
-  } as unknown as Node;
+  const node = buildChatNode({ id, lifecycleStatus, model: 'test-model' }) as Node;
   sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 }
 

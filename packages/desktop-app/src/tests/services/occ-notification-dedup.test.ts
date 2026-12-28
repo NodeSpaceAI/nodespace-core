@@ -50,6 +50,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildTaskNode } from '../helpers/builders';
 
 describe('SharedNodeStore — OCC notification dedup preserves error shape', () => {
   let store: SharedNodeStore;
@@ -80,17 +81,14 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
   });
 
   const makeTaskNode = (id: string, status: string, version = 1): Node =>
-    ({
+    buildTaskNode({
       id,
-      nodeType: 'task',
       content: '- [ ] seed task',
       createdAt: '2024-01-01T00:00:00.000Z',
       modifiedAt: '2024-01-01T00:00:00.000Z',
       version,
-      properties: {},
-      mentions: [],
       status
-    }) as unknown as Node;
+    });
 
   // Real daemon error shape (plain object, NOT instanceof Error) — same
   // convention every other OCC test in this suite uses (e.g.
@@ -129,9 +127,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       // resyncNodeFromServer, not the direct-hydration branch, but the
       // notification-dedup bug is in the shared outer catch, not either
       // hydration branch.
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
-      );
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('u-occ-1', 'server-fresh', 2));
 
       store.updateNode('u-occ-1', { content: 'user-edit', properties: {} }, viewerSource);
@@ -170,9 +166,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
 
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
-      );
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
 
       store.setNode(makeNode('s-occ-1', 'external-edit', 1), mcpSource);
       await new Promise((resolve) => setTimeout(resolve, 100));

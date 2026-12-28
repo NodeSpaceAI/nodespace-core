@@ -17,29 +17,17 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { modelStore, type ModelPreparation } from '$lib/stores/model-store.svelte';
 import * as tauriCommands from '$lib/services/tauri-commands';
 import type { Node } from '$lib/types/node';
+import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = 'chat-overlay';
 const MODEL_ID = 'overlay-model';
 const GB = 1024 ** 3;
 
 function seedChat(): void {
-  sharedNodeStore.setNode(
-    {
-      id: CHAT_ID,
-      nodeType: 'ai-chat-native',
-      content: 'Chat',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {},
-      lifecycleStatus: 'active',
-      agent: 'nodespace',
-      provider: 'native',
-      model: MODEL_ID,
-      turnStatus: 'idle'
-    } as unknown as Node,
-    { type: 'database', reason: 'test' }
-  );
+  sharedNodeStore.setNode(buildChatNode({ id: CHAT_ID, model: MODEL_ID }) as Node, {
+    type: 'database',
+    reason: 'test'
+  });
 }
 
 function prepare(patch: Partial<ModelPreparation>): void {
@@ -140,9 +128,7 @@ describe('AI chat model overlay', () => {
   });
 
   it('offers cancel only while downloading and cancels through the store', async () => {
-    const cancel = vi
-      .spyOn(tauriCommands, 'chatModelCancelDownload')
-      .mockResolvedValue(undefined);
+    const cancel = vi.spyOn(tauriCommands, 'chatModelCancelDownload').mockResolvedValue(undefined);
     prepare({ phase: 'downloading', bytesDownloaded: GB, bytesTotal: 4 * GB });
     const { getByRole, queryByRole } = render(AiChatNativeNodeViewer, {
       props: { nodeId: CHAT_ID }

@@ -14,30 +14,14 @@
  * core schemas change.
  */
 import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
+import { buildSchemaField, buildSchemaNode } from './builders';
 
-/** Build a SchemaField, defaulting the attributes most fixtures don't care about. */
-export function field(
-  partial: Partial<SchemaField> & { name: string; type: string }
-): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+/** Build a SchemaField (see `builders.ts`). */
+export const field = buildSchemaField;
 
 /** Build a SchemaNode around a field list, with plausible envelope metadata. */
 export function schemaWith(id: string, isCore: boolean, fields: SchemaField[]): SchemaNode {
-  return {
-    nodeType: 'schema' as const,
-    lifecycleStatus: 'active' as const,
-    properties: {},
-    id,
-    content: id,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore,
-    schemaVersion: 1,
-    relationships: [],
-    fields
-  };
+  return buildSchemaNode({ id, isCore, fields });
 }
 
 /** `person` — 3 visible, no system fields (core_schemas.rs, the `person` SchemaNode). */

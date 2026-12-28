@@ -6,17 +6,16 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { SchemaField } from '$lib/types/schema-node';
+import { buildSchemaField } from '../helpers/builders';
 import { labelForField } from '$lib/utils/schema-field-label';
 
 function field(overrides: Partial<SchemaField> = {}): SchemaField {
-  return {
+  return buildSchemaField({
     name: 'due_date',
     friendlyName: 'Due date',
     type: 'date',
-    protection: 'user',
-    indexed: false,
     ...overrides
-  };
+  });
 }
 
 describe('labelForField', () => {
