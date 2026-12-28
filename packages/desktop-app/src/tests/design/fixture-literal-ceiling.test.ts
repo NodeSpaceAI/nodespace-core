@@ -19,6 +19,7 @@
  *   - schema node: those, plus isCore
  *   - chat node: those, plus agent, provider or turnStatus
  *   - schema field: name, friendlyName, type, protection, indexed
+ * An object passed straight to a builder (`buildNode({ ... })`) is not a literal.
  * Each literal is counted once, as its most specific type. A literal that spreads
  * another object (`...x`) still counts when it writes the keys itself.
  */
@@ -87,6 +88,18 @@ describe('fixture literal ceiling', () => {
     });
   });
 
+  it('does not count destructuring patterns, and reads past regexes and template strings', () => {
+    const src = `
+      const { id, nodeType, content, version, createdAt, modifiedAt } = node;
+      ({ id, nodeType, content, version, createdAt, modifiedAt } = other);
+      const re = /"/;
+      const t = \`\${ { id: 'a', nodeType: 't', content: '', version: 1, createdAt: x, modifiedAt: y } }\`;
+      const viaBuilder = buildNode({ id: 'c', nodeType: 't', content: '', version: 1, createdAt: x, modifiedAt: y });
+      const after = { id: 'b', nodeType: 't', content: '', version: 1, createdAt: x, modifiedAt: y };
+    `;
+    expect(countLiterals(src).node).toBe(2);
+  });
+
   it('counts a literal nested in another literal separately', () => {
     const src = `const w = { items: [{ id: 'a', nodeType: 't', content: '', version: 1, createdAt: x, modifiedAt: y }] };`;
     expect(countLiterals(src).node).toBe(1);
@@ -97,6 +110,11 @@ describe('fixture literal ceiling', () => {
       readFileSync(join(__dirname, 'fixture-literal-ceiling.json'), 'utf8')
     ) as Record<LiteralKind, number>;
     const { total, byFile } = scanTests();
+
+    // A missing or non-numeric ceiling must fail, not silently skip the check.
+    for (const kind of Object.keys(total) as LiteralKind[]) {
+      expect(typeof ceiling[kind], `ceiling for ${kind}`).toBe('number');
+    }
 
     const risen = (Object.keys(total) as LiteralKind[]).filter((k) => total[k] > ceiling[k]);
     if (risen.length > 0) {

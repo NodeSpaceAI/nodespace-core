@@ -1,7 +1,12 @@
 /**
  * Counts full literals of core types in a source text. Used by the ratchet in
  * `design/fixture-literal-ceiling.test.ts`, which says what a full literal is.
+ *
+ * The source is parsed with the TypeScript compiler, so quotes in regular
+ * expressions, literals inside template strings and destructuring patterns are
+ * all read correctly: only an object literal expression is counted.
  */
+import ts from 'typescript';
 
 export type LiteralKind = 'node' | 'task' | 'schemaNode' | 'schemaField' | 'chat';
 
@@ -24,8 +29,13 @@ export function classifyKeys(keys: Set<string>): LiteralKind | null {
   return null;
 }
 
-const IDENT_START = /[A-Za-z_$]/;
-const IDENT_PART = /[A-Za-z0-9_$]/;
+const BUILDERS = new Set([
+  'buildNode',
+  'buildTaskNode',
+  'buildSchemaField',
+  'buildSchemaNode',
+  'buildChatNode'
+]);
 
 /** Count the full literals in one source text, by kind. */
 export function countLiterals(source: string): Record<LiteralKind, number> {
@@ -36,84 +46,56 @@ export function countLiterals(source: string): Record<LiteralKind, number> {
     schemaField: 0,
     chat: 0
   };
-  const stack: Set<string>[] = [];
-  // True right after `{` or `,` inside an object, where a key may start.
-  let entryStart = false;
-  let i = 0;
-  const n = source.length;
+  const file = ts.createSourceFile('scan.ts', source, ts.ScriptTarget.Latest, true);
 
-  const closeObject = () => {
-    const keys = stack.pop();
-    if (!keys) return;
-    const kind = classifyKeys(keys);
-    if (kind) counts[kind]++;
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      !isAssignmentTarget(node) &&
+      !isBuilderArgument(node)
+    ) {
+      const keys = new Set<string>();
+      for (const prop of node.properties) {
+        if (
+          (ts.isPropertyAssignment(prop) ||
+            ts.isShorthandPropertyAssignment(prop) ||
+            ts.isMethodDeclaration(prop)) &&
+          (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
+        ) {
+          keys.add(prop.name.text);
+        }
+      }
+      const kind = classifyKeys(keys);
+      if (kind) counts[kind]++;
+    }
+    ts.forEachChild(node, visit);
   };
-
-  while (i < n) {
-    const c = source[i];
-    const next = source[i + 1];
-    if (c === '/' && next === '/') {
-      while (i < n && source[i] !== '\n') i++;
-      continue;
-    }
-    if (c === '/' && next === '*') {
-      const end = source.indexOf('*/', i + 2);
-      i = end === -1 ? n : end + 2;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      const start = i;
-      i++;
-      while (i < n && source[i] !== c) {
-        if (source[i] === '\\') i++;
-        i++;
-      }
-      i++;
-      // A quoted key: `'nodeType': value`.
-      if (entryStart && stack.length > 0 && c !== '`') {
-        let j = i;
-        while (j < n && /\s/.test(source[j])) j++;
-        if (source[j] === ':') stack[stack.length - 1].add(source.slice(start + 1, i - 1));
-      }
-      entryStart = false;
-      continue;
-    }
-    if (c === '{') {
-      stack.push(new Set());
-      entryStart = true;
-      i++;
-      continue;
-    }
-    if (c === '}') {
-      closeObject();
-      entryStart = false;
-      i++;
-      continue;
-    }
-    if (c === ',') {
-      entryStart = stack.length > 0;
-      i++;
-      continue;
-    }
-    if (/\s/.test(c)) {
-      i++;
-      continue;
-    }
-    if (entryStart && IDENT_START.test(c)) {
-      let j = i;
-      while (j < n && IDENT_PART.test(source[j])) j++;
-      const name = source.slice(i, j);
-      let k = j;
-      while (k < n && /\s/.test(source[k])) k++;
-      const after = source[k];
-      // `name: value`, or shorthand `name,` / `name }`.
-      if (after === ':' || after === ',' || after === '}') stack[stack.length - 1].add(name);
-      entryStart = false;
-      i = j;
-      continue;
-    }
-    entryStart = false;
-    i++;
-  }
+  visit(file);
   return counts;
+}
+
+/** `({ a, b } = x)` and `for ({ a } of xs)` destructure; they are not literals. */
+function isAssignmentTarget(node: ts.ObjectLiteralExpression): boolean {
+  const parent = node.parent;
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    parent.left === node
+  ) {
+    return true;
+  }
+  return (
+    (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node
+  );
+}
+
+/** An argument to one of the builders states overrides, however many; it is not a hand-built literal. */
+function isBuilderArgument(node: ts.ObjectLiteralExpression): boolean {
+  const call = node.parent;
+  return (
+    ts.isCallExpression(call) &&
+    call.arguments.includes(node) &&
+    ts.isIdentifier(call.expression) &&
+    BUILDERS.has(call.expression.text)
+  );
 }

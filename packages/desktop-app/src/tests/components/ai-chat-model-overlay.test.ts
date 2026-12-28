@@ -128,7 +128,9 @@ describe('AI chat model overlay', () => {
   });
 
   it('offers cancel only while downloading and cancels through the store', async () => {
-    const cancel = vi.spyOn(tauriCommands, 'chatModelCancelDownload').mockResolvedValue(undefined);
+    const cancel = vi
+      .spyOn(tauriCommands, 'chatModelCancelDownload')
+      .mockResolvedValue(undefined);
     prepare({ phase: 'downloading', bytesDownloaded: GB, bytesTotal: 4 * GB });
     const { getByRole, queryByRole } = render(AiChatNativeNodeViewer, {
       props: { nodeId: CHAT_ID }

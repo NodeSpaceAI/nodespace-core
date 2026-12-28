@@ -13,13 +13,14 @@
  *   .withId('test-1')
  *   .withType('text')
  *   .withContent('Hello World')
- *   
+ *
  *   .build();
  * ```
  */
 
 import { v4 as uuidv4 } from 'uuid';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 export class TestNodeBuilder {
   private node: Partial<Node> = {
@@ -151,10 +152,7 @@ export class TestNodeBuilder {
    * Build a container node (root node)
    */
   static container(content: string): TestNodeBuilder {
-    return new TestNodeBuilder()
-      .withType('text')
-      .withContent(content)
-      .withBeforeSibling(null);
+    return new TestNodeBuilder().withType('text').withContent(content).withBeforeSibling(null);
   }
 
   /**
@@ -178,15 +176,19 @@ export class TestNodeBuilder {
       throw new Error('Node content is required');
     }
 
-    return {
-      lifecycleStatus: 'active',
+    const {
+      createdAt: _createdAt,
+      modifiedAt: _modifiedAt,
+      ...withoutTimestamps
+    } = buildNode({
       id: this.node.id,
       nodeType: this.node.nodeType,
       content: this.node.content,
       version: this.node.version ?? 1,
       properties: this.node.properties ?? {},
       mentions: this.node.mentions ?? []
-    };
+    });
+    return withoutTimestamps;
   }
 
   /**

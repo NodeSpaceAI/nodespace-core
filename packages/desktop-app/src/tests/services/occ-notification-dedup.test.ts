@@ -127,7 +127,9 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       // resyncNodeFromServer, not the direct-hydration branch, but the
       // notification-dedup bug is in the shared outer catch, not either
       // hydration branch.
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
+        makeVersionConflictError(null)
+      );
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('u-occ-1', 'server-fresh', 2));
 
       store.updateNode('u-occ-1', { content: 'user-edit', properties: {} }, viewerSource);
@@ -166,7 +168,9 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
 
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
+        makeVersionConflictError(null)
+      );
 
       store.setNode(makeNode('s-occ-1', 'external-edit', 1), mcpSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
