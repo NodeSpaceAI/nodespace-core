@@ -729,3 +729,80 @@ async fn seeded_items_have_no_author() {
         .unwrap();
     assert_eq!(related(&svc, &written.id, "created_by").await, [person]);
 }
+
+// ---------------------------------------------------------------------------
+// An embedding app switches a shipped, switched-off Play on once.
+// ---------------------------------------------------------------------------
+
+/// The way another build uses `switch_seeded_play_on_once`: with its own
+/// extensions installed, it switches the seeded assignment Play on after a
+/// first open; the user switches it off, and neither a later call nor a
+/// reopen by the same build puts it back on.
+#[tokio::test]
+async fn an_app_switches_the_seeded_assignment_play_on_once() {
+    use crate::playbook::core_plays::ISSUE_ASSIGNMENT_PLAY_ID;
+    use crate::playbook::seeded::switch_seeded_play_on_once;
+
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("test.db");
+    let open = || async {
+        let mut store = Arc::new(SqliteStore::new(path.clone()).await.unwrap());
+        NodeService::new_with_extensions(
+            &mut store,
+            &DataExtensions::none().behavior(Arc::new(FixtureCollectionBehavior)),
+        )
+        .await
+        .unwrap()
+    };
+    let enabled = |node: &Node| node.properties["play"]["enabled"] == json!(true);
+
+    let svc = open().await;
+    let play = svc
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!enabled(&play), "ships switched off");
+
+    assert!(switch_seeded_play_on_once(&svc, ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap());
+    let play = svc
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(enabled(&play), "on after the call");
+    drop(svc);
+
+    // Reopened, it is still on, and the user's switch-off is then final.
+    let svc = open().await;
+    let play = svc
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(enabled(&play), "on across a restart");
+    svc.update_node(
+        ISSUE_ASSIGNMENT_PLAY_ID,
+        play.version,
+        NodeUpdate::default().with_properties(json!({ "enabled": false })),
+    )
+    .await
+    .unwrap();
+    assert!(!switch_seeded_play_on_once(&svc, ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap());
+    drop(svc);
+
+    let svc = open().await;
+    let play = svc
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!enabled(&play), "off across a restart");
+    assert!(!switch_seeded_play_on_once(&svc, ISSUE_ASSIGNMENT_PLAY_ID)
+        .await
+        .unwrap());
+}

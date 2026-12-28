@@ -12,6 +12,13 @@
 //! which comments that person may change ([`CommentEditors`]).
 //! [`crate::NodeService::new_with_extensions`] builds a database's node
 //! service with it; [`crate::NodeService::new`] adds nothing.
+//!
+//! An app that embeds core can also switch a shipped Play that ships
+//! switched off, such as the issue assignment Play, on once with
+//! [`crate::playbook::seeded::switch_seeded_play_on_once`]. It is an ordinary
+//! edit of the seeded Play, so a Play the user edited or switched off is left
+//! as it is, and the Play stays as the user leaves it across restarts and
+//! shipped-change refreshes.
 
 use std::collections::HashSet;
 use std::path::Path;
