@@ -145,7 +145,8 @@ pub async fn switch_seeded_play_on_once(
         .get("config_modified")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    if edited || node.lifecycle_status != "active" || PlayFields::enabled_in(&node.properties) {
+    if edited || !crate::governance::participates(&node) || PlayFields::enabled_in(&node.properties)
+    {
         return Ok(false);
     }
     node_service
