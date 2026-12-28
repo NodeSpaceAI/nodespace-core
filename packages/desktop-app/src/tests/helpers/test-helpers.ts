@@ -19,6 +19,7 @@ import { tick } from 'svelte';
 import { vi, type MockInstance } from 'vitest';
 import type { Node, NodeUIState } from '$lib/types/node';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from './builders';
 
 // ============================================================================
 // Node Creation Utilities
@@ -56,7 +57,7 @@ export function createTestNode(
     const id = options.id || `test-node-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const now = new Date().toISOString();
 
-    return {
+    return buildNode({
       id,
       nodeType: options.nodeType || 'text',
       content: options.content ?? 'Test content',
@@ -66,14 +67,14 @@ export function createTestNode(
       properties: options.properties || {},
       // Always provide mentions as an array, never undefined
       mentions: options.mentions || []
-    } as Node & { mentions: string[] }; // Type assertion to guarantee mentions is always present
+    }) as Node & { mentions: string[] }; // Type assertion to guarantee mentions is always present
   }
 
   // Handle legacy positional parameters
   const id = idOrOptions;
   const now = new Date().toISOString();
 
-  return {
+  return buildNode({
     id,
     nodeType: nodeType || 'text',
     content: content ?? 'Test content',
@@ -84,7 +85,7 @@ export function createTestNode(
     ...additionalProps,
     // Ensure mentions is always an array (override additionalProps if needed)
     mentions: additionalProps?.mentions || []
-  } as Node & { mentions: string[] }; // Type assertion to guarantee mentions is always present
+  }) as Node & { mentions: string[] }; // Type assertion to guarantee mentions is always present
 }
 
 /**
@@ -499,17 +500,7 @@ export function seedStoredNode(
 ): void {
   const now = new Date().toISOString();
   sharedNodeStore.setNode(
-    {
-      id,
-      nodeType,
-      content,
-      version: 1,
-      createdAt: now,
-      modifiedAt: now,
-      properties,
-      lifecycleStatus: 'active',
-      mentions: []
-    },
+    buildNode({ id, nodeType, content, createdAt: now, modifiedAt: now, properties }),
     { type: 'database', reason: 'test-seed' }
   );
 }

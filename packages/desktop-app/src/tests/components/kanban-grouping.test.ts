@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 import type { SchemaField, SchemaFieldType, SchemaNode } from '$lib/types/schema-node';
 import {
   UNASSIGNED,
@@ -24,16 +25,14 @@ function field(name: string, type: SchemaFieldType, extra: Partial<SchemaField> 
 }
 
 function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'invoice',
     content: '',
     createdAt: '2026-01-01T00:00:00.000Z',
     modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {},
     ...overrides
-  } as Node;
+  });
 }
 
 const statusField = field('status', 'enum', {
