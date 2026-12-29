@@ -94,6 +94,23 @@ async fn updates_a_node_and_increments_version_each_time() {
         .expect("node should exist");
     assert_eq!(fetched["content"], json!("v3"));
     assert_eq!(fetched["version"], json!(3));
+
+    // A write that still carries the pre-confirmation version is refused, and
+    // the refusal reaches the caller as the conflict code the frontend's
+    // write coalescer branches on.
+    let stale = update_node(
+        state.clone(),
+        id.clone(),
+        1,
+        NodeUpdate {
+            content: Some("stale write".to_string()),
+            ..Default::default()
+        },
+        false,
+    )
+    .await
+    .expect_err("a write against a stale version must be refused");
+    assert_eq!(stale.code, "VERSION_CONFLICT");
 }
 
 #[tokio::test]

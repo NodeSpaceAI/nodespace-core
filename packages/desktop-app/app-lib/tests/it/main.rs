@@ -11,9 +11,7 @@
 
 mod ai_chat_send_to_idle_test;
 mod comments_tauri_seam_test;
-mod commits_per_edit_test;
 mod cross_window_hierarchy_sync_test;
-mod daemon_binary_freshness_test;
 #[cfg(unix)]
 mod daemon_custom_socket_test;
 #[cfg(unix)]
@@ -35,7 +33,6 @@ mod out_of_band_write_echo_test;
 mod pty_output_channel_seam_test;
 mod schema_read_tauri_seam_test;
 mod shipped_path_seam_test;
-mod sidecar_staging_sync_test;
 mod startup_readiness_data_plane_test;
 mod tauri_typed_update_seam_test;
 mod window_routing_no_cross_talk_test;

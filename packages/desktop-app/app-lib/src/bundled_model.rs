@@ -482,50 +482,10 @@ mod tests {
         );
     }
 
-    /// With `NODESPACE_HOME` set, the model still lands under the user's home
-    /// and the redirected home gets nothing: the app does not read the
-    /// variable. `HOME` points at a scratch directory standing in for the
-    /// real one. The environment is process-global: nextest runs each test in
-    /// its own process, and every variable is restored before the asserts.
-    #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "Windows resolves the home from the account (known-folder API), \
-        so a scratch HOME cannot stand in for it; see the_home_ignores_nodespace_home"
-    )]
-    fn the_copy_ignores_nodespace_home() {
-        let (_resources, bundled) = bundle_with_model();
-        let isolated = tempfile::tempdir().expect("isolated home");
-        let user = tempfile::tempdir().expect("user home");
-
-        const VARS: [&str; 2] = ["NODESPACE_HOME", "HOME"];
-        let saved: Vec<_> = VARS.iter().map(std::env::var_os).collect();
-        std::env::set_var("NODESPACE_HOME", isolated.path());
-        std::env::set_var("HOME", user.path());
-        let home = user_home();
-        for (var, value) in VARS.iter().zip(saved) {
-            match value {
-                Some(value) => std::env::set_var(var, value),
-                None => std::env::remove_var(var),
-            }
-        }
-
-        let home = home.expect("a home");
-        assert_eq!(home, user.path());
-        let target = model_target_path(&home);
-        let outcome = provision(&bundled, &target, &sha256_hex(PLACEHOLDER)).expect("provision");
-
-        assert_eq!(outcome, Provisioned::Copied);
-        assert_eq!(fs::read(&target).expect("copied model"), PLACEHOLDER);
-        assert!(
-            entries(isolated.path()).is_empty(),
-            "the redirected home gets nothing"
-        );
-    }
-
-    /// The platform-neutral half of the test above: with `NODESPACE_HOME` set
-    /// the home is still the user's own. On Windows `dirs` reads the account's
-    /// profile folder and never `HOME`, so this is the check that runs there.
+    /// With `NODESPACE_HOME` set the home is still the user's own, so the
+    /// model is copied under the user's home and never into the redirected one.
+    /// Only `NODESPACE_HOME` is set, and it is put back before anything is
+    /// asserted; `HOME` is left alone, as other tests resolve it.
     #[test]
     fn the_home_ignores_nodespace_home() {
         let isolated = tempfile::tempdir().expect("isolated home");

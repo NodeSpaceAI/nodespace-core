@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use super::{arm_quit_watchdog, graceful_shutdown, handle_run_event, ShutdownToken};
+use super::{
+    arm_quit_watchdog, graceful_shutdown, handle_run_event, listen_for_quit_signal, ShutdownToken,
+};
 
 /// Bound on every synchronization wait below. Generous relative to
 /// `MockRuntime::run()`'s own 1s idle-poll interval (it sleeps 1s between
@@ -287,4 +289,72 @@ fn arm_quit_watchdog_is_a_no_op_once_shutdown_already_started() {
             panic!("on_timeout must not fire once shutdown has already started before the deadline")
         }
     }
+}
+
+/// The SIGTERM the daemon's tray "Quit" sends asks the focused window to close,
+/// the way the app's own Quit does, so the frontend's flush-before-close veto
+/// still gets its turn. The app is run for real on a `MockRuntime`, because a
+/// close request reaches a window's listeners only through the event loop; the
+/// test vetoes the request it sees, then destroys the window to end the loop.
+/// No shutdown token is managed, so the forced-exit watchdog that would end this
+/// process is not armed.
+#[cfg(unix)]
+#[test]
+fn sigterm_from_the_tray_asks_the_window_to_close() {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    // A handler of the test's own, installed first, so the signal sent below
+    // can never end this process before the listener is listening.
+    let _own_handler = tauri::async_runtime::block_on(async {
+        signal(SignalKind::terminate()).expect("install a SIGTERM handler")
+    });
+
+    let app = tauri::test::mock_app();
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("failed to build mock window");
+
+    let (ready_tx, ready_rx) = mpsc::channel::<()>();
+    let (close_seen_tx, close_seen_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<bool>();
+
+    let sender = std::thread::spawn(move || {
+        ready_rx
+            .recv_timeout(WAIT)
+            .expect("app never signalled RunEvent::Ready");
+        // The listener installs its handler on its own schedule, and a signal
+        // sent before that is not queued for it, so the signal is repeated.
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut seen = false;
+        while !seen && std::time::Instant::now() < deadline {
+            // SAFETY: raising a signal this process handles.
+            unsafe { libc::raise(libc::SIGTERM) };
+            seen = close_seen_rx
+                .recv_timeout(Duration::from_millis(20))
+                .is_ok();
+        }
+        let _ = done_tx.send(seen);
+        window.destroy().expect("destroy() failed");
+    });
+
+    app.run(move |app_handle, event| match &event {
+        tauri::RunEvent::Ready => {
+            tauri::async_runtime::spawn(listen_for_quit_signal(app_handle.clone()));
+            let _ = ready_tx.send(());
+        }
+        tauri::RunEvent::WindowEvent {
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            api.prevent_close();
+            let _ = close_seen_tx.send(());
+        }
+        _ => {}
+    });
+    sender.join().expect("signal-sending thread panicked");
+
+    assert!(
+        done_rx.recv_timeout(WAIT).expect("the sender reported"),
+        "a SIGTERM must ask the window to close"
+    );
 }

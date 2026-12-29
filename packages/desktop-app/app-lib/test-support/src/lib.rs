@@ -149,12 +149,6 @@ use nodespace_app_lib::{assemble, AppExtensions};
 use tauri::test::MockRuntime;
 use tauri::Manager;
 
-// Re-exported the same way `daemon_binary_freshness` below is: `pub` purely
-// so `tests/it/sidecar_staging_sync_test.rs` can exercise the real algorithm,
-// not because anything in this crate calls it itself. The app crate's
-// `build.rs` calls the same function from `nodespace-app-build`.
-pub use nodespace_app_build::sync_stale_sidecar;
-
 /// Default timeout for `TauriTestApp::connect`'s daemon-health wait, shared
 /// by every `tests/*.rs` call site instead of each hardcoding its own
 /// duplicate literal.
@@ -799,8 +793,7 @@ fn newest_source_mtime(root: &Path) -> Option<(std::time::SystemTime, PathBuf)> 
 /// this check exists to catch a specific, silent mismatch, not to add a second
 /// way for the fixture to refuse to start.
 ///
-/// `pub` so `tests/it/daemon_binary_freshness_test.rs` can exercise it against a
-/// synthetic tree; the ADR-048 suite is where this crate's own logic gets run.
+/// Unit-tested below against synthetic trees.
 pub fn daemon_binary_freshness(binary: &Path, root: &Path) -> Result<(), String> {
     let Ok(binary_mtime) = std::fs::metadata(binary).and_then(|m| m.modified()) else {
         return Ok(());
@@ -963,5 +956,129 @@ mod builder_tests {
             .collection_id_opt(None)
             .build();
         assert!(absent.parent_id.is_none() && absent.collection_id.is_none());
+    }
+}
+
+/// The ADR-048 suite refuses to run against a daemon binary older than this
+/// checkout's daemon sources. These cases drive [`daemon_binary_freshness`]
+/// against synthetic trees rather than the real workspace: the real answer
+/// depends on when the machine last built, which is the thing under test.
+#[cfg(test)]
+mod freshness_tests {
+    use super::daemon_binary_freshness;
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+
+    /// Write `path` (creating parents) and stamp its modification time.
+    fn write_at(path: &Path, mtime: SystemTime) {
+        std::fs::create_dir_all(path.parent().expect("path must have a parent"))
+            .expect("create parent dirs");
+        let file = std::fs::File::create(path).expect("create file");
+        file.set_modified(mtime).expect("set modification time");
+    }
+
+    /// A workspace root with one daemon source file stamped at `source_mtime`.
+    fn workspace_with_daemon_source(root: &Path, source_mtime: SystemTime) {
+        write_at(&root.join("packages/daemon/src/main.rs"), source_mtime);
+    }
+
+    #[test]
+    fn a_binary_older_than_the_daemon_sources_is_rejected() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        let now = SystemTime::now();
+
+        workspace_with_daemon_source(root, now);
+        let binary = root.join("target/debug/nodespaced");
+        write_at(&binary, now - Duration::from_secs(60 * 60 * 24 * 30));
+
+        let err = daemon_binary_freshness(&binary, root)
+            .expect_err("a month-old binary against just-written sources must be refused");
+        assert!(
+            err.contains("is OLDER than"),
+            "the message must say which way the mismatch runs, got: {err}"
+        );
+        assert!(
+            err.contains("main.rs"),
+            "the message must name the source file that outdates the binary, got: {err}"
+        );
+        assert!(
+            err.contains("cargo build --bin nodespaced"),
+            "the message must say how to fix it, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_binary_newer_than_the_daemon_sources_is_accepted() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        let now = SystemTime::now();
+
+        workspace_with_daemon_source(root, now - Duration::from_secs(60));
+        let binary = root.join("target/debug/nodespaced");
+        write_at(&binary, now);
+
+        assert!(
+            daemon_binary_freshness(&binary, root).is_ok(),
+            "a binary built after the last source edit is the normal, passing case"
+        );
+    }
+
+    /// The newest source file decides, not the first one found: a daemon rebuilt
+    /// after a `packages/daemon` edit is still stale if `packages/agent` (which is
+    /// compiled into it) changed afterwards. `packages/agent`'s turn-completion
+    /// code is precisely where this suite's ai-chat behaviour comes from.
+    #[test]
+    fn staleness_is_judged_against_every_crate_compiled_into_the_daemon() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        let now = SystemTime::now();
+
+        write_at(
+            &root.join("packages/daemon/src/main.rs"),
+            now - Duration::from_secs(600),
+        );
+        let binary = root.join("target/debug/nodespaced");
+        write_at(&binary, now - Duration::from_secs(300));
+        assert!(
+            daemon_binary_freshness(&binary, root).is_ok(),
+            "binary postdates the only source so far"
+        );
+
+        write_at(
+            &root.join("packages/agent/src/local_agent/agent_loop.rs"),
+            now,
+        );
+        let err = daemon_binary_freshness(&binary, root)
+            .expect_err("an agent-crate edit after the build must invalidate the binary");
+        assert!(
+            err.contains("agent_loop.rs"),
+            "the message must name the crate that moved on, got: {err}"
+        );
+    }
+
+    /// Unknowable inputs stay silent. This check exists to catch one specific
+    /// mismatch, not to become a second way for the fixture to refuse to start —
+    /// a tree with no daemon sources to compare against, or a binary path that
+    /// cannot be stat'd, is not evidence of staleness.
+    #[test]
+    fn an_unanswerable_comparison_is_not_treated_as_stale() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path();
+        let now = SystemTime::now();
+
+        let binary = root.join("target/debug/nodespaced");
+        write_at(&binary, now - Duration::from_secs(60 * 60 * 24 * 365));
+        assert!(
+            daemon_binary_freshness(&binary, root).is_ok(),
+            "no daemon sources under root — nothing to compare against"
+        );
+
+        workspace_with_daemon_source(root, now);
+        assert!(
+            daemon_binary_freshness(&root.join("target/debug/does-not-exist"), root).is_ok(),
+            "a binary that cannot be stat'd is reported by the caller that tries to spawn it"
+        );
     }
 }

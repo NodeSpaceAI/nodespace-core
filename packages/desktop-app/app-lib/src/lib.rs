@@ -238,12 +238,102 @@ async fn socket_status(socket: &std::path::Path) -> String {
     }
 }
 
-// Include test module
+// The frontend debug channel (`frontend_log` / `frontend_log_enabled`, an NDJSON
+// sink named by `NS_FRONTEND_LOG`).
 #[cfg(test)]
-mod tests;
+mod frontend_log_tests {
+    use super::{frontend_log, frontend_log_enabled};
+    use std::sync::Mutex;
+
+    // `NS_FRONTEND_LOG` is process-global env state; serialize tests that touch
+    // it so they don't race each other under parallel test execution.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    // Recover from a poisoned lock instead of propagating the panic: these
+    // guarded blocks are pure env-var read/write assertions, so a prior
+    // test's panic while holding the lock shouldn't cascade into every
+    // subsequent test in this file also failing with a PoisonError.
+    fn env_lock_guard() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn test_frontend_log_enabled_false_when_env_unset() {
+        let _guard = env_lock_guard();
+        std::env::remove_var("NS_FRONTEND_LOG");
+
+        assert!(!frontend_log_enabled());
+    }
+
+    #[test]
+    fn test_frontend_log_enabled_true_when_env_set() {
+        let _guard = env_lock_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("debug.ndjson");
+        std::env::set_var("NS_FRONTEND_LOG", &path);
+
+        assert!(frontend_log_enabled());
+
+        std::env::remove_var("NS_FRONTEND_LOG");
+    }
+
+    #[test]
+    fn test_frontend_log_noop_when_env_unset() {
+        let _guard = env_lock_guard();
+        std::env::remove_var("NS_FRONTEND_LOG");
+
+        // Best-effort no-op: must not panic even though nothing is written.
+        frontend_log(r#"{"kind":"console","message":"hi"}"#.to_string());
+    }
+
+    #[test]
+    fn test_frontend_log_appends_ndjson_lines() {
+        let _guard = env_lock_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("debug.ndjson");
+        std::env::set_var("NS_FRONTEND_LOG", &path);
+
+        frontend_log(r#"{"kind":"console","message":"first"}"#.to_string());
+        frontend_log(r#"{"kind":"console","message":"second"}"#.to_string());
+
+        std::env::remove_var("NS_FRONTEND_LOG");
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], r#"{"kind":"console","message":"first"}"#);
+        assert_eq!(lines[1], r#"{"kind":"console","message":"second"}"#);
+
+        // Every line must be valid, independently parseable JSON (NDJSON).
+        for line in &lines {
+            let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(parsed.get("kind").is_some());
+        }
+    }
+}
+
+#[cfg(test)]
+mod cfg_alias_tests {
+    /// `run()` guards the single-instance plugin with `#[cfg(desktop)]`. Only
+    /// this crate's `build.rs` defines that alias, and code behind an unset
+    /// alias compiles out silently, so nothing else would notice it going.
+    #[test]
+    fn desktop_cfg_alias_is_set() {
+        // Bound to a local so the assertion reads as a runtime check rather
+        // than a constant one (`clippy::assertions_on_constants`).
+        let desktop_alias_set = cfg!(desktop);
+        assert!(
+            desktop_alias_set,
+            "the `desktop` cfg alias is not set: app-lib/build.rs must define it, or \
+             `#[cfg(desktop)]` code (the single-instance guard) is compiled out"
+        );
+    }
+}
 
 // Regression coverage for the CloseRequested-veto shutdown race — its own
-// module (rather than folded into `tests`) since it needs `tauri::test`'s
+// module (rather than folded into the frontend log tests) since it needs `tauri::test`'s
 // MockRuntime to drive real RunEvent delivery, not just plain unit tests.
 #[cfg(test)]
 mod shutdown_tests;
@@ -1685,13 +1775,11 @@ mod relaunch_tests {
     }
 }
 
-/// Structural coverage for the rest of this fix's wiring — the pieces inside
-/// `run()` (a real Tauri app builder, not exercisable against
-/// `tauri::test::MockRuntime`) that can't be driven behaviorally: does the
-/// app's own Quit menu item / Cmd+Q route through `initiate_app_quit`, does
-/// a SIGTERM from the daemon's tray Quit route through the same function,
-/// and does app setup actually register the pid file + SIGTERM listener
-/// that make that possible. Same source-text-assertion approach as
+/// Structural coverage for the pieces inside `run()` (a real Tauri app
+/// builder, not exercisable against `tauri::test::MockRuntime`) that can't be
+/// driven behaviorally: does the app's own Quit menu item / Cmd+Q route
+/// through `initiate_app_quit`, and does app setup actually register the pid
+/// file + SIGTERM listener that make the tray's Quit possible. Same source-text-assertion approach as
 /// `graceful_shutdown_leaves_daemon_tests` and the pre-existing
 /// `window_geometry_capture_tests` above.
 #[cfg(test)]
@@ -1724,30 +1812,6 @@ mod quit_wiring_tests {
                 && window.contains("quit_if_window_open(&app)"),
             "a quit AppKit delivers as terminate: (Dock, logout) must reach the frontend flush \
              through initiate_app_quit: {window}"
-        );
-    }
-
-    #[test]
-    fn sigterm_from_tray_quit_routes_through_initiate_app_quit() {
-        let source = include_str!("lib.rs");
-        let start = source
-            .find("async fn listen_for_quit_signal")
-            .expect("listen_for_quit_signal not found in lib.rs");
-        // A fixed window, not a search to EOF: `listen_for_quit_signal` is
-        // the last real function in this file before the test modules
-        // (including this one) begin, so slicing to EOF would pull in this
-        // very test's own source -- which contains the literal string being
-        // asserted for as part of its own `.contains(...)` call -- making
-        // the assertion pass even if the real call in the function body
-        // were deleted. 1000 bytes covers the whole function (about 20
-        // lines) without reaching that far.
-        let window = &source[start..(start + 1000).min(source.len())];
-
-        assert!(
-            window.contains("initiate_app_quit(&app_handle)"),
-            "listen_for_quit_signal must route a SIGTERM (sent by the daemon's tray Quit) \
-             through initiate_app_quit -- the same window-close + flush-veto path the app's \
-             own Quit menu item and Cmd+Q use"
         );
     }
 

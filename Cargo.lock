@@ -3529,6 +3529,7 @@ name = "nodespace-app-build"
 version = "0.3.21"
 dependencies = [
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3581,7 +3582,6 @@ name = "nodespace-app-test-support"
 version = "0.1.0"
 dependencies = [
  "libc",
- "nodespace-app-build",
  "nodespace-app-lib",
  "nodespace-proto",
  "serde_json",

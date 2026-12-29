@@ -1600,25 +1600,22 @@ mod tests {
     }
 
     /// A slow probe must leave the runtime free: on a single-threaded runtime
-    /// a concurrent ticker keeps running while the probe blocks its own thread.
+    /// the probe blocks its own thread, and a task on the runtime can still
+    /// run meanwhile. The probe waits for a message that only such a task
+    /// sends, so a probe run on the runtime's own thread would never get it.
     #[tokio::test(flavor = "current_thread")]
     async fn blocking_probe_does_not_stall_the_runtime() {
-        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let t = ticks.clone();
-        let ticker = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let sender = tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            let _ = tx.send(());
         });
-        let ok = run_blocking_bool(|| {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            true
+        let heard = run_blocking_bool(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok()
         })
         .await;
-        ticker.abort();
-        assert!(ok);
-        assert!(ticks.load(std::sync::atomic::Ordering::SeqCst) >= 5);
+        sender.await.expect("sender task");
+        assert!(heard, "a task on the runtime ran while the probe blocked");
         assert!(!run_blocking_bool(|| panic!("probe panicked")).await);
     }
 
