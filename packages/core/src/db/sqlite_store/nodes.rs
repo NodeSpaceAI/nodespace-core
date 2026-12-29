@@ -7243,6 +7243,7 @@ mod query_nodes_wildcard_type_tests {
 #[cfg(test)]
 mod large_subtree_chunking_tests {
     use super::*;
+    use nodespace_test_builders::RawNodeInsert;
     use tempfile::TempDir;
 
     /// Skip unless explicitly opted in — see the module doc comment.
@@ -7299,23 +7300,11 @@ mod large_subtree_chunking_tests {
         const SEED_CHUNK: usize = 5_000;
 
         for chunk in child_ids.chunks(SEED_CHUNK) {
-            let placeholders: Vec<String> = (1..=chunk.len())
-                .map(|i| format!("(?{i}, 'text', '', '{{}}', NULL, 'active', 1, '{now}', '{now}')"))
-                .collect();
-            let sql = format!(
-                "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) VALUES {}",
-                placeholders.join(", ")
-            );
-            let params: Vec<libsql::Value> = chunk
+            let rows: Vec<RawNodeInsert> = chunk
                 .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
+                .map(|id| RawNodeInsert::new(id.clone(), "text").timestamps(now.clone()))
                 .collect();
-            store
-                .write()
-                .await
-                .execute(&sql, params)
-                .await
-                .context("Failed to seed subtree node chunk")?;
+            RawNodeInsert::execute_all(&*store.write().await, &rows).await;
         }
 
         for chunk in child_ids.chunks(SEED_CHUNK) {
@@ -7585,24 +7574,11 @@ mod large_subtree_chunking_tests {
         // foreign keys need them), then one `extends` edge per subtype.
         let mut schema_ids = vec![base.to_string()];
         schema_ids.extend(subtypes.iter().cloned());
-        let placeholders: Vec<String> = (1..=schema_ids.len())
-            .map(|i| format!("(?{i}, 'schema', '', '{{}}', 'active', 1, '{now}', '{now}')"))
+        let schema_rows: Vec<RawNodeInsert> = schema_ids
+            .iter()
+            .map(|id| RawNodeInsert::new(id.clone(), "schema").timestamps(now.clone()))
             .collect();
-        store
-            .write()
-            .await
-            .execute(
-                &format!(
-                    "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) VALUES {}",
-                    placeholders.join(", ")
-                ),
-                schema_ids
-                    .iter()
-                    .cloned()
-                    .map(libsql::Value::Text)
-                    .collect::<Vec<_>>(),
-            )
-            .await?;
+        RawNodeInsert::execute_all(&*store.write().await, &schema_rows).await;
         let placeholders: Vec<String> = (1..=subtypes.len())
             .map(|i| {
                 format!(
@@ -7630,36 +7606,20 @@ mod large_subtree_chunking_tests {
         // One instance per type in the closure, each carrying the renamed
         // field under the BASE bucket (ADR-078 per-owner buckets).
         let instance_ids: Vec<String> = schema_ids.iter().map(|t| format!("inst_{t}")).collect();
-        let placeholders: Vec<String> = (0..schema_ids.len())
-            .map(|i| {
-                format!(
-                    "(?{}, ?{}, '', '{{\"{base}\":{{\"old\":\"v\"}}}}', 'active', 1, '{now}', '{now}')",
-                    2 * i + 1,
-                    2 * i + 2
-                )
-            })
-            .collect();
-        let params: Vec<libsql::Value> = instance_ids
+        let instance_rows: Vec<RawNodeInsert> = instance_ids
             .iter()
             .zip(&schema_ids)
-            .flat_map(|(id, ty)| {
-                [
-                    libsql::Value::Text(id.clone()),
-                    libsql::Value::Text(ty.clone()),
-                ]
+            .map(|(id, ty)| {
+                RawNodeInsert::new(id.clone(), ty.clone())
+                    .properties(serde_json::Value::Object(
+                        [(base.to_string(), serde_json::json!({ "old": "v" }))]
+                            .into_iter()
+                            .collect(),
+                    ))
+                    .timestamps(now.clone())
             })
             .collect();
-        store
-            .write()
-            .await
-            .execute(
-                &format!(
-                    "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) VALUES {}",
-                    placeholders.join(", ")
-                ),
-                params,
-            )
-            .await?;
+        RawNodeInsert::execute_all(&*store.write().await, &instance_rows).await;
 
         let affected = store
             .with_transaction(|tx| {

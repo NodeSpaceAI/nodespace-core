@@ -4554,7 +4554,6 @@ mod schema_test;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::schema::SchemaProtectionLevel;
 
     #[test]
     fn test_normalize_schema_id() {
@@ -4574,25 +4573,9 @@ mod tests {
     }
 
     fn field(name: &str) -> SchemaField {
-        SchemaField {
-            name: name.to_string(),
-            friendly_name: name.to_string(),
-            field_type: crate::models::SchemaFieldType::Text,
-            local_only: false,
-            protection: SchemaProtectionLevel::User,
-            core_values: None,
-            user_values: None,
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-        }
+        nodespace_test_builders::SchemaFieldBuilder::text(name)
+            .friendly_name(name)
+            .build()
     }
 
     #[test]

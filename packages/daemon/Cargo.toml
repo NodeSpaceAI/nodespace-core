@@ -81,8 +81,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-# One builder per core type for tests (see that crate's docs).
+# One builder per core type for tests (see that crate's docs), and core's own
+# `CreateNodeInput::builder`, which that feature turns on.
 nodespace-test-builders = { workspace = true }
+nodespace-core = { workspace = true, features = ["test-builders"] }
 tempfile = "3.0"
 # The child-process scan in `child_env` reads the daemon's own source as syntax.
 syn = { version = "2", features = ["full", "visit"] }

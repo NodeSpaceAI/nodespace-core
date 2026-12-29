@@ -1210,6 +1210,17 @@ mod tests {
     use super::*;
     use crate::services::NodeServiceError;
 
+    /// The builder's defaults are what most tests rely on: a root node
+    /// appended among its siblings, with nothing else set.
+    #[test]
+    fn the_builder_defaults_to_a_root_node_appended_at_the_end() {
+        let input = CreateNodeInput::builder("text", "c").build();
+        assert!(matches!(input.position, InsertPositionOwned::End));
+        assert!(input.id.is_none() && input.parent_id.is_none());
+        assert_eq!(input.properties, serde_json::json!({}));
+        assert!(input.lifecycle_status.is_none());
+    }
+
     #[test]
     fn test_parse_filter_operator_valid() {
         assert!(matches!(

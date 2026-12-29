@@ -19,6 +19,10 @@ pub struct RawNodeInsert {
     or_replace: bool,
 }
 
+/// How many rows [`RawNodeInsert::execute_all`] puts in one statement: nine
+/// values each, kept under SQLite's limit on bound values.
+pub const ROWS_PER_STATEMENT: usize = 3_000;
+
 /// The timestamp a row gets unless a test sets one.
 pub const DEFAULT_TIMESTAMP: &str = "2026-01-01T00:00:00Z";
 
@@ -107,6 +111,37 @@ impl RawNodeInsert {
             libsql::Value::Text(self.created_at.clone()),
             libsql::Value::Text(self.modified_at.clone()),
         ]
+    }
+
+    /// Inserts all of `rows` with multi-row statements, `ROWS_PER_STATEMENT`
+    /// rows at a time, for a test that seeds thousands of rows and cannot pay
+    /// one round trip each. Every row is plain (a row built with
+    /// [`Self::or_replace`] is refused); panics with the database's message on
+    /// failure.
+    pub async fn execute_all(conn: &libsql::Connection, rows: &[RawNodeInsert]) {
+        const COLUMNS: usize = 9;
+        for chunk in rows.chunks(ROWS_PER_STATEMENT) {
+            assert!(
+                chunk.iter().all(|r| !r.or_replace),
+                "execute_all inserts plain rows only"
+            );
+            let tuples: Vec<String> = (0..chunk.len())
+                .map(|row| {
+                    let marks: Vec<String> = (1..=COLUMNS)
+                        .map(|col| format!("?{}", row * COLUMNS + col))
+                        .collect();
+                    format!("({})", marks.join(", "))
+                })
+                .collect();
+            let sql = format!(
+                "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) VALUES {}",
+                tuples.join(", ")
+            );
+            let values: Vec<libsql::Value> = chunk.iter().flat_map(|r| r.values()).collect();
+            conn.execute(&sql, values)
+                .await
+                .unwrap_or_else(|e| panic!("raw node inserts failed: {e}"));
+        }
     }
 
     /// Runs the insert on `conn`; panics with the database's message on

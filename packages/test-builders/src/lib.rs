@@ -25,6 +25,6 @@ mod task;
 
 pub use create_node_request::CreateNodeRequestBuilder;
 pub use node::NodeBuilder;
-pub use raw_node_insert::{RawNodeInsert, DEFAULT_TIMESTAMP};
+pub use raw_node_insert::{RawNodeInsert, DEFAULT_TIMESTAMP, ROWS_PER_STATEMENT};
 pub use schema::{SchemaFieldBuilder, SchemaNodeBuilder};
 pub use task::{TaskNodeBuilder, TaskPropertiesBuilder};

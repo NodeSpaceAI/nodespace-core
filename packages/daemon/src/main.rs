@@ -1542,8 +1542,12 @@ mod open_default_database_tests {
 
     /// A closed database at `path` that this build created, with `changes`
     /// then applied to it by hand: today's tables, holding what an earlier
-    /// build left in them.
-    async fn database_changed_by_hand(path: &std::path::Path, changes: &[&str]) {
+    /// build left in them. `changes` run first, then `rows` are inserted.
+    async fn database_changed_by_hand(
+        path: &std::path::Path,
+        changes: &[&str],
+        rows: &[nodespace_test_builders::RawNodeInsert],
+    ) {
         {
             let mut store = Arc::new(SqliteStore::new(path.to_path_buf()).await.unwrap());
             NodeService::new(&mut store).await.unwrap();
@@ -1553,6 +1557,9 @@ mod open_default_database_tests {
             let conn = db.connect().unwrap();
             for change in changes {
                 conn.execute(change, ()).await.unwrap();
+            }
+            for row in rows {
+                row.execute(&conn).await;
             }
         }
         assert!(
@@ -1593,27 +1600,37 @@ mod open_default_database_tests {
         // Whether a schema is core is fixed when it is created, so the
         // installer's `spec` replaces the core one rather than editing it.
         const DROP_CORE_SPEC: &str = "DELETE FROM node WHERE id = 'spec'";
-        const SPEC_FROM_AN_INSTALLER: &str = "INSERT INTO node
-                (id, node_type, content, properties, title, created_at, modified_at)
-            VALUES ('spec', 'schema', 'Spec',
-                '{\"isCore\":false,\"schemaVersion\":1,\"fields\":[{\"name\":\"success_criteria\",\"friendlyName\":\"Success criteria\",\"type\":\"text\",\"protection\":\"user\",\"indexed\":false}]}',
-                'Spec', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')";
+        let spec_from_an_installer = nodespace_test_builders::RawNodeInsert::new("spec", "schema")
+            .content("Spec")
+            .title("Spec")
+            .properties(serde_json::json!({
+                "isCore": false,
+                "schemaVersion": 1,
+                "fields": [{
+                    "name": "success_criteria",
+                    "friendlyName": "Success criteria",
+                    "type": "text",
+                    "protection": "user",
+                    "indexed": false
+                }]
+            }));
 
         // An earlier build recorded no shape level, so the database is placed
         // by its shape and compared core type by core type.
         const NO_STORED_LEVEL: &str = "DROP TABLE database_shape";
 
-        let fixtures: [(&[&str], &str); 2] = [
+        let fixtures: [(&[&str], Vec<nodespace_test_builders::RawNodeInsert>, &str); 2] = [
             (
-                &[NO_STORED_LEVEL, DROP_CORE_SPEC, SPEC_FROM_AN_INSTALLER],
+                &[NO_STORED_LEVEL, DROP_CORE_SPEC],
+                vec![spec_from_an_installer],
                 "spec",
             ),
-            (&[NO_STORED_LEVEL, EARLIER_TASK], "task"),
+            (&[NO_STORED_LEVEL, EARLIER_TASK], Vec::new(), "task"),
         ];
-        for (changes, type_id) in fixtures {
+        for (changes, rows, type_id) in fixtures {
             let dir = tempfile::tempdir().unwrap();
             let db_path = dir.path().join("default.sqlite");
-            database_changed_by_hand(&db_path, changes).await;
+            database_changed_by_hand(&db_path, changes, &rows).await;
             let before = sha256(&db_path);
             let marker = dir.path().join("incompatible-database.json");
 
@@ -1680,7 +1697,7 @@ mod open_default_database_tests {
     async fn a_default_this_build_created_reopens() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("default.sqlite");
-        database_changed_by_hand(&db_path, &[]).await;
+        database_changed_by_hand(&db_path, &[], &[]).await;
         let marker = dir.path().join("incompatible-database.json");
 
         open_default_database(
@@ -1706,7 +1723,7 @@ mod open_default_database_tests {
 
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("default.sqlite");
-        database_changed_by_hand(&db_path, &[]).await;
+        database_changed_by_hand(&db_path, &[], &[]).await;
         let failure = UpgradeFailure {
             reason: UpgradeFailureReason::StepFailed,
             from_level: 2,

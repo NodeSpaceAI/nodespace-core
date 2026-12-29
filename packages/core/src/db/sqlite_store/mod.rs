@@ -997,6 +997,7 @@ mod type_ancestry;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::RawNodeInsert;
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -1060,15 +1061,10 @@ mod tests {
 
         {
             let store = SqliteStore::new(db_path.clone()).await?;
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, created_at, modified_at) \
-                     VALUES ('m', 'text', 'keep', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("m", "text")
+                .content("keep")
+                .execute(&*store.write().await)
+                .await;
         }
 
         let store = SqliteStore::new(db_path).await?;
@@ -1170,29 +1166,18 @@ mod tests {
     async fn title_fts_skips_null_titles() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('titled', 'text', 'body', 'Northwind Trading', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("titled", "text")
+            .content("body")
+            .title("Northwind Trading")
+            .execute(&*store.write().await)
+            .await;
         // Same term in `content`, but NULL title: this is the row that must not
         // be indexed. It is what separates "which node IS Northwind" from
         // "which nodes mention Northwind".
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('untitled', 'text', 'northwind trading mentioned here', NULL, \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("untitled", "text")
+            .content("northwind trading mentioned here")
+            .execute(&*store.write().await)
+            .await;
 
         assert_eq!(
             title_fts_ids(&store, "northwind").await?,
@@ -1223,16 +1208,11 @@ mod tests {
     async fn title_fts_removes_a_node_whose_title_becomes_null() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('n', 'text', 'body', 'Contoso Ltd', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("n", "text")
+            .content("body")
+            .title("Contoso Ltd")
+            .execute(&*store.write().await)
+            .await;
         assert_eq!(
             title_fts_ids(&store, "contoso").await?,
             vec!["n".to_string()],
@@ -1266,16 +1246,10 @@ mod tests {
     async fn title_fts_indexes_a_node_that_gains_a_title() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('n', 'text', 'body', NULL, \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("n", "text")
+            .content("body")
+            .execute(&*store.write().await)
+            .await;
         assert_eq!(title_fts_rows_for(&store, "n").await?, 0);
 
         store
@@ -1302,16 +1276,11 @@ mod tests {
     async fn title_fts_reindexes_a_renamed_node() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('n', 'text', 'body', 'Northwind Trading', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("n", "text")
+            .content("body")
+            .title("Northwind Trading")
+            .execute(&*store.write().await)
+            .await;
 
         store
             .write()
@@ -1347,16 +1316,11 @@ mod tests {
     async fn title_fts_skips_empty_string_titles() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('blank', 'text', 'body', '', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("blank", "text")
+            .content("body")
+            .title("")
+            .execute(&*store.write().await)
+            .await;
         assert_eq!(
             title_fts_rows_for(&store, "blank").await?,
             0,
@@ -1365,16 +1329,11 @@ mod tests {
 
         // And the same transition the NULL case pins: a real title emptied out
         // must leave the index rather than linger under its old name.
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('emptied', 'text', 'body', 'Fabrikam Inc', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("emptied", "text")
+            .content("body")
+            .title("Fabrikam Inc")
+            .execute(&*store.write().await)
+            .await;
         assert_eq!(title_fts_rows_for(&store, "emptied").await?, 1);
 
         store
@@ -1401,16 +1360,11 @@ mod tests {
     async fn title_fts_drops_a_deleted_node() -> Result<()> {
         let (store, _t) = create_test_store().await?;
 
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                 VALUES ('n', 'text', 'body', 'Tailspin Toys', \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("n", "text")
+            .content("body")
+            .title("Tailspin Toys")
+            .execute(&*store.write().await)
+            .await;
         assert_eq!(title_fts_rows_for(&store, "n").await?, 1);
 
         store
@@ -1439,40 +1393,24 @@ mod tests {
 
         {
             let store = SqliteStore::new(db_path.clone()).await?;
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('a', 'text', 'body', 'Northwind Trading', \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('b', 'text', 'child body', NULL, \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("a", "text")
+                .content("body")
+                .title("Northwind Trading")
+                .execute(&*store.write().await)
+                .await;
+            RawNodeInsert::new("b", "text")
+                .content("child body")
+                .execute(&*store.write().await)
+                .await;
             // An empty-string title counts as untitled on BOTH sides of the
             // staleness comparison. If the trigger guard and the count
             // predicate ever disagree about '', this row makes a healthy
             // database refill itself on every single open.
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('c', 'text', 'blank title', '', \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("c", "text")
+                .content("blank title")
+                .title("")
+                .execute(&*store.write().await)
+                .await;
         }
 
         // Reopening runs the staleness check. One titled node, two not.
@@ -1506,42 +1444,26 @@ mod tests {
 
         {
             let store = SqliteStore::new(db_path.clone()).await?;
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('a', 'text', 'body', 'Northwind Trading', \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('b', 'text', 'child body', NULL, \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("a", "text")
+                .content("body")
+                .title("Northwind Trading")
+                .execute(&*store.write().await)
+                .await;
+            RawNodeInsert::new("b", "text")
+                .content("child body")
+                .execute(&*store.write().await)
+                .await;
             // An empty-title row, present while the index is REPAIRED rather
             // than only while it is maintained by triggers. This is what makes
             // the refill's predicate observable: the healthy-path test seeds
             // '' but never desyncs, and the desync test used to seed only a
             // real title and NULL, so a refill that indexed '' rows satisfied
             // both while still disagreeing with the staleness count forever.
-            store
-                .write()
-                .await
-                .execute(
-                    "INSERT INTO node (id, node_type, content, title, created_at, modified_at) \
-                     VALUES ('c', 'text', 'blank title', '', \
-                     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("c", "text")
+                .content("blank title")
+                .title("")
+                .execute(&*store.write().await)
+                .await;
             // Desync the index behind the triggers' back, standing in for a
             // restore or interrupted write.
             store
@@ -2188,18 +2110,11 @@ mod tests {
             .map(|_| uuid::Uuid::new_v4().to_string())
             .collect();
         let now = Utc::now().to_rfc3339();
-        let placeholders: Vec<String> = (1..=ids.len())
-            .map(|i| format!("(?{i}, 'text', '', '{{}}', NULL, 'active', 1, '{now}', '{now}')"))
-            .collect();
-        let sql = format!(
-            "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) VALUES {}",
-            placeholders.join(", ")
-        );
-        let params: Vec<libsql::Value> = ids
+        let rows: Vec<RawNodeInsert> = ids
             .iter()
-            .map(|id| libsql::Value::Text(id.clone()))
+            .map(|id| RawNodeInsert::new(id.clone(), "text").timestamps(now.clone()))
             .collect();
-        store.write().await.execute(&sql, params).await?;
+        RawNodeInsert::execute_all(&*store.write().await, &rows).await;
 
         let deleted = store
             .bulk_delete(&ids, None, crate::db::WriteContext::default())
@@ -2356,17 +2271,16 @@ mod tests {
     #[tokio::test]
     async fn test_row_to_node_round_trips_every_node_column() -> Result<()> {
         let (store, _tmp) = create_test_store().await?;
-        store
-            .write()
-            .await
-            .execute(
-                "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, \
-                 version, created_at, modified_at) VALUES ('round-trip', 'text', 'body text', \
-                 '{\"text\":{\"marker\":7}}', 'A title', 'archived', 7, \
-                 '2026-01-02T03:04:05Z', '2026-02-03T04:05:06Z')",
-                (),
-            )
-            .await?;
+        RawNodeInsert::new("round-trip", "text")
+            .content("body text")
+            .properties(json!({"text": {"marker": 7}}))
+            .title("A title")
+            .lifecycle_status("archived")
+            .version(7)
+            .timestamps("2026-01-02T03:04:05Z")
+            .modified_at("2026-02-03T04:05:06Z")
+            .execute(&*store.write().await)
+            .await;
 
         let node = store
             .get_node("round-trip")
@@ -2410,13 +2324,11 @@ mod tests {
             (),
         )
         .await?;
-        conn.execute(
-            "INSERT INTO node (id, node_type, content, properties, lifecycle_status, \
-             version, created_at, modified_at) VALUES ('other', 'text', 'y', '{}', \
-             'active', 1, '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z')",
-            (),
-        )
-        .await?;
+        RawNodeInsert::new("other", "text")
+            .content("y")
+            .timestamps("2026-01-02T03:04:05Z")
+            .execute(&conn)
+            .await;
         conn.execute(
             "INSERT INTO relationship (id, in_node, out_node, relationship_type, properties, \
              created_at, modified_at) VALUES ('bad-rel', 'bad-props', 'other', 'links', \
@@ -3463,12 +3375,10 @@ mod tests {
         let (locked_tx, locked_rx) = tokio::sync::oneshot::channel::<()>();
         let hold_task = tokio::spawn(async move {
             conn_a.execute("BEGIN IMMEDIATE", ()).await?;
-            conn_a
-                .execute(
-                    "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) VALUES ('lock-holder', 'text', '', '{}', 'active', 1, '2026-01-01', '2026-01-01')",
-                    (),
-                )
-                .await?;
+            RawNodeInsert::new("lock-holder", "text")
+                .timestamps("2026-01-01")
+                .execute(&conn_a)
+                .await;
             let _ = locked_tx.send(());
             // Hold the lock until the test tells us to release it.
             let _ = release_rx.await;
@@ -4227,12 +4137,10 @@ mod tests {
 
         let db = store.write().await;
         let tx = db.transaction().await?;
-        tx.execute(
-            "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) \
-             VALUES (?1, 'text', 'uncommitted', '{}', NULL, 'active', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            libsql::params![ghost_id.clone()],
-        )
-        .await?;
+        RawNodeInsert::new(ghost_id.clone(), "text")
+            .content("uncommitted")
+            .execute(&tx)
+            .await;
 
         // Read from another task. `timeout` so that a read path which wrongly
         // waits on the write lock fails the test instead of hanging it.
@@ -4274,12 +4182,10 @@ mod tests {
         // Open a transaction and leave it open, as a long import would.
         let db = store.write().await;
         let tx = db.transaction().await?;
-        tx.execute(
-            "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) \
-             VALUES ('doomed-import-row', 'text', 'x', '{}', NULL, 'active', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            (),
-        )
-        .await?;
+        RawNodeInsert::new("doomed-import-row", "text")
+            .content("x")
+            .execute(&tx)
+            .await;
 
         // An unrelated edit lands concurrently.
         let editor = {

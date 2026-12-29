@@ -689,7 +689,9 @@ mod tests {
     }
 
     /// The four lists a procedure carries as filters read as they did when
-    /// they were saved queries: the fixtures are their definitions.
+    /// they were saved queries: the fixtures are their definitions. The lists
+    /// are no longer seeded, so nothing in core builds them any more and this
+    /// file is the only source of the filters the sentences are checked against.
     #[test]
     fn the_filters_a_procedure_carries_read_correctly() {
         let removed: Value = serde_json::from_str(include_str!(

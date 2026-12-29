@@ -1444,6 +1444,7 @@ impl std::error::Error for SchemaMismatch {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::RawNodeInsert;
 
     /// `relationship` exactly as it stood before `reverse_relationship_type`
     /// was added — the shape a database created by an earlier release carries.
@@ -1478,10 +1479,14 @@ mod tests {
     async fn old_shape_database(path: &std::path::Path) {
         let conn = open(path).await;
         create_as_an_earlier_build(&conn).await;
+        for id in ["a", "b"] {
+            RawNodeInsert::new(id, "text")
+                .timestamps("t")
+                .execute(&conn)
+                .await;
+        }
         conn.execute_batch(&format!(
-            "INSERT INTO node (id, node_type, created_at, modified_at) VALUES ('a', 'text', 't', 't');
-             INSERT INTO node (id, node_type, created_at, modified_at) VALUES ('b', 'text', 't', 't');
-             DROP TABLE relationship;
+            "DROP TABLE relationship;
              {RELATIONSHIP_WITHOUT_REVERSE_TYPE};
              INSERT INTO relationship (in_node, out_node, relationship_type, created_at, modified_at)
                  VALUES ('a', 'b', 'has_child', 't', 't');"
@@ -1868,12 +1873,10 @@ mod tests {
     }
 
     async fn add_schema(conn: &libsql::Connection, id: &str) {
-        conn.execute(
-            "INSERT INTO node (id, node_type, created_at, modified_at) VALUES (?1, 'schema', 't', 't')",
-            libsql::params![id],
-        )
-        .await
-        .unwrap();
+        RawNodeInsert::new(id, "schema")
+            .timestamps("t")
+            .execute(conn)
+            .await;
     }
 
     async fn extend(conn: &libsql::Connection, child: &str, parent: &str) {
@@ -2048,12 +2051,10 @@ mod tests {
     }
 
     async fn add_node(conn: &libsql::Connection, id: &str, node_type: &str) {
-        conn.execute(
-            "INSERT INTO node (id, node_type, created_at, modified_at) VALUES (?1, ?2, 't', 't')",
-            libsql::params![id, node_type],
-        )
-        .await
-        .unwrap();
+        RawNodeInsert::new(id, node_type)
+            .timestamps("t")
+            .execute(conn)
+            .await;
     }
 
     async fn add_child(
@@ -2115,13 +2116,11 @@ mod tests {
 
     /// A schema node declaring `properties`, as a user-defined type does.
     async fn add_schema_declaring(conn: &libsql::Connection, id: &str, properties: &str) {
-        conn.execute(
-            "INSERT INTO node (id, node_type, properties, created_at, modified_at) \
-             VALUES (?1, 'schema', ?2, 't', 't')",
-            libsql::params![id, properties],
-        )
-        .await
-        .unwrap();
+        RawNodeInsert::new(id, "schema")
+            .properties(serde_json::from_str(properties).expect("the declared properties are JSON"))
+            .timestamps("t")
+            .execute(conn)
+            .await;
     }
 
     async fn rules(conn: &libsql::Connection, node_type: &str) -> Vec<(String, String)> {

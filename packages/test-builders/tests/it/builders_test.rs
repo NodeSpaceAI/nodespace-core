@@ -139,3 +139,52 @@ fn a_raw_insert_has_one_value_for_each_placeholder() {
         .sql()
         .starts_with("INSERT OR REPLACE INTO node "));
 }
+
+#[tokio::test]
+async fn execute_all_writes_every_row_across_statement_boundaries() {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    conn.execute(
+        "CREATE TABLE node (id TEXT PRIMARY KEY, node_type TEXT NOT NULL, content TEXT NOT NULL, \
+         properties TEXT NOT NULL, title TEXT, lifecycle_status TEXT NOT NULL, version INTEGER NOT NULL, \
+         created_at TEXT NOT NULL, modified_at TEXT NOT NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    let count = nodespace_test_builders::ROWS_PER_STATEMENT * 2 + 7;
+    let rows: Vec<RawNodeInsert> = (0..count)
+        .map(|i| RawNodeInsert::new(format!("n{i}"), "text").content(format!("c{i}")))
+        .collect();
+    RawNodeInsert::execute_all(&conn, &rows).await;
+    let mut result = conn
+        .query(
+            "SELECT count(*), (SELECT content FROM node WHERE id = ?1) FROM node",
+            libsql::params![format!("n{}", count - 1)],
+        )
+        .await
+        .unwrap();
+    let row = result.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<i64>(0).unwrap() as usize, count);
+    assert_eq!(row.get::<String>(1).unwrap(), format!("c{}", count - 1));
+}
+
+#[test]
+fn a_raw_insert_defaults_are_the_columns_defaults() {
+    let values = RawNodeInsert::new("n", "text").values();
+    assert_eq!(values[3], libsql::Value::Text("{}".into()));
+    assert_eq!(values[4], libsql::Value::Null);
+    assert_eq!(values[5], libsql::Value::Text("active".into()));
+    assert_eq!(values[6], libsql::Value::Integer(1));
+}
+
+#[test]
+fn a_schema_field_defaults_to_user_protection() {
+    assert_eq!(
+        SchemaFieldBuilder::text("f").build().protection,
+        nodespace_types::SchemaProtectionLevel::User
+    );
+}

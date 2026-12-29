@@ -251,6 +251,7 @@ pub fn title_template_fields(template: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::SchemaFieldBuilder;
 
     #[test]
     fn a_link_field_renders_in_a_title_as_its_label() {
@@ -538,41 +539,22 @@ mod tests {
 
     fn make_status_field(core: &[(&str, &str)], user: &[(&str, &str)]) -> SchemaField {
         use crate::models::schema::EnumValue;
-        SchemaField {
-            name: "status".to_string(),
-            friendly_name: "Status".to_string(),
-            field_type: crate::models::SchemaFieldType::Enum,
-            local_only: false,
-            protection: crate::models::schema::SchemaProtectionLevel::Core,
-            core_values: if core.is_empty() {
-                None
-            } else {
-                Some(
-                    core.iter()
-                        .map(|(v, l)| EnumValue::new(v.to_string(), l.to_string()))
-                        .collect(),
-                )
-            },
-            user_values: if user.is_empty() {
-                None
-            } else {
-                Some(
-                    user.iter()
-                        .map(|(v, l)| EnumValue::new(v.to_string(), l.to_string()))
-                        .collect(),
-                )
-            },
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
+        let values = |pairs: &[(&str, &str)]| -> Vec<EnumValue> {
+            pairs
+                .iter()
+                .map(|(v, l)| EnumValue::new(v.to_string(), l.to_string()))
+                .collect()
+        };
+        let mut field = SchemaFieldBuilder::new("status", crate::models::SchemaFieldType::Enum)
+            .friendly_name("Status")
+            .protection(crate::models::schema::SchemaProtectionLevel::Core);
+        if !core.is_empty() {
+            field = field.core_values(values(core));
         }
+        if !user.is_empty() {
+            field = field.user_values(values(user));
+        }
+        field.build()
     }
 
     #[test]
@@ -614,47 +596,17 @@ mod tests {
     #[test]
     fn test_mixed_template_non_enum_and_enum() {
         use crate::models::schema::EnumValue;
-        let name_field = SchemaField {
-            name: "name".to_string(),
-            friendly_name: "Name".to_string(),
-            field_type: crate::models::SchemaFieldType::Text,
-            local_only: false,
-            protection: crate::models::schema::SchemaProtectionLevel::User,
-            core_values: None,
-            user_values: None,
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-        };
-        let status_field = SchemaField {
-            name: "status".to_string(),
-            friendly_name: "Status".to_string(),
-            field_type: crate::models::SchemaFieldType::Enum,
-            local_only: false,
-            protection: crate::models::schema::SchemaProtectionLevel::Core,
-            core_values: Some(vec![
+        let name_field = SchemaFieldBuilder::text("name")
+            .friendly_name("Name")
+            .build();
+        let status_field = SchemaFieldBuilder::new("status", crate::models::SchemaFieldType::Enum)
+            .friendly_name("Status")
+            .protection(crate::models::schema::SchemaProtectionLevel::Core)
+            .core_values(vec![
                 EnumValue::new("on_hold".to_string(), "On Hold".to_string()),
                 EnumValue::new("active".to_string(), "Active".to_string()),
-            ]),
-            user_values: None,
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-        };
+            ])
+            .build();
         let fields = vec![name_field, status_field];
         let props = serde_json::json!({"name": "Data Migration", "status": "on_hold"});
         assert_eq!(
@@ -686,31 +638,18 @@ mod tests {
     fn test_core_values_searched_before_user_values() {
         use crate::models::schema::EnumValue;
         // Same value in both core and user with different labels — core should win
-        let field = SchemaField {
-            name: "status".to_string(),
-            friendly_name: "Status".to_string(),
-            field_type: crate::models::SchemaFieldType::Enum,
-            local_only: false,
-            protection: crate::models::schema::SchemaProtectionLevel::Core,
-            core_values: Some(vec![EnumValue::new(
+        let field = SchemaFieldBuilder::new("status", crate::models::SchemaFieldType::Enum)
+            .friendly_name("Status")
+            .protection(crate::models::schema::SchemaProtectionLevel::Core)
+            .core_values(vec![EnumValue::new(
                 "shared".to_string(),
                 "Core Label".to_string(),
-            )]),
-            user_values: Some(vec![EnumValue::new(
+            )])
+            .user_values(vec![EnumValue::new(
                 "shared".to_string(),
                 "User Label".to_string(),
-            )]),
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-        };
+            )])
+            .build();
         let props = serde_json::json!({"status": "shared"});
         assert_eq!(
             interpolate_title_template_with_schema("{status}", &props, &[field]),

@@ -226,6 +226,40 @@ fn the_literal_inside_a_builder_impl_is_not_counted_but_one_beside_it_is() {
     let src = format!(
         "impl NodeBuilder {{ pub fn build(self) -> Node {{ {FULL_NODE} }} }}\npub fn helper() {{ let _ = {FULL_NODE}; }}"
     );
-    let totals = scan_one("pkg/test-support/src/lib.rs", &src);
+    let totals = scan_one("desktop-app/app-lib/test-support/src/lib.rs", &src);
     assert_eq!(count(&totals, "Node"), 1);
+}
+
+#[test]
+fn a_builder_named_impl_outside_the_builder_homes_is_counted() {
+    let hidden = format!("impl HideBuilder {{ pub fn build(self) -> Node {{ {FULL_NODE} }} }}");
+    // Wrapped as test code, so a file that is not itself a test file counts it.
+    let src = format!("#[cfg(test)] mod t {{ {hidden} }}");
+    for rel in [
+        "pkg/tests/it/hide.rs",
+        "core/tests/test-support/a.rs",
+        "x/test-support/src/a.rs",
+        "x/core/src/ops/node_ops.rs",
+        "core/src/ops/other.rs",
+        "x/test-builders/src/a.rs",
+        "test-builders/tests/it/a.rs",
+        "test-builders-extra/src/a.rs",
+        "desktop-app/test-support/src/a.rs",
+    ] {
+        assert_eq!(count(&scan_one(rel, &src), "Node"), 1, "{rel}");
+    }
+}
+
+#[test]
+fn a_builder_impl_in_each_builder_home_is_not_counted() {
+    let src = format!(
+        "#[cfg(test)] mod t {{ impl NodeBuilder {{ fn build(self) -> Node {{ {FULL_NODE} }} }} }}"
+    );
+    for rel in [
+        "test-builders/src/node.rs",
+        "desktop-app/app-lib/test-support/src/lib.rs",
+        "core/src/ops/node_ops.rs",
+    ] {
+        assert_eq!(count(&scan_one(rel, &src), "Node"), 0, "{rel}");
+    }
 }

@@ -3929,18 +3929,8 @@ mod tests {
 
         let created = nodespace_core::ops::node_ops::create_document_node(
             &ns,
-            nodespace_core::ops::node_ops::CreateNodeInput {
-                id: None,
-                node_type: "decision".to_string(),
-                content: text.clone(),
-                parent_id: None,
-                position: nodespace_core::services::InsertPositionOwned::End,
-                properties: serde_json::json!({}),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                relationships: Vec::new(),
-            },
+            nodespace_core::ops::node_ops::CreateNodeInput::builder("decision", text.clone())
+                .build(),
         )
         .await
         .unwrap();

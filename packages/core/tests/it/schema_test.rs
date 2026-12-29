@@ -3,6 +3,8 @@
 //! over an existing database changes nothing.
 
 use nodespace_core::db::schema;
+use nodespace_test_builders::{RawNodeInsert, TaskPropertiesBuilder};
+use nodespace_types::TaskStatus;
 
 async fn open_raw(db_path: &std::path::Path) -> libsql::Connection {
     nodespace_core::db::ensure_sqlite_vec_registered().await;
@@ -181,13 +183,15 @@ async fn task_status_filter_uses_a_partial_expression_index() {
 
     schema::create_schema(&conn).await.expect("create schema");
 
-    conn.execute(
-        "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-         VALUES ('t1', 'task', 'Task 1', '{\"task\":{\"status\":\"open\"}}', 'active', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-        (),
-    )
-    .await
-    .expect("insert task");
+    RawNodeInsert::new("t1", "task")
+        .content("Task 1")
+        .properties(
+            TaskPropertiesBuilder::new()
+                .status(TaskStatus::Open)
+                .build(),
+        )
+        .execute(&conn)
+        .await;
 
     let mut rows = conn
         .query(
@@ -220,13 +224,10 @@ async fn create_schema_is_idempotent_and_preserves_data() {
     let conn = open_raw(&temp_dir.path().join("repeat.db")).await;
 
     schema::create_schema(&conn).await.expect("first create");
-    conn.execute(
-        "INSERT INTO node (id, node_type, content, created_at, modified_at) \
-         VALUES ('keep-me', 'text', 'content', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-        (),
-    )
-    .await
-    .expect("insert row");
+    RawNodeInsert::new("keep-me", "text")
+        .content("content")
+        .execute(&conn)
+        .await;
 
     schema::create_schema(&conn).await.expect("second create");
 
