@@ -53,9 +53,10 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { PtyOutputMessage } from '$lib/services/tauri-commands';
 import { notifyRelationshipChanged } from '$lib/services/relationship-changes';
 import type { Node } from '$lib/types/node';
+import { buildChatNode } from '../helpers/builders';
 
 function seedPtyChat(id: string, fields: Record<string, unknown>): void {
-  const node = {
+  const node = buildChatNode({
     id,
     nodeType: 'ai-chat-pty',
     content: 'Terminal chat',
@@ -67,7 +68,7 @@ function seedPtyChat(id: string, fields: Record<string, unknown>): void {
     agent: 'claude-code',
     sessionStatus: 'active',
     ...fields
-  } as unknown as Node;
+  }) as unknown as Node;
   sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 }
 
@@ -175,7 +176,11 @@ describe('AiChatPtySession', () => {
       await fireEvent.click(await findByText('Launch'));
 
       await vi.waitFor(() => expect(launchInput()).toBeDefined());
-      expect(launchInput()).toMatchObject({ nodeId: 'chat-1', projectId: null, projectFolder: null });
+      expect(launchInput()).toMatchObject({
+        nodeId: 'chat-1',
+        projectId: null,
+        projectFolder: null
+      });
     });
 
     it('asks for the folder of a project that has none on this machine, and sends it', async () => {
@@ -386,8 +391,7 @@ describe('AiChatPtySession', () => {
         expect(
           mockInvoke.mock.calls.some(
             ([cmd, args]) =>
-              cmd === 'stream_output' &&
-              (args as { sessionId?: string })?.sessionId === 'running'
+              cmd === 'stream_output' && (args as { sessionId?: string })?.sessionId === 'running'
           )
         ).toBe(true)
       );
@@ -454,7 +458,7 @@ describe('AiChatPtySession', () => {
     });
 
     it('launches by patching agent and session_status only', async () => {
-      seedPtyChat('launch-chat', { agent: 'codex', properties: { 'tag': 'keep' } });
+      seedPtyChat('launch-chat', { agent: 'codex', properties: { tag: 'keep' } });
       mockDaemon({
         launch_session: () => Promise.resolve({ sessionId: 'new-session', createdAt: 1 })
       });

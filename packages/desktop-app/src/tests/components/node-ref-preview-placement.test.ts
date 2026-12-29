@@ -12,6 +12,7 @@ import {
   PREVIEW_CARD_ID
 } from '../../lib/services/node-ref-preview.svelte';
 import { sharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { buildNode } from '../helpers/builders';
 
 describe('NodeRefPreview placement', () => {
   afterEach(() => {
@@ -24,22 +25,27 @@ describe('NodeRefPreview placement', () => {
 
   it('positions and reveals the card next to its anchor and not before', async () => {
     vi.useFakeTimers();
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue({
-      lifecycleStatus: 'active',
-      id: 'n1',
-      nodeType: 'text',
-      content: 'Body',
-      title: 'Target',
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      properties: {},
-      mentions: []
-    } as never);
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        id: 'n1',
+        content: 'Body',
+        title: 'Target'
+      }) as never
+    );
     vi.spyOn(sharedNodeStore, 'isPossiblyStale').mockReturnValue(false);
     const anchor = document.createElement('a');
     anchor.setAttribute('href', 'nodespace://n1');
-    anchor.getBoundingClientRect = () => ({ top: 100, bottom: 120, left: 50, right: 90, width: 40, height: 20, x: 50, y: 100, toJSON() {} });
+    anchor.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 120,
+      left: 50,
+      right: 90,
+      width: 40,
+      height: 20,
+      x: 50,
+      y: 100,
+      toJSON() {}
+    });
     document.body.appendChild(anchor);
     render(NodeRefPreview);
 

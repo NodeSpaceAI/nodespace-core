@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { SchemaNode } from '$lib/types/schema-node';
 import type { Node } from '$lib/types';
-import type { TaskNode, TaskNodeUpdate } from '$lib/types';
+import type { TaskNodeUpdate } from '$lib/types';
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
@@ -21,6 +21,7 @@ import { backendAdapter } from '$lib/services/backend-adapter';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
+import { buildSchemaField, buildSchemaNode, buildTaskNode } from '../helpers/builders';
 
 // Browser-mode's setup-browser.ts does not auto-register core plugins (unlike
 // setup.ts for Happy-DOM tests) — the task type's status update needs its
@@ -32,25 +33,18 @@ if (!pluginRegistry.hasPlugin('task')) {
 }
 
 function taskSchema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'task',
     content: 'Task',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
     isCore: true,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
         protection: 'core',
-        indexed: false,
         // Mirrors the real task schema (packages/core/src/models/core_schemas.rs):
         // `status` is required — a task's `TaskStatus` is non-nullable on the
         // backend, with no clear semantics (unlike priority/dueDate).
@@ -61,23 +55,19 @@ function taskSchema(): SchemaNode {
           { value: 'done', label: 'Done' }
         ],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 function task(id: string, status: string, title: string, version = 1): Node {
-  return {
+  return buildTaskNode({
     id,
-    nodeType: 'task',
     content: title,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
     version,
     properties: { status },
-    mentions: [],
     status
-  } as unknown as Node;
+  }) as unknown as Node;
 }
 
 function seed(node: Node): void {
@@ -144,15 +134,13 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
       async (id: string, version: number, update: TaskNodeUpdate) => {
         versionsSent.push(version);
-        return {
+        return buildTaskNode({
           id,
-          nodeType: 'task',
           content: 'Ship it',
-          createdAt: '2026-01-01T00:00:00Z',
           modifiedAt: new Date().toISOString(),
           version: version + 1,
           status: update.status ?? 'open'
-        } as unknown as TaskNode;
+        });
       }
     );
 
@@ -198,15 +186,13 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
       async (id: string, version: number, update: TaskNodeUpdate) => {
         versionsSent.push(version);
-        return {
+        return buildTaskNode({
           id,
-          nodeType: 'task',
           content: id === 't1' ? 'Ship it' : 'Already done',
-          createdAt: '2026-01-01T00:00:00Z',
           modifiedAt: new Date().toISOString(),
           version: version + 1,
           status: update.status ?? 'open'
-        } as unknown as TaskNode;
+        });
       }
     );
 
@@ -228,8 +214,12 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
       target.dispatchEvent(
         new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer })
       );
-      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
-      source.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer }));
+      target.dispatchEvent(
+        new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer })
+      );
+      source.dispatchEvent(
+        new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer })
+      );
     }
 
     await dragAndDrop(cardFor(container, 'Ship it'), columnFor(container, 'In Progress'));
@@ -272,8 +262,8 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
     // No Unassigned column at all — `status` can never be cleared, so there
     // is nothing to bucket into it.
     expect(
-      Array.from(container.querySelectorAll('.kanban-column-title')).map(
-        (el) => el.textContent?.trim()
+      Array.from(container.querySelectorAll('.kanban-column-title')).map((el) =>
+        el.textContent?.trim()
       )
     ).toEqual(['Open', 'In Progress', 'Done']);
 

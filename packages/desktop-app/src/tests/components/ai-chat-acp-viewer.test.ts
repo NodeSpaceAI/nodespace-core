@@ -17,6 +17,7 @@ import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { labsFlags } from '$lib/stores/labs-flags.svelte';
 import type { Node } from '$lib/types/node';
 import { FixtureAcpSession, FOUR_OPTION_REQUEST } from '../helpers/acp-session-fixture.svelte';
+import { buildChatNode, buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'acp-chat-1';
 const databaseSource = { type: 'database' as const, reason: 'test' };
@@ -26,7 +27,7 @@ function seedChat(
   sessionId: string | null = 'sess-1'
 ): void {
   sharedNodeStore.setNode(
-    {
+    buildChatNode({
       id: CHAT_ID,
       nodeType: 'ai-chat-acp',
       content: 'Fix the build',
@@ -38,7 +39,7 @@ function seedChat(
       agent: 'claude-code',
       sessionStatus,
       ...(sessionId ? { sessionId } : {})
-    } as unknown as Node,
+    }) as unknown as Node,
     databaseSource
   );
 }
@@ -50,7 +51,7 @@ function seedChild(
   order: number
 ): void {
   sharedNodeStore.setNode(
-    {
+    buildNode({
       id,
       nodeType: 'ai-chat-message',
       content,
@@ -61,7 +62,7 @@ function seedChild(
       lifecycleStatus: 'active',
       mentions: [],
       ...fields
-    } as unknown as Node,
+    }),
     databaseSource
   );
   structureTree.addInMemoryRelationship(CHAT_ID, id, order);
@@ -83,7 +84,12 @@ function seedConversation(): void {
     },
     3
   );
-  seedChild('m-4', '- [x] read the log\n- [ ] fix the import', { role: 'assistant', partKind: 'plan' }, 4);
+  seedChild(
+    'm-4',
+    '- [x] read the log\n- [ ] fix the import',
+    { role: 'assistant', partKind: 'plan' },
+    4
+  );
   seedChild('m-5', 'The import path was wrong.', { role: 'assistant', partKind: 'text' }, 5);
   seedChild('m-6', 'The agent stopped: it refused to continue.', { role: 'system' }, 6);
 }
@@ -159,7 +165,11 @@ describe('AiChatAcpNodeViewer', () => {
     seedConversation();
     const { container, findByText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID } });
     await findByText('Read build.log');
-    sharedNodeStore.updateNode('m-3', { toolStatus: 'failed' } as unknown as Partial<Node>, databaseSource);
+    sharedNodeStore.updateNode(
+      'm-3',
+      { toolStatus: 'failed' } as unknown as Partial<Node>,
+      databaseSource
+    );
     await waitFor(() => {
       const row = container.querySelector('[data-acp-row="tool"]') as HTMLElement;
       expect(row.textContent).toContain('Failed');
@@ -181,7 +191,9 @@ describe('AiChatAcpNodeViewer', () => {
     seedConversation();
     const { container, findByText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID } });
     await findByText('The import path was wrong.');
-    const details = container.querySelector('[data-acp-row="thought"] details') as HTMLElement & { open: boolean };
+    const details = container.querySelector('[data-acp-row="thought"] details') as HTMLElement & {
+      open: boolean;
+    };
     expect(details.open).toBe(false);
     expect(details.querySelector('summary')?.textContent).toContain('Thinking');
   });
@@ -222,7 +234,9 @@ describe('AiChatAcpNodeViewer', () => {
         props: { nodeId: CHAT_ID, session }
       });
       const card = await findByRole('alert');
-      const buttons = [...card.querySelectorAll('button')].map((b) => b.getAttribute('data-option-id'));
+      const buttons = [...card.querySelectorAll('button')].map((b) =>
+        b.getAttribute('data-option-id')
+      );
       expect(buttons).toEqual(['allow-once', 'reject-once', 'cancel']);
       expect(queryByText(/always/i)).toBeNull();
       expect(card.textContent).toContain('Run `rm -rf build`');
@@ -235,7 +249,9 @@ describe('AiChatAcpNodeViewer', () => {
       const card = await findByRole('alert');
       await fireEvent.click(card.querySelector('[data-option-id="allow-once"]') as HTMLElement);
       await waitFor(() =>
-        expect(session.answers).toEqual([{ requestId: 'req-1', outcome: { selected: 'allow-once' } }])
+        expect(session.answers).toEqual([
+          { requestId: 'req-1', outcome: { selected: 'allow-once' } }
+        ])
       );
     });
 
@@ -320,7 +336,9 @@ describe('AiChatAcpNodeViewer', () => {
       const card = await findByRole('alert');
       await fireEvent.click(card.querySelector('[data-option-id="allow-once"]') as HTMLElement);
       await findByText(/connection lost/);
-      const allow = card.querySelector('[data-option-id="allow-once"]') as HTMLElement & { disabled: boolean };
+      const allow = card.querySelector('[data-option-id="allow-once"]') as HTMLElement & {
+        disabled: boolean;
+      };
       await waitFor(() => expect(allow.disabled).toBe(false));
       expect(card.textContent).not.toContain('Answer sent');
       await fireEvent.click(allow);
@@ -435,7 +453,9 @@ describe('AiChatAcpNodeViewer', () => {
   describe('turn, input and session bar', () => {
     it('sends a prompt as a user message, then asks the session to run it', async () => {
       const session = new FixtureAcpSession();
-      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      const { findByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
       const input = (await findByLabelText('Chat message input')) as HTMLTextAreaElement;
       await fireEvent.input(input, { target: { value: 'run the tests' } });
       await fireEvent.keyDown(input, { key: 'Enter' });
@@ -475,8 +495,12 @@ describe('AiChatAcpNodeViewer', () => {
     it('disables the input while a turn runs', async () => {
       const session = new FixtureAcpSession();
       session.turnRunning = true;
-      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
-      expect(((await findByLabelText('Chat message input')) as HTMLTextAreaElement).disabled).toBe(true);
+      const { findByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
+      expect(((await findByLabelText('Chat message input')) as HTMLTextAreaElement).disabled).toBe(
+        true
+      );
     });
 
     it('ends an active session and resumes an ended one', async () => {
@@ -548,7 +572,13 @@ describe('AiChatAcpNodeViewer', () => {
 
   describe('the project a chat runs in', () => {
     const PROJECTS = [
-      { id: 'p-core', nodeType: 'software-project', content: 'Core', title: 'Core', checkoutPath: '/src/core' },
+      {
+        id: 'p-core',
+        nodeType: 'software-project',
+        content: 'Core',
+        title: 'Core',
+        checkoutPath: '/src/core'
+      },
       { id: 'p-new', nodeType: 'software-project', content: 'New', title: 'New' }
     ];
 
@@ -564,7 +594,9 @@ describe('AiChatAcpNodeViewer', () => {
 
     it("asks which project a fresh chat's first session runs in", async () => {
       const session = freshChat();
-      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      const { findByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
       const select = (await findByLabelText('Project')) as HTMLSelectElement;
       await waitFor(() => expect(select.options).toHaveLength(3));
 
@@ -582,7 +614,9 @@ describe('AiChatAcpNodeViewer', () => {
 
     it('holds the first message until a project with no folder has one', async () => {
       const session = freshChat();
-      const { findByLabelText } = render(AiChatAcpNodeViewer, { props: { nodeId: CHAT_ID, session } });
+      const { findByLabelText } = render(AiChatAcpNodeViewer, {
+        props: { nodeId: CHAT_ID, session }
+      });
       const select = (await findByLabelText('Project')) as HTMLSelectElement;
       await waitFor(() => expect(select.options).toHaveLength(3));
       await fireEvent.change(select, { target: { value: 'p-new' } });

@@ -19,9 +19,10 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import ListView from '$lib/components/query/list-view.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
+import { buildNode } from '../helpers/builders';
 
 function baseNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     lifecycleStatus: 'active',
     id: 'n1',
     nodeType: 'task',
@@ -32,7 +33,7 @@ function baseNode(overrides: Partial<Node> = {}): Node {
     properties: {},
     mentions: [],
     ...overrides
-  };
+  });
 }
 
 describe('ListView — stale title regression', () => {

@@ -30,32 +30,21 @@ import {
 import { notifyRelationshipChanged } from '$lib/services/relationship-changes';
 import { notifyWatchCatchUp } from '$lib/services/event-catch-up';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 const NODE_ID = 'gadget-1';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'gadget',
-    content: 'Gadget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
-    fields: []
-  };
+    content: 'Gadget'
+  });
 }
 
 /** An outbound group holding `related` edges. */
-function group(
-  name: string,
-  cardinality: 'one' | 'many',
-  related: number
-): RawRelationshipGroup {
+function group(name: string, cardinality: 'one' | 'many', related: number): RawRelationshipGroup {
   return {
     relationshipName: name,
     direction: 'out',
@@ -147,9 +136,7 @@ describe('TypedFormShell — summary row and Relationships entry point', () => {
     expect(trigger(container).contains(button)).toBe(false);
 
     const field = getByLabelText('Owner');
-    expect(
-      button.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    expect(button.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('opens the modal without expanding or collapsing the form', async () => {
@@ -231,14 +218,12 @@ describe('TypedFormShell — summary row and Relationships entry point', () => {
     const withField: SchemaNode = {
       ...schema(),
       fields: [
-        {
+        buildSchemaField({
           name: 'label',
           friendlyName: 'Label',
           type: 'text',
-          protection: 'user',
-          indexed: false,
           required: false
-        }
+        })
       ]
     };
     const { container, getByLabelText } = render(GenericSchemaForm, {

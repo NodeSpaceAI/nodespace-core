@@ -18,6 +18,7 @@ import { getNavigationService } from '$lib/services/navigation-service';
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
 import type { Node, PlayNode } from '$lib/types';
 import type { RuleDefinition } from '$lib/types/generated';
+import { buildNode } from '../helpers/builders';
 
 const PLAY_ID = '6d1f0c1e-2a5b-4f0e-9a51-0c7f6c1d9a01';
 const loaded = { type: 'database', reason: 'test seed' } as const;
@@ -61,7 +62,7 @@ const guard: RuleDefinition = {
 };
 
 function play(fields: Partial<PlayNode> = {}): Node {
-  const node: PlayNode = {
+  const node: PlayNode = buildNode({
     id: PLAY_ID,
     nodeType: 'play',
     content: 'Roll completion up',
@@ -75,7 +76,7 @@ function play(fields: Partial<PlayNode> = {}): Node {
     enabled: true,
     isSeeded: false,
     ...fields
-  };
+  });
   return node as unknown as Node;
 }
 
@@ -291,15 +292,11 @@ describe('PlayNodeViewer', () => {
   });
 
   describe('Edit', () => {
-    const chat = {
+    const chat = buildNode({
       id: 'chat-1',
       nodeType: 'ai-chat-native',
-      content: 'Edit Roll completion up',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {}
-    } as unknown as Node;
+      content: 'Edit Roll completion up'
+    });
 
     it('creates a chat bound to the play and opens it beside the play', async () => {
       const openBoundChat = vi.spyOn(aiChatsData, 'openBoundChat').mockResolvedValue(chat);

@@ -20,49 +20,36 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import KanbanView from '$lib/components/query/kanban-view.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'ticket',
     content: 'Ticket',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [
           { value: 'open', label: 'Open' },
           { value: 'closed', label: 'Closed' }
         ],
         userValues: [{ value: 'blocked', label: 'Blocked' }]
-      }
+      })
     ]
-  };
+  });
 }
 
 function ticket(id: string, status: string, title: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: 'ticket',
     content: title,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: { status },
-    mentions: []
-  };
+    properties: { status }
+  });
 }
 
 function renderBoard(nodes: Node[], columnOrder?: Record<string, string[]>) {

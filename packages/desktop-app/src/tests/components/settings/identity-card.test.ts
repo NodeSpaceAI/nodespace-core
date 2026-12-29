@@ -28,6 +28,7 @@ vi.mock('$lib/services/navigation-service', () => ({
 
 import IdentityCard from '$lib/components/settings/sections/identity-card.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from '../../helpers/builders';
 
 const BLANK = { nodeId: 'person-1', firstName: '', lastName: '', email: '', isBlank: true };
 const FILLED = {
@@ -40,7 +41,7 @@ const FILLED = {
 
 /** A person node in wire shape: core fields top-level, `properties` extension-only. */
 function personNode(overrides: Partial<Node> & Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id: 'person-1',
     nodeType: 'person',
     content: '',
@@ -53,7 +54,7 @@ function personNode(overrides: Partial<Node> & Record<string, unknown> = {}): No
     lastName: 'Example',
     email: 'alice@example.com',
     ...overrides
-  } as Node;
+  });
 }
 
 function editButton(container: HTMLElement): HTMLButtonElement | undefined {
@@ -129,9 +130,7 @@ describe('IdentityCard', () => {
     await tick();
 
     expect(
-      Array.from(container.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === 'Save'
-      )
+      Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save')
     ).toBeUndefined();
     expect(mockInvoke).not.toHaveBeenCalledWith('set_local_identity', expect.anything());
   });
@@ -222,7 +221,7 @@ describe('IdentityCard', () => {
     expect(ensureNodeSpy).toHaveBeenCalledWith('person-1');
   });
 
-  it('prefers the shared node store\'s live data over the initial get_local_identity snapshot', async () => {
+  it("prefers the shared node store's live data over the initial get_local_identity snapshot", async () => {
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === 'get_local_identity') return Promise.resolve(FILLED);
       return Promise.resolve();

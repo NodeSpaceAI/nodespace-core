@@ -46,55 +46,35 @@ vi.mock('$lib/utils/pin-node-reachability', async (importOriginal) => {
 import { pinReachableNodes } from '$lib/utils/pin-node-reachability';
 import QueryNodeViewer from '$lib/components/viewers/query-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 const SCHEMA_ID = 'widget';
 const QUERY_ID = 'saved-query-1';
 const seed = { type: 'database', reason: 'test seed' } as const;
 
-const schema: SchemaNode = {
+const schema: SchemaNode = buildSchemaNode({
   lifecycleStatus: 'active' as const,
-  properties: {},
   id: SCHEMA_ID,
-  nodeType: 'schema',
-  content: 'Widget',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
-  isCore: false,
-  schemaVersion: 1,
-  relationships: [],
-  fields: []
-};
+  content: 'Widget'
+});
 
-const queryNode: QueryNode & Node = {
-  lifecycleStatus: 'active',
+const queryNode: QueryNode & Node = buildNode({
   id: QUERY_ID,
   nodeType: 'query',
   content: 'Widgets',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
-  properties: {},
   targetType: SCHEMA_ID,
   filters: [],
   generatedBy: 'user',
   executionCount: 0,
-  viewConfig: { lastView: 'table' },
-  mentions: []
-};
+  viewConfig: { lastView: 'table' }
+});
 
 function widget(id: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: SCHEMA_ID,
-    content: id,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    content: id
+  });
 }
 
 describe('QueryNodeViewer — store eviction', () => {

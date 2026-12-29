@@ -8,7 +8,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import type { SchemaNode } from '$lib/types/schema-node';
-import type { Node } from '$lib/types';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
@@ -25,42 +24,31 @@ vi.mock('$lib/services/navigation-service', () => ({
 import QueryNodeViewer from '$lib/components/viewers/query-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 const TYPE = 'gadget';
 
 function schema(fields: SchemaNode['fields']): SchemaNode {
-  return {
+  return buildSchemaNode({
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: TYPE,
-    nodeType: 'schema',
     content: 'Gadget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields
-  };
+  });
 }
 
-const requiredDescription = {
+const requiredDescription = buildSchemaField({
   name: 'description',
   friendlyName: 'Description',
   type: 'text',
-  protection: 'user',
-  indexed: false,
   required: true
-} as SchemaNode['fields'][number];
+}) as SchemaNode['fields'][number];
 
-const optionalNote = {
+const optionalNote = buildSchemaField({
   name: 'note',
   friendlyName: 'Note',
-  type: 'text',
-  protection: 'user',
-  indexed: false
-} as SchemaNode['fields'][number];
+  type: 'text'
+}) as SchemaNode['fields'][number];
 
 function openedNodeId(): string {
   return navigateToNodeInOtherPane.mock.calls[0][0] as string;
@@ -139,17 +127,11 @@ describe('QueryNodeViewer — "+ New" with required fields', () => {
     mockGetNode.mockImplementation(async (id: string) =>
       id === TYPE
         ? null
-        : ({
-            lifecycleStatus: 'active',
+        : buildNode({
             id,
             nodeType: TYPE,
-            content: '',
-            createdAt: '2026-01-01T00:00:00Z',
-            modifiedAt: '2026-01-01T00:00:00Z',
-            version: 1,
-            properties: {},
-            mentions: []
-          } as Node)
+            content: ''
+          })
     );
     const { getByRole } = render(QueryNodeViewer, {
       props: { nodeId: TYPE, onNodeIdChange: () => {} }

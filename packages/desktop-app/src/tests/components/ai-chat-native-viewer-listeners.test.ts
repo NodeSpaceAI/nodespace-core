@@ -28,6 +28,7 @@ function agentListenCalls(): number {
 import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { Node } from '$lib/types/node';
+import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = 'native-chat-listeners';
 
@@ -42,20 +43,10 @@ describe('AiChatNativeNodeViewer listener cleanup', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     sharedNodeStore.setNode(
-      {
+      buildChatNode({
         id: CHAT_ID,
-        nodeType: 'ai-chat-native',
-        content: 'Chat',
-        version: 1,
-        createdAt: '2026-01-01T00:00:00Z',
-        modifiedAt: '2026-01-01T00:00:00Z',
-        properties: {},
-        lifecycleStatus: 'active',
-        agent: 'nodespace',
-        provider: 'native',
-        model: 'test-model',
-        turnStatus: 'idle'
-      } as unknown as Node,
+        model: 'test-model'
+      }) as unknown as Node,
       { type: 'database', reason: 'test' }
     );
   });

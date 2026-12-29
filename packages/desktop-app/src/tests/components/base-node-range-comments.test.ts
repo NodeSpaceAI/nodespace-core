@@ -31,18 +31,16 @@ vi.mock('$lib/services/backend-adapter', () => ({
 
 import BaseNodeInCommentsView from '../fixtures/base-node-in-comments-view.svelte';
 import { commentsStore } from '$lib/stores/comments.svelte';
+import { buildNode } from '../helpers/builders';
 
 const onRange: CommentThread = {
-  comment: {
+  comment: buildNode({
     id: 'c1',
     nodeType: 'comment',
     content: 'Can this wait?',
-    version: 1,
     createdAt: '2026-12-01T10:00:00Z',
-    modifiedAt: '2026-12-01T10:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active'
-  },
+    modifiedAt: '2026-12-01T10:00:00Z'
+  }),
   targetId: 'n1',
   range,
   highlight: range,

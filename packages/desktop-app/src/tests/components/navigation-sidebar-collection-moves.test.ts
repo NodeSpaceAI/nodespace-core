@@ -15,6 +15,7 @@ import { collectionService, type CollectionInfo } from '$lib/services/collection
 import { collectionsData, collectionsState } from '$lib/stores/collections.svelte';
 import { databaseStore } from '$lib/stores/database.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
+import { buildNode } from '../helpers/builders';
 
 function collection(
   id: string,
@@ -22,18 +23,16 @@ function collection(
   parentCollectionIds: string[] = [],
   version = 1
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: '',
     modifiedAt: '',
     version,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 // DeutNet > Company Policies > HR > Onboarding (four levels), and Design on its own.
@@ -98,7 +97,11 @@ describe('NavigationSidebar — moving and renaming collections', () => {
     rename = vi
       .spyOn(collectionService, 'renameCollection')
       .mockResolvedValue({} as Awaited<ReturnType<typeof collectionService.renameCollection>>);
-    layoutStore.state = { ...layoutStore.state, sidebarCollapsed: false, collectionsExpanded: true };
+    layoutStore.state = {
+      ...layoutStore.state,
+      sidebarCollapsed: false,
+      collectionsExpanded: true
+    };
     for (const id of ['deutnet', 'company-policies', 'hr']) {
       collectionsState.toggleCollectionExpanded(id);
     }
@@ -163,7 +166,7 @@ describe('NavigationSidebar — moving and renaming collections', () => {
         return found as HTMLElement;
       });
       expect(alert.textContent).toContain(
-        '“DeutNet” can\'t go into “Company Policies” because “Company Policies” is already inside “DeutNet”.'
+        "“DeutNet” can't go into “Company Policies” because “Company Policies” is already inside “DeutNet”."
       );
       expect(add).not.toHaveBeenCalled();
     });
@@ -183,7 +186,7 @@ describe('NavigationSidebar — moving and renaming collections', () => {
         return found as HTMLElement;
       });
       expect(alert.textContent).toContain(
-        'Couldn\'t move “Design” into “HR”: You do not have access to “HR”'
+        "Couldn't move “Design” into “HR”: You do not have access to “HR”"
       );
     });
 
@@ -248,11 +251,11 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       const { container } = await renderSidebar();
       const user = await openMenu(container, 'HR');
 
-      await user.click(await screen.findByRole('menuitem', { name: 'Remove from Company Policies' }));
-
-      await waitFor(() =>
-        expect(remove).toHaveBeenCalledExactlyOnceWith('hr', 'company-policies')
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Remove from Company Policies' })
       );
+
+      await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('hr', 'company-policies'));
     });
 
     it('moves a collection through the dialog, listing only collections it can go into', async () => {
@@ -403,7 +406,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       await waitFor(() => expect(rowsNamed(view.container, 'Shared')).toHaveLength(2));
 
       const user = userEvent.setup();
-      await user.click(within(rowsNamed(view.container, 'Shared')[0]).getByLabelText('Actions for Shared'));
+      await user.click(
+        within(rowsNamed(view.container, 'Shared')[0]).getByLabelText('Actions for Shared')
+      );
 
       expect(await screen.findByRole('menuitem', { name: 'Remove from Alpha' })).toBeTruthy();
       expect(screen.getByRole('menuitem', { name: 'Remove from Beta' })).toBeTruthy();
@@ -414,7 +419,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       expect(rowsNamed(container, 'HR')).toHaveLength(1);
       // After the move the backend lists HR in Design as well as in Company Policies.
       vi.mocked(collectionService.getAllCollections).mockResolvedValue(
-        COLLECTIONS.map((c) => (c.id === 'hr' ? { ...c, parentCollectionIds: ['company-policies', 'design'] } : c))
+        COLLECTIONS.map((c) =>
+          c.id === 'hr' ? { ...c, parentCollectionIds: ['company-policies', 'design'] } : c
+        )
       );
 
       await drag(container, 'HR', 'Design');
@@ -455,7 +462,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       const { container } = await renderSidebar();
       // DeutNet is an ancestor of Company Policies: HR stays listed under Company Policies only.
       vi.mocked(collectionService.getAllCollections).mockResolvedValue(
-        COLLECTIONS.map((c) => (c.id === 'hr' ? { ...c, parentCollectionIds: ['company-policies', 'deutnet'] } : c))
+        COLLECTIONS.map((c) =>
+          c.id === 'hr' ? { ...c, parentCollectionIds: ['company-policies', 'deutnet'] } : c
+        )
       );
 
       await drag(container, 'HR', 'DeutNet');
@@ -477,7 +486,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       // DeutNet leaves it listed under both, but only Company Policies holds it through DeutNet.
       vi.mocked(collectionService.getAllCollections).mockResolvedValue(
         COLLECTIONS.map((c) =>
-          c.id === 'hr' ? { ...c, parentCollectionIds: ['company-policies', 'design', 'deutnet'] } : c
+          c.id === 'hr'
+            ? { ...c, parentCollectionIds: ['company-policies', 'design', 'deutnet'] }
+            : c
         )
       );
 
@@ -488,7 +499,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
         expect(found).toBeTruthy();
         return found as HTMLElement;
       });
-      expect(notice.textContent).toContain('It stays listed under “Company Policies”, which is inside “DeutNet”.');
+      expect(notice.textContent).toContain(
+        'It stays listed under “Company Policies”, which is inside “DeutNet”.'
+      );
       expect(notice.textContent).not.toContain('Design');
     });
 
@@ -638,7 +651,9 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       const user = userEvent.setup();
       await user.click(within(row(container, 'HR')).getByLabelText('Actions for HR'));
 
-      await user.click(await screen.findByRole('menuitem', { name: 'Remove from Company Policies' }));
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Remove from Company Policies' })
+      );
 
       await waitFor(() =>
         expect(document.activeElement).toBe(
@@ -687,13 +702,16 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       expect(tree.querySelector('.new-collection-btn')).toBeNull();
 
       await fireEvent.click(within(row(container, 'Design')).getByText('Design'));
-      await waitFor(() => expect(row(container, 'Design').getAttribute('aria-selected')).toBe('true'));
+      await waitFor(() =>
+        expect(row(container, 'Design').getAttribute('aria-selected')).toBe('true')
+      );
       expect(row(container, 'HR').getAttribute('aria-selected')).toBe('false');
     });
 
     it('moves focus with the arrow keys, opens and closes with Left and Right', async () => {
       const { container } = await renderSidebar();
-      const nameOf = (name: string) => within(row(container, name)).getByText(name).closest('button')!;
+      const nameOf = (name: string) =>
+        within(row(container, name)).getByText(name).closest('button')!;
       nameOf('Design').focus();
 
       await fireEvent.keyDown(nameOf('Design'), { key: 'ArrowDown' });
@@ -762,7 +780,10 @@ describe('NavigationSidebar — moving and renaming collections', () => {
       const { container } = await renderSidebar();
       collectionsData.state = {
         ...collectionsData.state,
-        collections: [...collectionsData.state.collections, collection('pending-collection-1', 'Draft')],
+        collections: [
+          ...collectionsData.state.collections,
+          collection('pending-collection-1', 'Draft')
+        ],
         locallyCreatedIds: new Set(['pending-collection-1']),
         pendingIds: new Set(['pending-collection-1'])
       };

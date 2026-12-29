@@ -39,12 +39,14 @@ import PersonSchemaForm from '$lib/components/property-forms/person-schema-form.
 import { buildRelationshipsView } from '$lib/services/relationship-grouping';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode } from '../../helpers/builders';
 
-type PersonOverrides = Partial<Node> & Partial<Pick<PersonNode, 'firstName' | 'lastName' | 'email'>>;
+type PersonOverrides = Partial<Node> &
+  Partial<Pick<PersonNode, 'firstName' | 'lastName' | 'email'>>;
 
 /** A person node in wire shape: core fields top-level, `properties` extension-only. */
 function personNode(overrides: PersonOverrides = {}): Node {
-  return {
+  return buildNode({
     id: 'person-1',
     nodeType: 'person',
     content: '',
@@ -55,11 +57,11 @@ function personNode(overrides: PersonOverrides = {}): Node {
     properties: {},
     firstName: 'Alice',
     ...overrides
-  } as Node;
+  });
 }
 
 function existingMatch(overrides: PersonOverrides = {}): Node {
-  return {
+  return buildNode({
     id: 'person-existing',
     nodeType: 'person',
     content: '',
@@ -72,14 +74,16 @@ function existingMatch(overrides: PersonOverrides = {}): Node {
     lastName: 'Existing',
     email: 'bob@example.com',
     ...overrides
-  } as Node;
+  });
 }
 
 /** The person schema as getSchema returns it: email flagged `unique`, case-insensitive. */
-function personSchema(emailFlags: { unique?: boolean; uniqueCaseInsensitive?: boolean } = {
-  unique: true,
-  uniqueCaseInsensitive: true
-}) {
+function personSchema(
+  emailFlags: { unique?: boolean; uniqueCaseInsensitive?: boolean } = {
+    unique: true,
+    uniqueCaseInsensitive: true
+  }
+) {
   return {
     id: 'person',
     content: 'person',
@@ -187,7 +191,9 @@ describe('PersonSchemaForm — typed person fields', () => {
   it('populates first name, last name and email from the typed fields', () => {
     vi.mocked(sharedNodeStore.getNode).mockReturnValue(
       personNode({
-        firstName: 'Michael', lastName: 'Libio', email: 'm@example.com'
+        firstName: 'Michael',
+        lastName: 'Libio',
+        email: 'm@example.com'
       })
     );
     render(PersonSchemaForm, { props: { nodeId: 'person-1' } });
@@ -233,9 +239,7 @@ describe('PersonSchemaForm — adopt-existing suggestion', () => {
 
     await blurEmail('bob@example.com');
 
-    await waitFor(() =>
-      expect(screen.getByText(/already exists: Bob Existing/i)).toBeTruthy()
-    );
+    await waitFor(() => expect(screen.getByText(/already exists: Bob Existing/i)).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Use existing' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Keep as new' })).toBeTruthy();
   });
@@ -302,7 +306,12 @@ describe('PersonSchemaForm — adopt-existing suggestion', () => {
     await blurEmail('bob@example.com');
     await waitFor(() => expect(findDuplicateForSpy).toHaveBeenCalled());
 
-    expect(findDuplicateForSpy).toHaveBeenCalledWith('person', 'email', 'bob@example.com', 'person-1');
+    expect(findDuplicateForSpy).toHaveBeenCalledWith(
+      'person',
+      'email',
+      'bob@example.com',
+      'person-1'
+    );
   });
 
   it('never suggests the node adopt itself, even if the backend misbehaves', async () => {
@@ -489,7 +498,13 @@ describe('PersonSchemaForm — Relationships trigger gate', () => {
             edgeFields: null,
             description: null,
             related: [
-              { id: 'co-1', nodeType: 'company', title: 'Acme', contentPreview: '', edgeProperties: {} }
+              {
+                id: 'co-1',
+                nodeType: 'company',
+                title: 'Acme',
+                contentPreview: '',
+                edgeProperties: {}
+              }
             ],
             count: 1
           }
@@ -651,7 +666,8 @@ describe('PersonSchemaForm — client-side title preview (ADR-077)', () => {
 
     const seeded = personNode({
       title: 'Server Computed Title',
-      firstName: 'Server', lastName: 'Computed'
+      firstName: 'Server',
+      lastName: 'Computed'
     });
     sharedNodeStore.setNode(seeded, { type: 'database', reason: 'test-seed' }, true);
 
@@ -667,7 +683,8 @@ describe('PersonSchemaForm — client-side title preview (ADR-077)', () => {
 
     const seeded = personNode({
       title: 'Jane Doe',
-      firstName: 'Jane', lastName: 'Doe'
+      firstName: 'Jane',
+      lastName: 'Doe'
     });
     sharedNodeStore.setNode(seeded, { type: 'database', reason: 'test-seed' }, true);
 

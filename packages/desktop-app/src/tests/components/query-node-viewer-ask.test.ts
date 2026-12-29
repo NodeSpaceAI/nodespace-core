@@ -23,24 +23,19 @@ import QueryNodeViewer from '$lib/components/viewers/query-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
+import { buildNode } from '../helpers/builders';
 
 const QUERY_ID = 'saved-query-1';
 
-const savedQuery = {
-  lifecycleStatus: 'active',
+const savedQuery = buildNode({
   id: QUERY_ID,
   nodeType: 'query',
   content: 'Open tasks',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
-  properties: {},
-  mentions: [],
   targetType: 'task',
   filters: [],
   generatedBy: 'user',
   executionCount: 0
-} as unknown as Node;
+});
 
 describe('QueryNodeViewer — Ask', () => {
   beforeEach(() => {
@@ -93,7 +88,9 @@ describe('QueryNodeViewer — Ask', () => {
     const { getByRole } = render(QueryNodeViewer, {
       props: { nodeId: 'task', onNodeIdChange: () => {} }
     });
-    await waitFor(() => expect(getByRole('button', { name: 'Ask about Task type...' })).toBeTruthy());
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Ask about Task type...' })).toBeTruthy()
+    );
 
     await fireEvent.click(getByRole('button', { name: 'Ask about Task type...' }));
 

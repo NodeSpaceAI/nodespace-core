@@ -21,27 +21,18 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types/node';
+import { buildChatNode, buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'chat-with-message-children';
 const databaseSource = { type: 'database' as const, reason: 'test' };
 
 function seedChat(turnStatus: 'idle' | 'processing' = 'idle'): void {
   sharedNodeStore.setNode(
-    {
+    buildChatNode({
       id: CHAT_ID,
-      nodeType: 'ai-chat-native',
-      content: 'Chat',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {},
-      lifecycleStatus: 'active',
-      agent: 'nodespace',
-      provider: 'native',
       model: 'test-model',
-      turnStatus,
-      contextTokens: 0
-    } as unknown as Node,
+      turnStatus
+    }) as unknown as Node,
     databaseSource
   );
 }
@@ -55,7 +46,7 @@ function seedChild(
   order: number
 ): void {
   sharedNodeStore.setNode(
-    {
+    buildNode({
       id,
       nodeType,
       content,
@@ -66,7 +57,7 @@ function seedChild(
       lifecycleStatus: 'active',
       mentions: [],
       ...fields
-    } as unknown as Node,
+    }),
     databaseSource
   );
   structureTree.addInMemoryRelationship(CHAT_ID, id, order);

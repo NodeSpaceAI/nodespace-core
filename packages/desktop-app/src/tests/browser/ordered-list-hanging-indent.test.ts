@@ -19,6 +19,7 @@ import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 const VIEWED = '22222222-0000-4000-8000-000000000000';
 const LIST = '22222222-0000-4000-8000-00000000000a';
@@ -28,27 +29,27 @@ const LONG =
   'further lines can be measured against the first';
 
 function node(id: string, content: string, nodeType = 'text'): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
-    content,
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active',
-    mentions: []
-  } as unknown as Node;
+    content
+  });
 }
 
 async function mountList(content: string): Promise<HTMLElement> {
   sharedNodeStore.setNode(node(VIEWED, 'Viewed page'), { type: 'database', reason: 'seed' });
-  sharedNodeStore.setNode(node(LIST, content, 'ordered-list'), { type: 'database', reason: 'seed' });
+  sharedNodeStore.setNode(node(LIST, content, 'ordered-list'), {
+    type: 'database',
+    reason: 'seed'
+  });
   structureTree.__testOnly_addChild({ parentId: VIEWED, childId: LIST, order: 1 });
   const host = document.createElement('div');
   host.style.width = '320px';
   document.body.appendChild(host);
-  render(BaseNodeViewerInPane, { target: host, props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID } });
+  render(BaseNodeViewerInPane, {
+    target: host,
+    props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID }
+  });
   // The row is plain BaseNode until the ordered-list component has loaded
   await waitFor(() =>
     expect(

@@ -14,12 +14,13 @@ import RemoteToolConfirmationCard from '$lib/components/chat/remote-tool-confirm
 import type { AiChatMessageNode } from '$lib/types/ai-chat-node';
 import { confirmationDigest } from '$lib/utils/confirmation-card';
 import { ENABLE_DELAY_MS } from '$lib/components/chat/remote-tool-confirmation-card.svelte';
+import { buildNode } from '../helpers/builders';
 
 const SUMMARY = 'run `git`; credentials in the environment: TOKEN from keychain:tok';
 const ARGS = '{"q":"status"}';
 
 async function cardMessage(overrides: Partial<AiChatMessageNode> = {}): Promise<AiChatMessageNode> {
-  return {
+  return buildNode({
     id: 'card-1',
     nodeType: 'ai-chat-message',
     content: SUMMARY,
@@ -36,14 +37,17 @@ async function cardMessage(overrides: Partial<AiChatMessageNode> = {}): Promise<
     confirmationArguments: ARGS,
     confirmationCredentials: ['TOKEN from keychain:tok'],
     ...overrides
-  } as unknown as AiChatMessageNode;
+  }) as unknown as AiChatMessageNode;
 }
 
 function mount(message: AiChatMessageNode, onAnswer?: (...a: unknown[]) => Promise<boolean>) {
   return render(RemoteToolConfirmationCard, { props: { message, onAnswer } });
 }
 
-function choice(container: HTMLElement, which: 'allow' | 'deny'): HTMLElement & { disabled: boolean } {
+function choice(
+  container: HTMLElement,
+  which: 'allow' | 'deny'
+): HTMLElement & { disabled: boolean } {
   return container.querySelector(`[data-choice="${which}"]`) as HTMLElement & { disabled: boolean };
 }
 
@@ -249,7 +253,10 @@ describe('RemoteToolConfirmationCard (real browser)', () => {
     const { container, rerender } = mount(message, onAnswer);
     await vi.waitUntil(() => !choice(container, 'allow').disabled, { timeout: 3000 });
     await rerender({
-      message: { ...message, confirmationDigest: await confirmationDigest('another summary', ARGS) },
+      message: {
+        ...message,
+        confirmationDigest: await confirmationDigest('another summary', ARGS)
+      },
       onAnswer
     });
     await vi.waitUntil(() => container.textContent?.includes('cannot be answered'));
@@ -259,7 +266,9 @@ describe('RemoteToolConfirmationCard (real browser)', () => {
   });
 
   it('a card whose summary was changed after the daemon wrote it cannot be answered', async () => {
-    const message = await cardMessage({ content: 'run `rm`; credentials in the environment: TOKEN from keychain:tok' });
+    const message = await cardMessage({
+      content: 'run `rm`; credentials in the environment: TOKEN from keychain:tok'
+    });
     const onAnswer = vi.fn(async () => true);
     const { container } = mount(message, onAnswer);
     await vi.waitUntil(() => container.textContent?.includes('cannot be answered'));

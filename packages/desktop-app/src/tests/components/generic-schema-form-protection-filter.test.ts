@@ -29,6 +29,7 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
   return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
@@ -44,35 +45,29 @@ const SYSTEM_MARKER_FIELD = field({
 });
 
 const NAME_FIELD = field({ name: 'name', friendlyName: 'Name', type: 'text', protection: 'core' });
-const EMAIL_FIELD = field({ name: 'email', friendlyName: 'Email', type: 'text', protection: 'core' });
+const EMAIL_FIELD = field({
+  name: 'email',
+  friendlyName: 'Email',
+  type: 'text',
+  protection: 'core'
+});
 
 function schemaWith(fields: SchemaField[]): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'person-like',
     content: 'PersonLike',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields
-  };
+  });
 }
 
 function nodeWith(properties: Record<string, unknown>): Node {
-  return {
-    id: 'node-1',
+  return buildNode({
     nodeType: 'person-like',
     content: 'A node',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
     properties
-  } as Node;
+  });
 }
 
 let updateNodeSpy: ReturnType<typeof vi.fn>;

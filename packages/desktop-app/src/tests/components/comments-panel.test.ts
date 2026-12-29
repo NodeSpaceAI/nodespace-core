@@ -34,18 +34,17 @@ vi.mock('$lib/services/backend-adapter', () => ({
 
 import CommentsPanel from '$lib/components/comments/comments-panel.svelte';
 import { commentsStore } from '$lib/stores/comments.svelte';
+import { buildNode } from '../helpers/builders';
 
 function node(id: string, nodeType: string, content: string, version = 1): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content,
     version,
     createdAt: '2026-12-01T10:00:00Z',
-    modifiedAt: '2026-12-01T10:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active'
-  };
+    modifiedAt: '2026-12-01T10:00:00Z'
+  });
 }
 
 function thread(
@@ -175,9 +174,7 @@ describe('CommentsPanel', () => {
     await fireEvent.input(box, { target: { value: 'Why?' } });
     await fireEvent.click(getByRole('button', { name: 'Comment' }));
 
-    await waitFor(() =>
-      expect(mockCreateComment).toHaveBeenCalledWith('child', 'Why?', selection)
-    );
+    await waitFor(() => expect(mockCreateComment).toHaveBeenCalledWith('child', 'Why?', selection));
     await waitFor(() =>
       expect(commentsStore.panel('pane', 'root')).toEqual({
         targetId: 'child',
@@ -237,10 +234,7 @@ describe('CommentsPanel', () => {
 
   it('asks before deleting, says how many replies go, and deletes at the shown version', async () => {
     const { container, getByText, getByRole } = await openPanel([
-      thread('c1', 'root', 'Parent', [
-        node('r1', 'comment', 'One'),
-        node('r2', 'comment', 'Two')
-      ])
+      thread('c1', 'root', 'Parent', [node('r1', 'comment', 'One'), node('r2', 'comment', 'Two')])
     ]);
     mockDelete.mockResolvedValue({ id: 'c1', deletedCount: 3 });
 
@@ -322,7 +316,8 @@ describe('CommentsPanel', () => {
     const { container, getByText, queryByText } = await openPanel([
       thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')])
     ]);
-    const entry = (id: string) => container.querySelector(`[data-comment-id="${id}"]`) as HTMLElement;
+    const entry = (id: string) =>
+      container.querySelector(`[data-comment-id="${id}"]`) as HTMLElement;
     const readAgainLocked = async (locked: string[]) => {
       mockGetRootComments.mockResolvedValue([
         thread('c1', 'root', 'Mine', [node('r1', 'comment', 'Reply')], {}, locked)
@@ -395,7 +390,8 @@ describe('CommentThread markdown', () => {
     [
       'inline code',
       'Run `bun run test` here',
-      (el) => expect(el.querySelector('code.markdown-code-inline')?.textContent).toBe('bun run test')
+      (el) =>
+        expect(el.querySelector('code.markdown-code-inline')?.textContent).toBe('bun run test')
     ],
     [
       'bold',
@@ -451,9 +447,15 @@ describe('CommentThread markdown', () => {
       'Open the panel',
       'Read it'
     ]);
-    expect([...el.querySelectorAll('ul > li')].map((li) => li.textContent)).toEqual(['one a.ts', 'two']);
+    expect([...el.querySelectorAll('ul > li')].map((li) => li.textContent)).toEqual([
+      'one a.ts',
+      'two'
+    ]);
     expect(el.querySelector('ul code.markdown-code-inline')?.textContent).toBe('a.ts');
-    expect([...el.querySelectorAll(':scope > p')].map((p) => p.textContent)).toEqual(['Steps:', 'Notes:']);
+    expect([...el.querySelectorAll(':scope > p')].map((p) => p.textContent)).toEqual([
+      'Steps:',
+      'Notes:'
+    ]);
   });
 
   it('keeps a paragraph after a list and a blank line out of the list', async () => {
@@ -465,7 +467,8 @@ describe('CommentThread markdown', () => {
   });
 
   it('shows an HTML tag or a script in a comment as text and runs nothing', async () => {
-    const text = '<b>bold?</b> <script>window.__commentRan = true</script><img src=x onerror="window.__commentRan = true">';
+    const text =
+      '<b>bold?</b> <script>window.__commentRan = true</script><img src=x onerror="window.__commentRan = true">';
     const { container } = await openPanel([thread('c1', 'root', text)]);
     const el = body(container, 'c1');
 
@@ -493,7 +496,9 @@ describe('CommentThread markdown', () => {
   });
 
   it('keeps the line breaks of a comment, and a blank line as space between paragraphs', async () => {
-    const { container } = await openPanel([thread('c1', 'root', 'line one\nline two\n\nline four')]);
+    const { container } = await openPanel([
+      thread('c1', 'root', 'line one\nline two\n\nline four')
+    ]);
     const el = body(container, 'c1');
 
     // A line break is a <br> inside its paragraph; a blank line separates two

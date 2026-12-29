@@ -24,22 +24,15 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { buildRelationshipsView } from '$lib/services/relationship-grouping';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildSchemaNode } from '../helpers/builders';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'gadget',
-    content: 'Gadget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
-    fields: []
-  };
+    content: 'Gadget'
+  });
 }
 
 const groupsResult = (n: number, cardinality: 'one' | 'many' = 'many') =>

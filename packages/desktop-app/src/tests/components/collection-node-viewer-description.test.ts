@@ -22,9 +22,10 @@ import CollectionNodeViewer from '$lib/components/viewers/collection-node-viewer
 import { collectionService } from '$lib/services/collection-service';
 import type { CollectionNode } from '$lib/types';
 import { COLLECTION_ID, COLLECTION_NAME } from '../helpers/collection-viewer-mocks';
+import { buildNode } from '../helpers/builders';
 
 function collection(description?: string): CollectionNode {
-  return {
+  return buildNode({
     lifecycleStatus: 'active',
     id: COLLECTION_ID,
     nodeType: 'collection',
@@ -34,7 +35,7 @@ function collection(description?: string): CollectionNode {
     version: 1,
     properties: {},
     ...(description ? { description } : {})
-  };
+  });
 }
 
 describe('CollectionNodeViewer description', () => {

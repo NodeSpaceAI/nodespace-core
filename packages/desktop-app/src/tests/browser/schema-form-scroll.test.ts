@@ -28,7 +28,7 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
-import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 // Browser mode's setup does not register core plugins, and the viewer finds
 // the person form through its plugin.
@@ -40,18 +40,13 @@ const PERSON_ID = '0c6f1f0e-58c1-4d0c-9a53-3f0f8f1c2a77';
 
 function seedPerson(): void {
   sharedNodeStore.setNode(
-    {
+    buildNode({
       id: PERSON_ID,
       nodeType: 'person',
       content: '',
       title: 'Ada Lovelace',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: { person: { first_name: 'Ada', last_name: 'Lovelace' } },
-      lifecycleStatus: 'active',
-      mentions: []
-    } as unknown as Node,
+      properties: { person: { first_name: 'Ada', last_name: 'Lovelace' } }
+    }),
     { type: 'database', reason: 'seed' }
   );
 }

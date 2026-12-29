@@ -21,28 +21,22 @@ import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createInstancePlaceholder } from '$lib/services/schema-authoring';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
   return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
 }
 
-const schema: SchemaNode = {
+const schema: SchemaNode = buildSchemaNode({
   nodeType: 'schema' as const,
   lifecycleStatus: 'active' as const,
-  properties: {},
   id: 'widget',
   content: 'Widget',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
-  isCore: false,
-  schemaVersion: 1,
-  relationships: [],
   fields: [
     field({ name: 'description', friendlyName: 'Description', type: 'text', required: true }),
     field({ name: 'notes', friendlyName: 'Notes', type: 'text' })
   ]
-};
+});
 
 describe('GenericSchemaForm — unsaved placeholder', () => {
   beforeEach(() => {
@@ -85,17 +79,11 @@ describe('GenericSchemaForm — unsaved placeholder', () => {
 
   it('shows no markers for an ordinary saved node', async () => {
     sharedNodeStore.setNode(
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'saved-1',
         nodeType: 'widget',
-        content: '',
-        createdAt: '2026-01-01T00:00:00Z',
-        modifiedAt: '2026-01-01T00:00:00Z',
-        version: 1,
-        properties: {},
-        mentions: []
-      } as Node,
+        content: ''
+      }),
       { type: 'database', reason: 'test' }
     );
     render(GenericSchemaForm, { props: { nodeId: 'saved-1', schema, autoOpen: true } });

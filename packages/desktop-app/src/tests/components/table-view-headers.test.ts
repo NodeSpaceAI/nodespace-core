@@ -17,26 +17,21 @@ import { mockTauriCore } from '../helpers/mock-tauri-core';
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import TableView from '$lib/components/query/table-view.svelte';
+import { buildSchemaNode } from '../helpers/builders';
 
 function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
   return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
 }
 
 function schemaWith(fields: SchemaField[]): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'person',
     content: 'Person',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
     isCore: true,
-    schemaVersion: 1,
-    relationships: [],
     fields
-  };
+  });
 }
 
 afterEach(() => {

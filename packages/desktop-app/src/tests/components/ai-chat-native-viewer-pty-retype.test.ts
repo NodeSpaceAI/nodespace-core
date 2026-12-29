@@ -15,25 +15,15 @@ import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { agentStore } from '$lib/stores/agent-store.svelte';
 import type { Node } from '$lib/types/node';
+import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = 'native-chat-to-retype';
 
 function seedNativeChat(): void {
-  const node = {
+  const node = buildChatNode({
     id: CHAT_ID,
-    nodeType: 'ai-chat-native',
-    content: 'Chat',
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active',
-    agent: 'nodespace',
-    provider: 'native',
-    model: 'test-model',
-    turnStatus: 'idle',
-    contextTokens: 0
-  } as unknown as Node;
+    model: 'test-model'
+  }) as unknown as Node;
   sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 }
 

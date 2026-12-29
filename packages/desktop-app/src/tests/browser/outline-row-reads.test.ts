@@ -38,6 +38,7 @@ import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 if (!pluginRegistry.hasPlugin('text')) {
   registerCorePlugins(pluginRegistry);
@@ -48,17 +49,10 @@ const IDS = ['a', 'b', 'c'].map((c) => `22222222-0000-4000-8000-00000000000${c}`
 const [A, B, C] = IDS;
 
 function node(id: string, content: string): Node {
-  return {
+  return buildNode({
     id,
-    nodeType: 'text',
-    content,
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active',
-    mentions: []
-  } as unknown as Node;
+    content
+  });
 }
 
 const readsOf = (id: string) => reads.ids.filter((read) => read === id).length;
@@ -105,7 +99,10 @@ describe('outline rows depend on their own node only (browser mode)', () => {
     el.style.width = '640px';
     el.style.height = '800px';
     document.body.appendChild(el);
-    render(BaseNodeViewerInPane, { target: el, props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID } });
+    render(BaseNodeViewerInPane, {
+      target: el,
+      props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID }
+    });
     await waitFor(() => expect(el.querySelectorAll('.node-container')).toHaveLength(rows));
     return el;
   }
@@ -163,7 +160,10 @@ describe('outline rows depend on their own node only (browser mode)', () => {
 
     // NodeRow and the text node inside it read through the same RowNode, so an edit
     // evaluates the row's derived node once; a second RowNode would make it two.
-    expect(readsOf(A), 'a second RowNode reads the row: NodeRow and its node component share one').toBe(1);
+    expect(
+      readsOf(A),
+      'a second RowNode reads the row: NodeRow and its node component share one'
+    ).toBe(1);
   });
 
   it("editing a child's content does not re-derive its parent row's children", async () => {

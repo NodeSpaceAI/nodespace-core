@@ -30,6 +30,7 @@ import TaskSchemaForm from '$lib/components/property-forms/task-schema-form.svel
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { loadNodeRelationshipsView } from '$lib/services/relationship-viewer-service';
+import { buildNode, buildSchemaNode } from '../../helpers/builders';
 
 function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
   return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
@@ -44,32 +45,21 @@ const ADDRESS_FIELD = field({
 });
 
 function schemaWith(fields: SchemaField[], nodeType: string): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: `schema-${nodeType}`,
     content: nodeType,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields
-  };
+  });
 }
 
 function nodeWith(nodeType: string, properties: Record<string, unknown>): Node {
-  return {
-    id: 'node-1',
+  return buildNode({
     nodeType,
     content: 'A node',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
     properties
-  } as Node;
+  });
 }
 
 /** The `properties` bag of the single updateNode call under test. */
@@ -145,9 +135,7 @@ describe('TaskSchemaForm — nested values persist FLAT', () => {
     vi.spyOn(backendAdapter, 'getSchema').mockResolvedValue(
       schemaWith([ADDRESS_FIELD], 'task') as never
     );
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
-      nodeWith('task', { estimate: 3 })
-    );
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(nodeWith('task', { estimate: 3 }));
   });
 
   it('writes properties[<field>] and preserves sibling task fields', async () => {
@@ -200,23 +188,22 @@ describe('GenericSchemaForm — existing nested values', () => {
 
 describe('GenericSchemaForm — boolean fields', () => {
   beforeEach(() => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
-      nodeWith('invoice', { total: 10 })
-    );
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(nodeWith('invoice', { total: 10 }));
   });
 
   it('renders a checkbox for a boolean field', async () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith([field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })], 'invoice'),
+        schema: schemaWith(
+          [field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })],
+          'invoice'
+        ),
         autoOpen: true
       }
     });
 
-    const checkbox = (await waitFor(() =>
-      screen.getByLabelText('Paid')
-    )) as HTMLInputElement;
+    const checkbox = (await waitFor(() => screen.getByLabelText('Paid'))) as HTMLInputElement;
     expect(checkbox.type).toBe('checkbox');
     expect(checkbox.checked).toBe(false);
   });
@@ -225,7 +212,10 @@ describe('GenericSchemaForm — boolean fields', () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith([field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })], 'invoice'),
+        schema: schemaWith(
+          [field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })],
+          'invoice'
+        ),
         autoOpen: true
       }
     });
