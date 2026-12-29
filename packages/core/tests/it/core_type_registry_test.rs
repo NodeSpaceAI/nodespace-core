@@ -10,6 +10,7 @@ use nodespace_core::schema::{handle_create_schema, handle_update_schema};
 use nodespace_core::services::{
     CreateNodeParams, InsertPositionOwned, NodeService, NodeServiceError,
 };
+use nodespace_test_builders::TaskProps;
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -133,7 +134,7 @@ async fn a_subtype_of_task_is_validated_as_a_task() {
         .unwrap();
     let node = svc.get_node(&id).await.unwrap().unwrap();
     assert_eq!(node.node_type, "bug");
-    assert_eq!(node.properties["task"]["status"], "open");
+    assert_eq!(TaskProps::of(&node).status(), Some("open"));
     assert_eq!(node.properties["bug"]["severity"], "high");
 }
 
@@ -435,7 +436,7 @@ async fn a_custom_field_is_stored_under_its_bare_name_and_an_undeclared_key_is_r
     .await
     .expect("declared and bookkeeping keys are allowed");
     let node = svc.get_node(&id).await.unwrap().unwrap();
-    assert_eq!(node.properties["task"]["colour"], "red");
+    assert_eq!(TaskProps::of(&node).field("colour"), "red");
     assert_eq!(node.properties["_seed"]["tier"], "core");
 
     // Undeclared, and no spelling makes it declared.
@@ -526,7 +527,7 @@ async fn removing_a_custom_field_leaves_its_values_and_the_node_stays_writable()
     .unwrap();
 
     let node = svc.get_node(&id).await.unwrap().unwrap();
-    assert_eq!(node.properties["task"]["effort"], 3, "the value stays");
+    assert_eq!(TaskProps::of(&node).field("effort"), 3, "the value stays");
     svc.update_node(
         &id,
         node.version,
@@ -865,7 +866,8 @@ async fn a_leftover_in_an_ancestors_bucket_is_carried_back_by_a_flat_update() {
         .unwrap();
     let node = svc.get_node(&id).await.unwrap().unwrap();
     assert_eq!(
-        node.properties["task"]["effort"], 3,
+        TaskProps::of(&node).field("effort"),
+        3,
         "held in the ancestor's bucket"
     );
     handle_update_schema(
@@ -1491,7 +1493,7 @@ async fn a_typed_clients_generic_update_may_not_name_a_typed_core_field() {
         )
         .await
         .expect("a bare-key update of a core field is validated and written");
-    assert_eq!(updated.properties["task"]["status"], "done");
+    assert_eq!(TaskProps::of(&updated).status(), Some("done"));
     let error = message(
         svc.update_node(
             &task,

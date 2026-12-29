@@ -4788,6 +4788,7 @@ mod tests {
     };
     use nodespace_nlp_engine::EmbeddingService;
     use nodespace_test_builders::CreateNodeRequestBuilder;
+    use nodespace_test_builders::TaskProps;
     use std::sync::Arc;
     use tempfile::TempDir;
     use tokio::sync::watch;
@@ -5045,7 +5046,7 @@ mod tests {
         assert!(allowed.play_id.is_empty() && allowed.message.is_empty());
         let unchanged = svc.node_service.get_node(&blocker).await.unwrap().unwrap();
         assert_eq!(unchanged.version, allowed.version);
-        assert_eq!(unchanged.properties["task"]["status"], "open");
+        assert_eq!(TaskProps::of(&unchanged).status(), Some("open"));
     }
 
     /// A dry run holds to a version the caller names, as the write does, and
@@ -6259,7 +6260,7 @@ mod tests {
             refused.message()
         );
         let stored = svc.node_service.get_node(&node_id).await.unwrap().unwrap();
-        assert_eq!(stored.properties["task"]["status"], "open");
+        assert_eq!(TaskProps::of(&stored).status(), Some("open"));
 
         // The typed client's generic update still writes a custom field.
         declare_custom_field(&svc, "task", "store", "text").await;
@@ -6272,8 +6273,8 @@ mod tests {
             .await
             .expect("the flat update is validated by the shared pipeline");
         let stored = svc.node_service.get_node(&node_id).await.unwrap().unwrap();
-        assert_eq!(stored.properties["task"]["status"], "done");
-        assert_eq!(stored.properties["task"]["store"], "Costco");
+        assert_eq!(TaskProps::of(&stored).status(), Some("done"));
+        assert_eq!(TaskProps::of(&stored).field("store"), "Costco");
 
         // ...and is validated there: a value outside the vocabulary is refused.
         assert!(svc

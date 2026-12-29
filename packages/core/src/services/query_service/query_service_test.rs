@@ -13,6 +13,7 @@ mod tests {
         BoundSql, EnumRank, FilterOperator, FilterType, QueryDefinition, QueryFilter, QueryService,
         RelationshipPath, RelativeDate, ResolvedPath, SortConfig, SortDirection,
     };
+    use nodespace_test_builders::TaskProps;
     use nodespace_types::{HopDirection, ResolvedHop};
     use serde_json::json;
     use std::sync::Arc;
@@ -180,7 +181,7 @@ mod tests {
         assert!(
             results
                 .iter()
-                .all(|n| n.properties["task"]["status"] == "open"),
+                .all(|n| TaskProps::of(n).status() == Some("open")),
             "All results should have open status"
         );
     }
@@ -271,7 +272,7 @@ mod tests {
         assert_eq!(results.len(), 2, "Should return open and in_progress tasks");
         assert!(
             results.iter().all(|n| {
-                let status = n.properties["task"]["status"].as_str().unwrap();
+                let status = TaskProps::of(n).status().unwrap();
                 status == "open" || status == "in_progress"
             }),
             "All results should be open or in_progress"
@@ -584,8 +585,8 @@ mod tests {
             results[0].content, "High priority open task",
             "Should be the high priority open task"
         );
-        assert_eq!(results[0].properties["task"]["status"], "open");
-        assert_eq!(results[0].properties["task"]["priority"], "high");
+        assert_eq!(TaskProps::of(&results[0]).status(), Some("open"));
+        assert_eq!(TaskProps::of(&results[0]).priority(), Some("high"));
     }
 
     #[tokio::test]
@@ -1418,9 +1419,9 @@ mod tests {
         let results = query_service.execute(&query).await.unwrap();
         assert_eq!(results.len(), 3);
         // Sorted by status alphabetically: done, in_progress, open (namespaced properties)
-        assert_eq!(results[0].properties["task"]["status"], "done");
-        assert_eq!(results[1].properties["task"]["status"], "in_progress");
-        assert_eq!(results[2].properties["task"]["status"], "open");
+        assert_eq!(TaskProps::of(&results[0]).status(), Some("done"));
+        assert_eq!(TaskProps::of(&results[1]).status(), Some("in_progress"));
+        assert_eq!(TaskProps::of(&results[2]).status(), Some("open"));
     }
 
     #[tokio::test]
@@ -1966,7 +1967,7 @@ mod tests {
 
         assert_eq!(results.len(), 3);
         assert!(
-            results[0].properties["task"].get("priority").is_none(),
+            !TaskProps::of(&results[0]).has_field("priority"),
             "an absent priority sorts first ascending, matching SQL NULL ordering"
         );
         assert_eq!(priorities_of(&results[1..]), ["highest", "low"]);
@@ -2000,7 +2001,7 @@ mod tests {
 
         assert_eq!(results.len(), 2);
         assert!(
-            results[0].properties["task"].get("priority").is_none(),
+            !TaskProps::of(&results[0]).has_field("priority"),
             "SQL must rank an absent priority before the scale, not via ELSE: \
              got {:?}",
             priorities_of(&results)
@@ -2026,7 +2027,7 @@ mod tests {
         };
         let mut built = BoundSql::default();
         let sql = query_service.resolve_order_field(&sort, "task", "ASC", &mut built);
-        let field = "json_extract(properties, '$.task.status')";
+        let field = TaskProps::json_extract("status");
 
         for (position, value) in rank.values.iter().enumerate() {
             let placeholder = format!("?{}", position + 1);
@@ -2069,7 +2070,7 @@ mod tests {
         // value: the query service ranks nothing on a field's name.
         assert_eq!(
             order_field(&query_service, "status", "task", "ASC"),
-            "json_extract(properties, '$.task.status') ASC"
+            format!("{} ASC", TaskProps::json_extract("status"))
         );
         assert_eq!(
             order_field(&query_service, "created_at", "task", "DESC"),
@@ -2162,7 +2163,7 @@ mod tests {
                     .await
                     .unwrap()
                     .iter()
-                    .map(|n| n.properties["task"]["status"].as_str().unwrap().to_string())
+                    .map(|n| TaskProps::of(n).status().unwrap().to_string())
                     .collect::<Vec<_>>()
             }
         };
@@ -2213,9 +2214,9 @@ mod tests {
         let (query_service, _node_service, _temp) = create_test_services().await;
 
         for (field, expected) in [
-            ("status", "json_extract(properties, '$.task.status')"),
-            ("due_date", "json_extract(properties, '$.task.due_date')"),
-            ("priority", "json_extract(properties, '$.task.priority')"),
+            ("status", TaskProps::json_extract("status")),
+            ("due_date", TaskProps::json_extract("due_date")),
+            ("priority", TaskProps::json_extract("priority")),
         ] {
             assert_eq!(query_service.resolve_field(field, "task"), expected);
         }
@@ -2266,7 +2267,7 @@ mod tests {
             .build_property_filter(&filter, "task", &mut built)
             .unwrap();
         assert!(
-            sql.starts_with("json_extract(properties, '$.task.status')"),
+            sql.starts_with(&TaskProps::json_extract("status")),
             "build_property_filter output must start with the exact expression \
              idx_task_status is built on, or the index won't cover this filter: {sql}"
         );
@@ -2396,7 +2397,7 @@ mod tests {
         assert!(
             built
                 .sql
-                .contains("json_extract(properties, '$.task.due_date') >= ?"),
+                .contains(&format!("{} >= ?", TaskProps::json_extract("due_date"))),
             "{}",
             built.sql
         );
@@ -2668,7 +2669,7 @@ mod tests {
             where_clause.sql.contains("node_type = ?")
                 && where_clause
                     .sql
-                    .contains("json_extract(properties, '$.task.status') = ?"),
+                    .contains(&format!("{} = ?", TaskProps::json_extract("status"))),
             "WHERE clause should carry both the type and property conditions: {}",
             where_clause.sql
         );
@@ -2825,7 +2826,7 @@ mod tests {
         assert!(
             built
                 .sql
-                .contains("json_extract(properties, '$.task.status') = ?2"),
+                .contains(&format!("{} = ?2", TaskProps::json_extract("status"))),
             "the filter must compare against a placeholder: {}",
             built.sql
         );
@@ -3286,16 +3287,18 @@ mod tests {
 
         let built = query_service.build_query(&query, &[]).unwrap();
         assert!(
-            built.sql.contains(
-                "(json_extract(properties, '$.task.repository.url') IS NOT NULL) IS NOT TRUE"
-            ),
+            built.sql.contains(&format!(
+                "({} IS NOT NULL) IS NOT TRUE",
+                TaskProps::json_extract("repository.url")
+            )),
             "{}",
             built.sql
         );
         assert!(
-            built
-                .sql
-                .contains("ORDER BY json_extract(properties, '$.task.repository.url') ASC"),
+            built.sql.contains(&format!(
+                "ORDER BY {} ASC",
+                TaskProps::json_extract("repository.url")
+            )),
             "{}",
             built.sql
         );
@@ -3388,7 +3391,7 @@ mod tests {
     /// expression: every other filter keeps the one its index is built on.
     #[test]
     fn only_a_derived_attribute_name_changes_the_filter_expression() {
-        let stored = "json_extract(properties, '$.task.status')".to_string();
+        let stored = TaskProps::json_extract("status");
         assert_eq!(
             QueryService::derived_or_stored("status", stored.clone()),
             stored

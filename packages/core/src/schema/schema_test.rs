@@ -8,6 +8,7 @@ use super::*;
 use crate::db::SqliteStore;
 use crate::models::Node;
 use crate::services::NodeService;
+use nodespace_test_builders::TaskProps;
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -874,17 +875,18 @@ async fn test_update_schema_rename_fields_rejects_core_protected_field_and_prese
         .await
         .expect("get_node failed")
         .expect("node not found");
-    let task_props = node
-        .properties
-        .get("task")
-        .expect("task-namespaced properties should exist");
+    let task_props = TaskProps::of(&node);
+    assert!(
+        task_props.exists(),
+        "task-namespaced properties should exist"
+    );
     assert_eq!(
-        task_props.get("status").and_then(|v| v.as_str()),
+        task_props.status(),
         Some("open"),
         "status value must be untouched by a rejected rename"
     );
     assert!(
-        task_props.get("state").is_none(),
+        !task_props.has_field("state"),
         "no data should have been migrated to the rejected destination key"
     );
 }
@@ -2688,8 +2690,8 @@ async fn test_update_schema_renames_and_removes_a_custom_field() {
     assert!(stored.get_field("effort").is_none());
     // The rename moved the stored value to the new key (ADR-112, Neutral).
     let node = svc.get_node(&node_id).await.unwrap().unwrap();
-    assert_eq!(node.properties["task"]["effort_points"], 5);
-    assert!(node.properties["task"].get("effort").is_none());
+    assert_eq!(TaskProps::of(&node).field("effort_points"), 5);
+    assert!(!TaskProps::of(&node).has_field("effort"));
 
     handle_update_schema(
         &svc,

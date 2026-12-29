@@ -3216,6 +3216,7 @@ impl Default for NodeBehaviorRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::TaskProps;
     use serde_json::json;
 
     #[test]
@@ -3811,27 +3812,27 @@ mod tests {
 
         // Verify initial validation passes
         assert!(behavior.validate(&task_node).is_ok());
-        assert_eq!(task_node.properties["task"]["status"], "in_progress");
-        assert_eq!(task_node.properties["task"]["priority"], "high");
+        assert_eq!(TaskProps::of(&task_node).status(), Some("in_progress"));
+        assert_eq!(TaskProps::of(&task_node).priority(), Some("high"));
 
         // Convert to text node (simulate type conversion)
         task_node.node_type = "text".to_string();
 
         // Task properties should still exist in the properties JSON
         // (even though it's no longer a task node)
-        assert!(task_node.properties["task"].is_object());
-        assert_eq!(task_node.properties["task"]["status"], "in_progress");
-        assert_eq!(task_node.properties["task"]["priority"], "high");
-        assert_eq!(task_node.properties["task"]["due_date"], "2025-01-15");
+        assert!(TaskProps::of(&task_node).is_object());
+        assert_eq!(TaskProps::of(&task_node).status(), Some("in_progress"));
+        assert_eq!(TaskProps::of(&task_node).priority(), Some("high"));
+        assert_eq!(TaskProps::of(&task_node).due_date(), Some("2025-01-15"));
 
         // Convert back to task node
         task_node.node_type = "task".to_string();
 
         // Properties should still be there and validate correctly
         assert!(behavior.validate(&task_node).is_ok());
-        assert_eq!(task_node.properties["task"]["status"], "in_progress");
-        assert_eq!(task_node.properties["task"]["priority"], "high");
-        assert_eq!(task_node.properties["task"]["due_date"], "2025-01-15");
+        assert_eq!(TaskProps::of(&task_node).status(), Some("in_progress"));
+        assert_eq!(TaskProps::of(&task_node).priority(), Some("high"));
+        assert_eq!(TaskProps::of(&task_node).due_date(), Some("2025-01-15"));
 
         // This demonstrates the key benefit: properties survive type conversions
         // without data loss, enabling flexible node type changes in the UI

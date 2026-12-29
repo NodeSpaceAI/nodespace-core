@@ -1,14 +1,16 @@
-//! The ratchet: full struct literals of the core types, and raw inserts into
-//! the `node` table, in test code outside the builders. The count may only go
-//! down. A new literal in a test fails this test; migrating a literal to its
-//! builder lowers the count, and this test then fails until the recorded
-//! ceiling is lowered to match, so the gain cannot be spent again.
+//! The ratchet: full struct literals of the core types, raw inserts into the
+//! `node` table, raw reads of a stored task's properties bucket and SQL paths
+//! to a task field, in test code outside the builders. A count may not rise
+//! and may not fall without the recorded ceiling following it. A new literal,
+//! raw read or path in a test fails this test; migrating one to its builder or
+//! to `TaskProps` lowers the count, and this test then fails until the
+//! recorded ceiling is lowered to match, so the gain cannot be spent again.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::scan::{all_kinds, scan_tree, KINDS, RAW_INSERT_KIND};
+use crate::scan::{all_kinds, scan_tree, KINDS, RAW_INSERT_KIND, TASK_PATH_KIND, TASK_READ_KIND};
 
 fn ceiling_file() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("literal-ceiling.json")
@@ -31,6 +33,7 @@ fn builder_for(kind: &str) -> &'static str {
         "SchemaField" => "nodespace_test_builders::SchemaFieldBuilder",
         "SchemaNode" => "nodespace_test_builders::SchemaNodeBuilder",
         "TaskNode" => "nodespace_test_builders::TaskNodeBuilder",
+        "TaskPropertyRead" | "TaskJsonPath" => "nodespace_test_builders::TaskProps",
         _ => "nodespace_test_builders::RawNodeInsert",
     }
 }
@@ -67,7 +70,7 @@ fn every_kind_has_a_numeric_ceiling() {
 }
 
 #[test]
-fn full_literals_outside_the_builders_stay_at_the_ceiling() {
+fn literals_reads_and_paths_outside_the_builders_stay_at_the_ceiling() {
     let ceilings = read_ceilings();
     // This crate's own tests quote SQL and struct names as text to test the
     // scan itself; they are the scan's fixtures, not test code under the rule.
@@ -99,15 +102,15 @@ fn full_literals_outside_the_builders_stay_at_the_ceiling() {
         sites.sort();
         if found > ceiling {
             problems.push(format!(
-                "{kind}: {found} full literals in test code, ceiling {ceiling}. A test added one. \
-                 Build it with {} instead of spelling the type out. Files holding them:\n{}",
+                "{kind}: {found} sites in test code, ceiling {ceiling}. A test added one. \
+                 Use {} instead of spelling the type, the bucket key or the path out. Files holding them:\n{}",
                 builder_for(kind),
                 sites.join("\n")
             ));
         } else {
             problems.push(format!(
-                "{kind}: {found} full literals in test code, ceiling {ceiling}. Literals were \
-                 migrated to the builder: lower \"{kind}\" to {found} in \
+                "{kind}: {found} sites in test code, ceiling {ceiling}. Sites were \
+                 migrated to the builder or the accessor: lower \"{kind}\" to {found} in \
                  packages/test-builders/literal-ceiling.json so the gain holds."
             ));
         }
@@ -121,6 +124,8 @@ fn full_literals_outside_the_builders_stay_at_the_ceiling() {
 fn the_scan_and_the_ceiling_name_the_same_kinds() {
     let mut scanned: Vec<&str> = KINDS.iter().map(|(k, _)| *k).collect();
     scanned.push(RAW_INSERT_KIND);
+    scanned.push(TASK_READ_KIND);
+    scanned.push(TASK_PATH_KIND);
     scanned.sort_unstable();
     let mut recorded: Vec<String> = read_ceilings().keys().cloned().collect();
     recorded.sort();

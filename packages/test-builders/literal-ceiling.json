@@ -5,5 +5,7 @@
   "SchemaField": 7,
   "SchemaNode": 3,
   "TaskNode": 0,
-  "RawNodeInsert": 2
+  "RawNodeInsert": 2,
+  "TaskPropertyRead": 8,
+  "TaskJsonPath": 0
 }
