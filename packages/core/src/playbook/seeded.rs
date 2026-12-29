@@ -111,6 +111,54 @@ pub async fn reset_seeded_play_to_default(
     Ok(updated)
 }
 
+/// Switch a seeded Play on, once, for an app that embeds core and wants one
+/// of the Plays that ships switched off to start on.
+///
+/// The switch is an ordinary edit of the Play, made through the same update
+/// path a user's edit takes, so the user stays in control of it:
+///
+/// - It is made only for a Play nobody has edited. A seeded Play carries a
+///   marker that is set the first time its fields are edited, whoever edits
+///   them, and this edit sets it too. So a second call, a restart, a refresh
+///   of the shipped Plays and a sign-in all find an edited Play and leave it
+///   alone: a Play the user switched off stays off, and one switched on
+///   stays on (a refresh never replaces an edited Play).
+/// - A Play the user edited or switched off before the first call is left as
+///   it is, as is an archived one.
+///
+/// Returns `true` when this call switched the Play on, and `false` when it
+/// left the Play alone. A Play that does not exist, or is not a seeded Play,
+/// is an error.
+pub async fn switch_seeded_play_on_once(
+    node_service: &NodeService,
+    play_id: &str,
+) -> Result<bool, ResetSeededPlayError> {
+    let node = node_service
+        .get_node(play_id)
+        .await?
+        .ok_or_else(|| NodeServiceError::node_not_found(play_id))?;
+    let seed = node
+        .properties
+        .get("_seed")
+        .ok_or_else(|| ResetSeededPlayError::NotSeeded(play_id.to_string()))?;
+    let edited = seed
+        .get("config_modified")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if edited || !crate::governance::participates(&node) || PlayFields::enabled_in(&node.properties)
+    {
+        return Ok(false);
+    }
+    node_service
+        .update_node(
+            play_id,
+            node.version,
+            NodeUpdate::default().with_properties(serde_json::json!({ "enabled": true })),
+        )
+        .await?;
+    Ok(true)
+}
+
 /// Build the warning message surfaced when a seeded play carrying one or
 /// more invariant rules is edited or disabled — names the rule(s) and the
 /// concrete consequence rather than a generic "this play changed" notice.

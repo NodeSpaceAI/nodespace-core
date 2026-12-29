@@ -10,6 +10,7 @@ use nodespace_core::db::SqliteStore;
 use nodespace_core::extensions::{CurrentPerson, DataExtensions};
 use nodespace_core::models::{Node, NodeUpdate};
 use nodespace_core::playbook::core_plays::ISSUE_ASSIGNMENT_PLAY_ID;
+use nodespace_core::playbook::seeded::switch_seeded_play_on_once;
 use nodespace_core::playbook::PlaybookEngine;
 use nodespace_core::services::NodeService;
 use serde_json::{json, Value};
@@ -354,5 +355,219 @@ async fn switching_the_play_on_is_kept_across_restarts() -> Result<()> {
         .await?
         .expect("seeded");
     assert!(play_enabled(&play), "{:?}", play.properties);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Switching the Play on once, for an app that embeds core.
+// ---------------------------------------------------------------------------
+
+/// The switch a user makes: an ordinary edit of the Play.
+async fn user_sets_switch(service: &NodeService, on: bool) -> Result<()> {
+    let play = service
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await?
+        .expect("seeded");
+    service
+        .update_node(
+            ISSUE_ASSIGNMENT_PLAY_ID,
+            play.version,
+            NodeUpdate::default().with_properties(json!({ "enabled": on })),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn stored_play(service: &NodeService) -> Result<Node> {
+    Ok(service
+        .get_node(ISSUE_ASSIGNMENT_PLAY_ID)
+        .await?
+        .expect("seeded"))
+}
+
+/// A shipped change to the Play, as a later release would carry: the
+/// description changes, so the Play's shipped version changes with it.
+async fn refresh_with_a_shipped_change(service: &NodeService) -> Result<()> {
+    use nodespace_core::markdown::prepare_nodes_from_template;
+    use nodespace_core::playbook::core_plays::core_play_templates;
+    let mut template = core_play_templates()
+        .into_iter()
+        .find(|t| t.id == ISSUE_ASSIGNMENT_PLAY_ID)
+        .expect("a core play");
+    template.root_properties["description"] = json!("A description a later release ships.");
+    service
+        .seed_nodes_from_templates(vec![prepare_nodes_from_template(&template)?])
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_operation_switches_the_seeded_play_on() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    assert!(!play_enabled(&stored_play(&service).await?));
+
+    assert!(switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+
+    assert!(play_enabled(&stored_play(&service).await?));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_call_changes_nothing() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    assert!(switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+    let version = stored_play(&service).await?.version;
+
+    assert!(!switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+
+    assert_eq!(stored_play(&service).await?.version, version);
+    Ok(())
+}
+
+/// The user switches it off after the app switched it on: a later call, a
+/// restart and a shipped-change refresh all leave it off.
+#[tokio::test]
+async fn a_play_the_user_switched_off_stays_off() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    {
+        let service = open(dir.path(), &signed_in).await?;
+        assert!(switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+        user_sets_switch(&service, false).await?;
+
+        assert!(!switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+        assert!(!play_enabled(&stored_play(&service).await?));
+        refresh_with_a_shipped_change(&service).await?;
+        assert!(!play_enabled(&stored_play(&service).await?));
+    }
+
+    let reopened = open(dir.path(), &signed_in).await?;
+    assert!(!play_enabled(&stored_play(&reopened).await?));
+    assert!(!switch_seeded_play_on_once(&reopened, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+    assert!(!play_enabled(&stored_play(&reopened).await?));
+    Ok(())
+}
+
+/// A user who switched it off before the app ever called the operation is
+/// not overridden by the first call.
+#[tokio::test]
+async fn a_play_the_user_edited_before_the_first_call_is_left_alone() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    // The user opens the switch and closes it again: an edit either way.
+    user_sets_switch(&service, true).await?;
+    user_sets_switch(&service, false).await?;
+
+    assert!(!switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+
+    assert!(!play_enabled(&stored_play(&service).await?));
+    Ok(())
+}
+
+/// Once on through the operation, it stays on across restarts and across a
+/// shipped change to the Play, which would otherwise put the shipped switch
+/// back.
+#[tokio::test]
+async fn a_play_switched_on_stays_on_across_restarts_and_refreshes() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    {
+        let service = open(dir.path(), &signed_in).await?;
+        assert!(switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+        refresh_with_a_shipped_change(&service).await?;
+        assert!(play_enabled(&stored_play(&service).await?));
+    }
+
+    for _ in 0..2 {
+        let reopened = open(dir.path(), &signed_in).await?;
+        assert!(play_enabled(&stored_play(&reopened).await?));
+        assert!(!switch_seeded_play_on_once(&reopened, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_operation_refuses_a_node_that_is_not_a_seeded_play() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    let own = service
+        .create_node(Node::new("play".to_string(), "Mine".to_string(), json!({})))
+        .await?;
+
+    assert!(switch_seeded_play_on_once(&service, &own).await.is_err());
+    assert!(switch_seeded_play_on_once(&service, "no-such-play")
+        .await
+        .is_err());
+    Ok(())
+}
+
+/// The Play, switched on through the operation, does its work.
+#[tokio::test]
+async fn a_play_switched_on_through_the_operation_assigns_a_started_issue() -> Result<()> {
+    let h = Harness::new().await?;
+    assert!(switch_seeded_play_on_once(&h.service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let issue = h.issue().await?;
+
+    h.set_status(&issue, "in_progress").await?;
+
+    assert_eq!(
+        h.settled_assignees(&issue).await?,
+        [h.local_person().await?]
+    );
+    h.shutdown().await;
+    Ok(())
+}
+
+/// A Play the user archived is off for good: archiving does not edit its
+/// fields, so only the call itself can tell.
+#[tokio::test]
+async fn an_archived_play_is_not_switched_on() -> Result<()> {
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    let play = stored_play(&service).await?;
+    service
+        .update_node(
+            ISSUE_ASSIGNMENT_PLAY_ID,
+            play.version,
+            NodeUpdate::new()
+                .with_lifecycle_status(nodespace_core::governance::ARCHIVED.to_string()),
+        )
+        .await?;
+
+    assert!(!switch_seeded_play_on_once(&service, ISSUE_ASSIGNMENT_PLAY_ID).await?);
+
+    assert!(!play_enabled(&stored_play(&service).await?));
+    Ok(())
+}
+
+/// A seeded Play that already ships on is left untouched, not written as an
+/// edit: it would otherwise stop taking shipped changes for nothing.
+#[tokio::test]
+async fn a_seeded_play_that_is_already_on_is_not_written() -> Result<()> {
+    use nodespace_core::playbook::core_plays::ISSUE_PROJECT_PLAY_ID;
+    let dir = TempDir::new()?;
+    let signed_in = Arc::new(SignedIn(Mutex::new(None)));
+    let service = open(dir.path(), &signed_in).await?;
+    let before = service
+        .get_node(ISSUE_PROJECT_PLAY_ID)
+        .await?
+        .expect("seeded");
+
+    assert!(!switch_seeded_play_on_once(&service, ISSUE_PROJECT_PLAY_ID).await?);
+
+    let after = service
+        .get_node(ISSUE_PROJECT_PLAY_ID)
+        .await?
+        .expect("seeded");
+    assert_eq!(after.version, before.version);
+    assert_ne!(after.properties["_seed"]["config_modified"], json!(true));
     Ok(())
 }
