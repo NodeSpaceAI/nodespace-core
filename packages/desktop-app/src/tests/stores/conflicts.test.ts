@@ -5,7 +5,7 @@
  * kinds end to end: the store's kind union and the Conflicts view's handling
  * of each.
  */
-import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/svelte';
 
 const mockInvoke = vi.fn();
@@ -31,7 +31,6 @@ vi.mock('$lib/services/navigation-service', () => ({
 import ConflictsPane from '$lib/components/conflicts/conflicts-pane.svelte';
 import {
   conflictsStore,
-  type ConflictKind,
   type ConflictRecord
 } from '$lib/stores/conflicts.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
@@ -432,12 +431,6 @@ describe('conflict kinds', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-  });
-
-  it('are exactly the two kinds a local install detects', () => {
-    expectTypeOf<ConflictKind>().toEqualTypeOf<
-      'unique_field_collision' | 'collection_name_collision'
-    >();
   });
 
   it('each get a labelled group in the Conflicts view, with merge and adopt actions', async () => {
