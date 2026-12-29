@@ -679,24 +679,18 @@ fn fake_nodespace_on_path(dir: &std::path::Path) -> String {
 /// `uninstall` removes it. Every command points at a socket nothing listens
 /// on, so none of them may need the daemon.
 ///
-/// Skipped (not failed) when `packages/skill/dist/install.js` isn't built;
-/// the merge gate's skill-installer tier builds it first.
+/// Fails, naming the missing file, when `packages/skill/dist/install.js` isn't
+/// built; the merge gate's skill-installer tier builds it first.
 #[tokio::test]
 async fn mcp_install_status_uninstall_round_trip_needs_no_daemon() {
-    let dist_install = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("skill")
-        .join("dist")
-        .join("install.js");
-    if !dist_install.exists() {
-        eprintln!(
-            "SKIPPING mcp_install_status_uninstall_round_trip...: {} not built \
-             (run `bun run build` inside packages/skill, or `bun run build:skill` from the repo \
-             root, then re-run this test).",
-            dist_install.display()
-        );
-        return;
-    }
+    nodespace_test_prerequisites::require_built_file(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("skill")
+            .join("dist")
+            .join("install.js"),
+        "run `bun run build` inside packages/skill, or `bun run build:skill` from the repo root",
+    );
 
     let home = tempfile::tempdir().expect("tempdir");
     let sock = home.path().join("no-such-daemon.sock");

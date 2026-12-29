@@ -16,19 +16,15 @@
 use nodespace_nlp_engine::{ChatChunk, ChatConfig, ChatEngine, ChatMessage, Role};
 use std::sync::{Arc, Mutex};
 
+/// The chat model's path; the test fails with the reason when it is not on disk.
 fn model_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").expect("HOME must be set");
-    std::path::PathBuf::from(home).join(".nodespace/models/gemma-4-E4B-it-Q4_K_M.gguf")
+    nodespace_test_prerequisites::require_model_file("gemma-4-E4B-it-Q4_K_M.gguf")
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the Gemma 4 E4B GGUF; run explicitly with --ignored --nocapture"]
 async fn a_conversation_opened_by_the_assistant_renders_and_is_answered() {
     let path = model_path();
-    if !path.exists() {
-        eprintln!("SKIP: model not found at {}", path.display());
-        return;
-    }
 
     let service = ChatEngine::new(ChatConfig {
         // The window the engine requires; at Q8_0 it fits beside the weights

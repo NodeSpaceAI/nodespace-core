@@ -51,9 +51,16 @@ impl Env {
 
     async fn new() -> Result<Self> {
         let mut env = Self::without_model().await?;
-        let mut nlp = EmbeddingService::new(NlpConfig::default())?;
+        let config = NlpConfig::default();
+        // Without the model file `initialize` still succeeds, in a stub mode
+        // that returns zero vectors, so the file is checked first.
+        nodespace_test_prerequisites::require_ok(
+            "the nomic-embed-text-v1.5 embedding model",
+            config.resolve_model_path(),
+        );
+        let mut nlp = EmbeddingService::new(config)?;
         nlp.initialize()
-            .expect("embedding model should load from ~/.nodespace/models/");
+            .expect("the embedding model must load from ~/.nodespace/models/");
         let accessor: Arc<dyn NodeAccessor> = env.nodes.clone();
         let embeddings = NodeEmbeddingService::new(
             Arc::new(nlp),

@@ -1,0 +1,12 @@
+[package]
+name = "nodespace-test-prerequisites"
+version.workspace = true
+description = "Makes a test that needs a model on disk fail with a stated reason when the model is absent, instead of passing without running"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+tempfile = "3.0"

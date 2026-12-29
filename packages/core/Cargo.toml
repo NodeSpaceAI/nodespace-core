@@ -97,6 +97,8 @@ keyring = { version = "3", features = ["windows-native"] }
 libsql-sys = { version = "0.8", features = ["rusqlite"] }
 
 [dev-dependencies]
+# Fails a test that needs a model on disk, with the reason, when it is absent.
+nodespace-test-prerequisites = { workspace = true }
 # One builder per core type for tests (see that crate's docs).
 nodespace-test-builders = { workspace = true }
 nodespace-core = { path = ".", features = ["test-builders"] }

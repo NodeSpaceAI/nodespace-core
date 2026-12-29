@@ -13,22 +13,20 @@ mod integration_tests {
     // forces them to run one at a time so first-time backend init never races,
     // letting the whole binary run in parallel with other test binaries.
 
-    fn model_exists() -> bool {
-        let config = EmbeddingConfig::default();
-        config.resolve_model_path().is_ok()
+    /// Fails the test, with the product's own reason, when the embedding model
+    /// is not on disk.
+    fn require_model() {
+        nodespace_test_prerequisites::require_ok(
+            "the embedding model",
+            EmbeddingConfig::default().resolve_model_path(),
+        );
     }
 
     #[tokio::test]
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_service_initialization() {
-        if !model_exists() {
-            eprintln!(
-                "Skipping test: model not found. \
-                Run `bun run download:models` from the repo root to fetch the pinned nomic-embed-text-v1.5 GGUF model."
-            );
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -42,10 +40,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_single_embedding_generation() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -75,10 +70,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_asymmetric_embeddings() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -106,10 +98,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_cache_functionality() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -146,10 +135,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_semantic_similarity() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -187,10 +173,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_blob_roundtrip() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -222,10 +205,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_empty_text_handling() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -240,10 +220,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_long_text_handling() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -263,10 +240,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_device_info() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
@@ -286,10 +260,7 @@ mod integration_tests {
     #[serial]
     #[ignore = "requires the nomic-embed-vision GGUF model to be downloaded; run explicitly with --ignored"]
     async fn test_concurrent_requests() {
-        if !model_exists() {
-            eprintln!("Skipping test: model not found");
-            return;
-        }
+        require_model();
 
         let config = EmbeddingConfig::default();
         let mut service = EmbeddingService::new(config).unwrap();
