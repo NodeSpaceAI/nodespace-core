@@ -1422,20 +1422,44 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
     expect(result).toBe(false);
   });
 
-  it('outdentNode exercises validation and outdent logic', async () => {
-    // This test exercises the outdent code paths
-    // In test mode without backend, the operation may not fully complete
-    // but the validation and optimistic UI update code is still executed
+  it('outdentNode moves a nested node to sit after its parent under the grandparent', async () => {
+    const { backendAdapter } = await import('$lib/services/backend-adapter');
+    const { structureTree } = await import('$lib/stores/reactive-structure-tree.svelte');
+    const mk = (id: string): Node =>
+      buildNode({
+        id,
+        content: id,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      });
+    const [grandparent, parent, child] = [mk('gp'), mk('pa'), mk('ch')];
+    service.initializeNodes([grandparent, parent, child]);
+    const parents: Record<string, Node[]> = { ch: [parent], pa: [grandparent] };
+    const spies = [
+      vi.spyOn(_sharedNodeStore, 'getParentsForNode').mockImplementation((id) => parents[id] ?? []),
+      vi
+        .spyOn(_sharedNodeStore, 'getNodesForParent')
+        .mockImplementation((id) => (id === 'pa' ? [child] : id === 'gp' ? [parent] : []))
+    ];
+    vi.mocked(structureTree.getParent).mockImplementation((id) => (id === 'pa' ? 'gp' : null));
+    vi.mocked(backendAdapter.moveNode).mockClear();
+    vi.mocked(structureTree.moveInMemoryRelationship).mockClear();
 
-    const rootId = service.createNode('parent', 'Root');
-    const childId = service.createNode(rootId, 'Child');
+    try {
+      const result = await service.outdentNode('ch');
+      await waitForPendingMoveOperations();
 
-    // outdentNode will validate and attempt outdent
-    // Without backend support, node may appear as root (depth 0)
-    const result = await service.outdentNode(childId);
-
-    // outdentNode returns false for root nodes (which childId appears as in test mode)
-    expect(typeof result).toBe('boolean');
+      expect(result).toBe(true);
+      expect(structureTree.moveInMemoryRelationship).toHaveBeenCalledWith('pa', 'gp', 'ch');
+      const [movedId, , newParentId, position] = vi.mocked(backendAdapter.moveNode).mock.calls[0];
+      expect(movedId).toBe('ch');
+      expect(newParentId).toBe('gp');
+      expect(position).toEqual({ type: 'after', siblingId: 'pa' });
+      expect(events.hierarchyChanged).toHaveBeenCalled();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+      vi.mocked(structureTree.getParent).mockImplementation(() => null);
+    }
   });
 
   it('outdentNode transfers siblings below as children', async () => {
@@ -1715,44 +1739,6 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
     service.destroy();
   });
 
-  it('combineNodes exercises auto-expand logic for targets with collapsed children', () => {
-    // This test exercises the combineNodes auto-expand code path
-    // The actual expansion behavior depends on whether current node has children
-    // which requires backend support in production
-
-    const nodes: Node[] = [
-      buildNode({
-        id: 'target',
-        content: 'Target',
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString()
-      }),
-      buildNode({
-        id: 'current',
-        content: 'Current',
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString()
-      })
-    ];
-
-    service.initializeNodes(nodes);
-
-    // Collapse target
-    service.setExpanded('target', false);
-    const beforeExpanded = service.getUIState('target')?.expanded;
-
-    // Combine nodes (auto-expand logic is executed)
-    service.combineNodes('current', 'target');
-
-    // In test mode without children, expansion state may not change
-    // but the code path is exercised
-    const afterExpanded = service.getUIState('target')?.expanded;
-
-    // Verify the code path was executed (both before and after should be boolean)
-    expect(typeof beforeExpanded).toBe('boolean');
-    expect(typeof afterExpanded).toBe('boolean');
-  });
-
   describe('child promotion ordering and failure', () => {
     const mkNode = (id: string, content: string): Node =>
       buildNode({
@@ -1817,6 +1803,30 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
     >;
     const moveReply = (id: string): MoveReply =>
       ({ node: { ...mkNode(id, id), version: 2 }, placement: null }) as MoveReply;
+
+    it('expands a collapsed merge target that receives children so they are visible', async () => {
+      const { backendAdapter } = await import('$lib/services/backend-adapter');
+      await setupMerge(['kid']);
+      vi.mocked(backendAdapter.moveNode).mockResolvedValueOnce(moveReply('kid'));
+      service.setExpanded('target', false);
+      expect(service.getUIState('target')?.expanded).toBe(false);
+
+      service.combineNodes('current', 'target');
+      await waitForPendingMoveOperations();
+
+      expect(service.getUIState('target')?.expanded).toBe(true);
+    });
+
+    it('leaves a collapsed merge target collapsed when nothing is promoted into it', async () => {
+      await setupMerge([]);
+      service.setExpanded('target', false);
+
+      service.combineNodes('current', 'target');
+      await waitForPendingMoveOperations();
+
+      expect(service.findNode('target')?.content).toBe('TargetCurrent');
+      expect(service.getUIState('target')?.expanded).toBe(false);
+    });
 
     it('does not delete the merged node or its children when a child move fails', async () => {
       const { backendAdapter } = await import('$lib/services/backend-adapter');
