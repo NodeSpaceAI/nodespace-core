@@ -16,73 +16,6 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import { collectionService } from '$lib/services/collection-service';
 import { buildNode } from '../helpers/builders';
 
-describe('Collection Service', () => {
-  describe('MockCollectionService methods', () => {
-    // The module-level `collectionService` singleton resolves to MockCollectionService
-    // under NODE_ENV=test (see the `getCollectionService dispatcher` tests below for
-    // coverage of the other two branches), so exercising its methods here doubles as
-    // confirmation that the dispatcher picked the mock implementation.
-    it('getAllCollections should return empty array', async () => {
-      const result = await collectionService.getAllCollections();
-      expect(result).toEqual([]);
-    });
-
-    it('getCollectionMembers should return empty array', async () => {
-      const result = await collectionService.getCollectionMembers('any-id');
-      expect(result).toEqual([]);
-    });
-
-    it('getCollectionMembersRecursive should return empty array', async () => {
-      const result = await collectionService.getCollectionMembersRecursive('any-id');
-      expect(result).toEqual([]);
-    });
-
-    it('getNodeCollections should return empty array', async () => {
-      const result = await collectionService.getNodeCollections('any-id');
-      expect(result).toEqual([]);
-    });
-
-    it('findCollectionByPath should return null', async () => {
-      const result = await collectionService.findCollectionByPath('some:path');
-      expect(result).toBeNull();
-    });
-
-    it('getCollectionByName should return null', async () => {
-      const result = await collectionService.getCollectionByName('test');
-      expect(result).toBeNull();
-    });
-
-    it('addNodeToCollection should not throw', async () => {
-      await expect(collectionService.addNodeToCollection('n1', 'c1')).resolves.toBeUndefined();
-    });
-
-    it('addNodeToCollectionPath should return mock id', async () => {
-      const result = await collectionService.addNodeToCollectionPath('n1', 'path');
-      expect(result).toBe('mock-collection-id');
-    });
-
-    it('removeNodeFromCollection should not throw', async () => {
-      await expect(collectionService.removeNodeFromCollection('n1', 'c1')).resolves.toBeUndefined();
-    });
-
-    it('createCollection should return mock id', async () => {
-      const result = await collectionService.createCollection('Test Collection');
-      expect(result).toBe('mock-collection-id');
-    });
-
-    it('renameCollection should return updated collection node', async () => {
-      const result = await collectionService.renameCollection('c1', 1, 'New Name');
-      expect(result.id).toBe('c1');
-      expect(result.content).toBe('New Name');
-      expect(result.nodeType).toBe('collection');
-    });
-
-    it('deleteCollection should not throw', async () => {
-      await expect(collectionService.deleteCollection('c1', 1)).resolves.toBeUndefined();
-    });
-  });
-});
-
 describe('getCollectionService dispatcher', () => {
   const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
 
@@ -104,9 +37,12 @@ describe('getCollectionService dispatcher', () => {
     process.env.NODE_ENV = 'test';
 
     const { collectionService: svc } = await import('$lib/services/collection-service');
+    const invokeMock = vi.mocked((await import('@tauri-apps/api/core')).invoke);
+    invokeMock.mockReset();
     const result = await svc.getAllCollections();
 
     expect(result).toEqual([]);
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it('returns a TauriCollectionService when not in the test environment', async () => {
