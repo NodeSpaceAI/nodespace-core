@@ -3016,9 +3016,7 @@ mod tests {
     fn a_missing_installer_script_errors_with_the_not_found_message() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("dist").join("install.js");
-        let err = script_installer_at(missing)
-            .err()
-            .expect("a script that is not there is an error");
+        let err = script_installer_at(missing).expect_err("a script that is not there is an error");
         assert!(
             err.to_string().contains("Skill installer not found"),
             "{err}"
