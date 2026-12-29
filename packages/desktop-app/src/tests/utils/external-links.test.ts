@@ -8,6 +8,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+const { tauriOpenUrl } = vi.hoisted(() => ({ tauriOpenUrl: vi.fn() }));
+
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: tauriOpenUrl }));
+
 import {
   openUrl,
   isExternalUrl,
@@ -207,40 +211,44 @@ describe('External Links Utility - openUrl', () => {
   describe('Tauri mode', () => {
     beforeEach(() => {
       // Simulate Tauri environment
+      tauriOpenUrl.mockReset();
+      tauriOpenUrl.mockResolvedValue(undefined);
       globalThis.window = {
         __TAURI_INTERNALS__: {},
-        open: vi.fn(),
+        open: vi.fn()
       } as unknown as typeof globalThis.window;
     });
 
-    it('uses Tauri opener plugin', async () => {
-      const mockTauriOpenUrl = vi.fn().mockResolvedValue(undefined);
-
-      // Mock the Tauri plugin import
-      vi.doMock('@tauri-apps/plugin-opener', () => ({
-        openUrl: mockTauriOpenUrl,
-      }));
-
-      // Note: Due to dynamic import caching, this test may not work perfectly
-      // in all environments. The important thing is that the code path exists.
-      // In production, the Tauri plugin is correctly called.
-
-      // For this test, we verify the browser fallback works when Tauri import fails
+    it('hands the URL to the Tauri opener plugin and not to window.open', async () => {
       const mockOpen = vi.fn();
       globalThis.window = {
         __TAURI_INTERNALS__: {},
-        open: mockOpen,
+        open: mockOpen
       } as unknown as typeof globalThis.window;
 
-      try {
-        await openUrl('https://example.com');
-        // If Tauri plugin is available, it should be called
-        // If not, browser fallback should work
-      } catch {
-        // Import may fail in test environment, that's OK
-      }
+      await openUrl('https://example.com/page');
 
-      vi.doUnmock('@tauri-apps/plugin-opener');
+      expect(tauriOpenUrl).toHaveBeenCalledTimes(1);
+      expect(tauriOpenUrl).toHaveBeenCalledWith('https://example.com/page');
+      expect(mockOpen).not.toHaveBeenCalled();
+    });
+
+    it('opens a mailto link through the Tauri opener plugin', async () => {
+      await openUrl('mailto:someone@example.com');
+
+      expect(tauriOpenUrl).toHaveBeenCalledWith('mailto:someone@example.com');
+    });
+
+    it('rejects an invalid protocol without calling the opener plugin', async () => {
+      await expect(openUrl('file:///etc/passwd')).rejects.toThrow('Invalid URL protocol');
+
+      expect(tauriOpenUrl).not.toHaveBeenCalled();
+    });
+
+    it('propagates a failure of the opener plugin to the caller', async () => {
+      tauriOpenUrl.mockRejectedValueOnce(new Error('opener failed'));
+
+      await expect(openUrl('https://example.com')).rejects.toThrow('opener failed');
     });
   });
 });
