@@ -16,6 +16,7 @@ import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { commentsStore } from '$lib/stores/comments.svelte';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 const ROOT_ID = 'nav-comment-root';
 const CHILD_ID = 'nav-comment-child';
@@ -24,16 +25,11 @@ const REPLY_ID = 'nav-comment-reply';
 const databaseSource = { type: 'database' as const, reason: 'test' };
 
 function node(id: string, nodeType: string, content: string): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
-    content,
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active'
-  };
+    content
+  });
 }
 
 describe('following a link to a comment', () => {

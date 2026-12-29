@@ -30,17 +30,15 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS } from '../utils/test-constants';
+import { buildTaskNode } from '../helpers/builders';
 
 const makeTaskNode = (id: string, status: string, version = 1): Node =>
-  ({
+  buildTaskNode({
     id,
-    nodeType: 'task',
     content: '- [ ] seed task',
     createdAt: '2024-01-01T00:00:00.000Z',
     modifiedAt: '2024-01-01T00:00:00.000Z',
     version,
-    properties: {},
-    mentions: [],
     status
   }) as unknown as Node;
 
@@ -125,7 +123,7 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
 
   it(
     'shows the confirmed value again after an isolated non-OCC failure, by dropping ' +
-      'the failed write\'s patch',
+      "the failed write's patch",
     async () => {
       const nodeId = 'task-rollback-isolated-1';
       store.setNode(makeTaskNode(nodeId, 'open', 1), dbSource);

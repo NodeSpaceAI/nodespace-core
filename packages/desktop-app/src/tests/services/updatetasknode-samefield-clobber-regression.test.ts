@@ -39,6 +39,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS, CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & {
   status: string;
@@ -46,15 +47,12 @@ type TaskLikeNode = Node & {
 };
 
 const makeTaskNode = (id: string, status: string, priority: string, version = 1): TaskLikeNode =>
-  ({
+  buildTaskNode({
     id,
-    nodeType: 'task',
     content: '- [ ] seed task',
     createdAt: '2024-01-01T00:00:00.000Z',
     modifiedAt: '2024-01-01T00:00:00.000Z',
     version,
-    properties: {},
-    mentions: [],
     status,
     priority
   }) as unknown as TaskLikeNode;
@@ -100,9 +98,8 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
             // A's response reflects the server's view of A's OWN request:
             // status changed to 'in-progress' (A's edit). It does NOT know
             // about B's later 'done' change.
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
@@ -114,7 +111,7 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's own real (queued, promoted) persist attempt —
           // deliberately never resolves within this test. The assertion
@@ -174,9 +171,8 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
           updateCallCount++;
           if (updateCallCount === 1) {
             await new Promise((resolve) => setTimeout(resolve, 300));
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
@@ -188,13 +184,12 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's real persist, once promoted: succeeds normally,
           // reflecting the server's merged state (B's own final status).
-          return {
+          return buildTaskNode({
             lifecycleStatus: 'active' as const,
-            properties: {},
             id: nodeId,
             nodeType: 'task' as const,
             content: '- [ ] seed task',
@@ -206,7 +201,7 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
             dueDate: undefined,
             startedAt: undefined,
             completedAt: undefined
-          };
+          });
         }
       );
 
@@ -241,9 +236,8 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
             // Write A changes BOTH status and priority. status will race
             // with write B; priority will not.
             await new Promise((resolve) => setTimeout(resolve, 300));
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
@@ -255,7 +249,7 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           await new Promise(() => {
             /* never resolves */

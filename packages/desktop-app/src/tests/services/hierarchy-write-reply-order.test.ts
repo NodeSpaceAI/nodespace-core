@@ -21,18 +21,16 @@ import { focusManager } from '$lib/services/focus-manager.svelte';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { backendAdapter, type ChildPlacement } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function makeNode(id: string, version = 1): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content: `Content ${id}`,
     version,
-    properties: {},
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString()
-  };
+  });
 }
 
 describe("a hierarchy write's reply carries the store's order keys to its caller", () => {

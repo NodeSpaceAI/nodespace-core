@@ -13,21 +13,19 @@ vi.mock('$lib/services/backend-adapter', () => ({
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createSchemaInstance, shouldIntegrateInstance } from '$lib/services/schema-authoring';
 import { UNTITLED_CHAT_TITLE } from '$lib/utils/ai-chat-title';
+import { buildNode } from '../helpers/builders';
 
 const createNodeMock = vi.mocked(backendAdapter.createNode);
 const getNodeMock = vi.mocked(backendAdapter.getNode);
 
 function makeNode(id: string, nodeType: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType,
     content: '',
     createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {}
-  };
+    modifiedAt: '2026-01-01T00:00:00.000Z'
+  });
 }
 
 beforeEach(() => {
@@ -66,7 +64,7 @@ describe('createSchemaInstance', () => {
       // A remote tool's name must be an identifier: hyphenated, no spaces.
       ['tool-mcp', 'untitled-tool-mcp'],
       ['tool-rest', 'untitled-tool-rest'],
-      ['tool-cli', 'untitled-tool-cli'],
+      ['tool-cli', 'untitled-tool-cli']
     ];
     for (const [typeId, expected] of cases) {
       createNodeMock.mockClear();

@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { NodeExpansionCoordinator } from '$lib/services/node-expansion-coordinator';
 import { createReactiveNodeService } from '$lib/services/reactive-node-service.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 describe('NodeExpansionCoordinator', () => {
   beforeEach(() => {
@@ -387,15 +388,10 @@ function createMockReactiveNodeService() {
  * Create a mock Node for testing
  */
 function createMockNode(id: string, content: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content,
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 }

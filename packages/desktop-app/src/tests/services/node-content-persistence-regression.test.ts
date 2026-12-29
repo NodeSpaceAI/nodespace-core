@@ -10,18 +10,16 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, content: string, version = 1): Node => ({
-  lifecycleStatus: 'active',
-  id,
-  nodeType: 'text',
-  content,
-  createdAt: '2024-01-01T00:00:00.000Z',
-  modifiedAt: '2024-01-01T00:00:00.000Z',
-  version,
-  properties: {},
-  mentions: []
-});
+const makeNode = (id: string, content: string, version = 1): Node =>
+  buildNode({
+    id,
+    content,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    modifiedAt: '2024-01-01T00:00:00.000Z',
+    version
+  });
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -80,19 +78,21 @@ describe('Node content persistence regression', () => {
     const initialNode = makeNode(nodeId, 'Start', 1);
 
     let callCount = 0;
-    const updateSpy = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, _v, node) => {
-      callCount++;
-      return {
-        lifecycleStatus: 'active' as const,
-        id: nodeId,
-        nodeType: node.nodeType ?? 'text',
-        content: node.content ?? '',
-        createdAt: '2024-01-01T00:00:00.000Z',
-        modifiedAt: new Date().toISOString(),
-        version: 1 + callCount,
-        properties: node.properties ?? {}
-      };
-    });
+    const updateSpy = vi
+      .spyOn(backendAdapter, 'updateNode')
+      .mockImplementation(async (_id, _v, node) => {
+        callCount++;
+        return buildNode({
+          lifecycleStatus: 'active' as const,
+          id: nodeId,
+          nodeType: node.nodeType ?? 'text',
+          content: node.content ?? '',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: new Date().toISOString(),
+          version: 1 + callCount,
+          properties: node.properties ?? {}
+        });
+      });
 
     store.setNode(initialNode, dbSource);
 
@@ -174,7 +174,7 @@ describe('Node content persistence regression', () => {
     let updateCallCount = 0;
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, _v, node) => {
       updateCallCount++;
-      return {
+      return buildNode({
         lifecycleStatus: 'active' as const,
         id: nodeId,
         nodeType: node.nodeType ?? 'text',
@@ -183,7 +183,7 @@ describe('Node content persistence regression', () => {
         modifiedAt: new Date().toISOString(),
         version: 1 + updateCallCount,
         properties: node.properties ?? {}
-      };
+      });
     });
 
     store.setNode(initialNode, dbSource);

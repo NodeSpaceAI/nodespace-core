@@ -37,20 +37,18 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { UpdateNodeInput } from '../../lib/services/backend-adapter';
-import type { Node, TaskNode, TaskNodeUpdate } from '../../lib/types';
+import type { Node, TaskNodeUpdate } from '../../lib/types';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & { status: string };
 
 const makeTaskNode = (id: string, status: string, version = 1): TaskLikeNode =>
-  ({
+  buildTaskNode({
     id,
-    nodeType: 'task',
     content: '- [ ] seed task',
     createdAt: '2024-01-01T00:00:00.000Z',
     modifiedAt: '2024-01-01T00:00:00.000Z',
     version,
-    properties: {},
-    mentions: [],
     status
   }) as unknown as TaskLikeNode;
 
@@ -86,15 +84,14 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
 
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
       async (id: string, version: number, update: TaskNodeUpdate) => {
-        return {
+        return buildTaskNode({
           id,
-          nodeType: 'task',
           content: '- [ ] seed task',
           createdAt: '2024-01-01T00:00:00.000Z',
           modifiedAt: new Date().toISOString(),
           version: version + 1,
           status: update.status ?? 'open'
-        } as unknown as TaskNode;
+        });
       }
     );
 
@@ -126,22 +123,18 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
     // this file), never reaching `backendAdapter.updateNode` at all.
     const nodeId = 'reactivity-2';
     store.setNode(
-      {
+      buildNode({
         id: nodeId,
-        nodeType: 'text',
         content: 'hello',
         createdAt: '2024-01-01T00:00:00.000Z',
-        modifiedAt: '2024-01-01T00:00:00.000Z',
-        version: 1,
-        properties: {},
-        mentions: []
-      } as unknown as Node,
+        modifiedAt: '2024-01-01T00:00:00.000Z'
+      }),
       { type: 'database', reason: 'seed' }
     );
 
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
       async (id: string, version: number, update: UpdateNodeInput) => {
-        return {
+        return buildNode({
           id,
           nodeType: 'text',
           content: 'hello',
@@ -153,17 +146,12 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
           // win, not be silently overwritten by an echoed field.
           ...update,
           version: version + 1
-        } as unknown as Node;
+        });
       }
     );
 
     const beforeWrite = store.getNode(nodeId);
-    store.updateNode(
-      nodeId,
-      { properties: { color: 'red' } } as Partial<Node>,
-      viewerSource,
-      {}
-    );
+    store.updateNode(nodeId, { properties: { color: 'red' } } as Partial<Node>, viewerSource, {});
     const afterOptimistic = store.getNode(nodeId);
     expect(afterOptimistic).not.toBe(beforeWrite);
 

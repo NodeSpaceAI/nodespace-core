@@ -22,6 +22,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
 import type { AiChatNativeNode } from '../../lib/types/ai-chat-node';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildChatNode, buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'bf2c1788-76ff-4d79-9c6f-7755d13b0c21';
 
@@ -30,7 +31,7 @@ const viewerSource = { type: 'viewer' as const, viewerId: 'ai-chat-viewer' };
 
 /** An ai-chat node in the flat wire shape the daemon actually sends. */
 const makeChatNode = (overrides: Partial<AiChatNativeNode> = {}): Node =>
-  ({
+  buildChatNode({
     id: CHAT_ID,
     nodeType: 'ai-chat-native',
     content: '',
@@ -108,11 +109,7 @@ describe('ai-chat OCC conflict during an active turn', () => {
     );
 
     // The viewer's optimistic write that loses the race with the daemon.
-    store.updateNode(
-      CHAT_ID,
-      { properties: { turnStatus: 'processing' } },
-      viewerSource
-    );
+    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
 
     // Wait for the conflict payload to be hydrated rather than for a duration
     // assumed to cover debounce + rejection + hydration.
@@ -139,7 +136,7 @@ describe('ai-chat OCC conflict during an active turn', () => {
     // Defense in depth: even if a conflict payload reaches the client in the
     // raw storage shape, hydration must not strand the viewer with an
     // undefined top-level `turnStatus`.
-    const nestedPayload = {
+    const nestedPayload = buildNode({
       id: CHAT_ID,
       nodeType: 'ai-chat-native',
       content: '',
@@ -151,17 +148,13 @@ describe('ai-chat OCC conflict during an active turn', () => {
           turn_status: 'idle'
         }
       }
-    } as unknown as Node;
+    });
 
     vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
       makeVersionConflictError(nestedPayload)
     );
 
-    store.updateNode(
-      CHAT_ID,
-      { properties: { turnStatus: 'processing' } },
-      viewerSource
-    );
+    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
 
     // Wait for hydration to REPLACE the optimistic 'processing' value. Waiting
     // merely for turnStatus to be defined would return immediately — the
@@ -225,11 +218,7 @@ describe('ai-chat OCC conflict during an active turn', () => {
       makeVersionConflictError(completedTurn)
     );
 
-    store.updateNode(
-      CHAT_ID,
-      { properties: { turnStatus: 'processing' } },
-      viewerSource
-    );
+    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
 
     // Wait on the notification being surfaced — the behaviour under test.
     await vi.waitFor(

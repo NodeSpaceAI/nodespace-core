@@ -29,6 +29,7 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore - reconnect staleness', () => {
   let store: SharedNodeStore;
@@ -37,17 +38,15 @@ describe('SharedNodeStore - reconnect staleness', () => {
 
   // `content` stands in for what the node holds: the tests assert which copy of
   // the chat the store ends up with after a reconnect.
-  const makeChatNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'ai-chat-native',
-    content,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version,
-    properties: {},
-    mentions: []
-  });
+  const makeChatNode = (id: string, content: string, version = 1): Node =>
+    buildNode({
+      id,
+      nodeType: 'ai-chat-native',
+      content,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString(),
+      version
+    });
 
   beforeEach(() => {
     SharedNodeStore.resetInstance();

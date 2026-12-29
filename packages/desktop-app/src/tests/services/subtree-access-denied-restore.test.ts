@@ -18,6 +18,7 @@ import { getSubtreeAccessDeniedState } from '../../lib/services/subtree-access-d
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
 const NODE_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 
@@ -25,7 +26,7 @@ const dbSource = { type: 'database' as const, reason: 'test-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'test-viewer' };
 
 const makeNode = (overrides: Partial<Node> = {}): Node =>
-  ({
+  buildNode({
     id: NODE_ID,
     nodeType: 'text',
     content: 'about to be deleted',
@@ -34,7 +35,7 @@ const makeNode = (overrides: Partial<Node> = {}): Node =>
     version: 4,
     properties: {},
     ...overrides
-  }) as Node;
+  });
 
 const makeRefusalError = (inaccessibleCount: number) => ({
   message: `Delete refused: subtree contains ${inaccessibleCount} node(s) not accessible to the current actor`,
@@ -108,9 +109,7 @@ describe('deleteNode subtree-access-denied restore', () => {
   it('leaves the node deleted for a non-refusal backend error, and surfaces a write-failure notification', async () => {
     seedPersistedNode(store);
 
-    vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValueOnce(
-      new Error('network unreachable')
-    );
+    vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValueOnce(new Error('network unreachable'));
 
     store.deleteNode(NODE_ID, viewerSource);
 

@@ -18,9 +18,10 @@ import {
 } from '../../lib/services/node-ref-preview.svelte';
 import { sharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import type { Node } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 function makeNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     lifecycleStatus: 'active',
     id: 'node-1',
     nodeType: 'text',
@@ -31,7 +32,7 @@ function makeNode(overrides: Partial<Node> = {}): Node {
     properties: {},
     mentions: [],
     ...overrides
-  };
+  });
 }
 
 function anchor(href: string): HTMLElement {

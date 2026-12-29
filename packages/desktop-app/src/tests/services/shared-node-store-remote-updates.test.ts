@@ -16,21 +16,19 @@ import { conflictNotifications } from '../../lib/stores/conflict-notifications.s
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore — remote updates and pending edits', () => {
   let store: SharedNodeStore;
 
-  const makeNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version,
-    properties: {},
-    mentions: []
-  });
+  const makeNode = (id: string, content: string, version = 1): Node =>
+    buildNode({
+      id,
+      content,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString(),
+      version
+    });
 
   const viewerSource: UpdateSource = { type: 'viewer', viewerId: 'viewer-1' };
   const databaseSource: UpdateSource = { type: 'database', reason: 'domain-event' };
@@ -120,7 +118,10 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     });
 
     it('shows a remote change to a field the patch does not set, with no conflict', () => {
-      store.setNode({ ...makeNode('p3', 'initial', 1), properties: { a: 1, b: 1 } }, databaseSource);
+      store.setNode(
+        { ...makeNode('p3', 'initial', 1), properties: { a: 1, b: 1 } },
+        databaseSource
+      );
       store.updateNode('p3', { properties: { a: 2 } }, viewerSource);
 
       store.setNode(
@@ -163,7 +164,11 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
       store.updateNode('b2', { content: 'typing' }, viewerSource);
 
       store.batchSetNodes(
-        [makeNode('b1', 'one remote', 2), makeNode('b2', 'two remote', 2), makeNode('b3', 'new', 1)],
+        [
+          makeNode('b1', 'one remote', 2),
+          makeNode('b2', 'two remote', 2),
+          makeNode('b3', 'new', 1)
+        ],
         databaseSource
       );
 
@@ -192,7 +197,7 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
       store.setNode(makeNode(id, content, version), databaseSource);
     };
 
-    it('takes the daemon\'s current node into confirmed state and drops the failed write\'s patch', async () => {
+    it("takes the daemon's current node into confirmed state and drops the failed write's patch", async () => {
       seedPersisted('occ-1', 'server-old', 1);
       editWithDraft('occ-1');
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(

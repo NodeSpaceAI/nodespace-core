@@ -32,6 +32,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { collectionService } from '$lib/services/collection-service';
 import { createNodeInCollection, searchAddableNodes } from '$lib/services/collection-authoring';
+import { buildNode } from '../helpers/builders';
 
 const invokeMock = vi.mocked(invoke);
 const createNodeMock = vi.mocked(backendAdapter.createNode);
@@ -40,16 +41,13 @@ const addNodeToCollectionMock = vi.mocked(collectionService.addNodeToCollection)
 // Minimal Node builder (only the required fields; nodeType/id are what the
 // filter cares about).
 function makeNode(id: string, nodeType: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType,
     content: id,
     createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {}
-  };
+    modifiedAt: '2026-01-01T00:00:00.000Z'
+  });
 }
 
 beforeEach(() => {

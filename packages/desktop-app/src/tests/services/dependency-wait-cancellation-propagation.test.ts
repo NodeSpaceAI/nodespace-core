@@ -37,11 +37,16 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
-import { SimplePersistenceCoordinator, OperationCancelledError, DependencyFailedError } from '../../lib/services/persistence-coordinator';
+import {
+  SimplePersistenceCoordinator,
+  OperationCancelledError,
+  DependencyFailedError
+} from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
 describe('Dependency-wait cancellation propagation', () => {
   describe('SimplePersistenceCoordinator — coordinator-level mechanism', () => {
@@ -199,17 +204,14 @@ describe('Dependency-wait cancellation propagation', () => {
   describe('SharedNodeStore.updateNode() — end-to-end production call site', () => {
     let store: SharedNodeStore;
 
-    const makeNode = (id: string, content: string, version = 1): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content,
-      createdAt: '2024-01-01T00:00:00.000Z',
-      modifiedAt: '2024-01-01T00:00:00.000Z',
-      version,
-      properties: {},
-      mentions: []
-    });
+    const makeNode = (id: string, content: string, version = 1): Node =>
+      buildNode({
+        id,
+        content,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        modifiedAt: '2024-01-01T00:00:00.000Z',
+        version
+      });
 
     const dbSource = { type: 'database' as const, reason: 'initial-load' };
     const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -227,7 +229,7 @@ describe('Dependency-wait cancellation propagation', () => {
       vi.restoreAllMocks();
     });
 
-    it("does not silently swallow a dependent write when the write it depends on is cancelled — surfaces a failure instead", async () => {
+    it('does not silently swallow a dependent write when the write it depends on is cancelled — surfaces a failure instead', async () => {
       // Seed both nodes as persisted (setNode called twice, mirroring the
       // pattern used elsewhere in this suite — the UPDATE path is what
       // exercises PersistenceCoordinator.persist(), not CREATE).
@@ -247,12 +249,9 @@ describe('Dependency-wait cancellation propagation', () => {
       // B: depends on A, forced into immediate mode via a property change so
       // it starts synchronously and suspends in the dependency-wait loop on
       // A's still-pending write.
-      store.updateNode(
-        'node-b',
-        { content: 'b-edit', properties: {} },
-        viewerSource,
-        { persistenceDependencies: ['node-a'] }
-      );
+      store.updateNode('node-b', { content: 'b-edit', properties: {} }, viewerSource, {
+        persistenceDependencies: ['node-a']
+      });
 
       // A is superseded by a second edit BEFORE its debounce timer fires —
       // this is the natural, realistic path to cancelPending('node-a'):

@@ -5,9 +5,10 @@ import {
   promoteTypedFields
 } from '$lib/services/node-normalize';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 function makeNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     id: 'test-id',
     nodeType: 'text',
     content: 'test content',
@@ -15,7 +16,7 @@ function makeNode(overrides: Partial<Node> = {}): Node {
     createdAt: '2024-01-01T00:00:00Z',
     modifiedAt: '2024-01-01T00:00:00Z',
     ...overrides
-  } as Node;
+  });
 }
 
 describe('normalizeNodeData', () => {
@@ -81,7 +82,7 @@ describe('normalizeNodeData', () => {
 });
 
 describe('normalizeNodeData for the core subtypes of task and project', () => {
-  it('converts an issue to its own typed shape, never a task\'s', () => {
+  it("converts an issue to its own typed shape, never a task's", () => {
     const node = makeNode({ nodeType: 'issue' }) as unknown as Record<string, unknown>;
     node.status = 'ready_to_merge';
     node.pullRequest = { title: 'PR 7', url: 'https://example.com/pr/7' };
@@ -109,8 +110,8 @@ describe('normalizeNodeData for the core subtypes of task and project', () => {
 
 describe('mergeProperties', () => {
   it('merges one level and keeps sibling keys', () => {
-    const merged = mergeProperties({ 'x': 'keep', provider: 'native' }, { model: 'm1' });
-    expect(merged).toEqual({ 'x': 'keep', provider: 'native', model: 'm1' });
+    const merged = mergeProperties({ x: 'keep', provider: 'native' }, { model: 'm1' });
+    expect(merged).toEqual({ x: 'keep', provider: 'native', model: 'm1' });
   });
 
   it('treats a missing existing bag as empty', () => {
@@ -128,14 +129,14 @@ describe('promoteTypedFields', () => {
     expect('model' in promoted).toBe(false);
   });
 
-  it('promotes a PTY chat\'s session fields and not the native ones', () => {
+  it("promotes a PTY chat's session fields and not the native ones", () => {
     const changes = { session_status: 'ended', session_id: 's-1' };
     const promoted = promoteTypedFields('ai-chat-pty', changes, changes);
     expect(promoted).toEqual({ sessionStatus: 'ended', sessionId: 's-1' });
     expect(promoteTypedFields('ai-chat-native', changes, changes)).toEqual({});
   });
 
-  it('promotes an ACP chat\'s session fields and not the terminal ones', () => {
+  it("promotes an ACP chat's session fields and not the terminal ones", () => {
     const changes = { session_status: 'ended', session_id: 's-1', transcript: 'x' };
     expect(promoteTypedFields('ai-chat-acp', changes, changes)).toEqual({
       sessionStatus: 'ended',

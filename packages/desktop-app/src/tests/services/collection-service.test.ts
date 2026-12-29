@@ -14,6 +14,7 @@ import { mockTauriCore } from '../helpers/mock-tauri-core';
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import { collectionService } from '$lib/services/collection-service';
+import { buildNode } from '../helpers/builders';
 
 describe('Collection Service', () => {
   describe('MockCollectionService methods', () => {
@@ -167,7 +168,9 @@ describe('TauriCollectionService', () => {
 
     await svc.getCollectionMembersRecursive('c1');
 
-    expect(invokeMock).toHaveBeenCalledWith('get_collection_members_recursive', { collectionId: 'c1' });
+    expect(invokeMock).toHaveBeenCalledWith('get_collection_members_recursive', {
+      collectionId: 'c1'
+    });
   });
 
   it('getNodeCollections invokes get_node_collections with nodeId', async () => {
@@ -185,7 +188,9 @@ describe('TauriCollectionService', () => {
 
     await svc.findCollectionByPath('hr:policy');
 
-    expect(invokeMock).toHaveBeenCalledWith('find_collection_by_path', { collectionPath: 'hr:policy' });
+    expect(invokeMock).toHaveBeenCalledWith('find_collection_by_path', {
+      collectionPath: 'hr:policy'
+    });
   });
 
   it('getCollectionByName invokes get_collection_by_name with name', async () => {
@@ -203,7 +208,10 @@ describe('TauriCollectionService', () => {
 
     await svc.addNodeToCollection('n1', 'c1');
 
-    expect(invokeMock).toHaveBeenCalledWith('add_node_to_collection', { nodeId: 'n1', collectionId: 'c1' });
+    expect(invokeMock).toHaveBeenCalledWith('add_node_to_collection', {
+      nodeId: 'n1',
+      collectionId: 'c1'
+    });
   });
 
   it('addNodeToCollectionPath invokes add_node_to_collection_path with nodeId and collectionPath', async () => {
@@ -225,7 +233,10 @@ describe('TauriCollectionService', () => {
 
     await svc.removeNodeFromCollection('n1', 'c1');
 
-    expect(invokeMock).toHaveBeenCalledWith('remove_node_from_collection', { nodeId: 'n1', collectionId: 'c1' });
+    expect(invokeMock).toHaveBeenCalledWith('remove_node_from_collection', {
+      nodeId: 'n1',
+      collectionId: 'c1'
+    });
   });
 
   it('createCollection invokes create_collection with name and description', async () => {
@@ -243,15 +254,14 @@ describe('TauriCollectionService', () => {
 
   it('renameCollection invokes rename_collection with collectionId, version, newName', async () => {
     const { svc, invokeMock } = await loadTauriService();
-    const collectionNode = {
+    const collectionNode = buildNode({
       id: 'c1',
       nodeType: 'collection',
       content: 'New Name',
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString(),
-      version: 2,
-      properties: {}
-    };
+      version: 2
+    });
     invokeMock.mockResolvedValueOnce(collectionNode);
 
     const result = await svc.renameCollection('c1', 1, 'New Name');
@@ -270,6 +280,9 @@ describe('TauriCollectionService', () => {
 
     await svc.deleteCollection('c1', 1);
 
-    expect(invokeMock).toHaveBeenCalledWith('delete_collection', { collectionId: 'c1', version: 1 });
+    expect(invokeMock).toHaveBeenCalledWith('delete_collection', {
+      collectionId: 'c1',
+      version: 1
+    });
   });
 });

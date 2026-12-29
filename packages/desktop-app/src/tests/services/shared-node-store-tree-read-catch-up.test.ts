@@ -12,18 +12,16 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { structureTree } from '../../lib/stores/reactive-structure-tree.svelte';
 import { resetEventCatchUp, stampChange } from '../../lib/services/event-catch-up';
 import type { ChildTreeNode, Node, NodeWithChildren } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, version = 1, content = `content-${id}`): Node => ({
-  lifecycleStatus: 'active',
-  id,
-  nodeType: 'text',
-  content,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  modifiedAt: '2026-01-01T00:00:00.000Z',
-  version,
-  properties: {},
-  mentions: []
-});
+const makeNode = (id: string, version = 1, content = `content-${id}`): Node =>
+  buildNode({
+    id,
+    content,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    modifiedAt: '2026-01-01T00:00:00.000Z',
+    version
+  });
 
 const child = (node: Node, siblingOrder: number, children: ChildTreeNode[] = []) =>
   ({ ...node, siblingOrder, children }) as ChildTreeNode;
@@ -140,7 +138,9 @@ describe('SharedNodeStore tree read', () => {
 
     // A mention of the page written while this window missed the event.
     const mentions = vi.spyOn(backendAdapter, 'getMentioningContainers');
-    mentions.mockResolvedValue([{ id: 'elsewhere', title: 'Elsewhere', nodeType: 'text' }] as never);
+    mentions.mockResolvedValue([
+      { id: 'elsewhere', title: 'Elsewhere', nodeType: 'text' }
+    ] as never);
     await store.loadChildrenTree('page');
 
     expect(store.getNode('page')?.mentionedIn?.map((ref) => ref.id)).toEqual(['elsewhere']);

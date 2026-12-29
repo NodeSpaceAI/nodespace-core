@@ -14,21 +14,15 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type {
-  Node,
-  PersonNode,
-  PlayNode,
-  ProjectNode,
-  QueryNode,
-  TaskNode
-} from '../../lib/types';
+import type { Node, PersonNode, PlayNode, ProjectNode, QueryNode, TaskNode } from '../../lib/types';
 import { hasTypedUpdate, TYPED_CORE_FIELDS } from '../../lib/types/typed-core-fields';
+import { buildNode } from '../helpers/builders';
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
 function makeNode(id: string, nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content: '',
@@ -38,7 +32,7 @@ function makeNode(id: string, nodeType: string, typed: Record<string, unknown> =
     properties: {},
     mentions: [],
     ...typed
-  } as unknown as Node;
+  });
 }
 
 describe('updateTypedNode', () => {
@@ -60,10 +54,15 @@ describe('updateTypedNode', () => {
 
   it('applies a person update optimistically and sends it through updatePersonNode', async () => {
     store.setNode(makeNode('p1', 'person', { firstName: 'Ada' }), dbSource);
-    const spy = vi.spyOn(backendAdapter, 'updatePersonNode').mockImplementation(
-      async (id, version, update) =>
-        ({ ...makeNode(id, 'person', { firstName: 'Ada', ...update }), version: version + 1 }) as unknown as PersonNode
-    );
+    const spy = vi
+      .spyOn(backendAdapter, 'updatePersonNode')
+      .mockImplementation(
+        async (id, version, update) =>
+          ({
+            ...makeNode(id, 'person', { firstName: 'Ada', ...update }),
+            version: version + 1
+          }) as unknown as PersonNode
+      );
 
     store.updatePersonNode('p1', { lastName: 'Lovelace' }, viewerSource);
 
@@ -82,7 +81,7 @@ describe('updateTypedNode', () => {
     expect((store.getNode('p1') as unknown as PersonNode).email).toBeUndefined();
   });
 
-  it('carries a superseded write\'s fields in the write that replaced it', async () => {
+  it("carries a superseded write's fields in the write that replaced it", async () => {
     // Write A is in flight; B queues; C supersedes B in the coordinator's
     // single queued slot. B's field must still reach the backend — in C.
     store.setNode(makeNode('p1', 'person'), dbSource);
@@ -139,10 +138,15 @@ describe('updateNode routing for typed core types', () => {
 
   it('routes a typed project field (e.g. a Kanban move) to updateProjectNode', async () => {
     store.setNode(makeNode('pr1', 'project', { status: 'planning' }), dbSource);
-    const typedSpy = vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(
-      async (id, version, update) =>
-        ({ ...makeNode(id, 'project', { status: 'planning', ...update }), version: version + 1 }) as unknown as ProjectNode
-    );
+    const typedSpy = vi
+      .spyOn(backendAdapter, 'updateProjectNode')
+      .mockImplementation(
+        async (id, version, update) =>
+          ({
+            ...makeNode(id, 'project', { status: 'planning', ...update }),
+            version: version + 1
+          }) as unknown as ProjectNode
+      );
     const genericSpy = vi.spyOn(backendAdapter, 'updateNode');
 
     store.updateNode('pr1', { status: 'active' } as unknown as Partial<Node>, viewerSource);
@@ -184,17 +188,21 @@ describe('updateNode routing for typed core types', () => {
 
     store.updateSpecNode('sp1', { specStatus: 'approved' }, viewerSource);
 
-    await vi.waitFor(() => expect(typedSpy).toHaveBeenCalledWith('sp1', 1, { specStatus: 'approved' }));
+    await vi.waitFor(() =>
+      expect(typedSpy).toHaveBeenCalledWith('sp1', 1, { specStatus: 'approved' })
+    );
     expect(genericSpy).not.toHaveBeenCalled();
     expect((store.getNode('sp1') as unknown as { specStatus: string }).specStatus).toBe('approved');
   });
 
   it('routes a decision status change to its typed update', async () => {
     store.setNode(makeNode('dc1', 'decision', { decisionStatus: 'proposed' }), dbSource);
-    const decisionSpy = vi.spyOn(backendAdapter, 'updateDecisionNode').mockImplementation(
-      async (id, version, update) =>
-        ({ ...makeNode(id, 'decision', { ...update }), version: version + 1 }) as never
-    );
+    const decisionSpy = vi
+      .spyOn(backendAdapter, 'updateDecisionNode')
+      .mockImplementation(
+        async (id, version, update) =>
+          ({ ...makeNode(id, 'decision', { ...update }), version: version + 1 }) as never
+      );
 
     store.updateDecisionNode('dc1', { decisionStatus: 'accepted' }, viewerSource);
 
@@ -369,30 +377,41 @@ describe('updateNode routing for typed core types', () => {
       async (id, version) =>
         ({
           ...makeNode(id, 'task', { status: 'open' }),
-          properties: { 'store': 'Costco' },
+          properties: { store: 'Costco' },
           version: version + 1
         }) as Node
     );
     const typedSpy = vi.spyOn(backendAdapter, 'updateTaskNode');
 
-    store.updateNode('t1', { properties: { 'store': 'Costco' } }, viewerSource);
+    store.updateNode('t1', { properties: { store: 'Costco' } }, viewerSource);
 
     await vi.waitFor(() => expect(genericSpy).toHaveBeenCalledTimes(1));
-    expect(genericSpy.mock.calls[0][2]).toEqual({ properties: { 'store': 'Costco' } });
+    expect(genericSpy.mock.calls[0][2]).toEqual({ properties: { store: 'Costco' } });
     expect(typedSpy).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(store.getNode('t1')?.version).toBe(2));
   });
 
   it('splits a mixed write: typed fields to the typed update, content to the generic one', async () => {
     store.setNode(makeNode('pr1', 'project', { status: 'planning' }), dbSource);
-    const typedSpy = vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(
-      async (id, version, update) =>
-        ({ ...makeNode(id, 'project', { ...update }), version: version + 1 }) as unknown as ProjectNode
-    );
-    const genericSpy = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
-      async (id, version) =>
-        ({ ...makeNode(id, 'project', { status: 'active' }), content: 'Renamed', version: version + 1 }) as Node
-    );
+    const typedSpy = vi
+      .spyOn(backendAdapter, 'updateProjectNode')
+      .mockImplementation(
+        async (id, version, update) =>
+          ({
+            ...makeNode(id, 'project', { ...update }),
+            version: version + 1
+          }) as unknown as ProjectNode
+      );
+    const genericSpy = vi
+      .spyOn(backendAdapter, 'updateNode')
+      .mockImplementation(
+        async (id, version) =>
+          ({
+            ...makeNode(id, 'project', { status: 'active' }),
+            content: 'Renamed',
+            version: version + 1
+          }) as Node
+      );
     const onPersistSuccess = vi.fn();
 
     store.updateNode(
@@ -426,7 +445,10 @@ describe('updateNode routing for typed core types', () => {
           releaseFirst = resolve;
         });
       }
-      return { ...makeNode(id, 'person', { ...update }), version: version + 1 } as unknown as PersonNode;
+      return {
+        ...makeNode(id, 'person', { ...update }),
+        version: version + 1
+      } as unknown as PersonNode;
     });
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (id, version, update) => {
       calls.push(`generic:${JSON.stringify(update)}@v${version}`);
@@ -436,7 +458,7 @@ describe('updateNode routing for typed core types', () => {
     store.updatePersonNode('p1', { firstName: 'Grace' }, viewerSource);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     store.updatePersonNode('p1', { email: 'grace@example.com' }, viewerSource);
-    store.updateNode('p1', { properties: { 'team': 'Core' } }, viewerSource, {
+    store.updateNode('p1', { properties: { team: 'Core' } }, viewerSource, {
       persist: 'immediate'
     });
     releaseFirst();
@@ -460,15 +482,18 @@ describe('updateNode routing for typed core types', () => {
       order.push('create');
       return { id: 'pr1', placement: null };
     });
-    vi.spyOn(backendAdapter, 'getNode').mockImplementation(
-      async (id) => makeNode(id, 'project', { status: 'planning' })
+    vi.spyOn(backendAdapter, 'getNode').mockImplementation(async (id) =>
+      makeNode(id, 'project', { status: 'planning' })
     );
-    const typedSpy = vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(
-      async (id, version, update) => {
+    const typedSpy = vi
+      .spyOn(backendAdapter, 'updateProjectNode')
+      .mockImplementation(async (id, version, update) => {
         order.push(`typed:${JSON.stringify(update)}`);
-        return { ...makeNode(id, 'project', { ...update }), version: version + 1 } as unknown as ProjectNode;
-      }
-    );
+        return {
+          ...makeNode(id, 'project', { ...update }),
+          version: version + 1
+        } as unknown as ProjectNode;
+      });
     const onPersistSuccess = vi.fn();
 
     store.updateNode('pr1', { status: 'active' } as unknown as Partial<Node>, viewerSource, {
@@ -501,10 +526,15 @@ describe('updateNode routing for typed core types', () => {
       .spyOn(backendAdapter, 'createNode')
       .mockImplementation(async () => ({ id: 'pr2', placement: null }));
     vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(null);
-    const typedSpy = vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(
-      async (id, version, update) =>
-        ({ ...makeNode(id, 'project', { ...update }), version: version + 1 }) as unknown as ProjectNode
-    );
+    const typedSpy = vi
+      .spyOn(backendAdapter, 'updateProjectNode')
+      .mockImplementation(
+        async (id, version, update) =>
+          ({
+            ...makeNode(id, 'project', { ...update }),
+            version: version + 1
+          }) as unknown as ProjectNode
+      );
 
     store.updateNode('pr2', { status: 'active' } as unknown as Partial<Node>, viewerSource);
     store.updateNode('pr2', { content: 'Launch' }, viewerSource, { persist: 'immediate' });
@@ -533,7 +563,10 @@ describe('updateNode routing for typed core types', () => {
     });
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(async (id, version, update) => {
       calls.push(`typed:${JSON.stringify(update)}@v${version}`);
-      return { ...makeNode(id, 'task', { ...update }), version: version + 1 } as unknown as TaskNode;
+      return {
+        ...makeNode(id, 'task', { ...update }),
+        version: version + 1
+      } as unknown as TaskNode;
     });
 
     store.updateNode('t1', { content: 'Buy milk' }, viewerSource); // debounced
@@ -550,19 +583,26 @@ describe('updateNode routing for typed core types', () => {
     store.setNode(makeNode('pr1', 'project', { status: 'planning' }), dbSource);
     let releaseFirst!: () => void;
     let typedCalls = 0;
-    vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(async (id, version, update) => {
-      typedCalls++;
-      if (typedCalls === 1) {
-        await new Promise<void>((resolve) => {
-          releaseFirst = resolve;
-        });
-        return { ...makeNode(id, 'project', { ...update }), version: version + 1 } as unknown as ProjectNode;
+    vi.spyOn(backendAdapter, 'updateProjectNode').mockImplementation(
+      async (id, version, update) => {
+        typedCalls++;
+        if (typedCalls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          return {
+            ...makeNode(id, 'project', { ...update }),
+            version: version + 1
+          } as unknown as ProjectNode;
+        }
+        throw new Error('daemon offline');
       }
-      throw new Error('daemon offline');
-    });
-    const genericSpy = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
-      async (id, version) => ({ ...makeNode(id, 'project'), version: version + 1 }) as Node
     );
+    const genericSpy = vi
+      .spyOn(backendAdapter, 'updateNode')
+      .mockImplementation(
+        async (id, version) => ({ ...makeNode(id, 'project'), version: version + 1 }) as Node
+      );
     const typedError = vi.fn();
     const genericError = vi.fn();
 
@@ -571,16 +611,14 @@ describe('updateNode routing for typed core types', () => {
     store.updateNode('pr1', { priority: 'high' } as unknown as Partial<Node>, viewerSource, {
       onPersistError: typedError
     });
-    store.updateNode(
-      'pr1',
-      { properties: { 'budget': 5 } },
-      viewerSource,
-      { persist: 'immediate', onPersistError: genericError }
-    );
+    store.updateNode('pr1', { properties: { budget: 5 } }, viewerSource, {
+      persist: 'immediate',
+      onPersistError: genericError
+    });
     releaseFirst();
 
     await vi.waitFor(() => expect(genericSpy).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(genericSpy.mock.calls[0][2]).toEqual({ properties: { 'budget': 5 } });
+    expect(genericSpy.mock.calls[0][2]).toEqual({ properties: { budget: 5 } });
     await vi.waitFor(() => expect(typedError).toHaveBeenCalledTimes(1));
     expect(genericError).not.toHaveBeenCalled();
   });

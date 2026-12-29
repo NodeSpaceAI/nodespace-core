@@ -7,6 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { createMentionTargetNode } from '$lib/services/mention-node-service';
+import { buildNode } from '../helpers/builders';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -23,7 +24,9 @@ describe('createMentionTargetNode', () => {
       expect.objectContaining({ id, content: 'Fresh idea', nodeType: 'text' })
     );
     expect(ensureSpy).toHaveBeenCalledWith(id);
-    expect(createSpy.mock.invocationCallOrder[0]).toBeLessThan(ensureSpy.mock.invocationCallOrder[0]);
+    expect(createSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      ensureSpy.mock.invocationCallOrder[0]
+    );
   });
 
   it('does not touch the store when the backend create fails', async () => {
@@ -43,16 +46,13 @@ describe('createMentionTargetNode', () => {
 
   it('populates the real store from the backend read', async () => {
     vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: 'x', placement: null });
-    vi.spyOn(backendAdapter, 'getNode').mockImplementation(async (id: string) => ({
-      lifecycleStatus: 'active' as const,
-      id,
-      nodeType: 'text',
-      content: 'Fresh',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {}
-    }));
+    vi.spyOn(backendAdapter, 'getNode').mockImplementation(async (id: string) =>
+      buildNode({
+        lifecycleStatus: 'active' as const,
+        id,
+        content: 'Fresh'
+      })
+    );
 
     const id = await createMentionTargetNode('Fresh');
     expect(sharedNodeStore.getNode(id)?.content).toBe('Fresh');

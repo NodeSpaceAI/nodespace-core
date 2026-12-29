@@ -12,12 +12,13 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { SkillComparison } from '../../lib/services/adapter-core';
 import { skillComparisons } from '../../lib/stores/skill-comparisons.svelte';
 import type { Node, SkillNode } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
 function makeNode(id: string, nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content: 'Expense reports',
@@ -27,7 +28,7 @@ function makeNode(id: string, nodeType: string, typed: Record<string, unknown> =
     properties: {},
     mentions: [],
     ...typed
-  } as unknown as Node;
+  });
 }
 
 const comparison: SkillComparison = {
@@ -72,7 +73,9 @@ describe('saving a skill asks for its closest skills', () => {
     await vi.waitFor(() => expect(comparing).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(comparing).toHaveBeenCalledWith('s1', 1, { content: 'Exp' });
     expect(plain).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
+    await vi.waitFor(() =>
+      expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison)
+    );
     // The toast names the skill as the save wrote it.
     expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.skillName).toBe('Exp');
   });
@@ -109,7 +112,9 @@ describe('saving a skill asks for its closest skills', () => {
 
     await vi.waitFor(() => expect(typed).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(typed).toHaveBeenCalledWith('s1', 1, { useFor: 'Fil' }, true);
-    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
+    await vi.waitFor(() =>
+      expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison)
+    );
   });
 
   it('sends a change to the tools at once and does not ask', async () => {
@@ -130,12 +135,10 @@ describe('saving a skill asks for its closest skills', () => {
   it('keeps the list a later save without a comparison returns, until it is dismissed', async () => {
     store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
     skillComparisons.record('s1', 'Expense reports', comparison);
-    vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(
-      async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
-        skillComparison: null
-      })
-    );
+    vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(async (id, version, update) => ({
+      node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+      skillComparison: null
+    }));
 
     store.updateSkillNode('s1', { maxIterations: 3 }, viewerSource);
     await vi.waitFor(() => expect(store.getNode('s1')?.version).toBe(2));

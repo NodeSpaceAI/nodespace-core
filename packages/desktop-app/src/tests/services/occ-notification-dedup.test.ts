@@ -50,7 +50,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
-import { buildTaskNode } from '../helpers/builders';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 describe('SharedNodeStore — OCC notification dedup preserves error shape', () => {
   let store: SharedNodeStore;
@@ -68,17 +68,14 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
   // UPDATE branch at all.
   const mcpSource: UpdateSource = { type: 'mcp-server', serverId: 'test-mcp' };
 
-  const makeNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    properties: {},
-    mentions: []
-  });
+  const makeNode = (id: string, content: string, version = 1): Node =>
+    buildNode({
+      id,
+      content,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z',
+      version
+    });
 
   const makeTaskNode = (id: string, status: string, version = 1): Node =>
     buildTaskNode({
@@ -127,9 +124,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       // resyncNodeFromServer, not the direct-hydration branch, but the
       // notification-dedup bug is in the shared outer catch, not either
       // hydration branch.
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
-      );
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
       vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('u-occ-1', 'server-fresh', 2));
 
       store.updateNode('u-occ-1', { content: 'user-edit', properties: {} }, viewerSource);
@@ -168,9 +163,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
       store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
 
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
-      );
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
 
       store.setNode(makeNode('s-occ-1', 'external-edit', 1), mcpSource);
       await new Promise((resolve) => setTimeout(resolve, 100));

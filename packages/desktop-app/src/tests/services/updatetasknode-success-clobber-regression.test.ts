@@ -42,6 +42,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & {
   status: string;
@@ -52,15 +53,12 @@ type TaskLikeNode = Node & {
 };
 
 const makeTaskNode = (id: string, status: string, priority: string, version = 1): TaskLikeNode =>
-  ({
+  buildTaskNode({
     id,
-    nodeType: 'task',
     content: '- [ ] seed task',
     createdAt: '2024-01-01T00:00:00.000Z',
     modifiedAt: '2024-01-01T00:00:00.000Z',
     version,
-    properties: {},
-    mentions: [],
     status,
     priority
   }) as unknown as TaskLikeNode;
@@ -87,7 +85,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
 
   it(
     "does not let write A's successful RPC response clobber write B's " +
-      "still-in-flight optimistic field for a DIFFERENT field via shared-" +
+      'still-in-flight optimistic field for a DIFFERENT field via shared-' +
       'reference Object.assign',
     async () => {
       const nodeId = 'success-clobber-1';
@@ -106,21 +104,19 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
             // A's response reflects the server's view of A's OWN request:
             // priority changed to 'high' (A's edit), status still 'open'
             // (A never touched it — this is the field B is about to change).
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
               createdAt: '2024-01-01T00:00:00.000Z',
               modifiedAt: new Date().toISOString(),
               version: version + 1,
-              status: 'open',
               priority: 'high',
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's own real (queued, promoted) persist attempt —
           // deliberately never resolves within this test. The assertion
@@ -169,7 +165,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
   );
 
   it(
-    'still converges to both writes\' correct fields once B\'s own real ' +
+    "still converges to both writes' correct fields once B's own real " +
       'persist attempt completes (regression check: the fix does not break ' +
       'normal eventual consistency)',
     async () => {
@@ -182,28 +178,25 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
           updateCallCount++;
           if (updateCallCount === 1) {
             await new Promise((resolve) => setTimeout(resolve, 300));
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
               createdAt: '2024-01-01T00:00:00.000Z',
               modifiedAt: new Date().toISOString(),
               version: version + 1,
-              status: 'open',
               priority: 'high',
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's real persist, once promoted: succeeds normally,
           // reflecting the server's merged state (A's priority + B's own
           // status change).
-          return {
+          return buildTaskNode({
             lifecycleStatus: 'active' as const,
-            properties: {},
             id: nodeId,
             nodeType: 'task' as const,
             content: '- [ ] seed task',
@@ -215,7 +208,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
             dueDate: undefined,
             startedAt: undefined,
             completedAt: undefined
-          };
+          });
         }
       );
 

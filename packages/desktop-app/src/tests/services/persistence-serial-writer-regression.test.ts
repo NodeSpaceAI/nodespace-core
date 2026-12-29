@@ -15,18 +15,16 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS, PERSISTENCE_DEBOUNCE_MS } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, content: string, version = 1): Node => ({
-  lifecycleStatus: 'active',
-  id,
-  nodeType: 'text',
-  content,
-  createdAt: '2024-01-01T00:00:00.000Z',
-  modifiedAt: '2024-01-01T00:00:00.000Z',
-  version,
-  properties: {},
-  mentions: []
-});
+const makeNode = (id: string, content: string, version = 1): Node =>
+  buildNode({
+    id,
+    content,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    modifiedAt: '2024-01-01T00:00:00.000Z',
+    version
+  });
 
 // Own timeout of the hang regression test below; its flush is given a longer
 // one so that a hang surfaces as this timeout firing.
@@ -59,21 +57,20 @@ describe('Persistence serial writer regression', () => {
     // Each RPC takes a tick to resolve, simulating an in-flight round-trip.
     // This latency must STAY: it is what keeps the first write observably
     // executing while the keystroke burst below is submitted.
-    const updateSpy = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, version, node) => {
-      callCount++;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return {
-        lifecycleStatus: 'active' as const,
-        id: nodeId,
-        nodeType: 'text',
-        content: String(node.content ?? ''),
-        createdAt: '2024-01-01T00:00:00.000Z',
-        modifiedAt: new Date().toISOString(),
-        version: version + 1,
-        properties: {},
-        mentions: []
-      };
-    });
+    const updateSpy = vi
+      .spyOn(backendAdapter, 'updateNode')
+      .mockImplementation(async (_id, version, node) => {
+        callCount++;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return buildNode({
+          lifecycleStatus: 'active' as const,
+          id: nodeId,
+          content: String(node.content ?? ''),
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: new Date().toISOString(),
+          version: version + 1
+        });
+      });
 
     store.setNode(initialNode, dbSource);
 
@@ -117,17 +114,14 @@ describe('Persistence serial writer regression', () => {
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, version, node) => {
       versionsSeen.push(version);
       await new Promise((resolve) => setTimeout(resolve, 300));
-      return {
+      return buildNode({
         lifecycleStatus: 'active' as const,
         id: nodeId,
-        nodeType: 'text',
         content: String(node.content ?? ''),
         createdAt: '2024-01-01T00:00:00.000Z',
         modifiedAt: new Date().toISOString(),
-        version: version + 1,
-        properties: {},
-        mentions: []
-      };
+        version: version + 1
+      });
     });
 
     store.setNode(initialNode, dbSource);
@@ -158,67 +152,71 @@ describe('Persistence serial writer regression', () => {
     expect(versionMismatches).toHaveLength(0);
   }, 10000);
 
-  it('an OCC conflict on the in-flight write settles the collapsed follow-up write instead of hanging it', async () => {
-    const nodeId = 'serial-writer-3';
-    const initialNode = makeNode(nodeId, 'a', 1);
+  it(
+    'an OCC conflict on the in-flight write settles the collapsed follow-up write instead of hanging it',
+    async () => {
+      const nodeId = 'serial-writer-3';
+      const initialNode = makeNode(nodeId, 'a', 1);
 
-    // This mock latency must STAY: the test needs the first RPC to still be
-    // in flight when the second edit's own debounce fires, so it has to
-    // outlive PERSISTENCE_DEBOUNCE_MS. Derived from that constant rather than
-    // a hand-picked round number — it is not a guess at machine speed.
-    const occRpcLatencyMs = PERSISTENCE_DEBOUNCE_MS * 2;
-    vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, _version, node) => {
-      await new Promise((resolve) => setTimeout(resolve, occRpcLatencyMs));
-      const occError = new Error('VERSION_CONFLICT: optimistic concurrency failure') as Error & {
-        code: string;
-        conflictData: {
-          node_id: string;
-          expected: number;
-          actual: number;
-          current_node: Node | null;
+      // This mock latency must STAY: the test needs the first RPC to still be
+      // in flight when the second edit's own debounce fires, so it has to
+      // outlive PERSISTENCE_DEBOUNCE_MS. Derived from that constant rather than
+      // a hand-picked round number — it is not a guess at machine speed.
+      const occRpcLatencyMs = PERSISTENCE_DEBOUNCE_MS * 2;
+      vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, _version, node) => {
+        await new Promise((resolve) => setTimeout(resolve, occRpcLatencyMs));
+        const occError = new Error('VERSION_CONFLICT: optimistic concurrency failure') as Error & {
+          code: string;
+          conflictData: {
+            node_id: string;
+            expected: number;
+            actual: number;
+            current_node: Node | null;
+          };
         };
-      };
-      occError.code = 'VERSION_CONFLICT';
-      occError.conflictData = {
-        node_id: nodeId,
-        expected: 1,
-        actual: 2,
-        current_node: { ...initialNode, content: String(node.content ?? ''), version: 2 }
-      };
-      throw occError;
-    });
+        occError.code = 'VERSION_CONFLICT';
+        occError.conflictData = {
+          node_id: nodeId,
+          expected: 1,
+          actual: 2,
+          current_node: { ...initialNode, content: String(node.content ?? ''), version: 2 }
+        };
+        throw occError;
+      });
 
-    store.setNode(initialNode, dbSource);
+      store.setNode(initialNode, dbSource);
 
-    // First edit starts the in-flight write that will hit an OCC conflict.
-    store.updateNode(nodeId, { content: 'ab' }, viewerSource);
+      // First edit starts the in-flight write that will hit an OCC conflict.
+      store.updateNode(nodeId, { content: 'ab' }, viewerSource);
 
-    // Wait for that write to actually be in flight (false until the debounce
-    // fires) instead of sleeping past the debounce window.
-    await vi.waitFor(() => expect(store.isNodePersistenceExecuting(nodeId)).toBe(true), {
-      timeout: CASCADE_SETTLE_TIMEOUT_MS
-    });
+      // Wait for that write to actually be in flight (false until the debounce
+      // fires) instead of sleeping past the debounce window.
+      await vi.waitFor(() => expect(store.isNodePersistenceExecuting(nodeId)).toBe(true), {
+        timeout: CASCADE_SETTLE_TIMEOUT_MS
+      });
 
-    // A second edit arrives and collapses into the latest-wins queued write
-    // behind the doomed in-flight write, well BEFORE its OCC rejection lands.
-    store.updateNode(nodeId, { content: 'abc' }, viewerSource);
-    expect(store.hasPendingSave(nodeId)).toBe(true);
+      // A second edit arrives and collapses into the latest-wins queued write
+      // behind the doomed in-flight write, well BEFORE its OCC rejection lands.
+      store.updateNode(nodeId, { content: 'abc' }, viewerSource);
+      expect(store.hasPendingSave(nodeId)).toBe(true);
 
-    // Must not hang: flushAllPendingSaves races each node's promise against
-    // its own timeout, and reports a timed-out node as failed exactly like a
-    // rejected one. Without the fix the collapsed queued write's promise never
-    // settles, so the flush would only return by burning that timeout. Give it
-    // a timeout longer than this test's own: the flush can then only return
-    // because the promise settled, and a hang fails the test by timing out
-    // rather than by a wall-clock threshold that machine load can also trip.
-    const failed = await store.flushAllPendingSaves(HANG_TEST_TIMEOUT_MS * 2);
+      // Must not hang: flushAllPendingSaves races each node's promise against
+      // its own timeout, and reports a timed-out node as failed exactly like a
+      // rejected one. Without the fix the collapsed queued write's promise never
+      // settles, so the flush would only return by burning that timeout. Give it
+      // a timeout longer than this test's own: the flush can then only return
+      // because the promise settled, and a hang fails the test by timing out
+      // rather than by a wall-clock threshold that machine load can also trip.
+      const failed = await store.flushAllPendingSaves(HANG_TEST_TIMEOUT_MS * 2);
 
-    // The queued write must be reported as settled (rejected, since it was
-    // cancelled), not silently forgotten.
-    expect(failed.has(nodeId)).toBe(true);
+      // The queued write must be reported as settled (rejected, since it was
+      // cancelled), not silently forgotten.
+      expect(failed.has(nodeId)).toBe(true);
 
-    // hasPendingSave must clear once the OCC conflict is handled — a stuck
-    // `true` here would mean the node's write never settled.
-    expect(store.hasPendingSave(nodeId)).toBe(false);
-  }, HANG_TEST_TIMEOUT_MS);
+      // hasPendingSave must clear once the OCC conflict is handled — a stuck
+      // `true` here would mean the node's write never settled.
+      expect(store.hasPendingSave(nodeId)).toBe(false);
+    },
+    HANG_TEST_TIMEOUT_MS
+  );
 });

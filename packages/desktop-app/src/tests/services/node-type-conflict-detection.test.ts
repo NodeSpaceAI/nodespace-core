@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildNode } from '../helpers/builders';
 
 describe('NodeType Conflict Detection', () => {
   let store: SharedNodeStore;
@@ -37,17 +38,12 @@ describe('NodeType Conflict Detection', () => {
 
   describe('NodeType Conversion Bypass', () => {
     it('should bypass conflict detection for nodeType conversions', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-1',
-        nodeType: 'text',
         content: '',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -75,17 +71,14 @@ describe('NodeType Conflict Detection', () => {
     });
 
     it('should bypass conflict detection for header → text conversion', async () => {
-      const headerNode: Node = {
-        lifecycleStatus: 'active',
+      const headerNode: Node = buildNode({
         id: 'test-node-2',
         nodeType: 'header',
         content: '## Hello',
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: { headerLevel: 2 },
-        mentions: []
-      };
+        properties: { headerLevel: 2 }
+      });
 
       store.setNode(headerNode, viewer1Source);
 
@@ -111,17 +104,12 @@ describe('NodeType Conflict Detection', () => {
     });
 
     it('should handle multiple rapid conversions without conflicts', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-3',
-        nodeType: 'text',
         content: '',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -151,17 +139,12 @@ describe('NodeType Conflict Detection', () => {
 
   describe('Regular Conflict Detection', () => {
     it('should still detect conflicts for regular concurrent edits', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-4',
-        nodeType: 'text',
         content: 'Original',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -180,17 +163,13 @@ describe('NodeType Conflict Detection', () => {
     });
 
     it('should detect conflicts for concurrent property changes', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-5',
-        nodeType: 'text',
         content: 'Test',
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: { customProp: 'value1' },
-        mentions: []
-      };
+        properties: { customProp: 'value1' }
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -219,17 +198,12 @@ describe('NodeType Conflict Detection', () => {
 
   describe('Edge Cases', () => {
     it('should handle nodeType conversion with concurrent content edit', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-6',
-        nodeType: 'text',
         content: 'Test',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -256,17 +230,12 @@ describe('NodeType Conflict Detection', () => {
     });
 
     it('should handle alternating text ↔ header conversions', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-7',
-        nodeType: 'text',
         content: '',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -298,17 +267,12 @@ describe('NodeType Conflict Detection', () => {
     });
 
     it('should handle nodeType conversion with no content change', async () => {
-      const textNode: Node = {
-        lifecycleStatus: 'active',
+      const textNode: Node = buildNode({
         id: 'test-node-8',
-        nodeType: 'text',
         content: '## Already formatted',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       store.setNode(textNode, viewer1Source);
 
@@ -333,17 +297,16 @@ describe('NodeType Conflict Detection', () => {
 
   describe('Rapid Conversions', () => {
     it('should apply rapid nodeType conversions across many nodes', async () => {
-      const nodes: Node[] = Array.from({ length: 20 }, (_, i) => ({
-        id: `test-node-${i}`,
-        lifecycleStatus: 'active' as const,
-        nodeType: 'text' as const,
-        content: '',
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {},
-        mentions: []
-      }));
+      const nodes: Node[] = Array.from({ length: 20 }, (_, i) =>
+        buildNode({
+          id: `test-node-${i}`,
+          lifecycleStatus: 'active' as const,
+          nodeType: 'text' as const,
+          content: '',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      );
 
       // Add all nodes
       nodes.forEach((node) => store.setNode(node, viewer1Source));

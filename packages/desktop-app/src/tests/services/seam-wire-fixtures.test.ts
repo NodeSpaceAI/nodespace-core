@@ -35,6 +35,7 @@ import type {
   SpecNodeUpdate,
   TaskNodeUpdate
 } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 // Relative to this file, so it does not depend on where vitest is started from.
 const FIXTURE_PATH = resolve(__dirname, '../../../app-lib/tests/fixtures/frontend-wire.json');
@@ -46,7 +47,7 @@ const VERSION = 1;
 type Captured = { command: string; args: Record<string, unknown> };
 
 function nodeOf(nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id: ID,
     nodeType,
     content: 'content',
@@ -57,7 +58,7 @@ function nodeOf(nodeType: string, typed: Record<string, unknown> = {}): Node {
     mentions: [],
     lifecycleStatus: 'active',
     ...typed
-  } as unknown as Node;
+  });
 }
 
 describe('frontend wire fixtures for the Tauri seam tests', () => {
@@ -96,9 +97,7 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
     send: (store: import('$lib/services/shared-node-store.svelte').SharedNodeStore) => void
   ) {
     const { SharedNodeStore } = await import('$lib/services/shared-node-store.svelte');
-    const { SimplePersistenceCoordinator } = await import(
-      '$lib/services/persistence-coordinator'
-    );
+    const { SimplePersistenceCoordinator } = await import('$lib/services/persistence-coordinator');
     SharedNodeStore.resetInstance();
     SimplePersistenceCoordinator.resetInstance();
     const store = SharedNodeStore.getInstance();
@@ -283,11 +282,7 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
       nodeType: 'spec',
       initial: { objective: 'Ship it' },
       send: (s) =>
-        s.updateSpecNode(
-          ID,
-          { objective: null, boundaries: null } satisfies SpecNodeUpdate,
-          viewer
-        )
+        s.updateSpecNode(ID, { objective: null, boundaries: null } satisfies SpecNodeUpdate, viewer)
     },
     {
       name: 'decision_set',
@@ -336,9 +331,7 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
           {
             targetType: 'issue',
             generatedBy: 'ai',
-            filters: [
-              { type: 'property', operator: 'equals', property: 'status', value: 'open' }
-            ],
+            filters: [{ type: 'property', operator: 'equals', property: 'status', value: 'open' }],
             sorting: [{ field: 'status', direction: 'asc' }],
             limit: 25,
             generatorContext: 'made by hand',
@@ -394,8 +387,7 @@ describe('frontend wire fixtures for the Tauri seam tests', () => {
       name: 'play_clear',
       nodeType: 'play',
       initial: { rules: [] },
-      send: (s) =>
-        s.updatePlayNode(ID, { description: null } satisfies PlayNodeUpdate, viewer)
+      send: (s) => s.updatePlayNode(ID, { description: null } satisfies PlayNodeUpdate, viewer)
     },
     {
       name: 'collection_set',

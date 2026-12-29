@@ -18,21 +18,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node, NodeWithChildren } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore - ADR-053 database epoch guard', () => {
   let store: SharedNodeStore;
 
-  const makeNode = (id: string): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content: `content-${id}`,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  });
+  const makeNode = (id: string): Node =>
+    buildNode({
+      id,
+      content: `content-${id}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
 
   const treeOf = (parentId: string, childId: string): NodeWithChildren => ({
     ...makeNode(parentId),

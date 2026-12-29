@@ -15,18 +15,16 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS, CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, content: string, version = 1): Node => ({
-  lifecycleStatus: 'active',
-  id,
-  nodeType: 'text',
-  content,
-  createdAt: '2024-01-01T00:00:00.000Z',
-  modifiedAt: '2024-01-01T00:00:00.000Z',
-  version,
-  properties: {},
-  mentions: []
-});
+const makeNode = (id: string, content: string, version = 1): Node =>
+  buildNode({
+    id,
+    content,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    modifiedAt: '2024-01-01T00:00:00.000Z',
+    version
+  });
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -64,7 +62,7 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
   });
 
   it(
-    'shows the confirmed state, and reports the conflict, when the first write\'s OCC ' +
+    "shows the confirmed state, and reports the conflict, when the first write's OCC " +
       'conflict falls back to resyncNodeFromServer with a second write queued',
     async () => {
       const nodeId = 'queued-write-1';
@@ -83,17 +81,14 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
         }
         // Write B's own real (queued) persist attempt, once promoted —
         // succeeds normally against the corrected version.
-        return {
+        return buildNode({
           lifecycleStatus: 'active' as const,
           id: nodeId,
-          nodeType: 'text',
           content: String(node.content ?? ''),
           createdAt: '2024-01-01T00:00:00.000Z',
           modifiedAt: new Date().toISOString(),
-          version: version + 1,
-          properties: {},
-          mentions: []
-        };
+          version: version + 1
+        });
       });
 
       // The fetch resync performs after A's OCC failure — reflects server

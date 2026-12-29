@@ -16,6 +16,7 @@ import { createSchemaInstance } from '$lib/services/schema-authoring';
 import { getDefaultAiChatModelProperties } from '$lib/services/ai-chat-default-model';
 import { saveDefaultModelSelection, settingsStore } from '$lib/stores/settings.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from '../helpers/builders';
 
 const createNodeMock = vi.mocked(backendAdapter.createNode);
 const getNodeMock = vi.mocked(backendAdapter.getNode);
@@ -34,7 +35,7 @@ function seedConfigs(ids: string[]): void {
 }
 
 function created(id: string, props: Record<string, unknown>): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'ai-chat-native',
     content: 'Untitled',
@@ -43,7 +44,7 @@ function created(id: string, props: Record<string, unknown>): Node {
     version: 1,
     properties: {},
     ...props
-  } as Node;
+  });
 }
 
 beforeEach(() => {
@@ -79,7 +80,11 @@ describe('getDefaultAiChatModelProperties', () => {
 
   it('qualifies a legacy bare-config-id openai-compat default', () => {
     seedConfigs([CONFIG_ID]);
-    saveDefaultModelSelection({ provider: 'openai-compat', modelId: CONFIG_ID, configId: CONFIG_ID });
+    saveDefaultModelSelection({
+      provider: 'openai-compat',
+      modelId: CONFIG_ID,
+      configId: CONFIG_ID
+    });
     expect(getDefaultAiChatModelProperties()).toEqual({
       provider: 'openai-compat',
       model: `openai-compat:${CONFIG_ID}`
