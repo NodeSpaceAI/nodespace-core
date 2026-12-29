@@ -1,147 +1,145 @@
 /**
- * Unit tests for ChatMarkdown component — node card placeholder rendering
- *
- * Tests that nodespace:// URIs are rendered as placeholder spans
- * for hydration by NodeCardInline components.
+ * ChatMarkdown: renders the real component and reads the DOM it produces.
+ * nodespace:// URIs become node-card placeholders (hydrated by the inline card), other
+ * links become anchors only when their scheme is safe, and the unsafe ones show as text.
+ * Sanitising raw HTML needs a real browser DOM and is covered in the browser tier.
  */
+/* global HTMLAnchorElement */
 
-import { isSafeLinkHref } from '$lib/utils/safe-link';
-import { describe, it, expect, vi } from 'vitest';
-import { marked, Renderer, type Tokens } from 'marked';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, cleanup } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import ChatMarkdown from '$lib/components/chat/chat-markdown.svelte';
 
-// Mock logger
 vi.mock('$lib/utils/logger', () => ({
-  createLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-function escapeAttribute(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+vi.mock('$lib/services/backend-adapter', () => ({
+  backendAdapter: { getNode: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('$lib/services/shared-node-store.svelte', () => ({
+  sharedNodeStore: {
+    getNode: vi.fn().mockReturnValue(undefined),
+    setNode: vi.fn(),
+    currentEpoch: vi.fn().mockReturnValue(0),
+    pinNodes: vi.fn(),
+    unpinAll: vi.fn(),
+  },
+}));
+
+afterEach(() => cleanup());
+
+async function renderMarkdown(md: string): Promise<HTMLElement> {
+  const { container } = render(ChatMarkdown, { content: md });
+  await tick();
+  return container as HTMLElement;
 }
 
-// Replicate the renderer logic from chat-markdown.svelte for unit testing
-function createChatRenderer(): Renderer {
-  const renderer = new Renderer();
-  renderer.link = function (token: Tokens.Link): string {
-    const href = token.href ?? '';
-
-    const nsMatch = href.match(/^nodespace:\/\/(.+)$/);
-    if (nsMatch) {
-      const label = this.parser.parseInline(token.tokens, this.parser.textRenderer);
-      return `<span class="ns-node-card-placeholder" data-node-id="${escapeAttribute(nsMatch[1])}" data-display-text="${escapeAttribute(label)}"></span>`;
-    }
-
-    const text = this.parser.parseInline(token.tokens);
-    if (!isSafeLinkHref(href)) return text;
-    return `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
-  };
-  return renderer;
+function placeholders(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>('.ns-node-card-placeholder'));
 }
 
-function autolinkNodespaceUris(md: string): string {
-  return md.replace(
-    /(?<!\]\()(nodespace:\/\/[a-f0-9-]+)/gi,
-    '[$1]($1)'
-  );
-}
-
-function renderMarkdown(md: string): string {
-  if (!md) return '';
-  const raw = marked(autolinkNodespaceUris(md), {
-    renderer: createChatRenderer(),
-    breaks: true,
-    gfm: true,
-  });
-  if (typeof raw !== 'string') return md;
-  // Return raw HTML (DOMPurify sanitization tested separately via component tests)
-  return raw;
-}
-
-describe('ChatMarkdown Rendering', () => {
-  it('should drop entity-encoded unsafe schemes', () => {
-    for (const u of ['javascript&#58;alert(1)', 'javascript&colon;alert(1)', 'javascript&#x3A;alert(1)', 'java&#9;script:alert(1)', 'java&Tab;script:alert(1)', 'data&colon;text/html,x', 'javascript&#58alert(1)', 'javascript&amp;#58;alert(1)', 'jav&#x61;script:alert(1)', 'javascript&unknownref;:alert(1)']) {
-      const result = renderMarkdown(`[click](${u})`);
-      expect(result, u).not.toContain('<a');
+describe('ChatMarkdown rendering', () => {
+  it('drops entity-encoded unsafe schemes', async () => {
+    for (const u of [
+      'javascript&#58;alert(1)',
+      'javascript&colon;alert(1)',
+      'javascript&#x3A;alert(1)',
+      'java&#9;script:alert(1)',
+      'java&Tab;script:alert(1)',
+      'data&colon;text/html,x',
+      'javascript&#58alert(1)',
+      'javascript&amp;#58;alert(1)',
+      'jav&#x61;script:alert(1)',
+      'javascript&unknownref;:alert(1)',
+    ]) {
+      const container = await renderMarkdown(`[click](${u})`);
+      expect(container.querySelector('a'), u).toBeNull();
+      cleanup();
     }
   });
 
-  it('should attribute-escape the href', () => {
-    const result = renderMarkdown('[x](<https://a.test/"onmouseover=alert(1)>)');
-    expect(result).not.toContain('"onmouseover');
+  it('keeps a quote in the href from becoming an attribute', async () => {
+    const container = await renderMarkdown('[x](<https://a.test/"onmouseover=alert(1)>)');
+    for (const el of Array.from(container.querySelectorAll('*'))) {
+      expect(el.hasAttribute('onmouseover')).toBe(false);
+    }
   });
 
-  it('should render links with unsafe schemes as plain text', () => {
+  it('renders links with unsafe schemes as plain text', async () => {
     for (const u of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'vbscript:x']) {
-      const result = renderMarkdown(`[click](<${u}>)`);
-      expect(result, u).not.toContain('<a');
-      expect(result, u).toContain('click');
+      const container = await renderMarkdown(`[click](<${u}>)`);
+      expect(container.querySelector('a'), u).toBeNull();
+      expect(container.textContent, u).toContain('click');
+      cleanup();
     }
   });
 
-  it('should render nodespace:// URIs as placeholder spans, not links', () => {
-    const result = renderMarkdown('Check this: nodespace://abc-123-def');
-    expect(result).toContain('ns-node-card-placeholder');
-    expect(result).toContain('data-node-id="abc-123-def"');
-    expect(result).not.toContain('<a href="nodespace://');
+  it('renders nodespace:// URIs as node cards, not links', async () => {
+    const container = await renderMarkdown('Check this: nodespace://abc-123-def');
+    const [card] = placeholders(container);
+    expect(card.getAttribute('data-node-id')).toBe('abc-123-def');
+    // The only anchor to the node is the one the card itself renders inside its placeholder.
+    for (const a of Array.from(container.querySelectorAll('a[href^="nodespace://"]'))) {
+      expect(a.closest('.ns-node-card-placeholder')).not.toBeNull();
+    }
   });
 
-  it('should render external links as regular anchors', () => {
-    const result = renderMarkdown('See [Google](https://google.com)');
-    expect(result).toContain('href="https://google.com"');
-    expect(result).not.toContain('ns-node-card-placeholder');
+  it('renders external links as anchors that open outside the app', async () => {
+    const container = await renderMarkdown('See [Google](https://google.com)');
+    const link = container.querySelector('a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('https://google.com');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(placeholders(container)).toHaveLength(0);
   });
 
-  it('should handle multiple nodespace:// URIs in one message', () => {
-    const result = renderMarkdown('Nodes: nodespace://aaa-111 and nodespace://bbb-222');
-    const placeholders = result.match(/ns-node-card-placeholder/g);
-    expect(placeholders).toHaveLength(2);
-    expect(result).toContain('data-node-id="aaa-111"');
-    expect(result).toContain('data-node-id="bbb-222"');
+  it('handles several nodespace:// URIs in one message', async () => {
+    const container = await renderMarkdown('Nodes: nodespace://aaa-111 and nodespace://bbb-222');
+    expect(placeholders(container).map((p) => p.getAttribute('data-node-id'))).toEqual([
+      'aaa-111',
+      'bbb-222',
+    ]);
   });
 
-  it('should preserve display text in data attribute', () => {
-    const result = renderMarkdown('[My Document](nodespace://abc-123)');
-    expect(result).toContain('data-display-text="My Document"');
-    expect(result).toContain('data-node-id="abc-123"');
+  it('keeps the link label as the card display text', async () => {
+    const container = await renderMarkdown('[My Document](nodespace://abc-123)');
+    const [card] = placeholders(container);
+    expect(card.getAttribute('data-display-text')).toBe('My Document');
+    expect(card.getAttribute('data-node-id')).toBe('abc-123');
   });
 
-  it('should auto-link bare nodespace:// URIs', () => {
-    const result = renderMarkdown('nodespace://abc-def-123');
-    expect(result).toContain('ns-node-card-placeholder');
-    expect(result).toContain('data-node-id="abc-def-123"');
+  it('turns a bare nodespace:// URI into a card', async () => {
+    const container = await renderMarkdown('nodespace://abc-def-123');
+    expect(placeholders(container)[0].getAttribute('data-node-id')).toBe('abc-def-123');
   });
 
-  it('should return empty string for empty content', () => {
-    expect(renderMarkdown('')).toBe('');
+  it('renders nothing for empty content', async () => {
+    const container = await renderMarkdown('');
+    expect(container.querySelector('.chat-markdown')?.childNodes).toHaveLength(0);
   });
 
-  it('should handle mixed content with markdown and node URIs', () => {
-    const result = renderMarkdown('# Title\n\nSee nodespace://abc-123 for **details**.');
-    expect(result).toContain('<h1>');
-    expect(result).toContain('ns-node-card-placeholder');
-    expect(result).toContain('<strong>details</strong>');
+  it('renders markdown around node cards', async () => {
+    const container = await renderMarkdown('# Title\n\nSee nodespace://abc-123 for **details**.');
+    expect(container.textContent).toContain('Title');
+    expect(placeholders(container)).toHaveLength(1);
+    expect(container.querySelector('strong')?.textContent).toBe('details');
   });
 
-  it('should render script tags in display text as placeholder (DOMPurify sanitizes in component)', () => {
-    const result = renderMarkdown('[<script>alert(1)</script>](nodespace://abc-123)');
-    // Renderer outputs placeholder span; DOMPurify strips <script> tags in the actual component
-    expect(result).toContain('ns-node-card-placeholder');
-    expect(result).toContain('data-node-id="abc-123"');
+  it('never keeps a script tag from a link label', async () => {
+    const container = await renderMarkdown('[<script>alert(1)</script>](nodespace://abc-123)');
+    expect(container.querySelector('script')).toBeNull();
+    expect(placeholders(container)[0].getAttribute('data-node-id')).toBe('abc-123');
   });
 
-  it('should escape quotes in display text data attribute', () => {
-    const result = renderMarkdown('[He said "hello"](nodespace://abc-123)');
-    expect(result).toContain('data-display-text=');
-    expect(result).toContain('ns-node-card-placeholder');
-    // Double quotes in text should be escaped to &quot;
-    expect(result).not.toMatch(/data-display-text="[^"]*"[^"]*"/);
+  it('escapes quotes in the display text so they stay inside the attribute', async () => {
+    const container = await renderMarkdown('[He said "hello"](nodespace://abc-123)');
+    const [card] = placeholders(container);
+    expect(card.getAttribute('data-display-text')).toBe('He said "hello"');
+    expect(card.getAttributeNames().sort()).toEqual(
+      ['class', 'data-display-text', 'data-node-id'].sort()
+    );
   });
 });

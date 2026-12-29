@@ -1,71 +1,176 @@
 /**
- * Per-model RAM gating tests.
- *
- * Both model-manager.svelte and ai-chat-model-selector.svelte dim/disable a
- * model card or <option> when the system doesn't meet THAT model's own
- * min_memory_gb/minMemoryGb — not a single flat constant. Both components used
- * to share one hardcoded MIN_RAM_GB = 16, which meant a machine
- * clearing E4B's 16GB floor would render every exposed model as enabled even
- * if a larger tier (e.g. Gemma 4 26B-A4B's 32GB floor) needed far more.
- *
- * Follows the project pattern of testing extracted logic directly (not
- * rendering Svelte components) using Happy-DOM.
+ * Per-model RAM gating: the settings model cards and the chat model dropdown dim or disable
+ * a model when the machine does not meet THAT model's own memory floor, not one flat
+ * constant. Both used to share a hardcoded 16 GB, so a machine clearing the small model's
+ * floor showed a larger one (32 GB) as usable. Renders the real components.
  */
+/* global HTMLButtonElement, HTMLOptionElement */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, waitFor } from '@testing-library/svelte';
 
-import { describe, it, expect } from 'vitest';
+vi.mock('$lib/utils/logger', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+}));
 
-/** Mirrors the per-card `modelRamTooLow` check in model-manager.svelte. */
-function modelRamTooLow(systemRamGb: number, minMemoryGb: number): boolean {
-  return systemRamGb > 0 && systemRamGb < minMemoryGb;
+const { chatModelList, getSystemRamGb } = vi.hoisted(() => ({
+  chatModelList: vi.fn(),
+  getSystemRamGb: vi.fn(),
+}));
+vi.mock('$lib/services/tauri-commands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/services/tauri-commands')>()),
+  chatModelList,
+  getSystemRamGb,
+}));
+
+import ModelManager from '$lib/components/settings/model-manager.svelte';
+import AiChatModelSelector from '$lib/components/viewers/ai-chat-model-selector.svelte';
+import { modelStore } from '$lib/stores/model-store.svelte';
+import { settingsStore } from '$lib/stores/settings.svelte';
+import { agentStore } from '$lib/stores/agent-store.svelte';
+import type { ModelInfo } from '$lib/types/agent-types';
+import type { ChatModelEntry } from '$lib/services/tauri-commands';
+
+const E4B = { id: 'gemma-4-e4b-q4km', name: 'Gemma 4 E4B', minGb: 16 };
+const BIG = { id: 'gemma-4-26b-a4b-q8', name: 'Gemma 4 26B-A4B', minGb: 32 };
+
+function modelInfo(m: typeof E4B): ModelInfo {
+  return {
+    id: m.id,
+    family: 'gemma4',
+    name: m.name,
+    filename: '',
+    size_bytes: 1024,
+    quantization: 'q4',
+    url: '',
+    sha256: '',
+    status: { status: 'not_downloaded' },
+    min_memory_gb: m.minGb,
+  };
 }
 
-/** Mirrors the `minRequiredGb` derivation in model-manager.svelte. */
-function minRequiredGb(models: { min_memory_gb: number }[]): number {
-  return models.length > 0 ? Math.min(...models.map((m) => m.min_memory_gb)) : 0;
+function catalogEntry(m: typeof E4B): ChatModelEntry {
+  return {
+    id: m.id,
+    name: m.name,
+    backend: 'gguf',
+    status: { status: 'ready' },
+    sizeBytes: 1024,
+    quantization: 'q4',
+    minMemoryGb: m.minGb,
+  };
 }
 
-describe('Per-model RAM gating', () => {
-  const E4B = { id: 'gemma-4-e4b-q4km', min_memory_gb: 16 };
-  const GEMMA_26B_A4B = { id: 'gemma-4-26b-a4b-q8', min_memory_gb: 32 };
+beforeEach(() => {
+  localStorage.clear();
+  chatModelList.mockReset().mockResolvedValue([]);
+  getSystemRamGb.mockReset().mockResolvedValue(0);
+  vi.spyOn(settingsStore, 'loadProviders').mockResolvedValue([]);
+  settingsStore.openAiConfigs = [];
+  agentStore.agents = [];
+});
 
-  it('a 20GB machine clears E4B but not 26B-A4B', () => {
-    const systemRamGb = 20;
-    expect(modelRamTooLow(systemRamGb, E4B.min_memory_gb)).toBe(false);
-    expect(modelRamTooLow(systemRamGb, GEMMA_26B_A4B.min_memory_gb)).toBe(true);
+afterEach(() => {
+  cleanup();
+  modelStore.reset();
+  vi.restoreAllMocks();
+});
+
+describe('settings model cards', () => {
+  function mountManager(systemRamGb: number) {
+    modelStore.reset();
+    modelStore.models = [modelInfo(E4B), modelInfo(BIG)];
+    modelStore.systemRamGb = systemRamGb;
+    const result = render(ModelManager);
+    const card = (name: string) =>
+      Array.from(result.container.querySelectorAll<HTMLElement>('.model-card')).find((c) =>
+        c.textContent?.includes(name)
+      ) as HTMLElement;
+    const download = (name: string) =>
+      card(name).querySelector('button.btn--primary') as HTMLButtonElement;
+    const notice = () => result.container.querySelector('.mm-notice--warn');
+    return { card, download, notice };
+  }
+
+  it('a 20 GB machine clears the 16 GB model but not the 32 GB one', () => {
+    const { card, download } = mountManager(20);
+    expect(download(E4B.name).disabled).toBe(false);
+    expect(card(E4B.name).classList.contains('model-card--dim')).toBe(false);
+    expect(download(BIG.name).disabled).toBe(true);
+    expect(card(BIG.name).classList.contains('model-card--dim')).toBe(true);
   });
 
-  it('a 48GB machine clears both tiers', () => {
-    const systemRamGb = 48;
-    expect(modelRamTooLow(systemRamGb, E4B.min_memory_gb)).toBe(false);
-    expect(modelRamTooLow(systemRamGb, GEMMA_26B_A4B.min_memory_gb)).toBe(false);
+  it('a 48 GB machine clears both', () => {
+    const { card, download } = mountManager(48);
+    for (const m of [E4B, BIG]) {
+      expect(download(m.name).disabled).toBe(false);
+      expect(card(m.name).classList.contains('model-card--dim')).toBe(false);
+    }
   });
 
-  it('a 12GB machine clears neither tier', () => {
-    const systemRamGb = 12;
-    expect(modelRamTooLow(systemRamGb, E4B.min_memory_gb)).toBe(true);
-    expect(modelRamTooLow(systemRamGb, GEMMA_26B_A4B.min_memory_gb)).toBe(true);
+  it('a 12 GB machine clears neither', () => {
+    const { card, download } = mountManager(12);
+    for (const m of [E4B, BIG]) {
+      expect(download(m.name).disabled).toBe(true);
+      expect(card(m.name).classList.contains('model-card--dim')).toBe(true);
+    }
   });
 
-  it('RAM detection failure (0 GB) never dims any card', () => {
-    // systemRamGb === 0 means the daemon RPC hasn't resolved yet or failed;
-    // treating that as "too low" would dim every card on every cold load.
-    const systemRamGb = 0;
-    expect(modelRamTooLow(systemRamGb, E4B.min_memory_gb)).toBe(false);
-    expect(modelRamTooLow(systemRamGb, GEMMA_26B_A4B.min_memory_gb)).toBe(false);
+  it('unknown RAM (0 GB, detection not resolved or failed) never dims a card', () => {
+    const { card, download, notice } = mountManager(0);
+    for (const m of [E4B, BIG]) {
+      expect(download(m.name).disabled).toBe(false);
+      expect(card(m.name).classList.contains('model-card--dim')).toBe(false);
+    }
+    expect(notice()).toBeNull();
   });
 
-  it('the general notice threshold is the minimum across exposed models, not a flat constant', () => {
-    // A 20GB machine should NOT see "your machine doesn't meet requirements"
-    // when E4B (the lower tier) still fits.
-    const localModels = [E4B, GEMMA_26B_A4B];
-    expect(minRequiredGb(localModels)).toBe(16);
+  it('the general notice uses the smallest model floor, not a flat constant', () => {
+    // 20 GB clears the 16 GB model, so no "machine does not meet requirements" notice.
+    expect(mountManager(20).notice()).toBeNull();
   });
 
-  it('the general notice only fires when nothing at all fits', () => {
-    const localModels = [E4B, GEMMA_26B_A4B];
-    const required = minRequiredGb(localModels);
+  it('the general notice shows only when no model fits, naming the smallest floor', () => {
+    const { notice } = mountManager(8);
+    expect(notice()?.textContent).toContain('Your machine has 8 GB RAM');
+    expect(notice()?.textContent).toContain('at least 16 GB');
+  });
+});
 
-    expect(modelRamTooLow(20, required)).toBe(false); // E4B fits, no notice
-    expect(modelRamTooLow(8, required)).toBe(true); // nothing fits, notice shows
+describe('chat model dropdown', () => {
+  async function mountSelector(systemRamGb: number) {
+    chatModelList.mockResolvedValue([catalogEntry(E4B), catalogEntry(BIG)]);
+    getSystemRamGb.mockResolvedValue(systemRamGb);
+    const result = render(AiChatModelSelector, { props: { nodeId: 'chat-1' } });
+    const select = (await result.findByLabelText('Select AI model')) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBeGreaterThan(2));
+    const option = (id: string) =>
+      Array.from(select.options).find((o) => o.value === `native:${id}`) as HTMLOptionElement;
+    return { option };
+  }
+
+  it('a 20 GB machine can pick the 16 GB model but not the 32 GB one', async () => {
+    const { option } = await mountSelector(20);
+    expect(option(E4B.id).disabled).toBe(false);
+    expect(option(BIG.id).disabled).toBe(true);
+    expect(option(BIG.id).textContent).toContain('(requires 32 GB RAM)');
+    expect(option(BIG.id).title).toBe('Requires 32 GB RAM (system has 20 GB)');
+  });
+
+  it('a 48 GB machine can pick both', async () => {
+    const { option } = await mountSelector(48);
+    expect(option(E4B.id).disabled).toBe(false);
+    expect(option(BIG.id).disabled).toBe(false);
+  });
+
+  it('a 12 GB machine can pick neither', async () => {
+    const { option } = await mountSelector(12);
+    expect(option(E4B.id).disabled).toBe(true);
+    expect(option(BIG.id).disabled).toBe(true);
+  });
+
+  it('unknown RAM (0 GB) disables nothing', async () => {
+    const { option } = await mountSelector(0);
+    expect(option(E4B.id).disabled).toBe(false);
+    expect(option(BIG.id).disabled).toBe(false);
   });
 });

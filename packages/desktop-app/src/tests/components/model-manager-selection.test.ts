@@ -1,108 +1,149 @@
 /**
- * ModelManager default-model selection encoding tests.
- *
- * Follows the project pattern of testing extracted logic functions directly
- * (not rendering Svelte components) using Happy-DOM.
- *
- * These pin the encode/decode round-trip for the settings "default model"
- * picker. The <select> binds its value to encodeSelection(defaultModel), so if
- * encoding a stored selection produces a string that matches no <option>, the
- * select falls back to "" — the saved default silently reads as "None" with no
- * error anywhere. That makes encodeSelection's totality over ModelSelection a
- * correctness property, not a style preference.
+ * Settings "Default model" picker: renders the real ModelManager and drives its <select>.
+ * What the picker offers is the ready local models and one row per configured remote
+ * provider; the saved default is shown selected again on the next visit, and a model name
+ * with colons ("llama3.1:8b") must come back as the same row, not as "None".
  */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 
-import { describe, it, expect } from 'vitest';
-import type { ModelSelection } from '$lib/stores/settings.svelte';
+vi.mock('$lib/utils/logger', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+}));
 
-/** Mirrors encodeSelection() from settings/model-manager.svelte. */
-function encodeSelection(s: ModelSelection): string {
-  if (s.provider === 'openai-compat') {
-    return s.modelId.startsWith('openai-compat:')
-      ? s.modelId
-      : `openai-compat:${s.configId ?? s.modelId}`;
-  }
-  return `native:${s.modelId}`;
+const { chatModelList } = vi.hoisted(() => ({ chatModelList: vi.fn() }));
+vi.mock('$lib/services/tauri-commands', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/services/tauri-commands')>()),
+  chatModelList,
+}));
+
+import ModelManager from '$lib/components/settings/model-manager.svelte';
+import { modelStore } from '$lib/stores/model-store.svelte';
+import {
+  settingsStore,
+  getDefaultModelSelection,
+  saveDefaultModelSelection,
+} from '$lib/stores/settings.svelte';
+import type { ModelInfo } from '$lib/types/agent-types';
+import type { ProviderConfig } from '$lib/types';
+
+function localModel(id: string, name: string, status: 'ready' | 'not_downloaded'): ModelInfo {
+  return {
+    id,
+    family: 'gemma4',
+    name,
+    filename: '',
+    size_bytes: 1024,
+    quantization: 'q4',
+    url: '',
+    sha256: '',
+    status: { status },
+    min_memory_gb: 0,
+  };
 }
 
-/** Mirrors decodeSelection() from settings/model-manager.svelte. */
-function decodeSelection(v: string): ModelSelection | null {
-  if (v.startsWith('native:')) {
-    return { provider: 'native', modelId: v.slice('native:'.length) };
-  }
-  if (v.startsWith('openai-compat:')) {
-    const configId = v.slice('openai-compat:'.length).split(':')[0];
-    return { provider: 'openai-compat', modelId: v, configId };
-  }
-  return null;
+function provider(id: string, name: string, model: string): ProviderConfig {
+  return { id, name, base_url: 'http://localhost:1/v1', api_key: '', model, routing_ok: {} };
 }
 
-describe('ModelManager — default model selection encoding', () => {
-  it('round-trips a discovered model whose name contains colons', () => {
-    // The daemon advertises "openai-compat:<uuid>:<model>", and real model
-    // names carry colons ("llama3.1:8b") — so the config UUID is the segment up
-    // to the FIRST colon, not the last and not the whole remainder.
-    const value = 'openai-compat:abc-123:llama3.1:8b';
+async function mountPicker(providers: ProviderConfig[] = []) {
+  vi.spyOn(settingsStore, 'loadProviders').mockResolvedValue(providers);
+  settingsStore.openAiConfigs = providers;
+  const result = render(ModelManager);
+  const select = (await waitFor(() => {
+    const el = result.container.querySelector('select.form-select');
+    if (!el) throw new Error('default model picker not shown');
+    return el;
+  })) as HTMLSelectElement;
+  return { ...result, select };
+}
 
-    const decoded = decodeSelection(value);
-    expect(decoded).toEqual({
+async function choose(select: HTMLSelectElement, value: string): Promise<void> {
+  select.value = value;
+  await fireEvent.change(select);
+}
+
+describe('ModelManager default model picker', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    chatModelList.mockReset().mockResolvedValue([]);
+    modelStore.reset();
+    modelStore.models = [
+      localModel('gemma-4-e4b-q4km', 'Gemma 4 E4B', 'ready'),
+      localModel('not-yet', 'Not Downloaded', 'not_downloaded'),
+    ];
+  });
+
+  afterEach(() => {
+    cleanup();
+    modelStore.reset();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('offers ready local models and configured providers, not models still to download', async () => {
+    const { select } = await mountPicker([provider('abc-123', 'Local LLM', 'qwen')]);
+
+    const options = Array.from(select.options).map((o) => [o.value, o.textContent?.trim()]);
+    expect(options).toEqual([
+      ['', 'None'],
+      ['native:gemma-4-e4b-q4km', 'Local — Gemma 4 E4B'],
+      ['openai-compat:abc-123:qwen', 'Local LLM · qwen'],
+    ]);
+  });
+
+  it('saves a chosen local model as the default', async () => {
+    const { select } = await mountPicker();
+
+    await choose(select, 'native:gemma-4-e4b-q4km');
+
+    expect(getDefaultModelSelection()).toEqual({ provider: 'native', modelId: 'gemma-4-e4b-q4km' });
+  });
+
+  it('saves a remote model whose name has colons with the config id before the first colon', async () => {
+    const { select } = await mountPicker([provider('abc-123', 'Ollama', 'llama3.1:8b')]);
+
+    await choose(select, 'openai-compat:abc-123:llama3.1:8b');
+
+    expect(getDefaultModelSelection()).toEqual({
       provider: 'openai-compat',
       modelId: 'openai-compat:abc-123:llama3.1:8b',
       configId: 'abc-123',
     });
-    expect(encodeSelection(decoded as ModelSelection)).toBe(value);
   });
 
-  it('round-trips a config that contributed no discovered models', () => {
-    const value = 'openai-compat:abc-123';
+  it('shows a saved native default selected when the settings open again', async () => {
+    saveDefaultModelSelection({ provider: 'native', modelId: 'gemma-4-e4b-q4km' });
+    const { select } = await mountPicker();
+    expect(select.value).toBe('native:gemma-4-e4b-q4km');
+  });
 
-    const decoded = decodeSelection(value);
-    expect(decoded).toEqual({
+  it('shows a saved remote default with colons in its model name selected, not "None"', async () => {
+    saveDefaultModelSelection({
       provider: 'openai-compat',
-      modelId: 'openai-compat:abc-123',
+      modelId: 'openai-compat:abc-123:llama3.1:8b',
       configId: 'abc-123',
     });
-    expect(encodeSelection(decoded as ModelSelection)).toBe(value);
+    const { select } = await mountPicker([provider('abc-123', 'Ollama', 'llama3.1:8b')]);
+    expect(select.value).toBe('openai-compat:abc-123:llama3.1:8b');
   });
 
-  it('qualifies a bare config UUID rather than emitting an unmatchable value', () => {
-    // A ModelSelection can legitimately carry a bare UUID as modelId — older
-    // persisted defaults stored one. Passing it through unqualified would
-    // match no <option> and silently reset the picker to "None".
-    expect(
-      encodeSelection({
-        provider: 'openai-compat',
-        modelId: 'abc-123',
-        configId: 'abc-123',
-      })
-    ).toBe('openai-compat:abc-123');
+  it('chosen and re-opened defaults are the same selection', async () => {
+    const providers = [provider('abc-123', 'Ollama', 'llama3.1:8b')];
+    const first = await mountPicker(providers);
+    await choose(first.select, 'openai-compat:abc-123:llama3.1:8b');
+    cleanup();
+
+    const second = await mountPicker(providers);
+    expect(second.select.value).toBe('openai-compat:abc-123:llama3.1:8b');
   });
 
-  it('falls back to modelId when a bare selection carries no configId', () => {
-    expect(
-      encodeSelection({
-        provider: 'openai-compat',
-        modelId: 'abc-123',
-      })
-    ).toBe('openai-compat:abc-123');
-  });
+  it('choosing "None" clears the saved default', async () => {
+    saveDefaultModelSelection({ provider: 'native', modelId: 'gemma-4-e4b-q4km' });
+    const { select } = await mountPicker();
 
-  it('never double-prefixes an already-qualified id', () => {
-    // Normalization must be idempotent: encode(decode(encode(x))) === encode(x).
-    const once = encodeSelection({
-      provider: 'openai-compat',
-      modelId: 'abc-123',
-      configId: 'abc-123',
-    });
-    const twice = encodeSelection(decodeSelection(once) as ModelSelection);
-    expect(twice).toBe(once);
-    expect(twice.startsWith('openai-compat:openai-compat:')).toBe(false);
-  });
+    await choose(select, '');
 
-  it('round-trips a native model', () => {
-    const value = 'native:gemma-4-e4b-q4km';
-    const decoded = decodeSelection(value);
-    expect(decoded).toEqual({ provider: 'native', modelId: 'gemma-4-e4b-q4km' });
-    expect(encodeSelection(decoded as ModelSelection)).toBe(value);
+    expect(getDefaultModelSelection()).toBeNull();
   });
 });

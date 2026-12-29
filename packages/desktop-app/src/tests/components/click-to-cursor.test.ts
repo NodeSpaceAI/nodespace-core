@@ -1,25 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockElementForView } from '$lib/design/components/cursor-positioning';
 import { mapViewPositionToEditPosition } from '$lib/utils/view-edit-mapper';
-
-/**
- * Extract text from HTML element while preserving line breaks from <br> tags
- * This is the same logic used in base-node.svelte
- */
-function extractTextWithLineBreaks(element: HTMLElement): string {
-  let text = '';
-  const walk = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      text += node.textContent || '';
-    } else if (node.nodeName === 'BR') {
-      text += '\n';
-    } else if (node.childNodes) {
-      node.childNodes.forEach(walk);
-    }
-  };
-  walk(element);
-  return text;
-}
+import { extractRenderedText as extractTextWithLineBreaks } from '$lib/utils/rendered-text-offset';
 
 describe('Click-to-Cursor Positioning', () => {
   beforeEach(() => {

@@ -1,160 +1,120 @@
 /**
- * Unit tests for ChatInput component - keyboard handling
- *
- * Tests the keyboard behavior logic: Enter sends, Shift+Enter adds newline, Escape clears.
- * Uses Happy-DOM for basic DOM simulation.
+ * ChatInput: renders the real component and drives its textarea and send button.
+ * Enter sends the trimmed text and clears the box, Shift+Enter leaves the line break
+ * alone, Escape clears, and nothing is sent when the box is blank or disabled.
  */
+/* global HTMLButtonElement */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, cleanup, fireEvent } from '@testing-library/svelte';
 
-import { describe, it, expect, vi } from 'vitest';
-
-// Mock the logger
 vi.mock('$lib/utils/logger', () => ({
-  createLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
 }));
 
-/**
- * Test the keyboard handling logic directly (unit test approach).
- * We test the behavior functions without rendering the Svelte component.
- */
-describe('ChatInput Keyboard Behavior', () => {
-  describe('Enter key handling', () => {
-    it('Enter without shift should trigger send', () => {
-      const sendFn = vi.fn();
-      let value = 'hello world';
-      const disabled = false;
+import ChatInput from '$lib/components/chat/chat-input.svelte';
 
-      // Simulate the keydown handler logic
-      function handleKeydown(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault();
-          if (value.trim().length > 0 && !disabled) {
-            sendFn(value.trim());
-            value = '';
-          }
-        }
-      }
+function mount(props: { disabled?: boolean } = {}) {
+  const onSend = vi.fn();
+  const result = render(ChatInput, { props: { onSend, ...props } });
+  const textarea = result.getByLabelText('Chat message input') as HTMLTextAreaElement;
+  const sendButton = result.getByLabelText('Send message') as HTMLButtonElement;
+  return { onSend, textarea, sendButton };
+}
 
-      const preventDefault = vi.fn();
-      handleKeydown({ key: 'Enter', shiftKey: false, preventDefault });
+async function type(textarea: HTMLTextAreaElement, text: string): Promise<void> {
+  await fireEvent.input(textarea, { target: { value: text } });
+}
 
-      expect(preventDefault).toHaveBeenCalled();
-      expect(sendFn).toHaveBeenCalledWith('hello world');
+describe('ChatInput', () => {
+  afterEach(() => cleanup());
+
+  describe('Enter', () => {
+    it('sends the trimmed text, clears the box and cancels the default newline', async () => {
+      const { onSend, textarea } = mount();
+      await type(textarea, '  hello world  ');
+
+      const notCancelled = await fireEvent.keyDown(textarea, { key: 'Enter' });
+
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onSend).toHaveBeenCalledWith('hello world');
+      expect(textarea.value).toBe('');
+      expect(notCancelled).toBe(false);
     });
 
-    it('Shift+Enter should NOT trigger send', () => {
-      const sendFn = vi.fn();
-      let value = 'hello world';
-      const disabled = false;
+    it('Shift+Enter neither sends nor cancels the newline', async () => {
+      const { onSend, textarea } = mount();
+      await type(textarea, 'hello world');
 
-      function handleKeydown(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault();
-          if (value.trim().length > 0 && !disabled) {
-            sendFn(value.trim());
-            value = '';
-          }
-        }
-      }
+      const notCancelled = await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
 
-      const preventDefault = vi.fn();
-      handleKeydown({ key: 'Enter', shiftKey: true, preventDefault });
-
-      expect(preventDefault).not.toHaveBeenCalled();
-      expect(sendFn).not.toHaveBeenCalled();
+      expect(onSend).not.toHaveBeenCalled();
+      expect(notCancelled).toBe(true);
+      expect(textarea.value).toBe('hello world');
     });
 
-    it('Enter with empty value should not send', () => {
-      const sendFn = vi.fn();
-      const value = '   ';
-      const disabled = false;
+    it('does not send a blank box, and still cancels the newline', async () => {
+      const { onSend, textarea } = mount();
+      await type(textarea, '   ');
 
-      function handleKeydown(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault();
-          if (value.trim().length > 0 && !disabled) {
-            sendFn(value.trim());
-          }
-        }
-      }
+      const notCancelled = await fireEvent.keyDown(textarea, { key: 'Enter' });
 
-      const preventDefault = vi.fn();
-      handleKeydown({ key: 'Enter', shiftKey: false, preventDefault });
-
-      expect(preventDefault).toHaveBeenCalled();
-      expect(sendFn).not.toHaveBeenCalled();
+      expect(onSend).not.toHaveBeenCalled();
+      expect(notCancelled).toBe(false);
     });
 
-    it('Enter when disabled should not send', () => {
-      const sendFn = vi.fn();
-      const value = 'hello';
-      const disabled = true;
+    it('does not send while disabled', async () => {
+      const { onSend, textarea } = mount({ disabled: true });
+      textarea.value = 'hello';
+      await fireEvent.input(textarea);
 
-      function handleKeydown(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault();
-          if (value.trim().length > 0 && !disabled) {
-            sendFn(value.trim());
-          }
-        }
-      }
+      await fireEvent.keyDown(textarea, { key: 'Enter' });
 
-      const preventDefault = vi.fn();
-      handleKeydown({ key: 'Enter', shiftKey: false, preventDefault });
-
-      expect(preventDefault).toHaveBeenCalled();
-      expect(sendFn).not.toHaveBeenCalled();
+      expect(onSend).not.toHaveBeenCalled();
     });
   });
 
-  describe('Escape key handling', () => {
-    it('Escape should clear value', () => {
-      let value = 'some text';
+  describe('Escape', () => {
+    it('clears what was typed', async () => {
+      const { onSend, textarea, sendButton } = mount();
+      await type(textarea, 'some text');
+      expect(sendButton.disabled).toBe(false);
 
-      function handleKeydown(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
-        if (event.key === 'Escape') {
-          value = '';
-        }
-      }
+      await fireEvent.keyDown(textarea, { key: 'Escape' });
 
-      const preventDefault = vi.fn();
-      handleKeydown({ key: 'Escape', shiftKey: false, preventDefault });
-
-      expect(value).toBe('');
+      expect(textarea.value).toBe('');
+      expect(sendButton.disabled).toBe(true);
+      expect(onSend).not.toHaveBeenCalled();
     });
   });
 
-  describe('canSend derived state', () => {
-    it('allows send when value is non-empty and not disabled', () => {
-      const value = 'hello';
-      const disabled = false;
-      const canSend = value.trim().length > 0 && !disabled;
-      expect(canSend).toBe(true);
+  describe('send button', () => {
+    it('is enabled only when there is text to send and the input is enabled', async () => {
+      const { textarea, sendButton } = mount();
+      expect(sendButton.disabled).toBe(true);
+
+      await type(textarea, '   ');
+      expect(sendButton.disabled).toBe(true);
+
+      await type(textarea, 'hello');
+      expect(sendButton.disabled).toBe(false);
     });
 
-    it('disallows send when value is empty', () => {
-      const value = '';
-      const disabled = false;
-      const canSend = value.trim().length > 0 && !disabled;
-      expect(canSend).toBe(false);
+    it('is disabled when the input is disabled, even with text', async () => {
+      const { textarea, sendButton } = mount({ disabled: true });
+      textarea.value = 'hello';
+      await fireEvent.input(textarea);
+
+      expect(sendButton.disabled).toBe(true);
     });
 
-    it('disallows send when value is whitespace only', () => {
-      const value = '   ';
-      const disabled = false;
-      const canSend = value.trim().length > 0 && !disabled;
-      expect(canSend).toBe(false);
-    });
+    it('sends the trimmed text when clicked', async () => {
+      const { onSend, textarea, sendButton } = mount();
+      await type(textarea, ' hi ');
 
-    it('disallows send when disabled', () => {
-      const value = 'hello';
-      const disabled = true;
-      const canSend = value.trim().length > 0 && !disabled;
-      expect(canSend).toBe(false);
+      await fireEvent.click(sendButton);
+
+      expect(onSend).toHaveBeenCalledWith('hi');
+      expect(textarea.value).toBe('');
     });
   });
 });
