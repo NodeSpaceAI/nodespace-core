@@ -9,13 +9,16 @@
 //!   a new field, so it is not a ripple);
 //! - an occurrence of `INSERT [OR <verb>] INTO node` in a string literal.
 //!
-//! "In test code" means: a file under `tests/`, `benches/` or `examples/`; a
+//! "In test code" means: a file under `tests/`, `benches/`, `examples/` or a
+//! `test-support` crate (its sources exist only for tests); a
 //! file with an inner `#![cfg(test)]`; a file declared by a `#[cfg(test)] mod
 //! name;` (directly or through another test file); and any `#[cfg(test)]` or
 //! `#[test]` item inside a file.
 //!
 //! Blind spots, each pinned by a test in `scan_test.rs`:
 //!
+//! - A builder is recognised by its name: an `impl` of a type whose name ends
+//!   in `Builder` is never counted, wherever it is.
 //! - It counts by type NAME (a path like `Enum::Node { .. }` is taken for an
 //!   enum variant and skipped), not by resolved type: another struct called
 //!   `Node` in a test counts, and a type renamed on import (`use ... as X`)
@@ -134,12 +137,16 @@ pub fn raw_node_inserts_in(text: &str) -> u64 {
 struct Scanner<'a> {
     file: &'a Path,
     in_test: bool,
+    in_builder: bool,
     inline_mods: Vec<String>,
     out: FileScan,
 }
 
 impl Scanner<'_> {
     fn hit(&mut self, kind: &'static str, n: u64) {
+        if self.in_builder {
+            return;
+        }
         *self.out.all.entry(kind).or_default() += n;
         if self.in_test {
             *self.out.in_test_items.entry(kind).or_default() += n;
@@ -231,7 +238,14 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // The builders are where the one allowed literal lives: an impl of a
+        // type named `*Builder` is not counted.
+        let is_builder = matches!(&*i.self_ty, syn::Type::Path(p)
+            if p.path.segments.last().is_some_and(|s| s.ident.to_string().ends_with("Builder")));
+        let before = self.in_builder;
+        self.in_builder = before || is_builder;
         self.with_test(&i.attrs, |s| syn::visit::visit_item_impl(s, i));
+        self.in_builder = before;
     }
 
     fn visit_item_const(&mut self, i: &'ast syn::ItemConst) {
@@ -289,6 +303,7 @@ fn scan_source(path: &Path, source: &str) -> Result<FileScan, syn::Error> {
     let mut scanner = Scanner {
         file: path,
         in_test: false,
+        in_builder: false,
         inline_mods: Vec::new(),
         out: FileScan::default(),
     };
@@ -356,7 +371,7 @@ pub fn scan_tree(root: &Path, exclude: &[PathBuf]) -> ScanResult {
         let in_test_dir = rel.components().any(|c| {
             matches!(
                 c.as_os_str().to_str(),
-                Some("tests") | Some("benches") | Some("examples")
+                Some("tests") | Some("benches") | Some("examples") | Some("test-support")
             )
         });
         if in_test_dir || scan.whole_file_test {

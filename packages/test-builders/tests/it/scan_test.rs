@@ -209,3 +209,23 @@ fn a_raw_insert_in_test_code_counts_and_one_in_a_doc_comment_does_not() {
     let built = "#[test] fn a() { run(&format!(\"INSERT INTO {} (id) VALUES (1)\", t)); }";
     assert_eq!(count(&scan_one("src/a.rs", built), "RawNodeInsert"), 0);
 }
+
+#[test]
+fn a_literal_in_a_test_support_crate_counts_even_outside_cfg_test() {
+    let src = format!("pub fn helper() {{ let _ = {FULL_NODE}; }}");
+    assert_eq!(
+        count(&scan_one("pkg/test-support/src/lib.rs", &src), "Node"),
+        1
+    );
+    // The same file elsewhere is production code.
+    assert_eq!(count(&scan_one("pkg/support/src/lib.rs", &src), "Node"), 0);
+}
+
+#[test]
+fn the_literal_inside_a_builder_impl_is_not_counted_but_one_beside_it_is() {
+    let src = format!(
+        "impl NodeBuilder {{ pub fn build(self) -> Node {{ {FULL_NODE} }} }}\npub fn helper() {{ let _ = {FULL_NODE}; }}"
+    );
+    let totals = scan_one("pkg/test-support/src/lib.rs", &src);
+    assert_eq!(count(&totals, "Node"), 1);
+}

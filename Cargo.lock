@@ -3642,6 +3642,7 @@ dependencies = [
  "keyring",
  "libsql",
  "libsql-sys",
+ "nodespace-core",
  "nodespace-nlp-engine",
  "nodespace-test-builders",
  "nodespace-types",

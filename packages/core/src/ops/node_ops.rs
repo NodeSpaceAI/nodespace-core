@@ -48,6 +48,7 @@ pub struct CreateNodeInput {
     pub lifecycle_status: Option<String>,
 }
 
+#[cfg(any(test, feature = "test-builders"))]
 impl CreateNodeInput {
     /// Starts a [`CreateNodeInputBuilder`]: a root node of `node_type` with
     /// `content`, appended, with empty properties and no collections or
@@ -73,6 +74,7 @@ impl CreateNodeInput {
 }
 
 /// Builds a [`CreateNodeInput`]; see [`CreateNodeInput::builder`].
+#[cfg(any(test, feature = "test-builders"))]
 #[derive(Debug)]
 pub struct CreateNodeInputBuilder {
     id: Option<String>,
@@ -87,6 +89,7 @@ pub struct CreateNodeInputBuilder {
     lifecycle_status: Option<String>,
 }
 
+#[cfg(any(test, feature = "test-builders"))]
 impl CreateNodeInputBuilder {
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
