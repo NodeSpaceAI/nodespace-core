@@ -171,3 +171,20 @@ async fn execute_all_writes_every_row_across_statement_boundaries() {
     assert_eq!(row.get::<i64>(0).unwrap() as usize, count);
     assert_eq!(row.get::<String>(1).unwrap(), format!("c{}", count - 1));
 }
+
+#[test]
+fn a_raw_insert_defaults_are_the_columns_defaults() {
+    let values = RawNodeInsert::new("n", "text").values();
+    assert_eq!(values[3], libsql::Value::Text("{}".into()));
+    assert_eq!(values[4], libsql::Value::Null);
+    assert_eq!(values[5], libsql::Value::Text("active".into()));
+    assert_eq!(values[6], libsql::Value::Integer(1));
+}
+
+#[test]
+fn a_schema_field_defaults_to_user_protection() {
+    assert_eq!(
+        SchemaFieldBuilder::text("f").build().protection,
+        nodespace_types::SchemaProtectionLevel::User
+    );
+}

@@ -18,8 +18,9 @@
 //! Blind spots, each pinned by a test in `scan_test.rs`:
 //!
 //! - A builder impl is exempt only where builders live: an `impl` of a type
-//!   whose name ends in `Builder`, in the test-builders crate, in a
-//!   `test-support` crate, or in core's `ops/node_ops.rs`. The same impl
+//!   whose name ends in `Builder`, at `test-builders/src`, at
+//!   `desktop-app/app-lib/test-support`, or at `core/src/ops/node_ops.rs`
+//!   (paths under `packages`). The same impl
 //!   anywhere else is counted, so a type named like a builder cannot hide a
 //!   literal.
 //! - It counts by type NAME (a path like `Enum::Node { .. }` is taken for an
@@ -137,17 +138,15 @@ pub fn raw_node_inserts_in(text: &str) -> u64 {
     hits
 }
 
-/// Whether `rel` (a path under the scanned root) is a place where builders
-/// live: the test-builders crate, a `test-support` crate, or core's node ops.
+/// Whether `rel` (a path under the scanned `packages` directory) is a place
+/// where builders live. Each home is an exact location, so a directory that
+/// merely shares a name elsewhere does not qualify: the test-builders crate
+/// sources, the app's test-support crate, and core's node ops file.
 fn builder_home(rel: &Path) -> bool {
     let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
-    if parts.contains(&"test-support") {
-        return true;
-    }
-    if parts.starts_with(&["test-builders", "src"]) {
-        return true;
-    }
-    parts.ends_with(&["core", "src", "ops", "node_ops.rs"])
+    parts.starts_with(&["test-builders", "src"])
+        || parts.starts_with(&["desktop-app", "app-lib", "test-support"])
+        || parts == ["core", "src", "ops", "node_ops.rs"]
 }
 
 struct Scanner<'a> {

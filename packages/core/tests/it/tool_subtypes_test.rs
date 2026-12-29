@@ -10,6 +10,7 @@ use nodespace_core::schema::handle_create_schema;
 use nodespace_core::services::{
     CreateNodeParams, InsertPositionOwned, NodeService, NodeServiceError,
 };
+use nodespace_test_builders::RawNodeInsert;
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -875,20 +876,29 @@ async fn a_tool_put_back_by_writing_the_database_directly_is_not_approved() {
         .await
         .unwrap();
     let row = rows.next().await.unwrap().unwrap();
-    let columns: Vec<libsql::Value> = (0..8).map(|i| row.get_value(i).unwrap()).collect();
+    let node_type: String = row.get(0).unwrap();
+    let content: String = row.get(1).unwrap();
+    let properties: String = row.get(2).unwrap();
+    let title: Option<String> = row.get(3).unwrap();
+    let lifecycle: String = row.get(4).unwrap();
+    let version: i64 = row.get(5).unwrap();
+    let created_at: String = row.get(6).unwrap();
+    let modified_at: String = row.get(7).unwrap();
     drop(rows);
     drop(conn);
     svc.delete_node(&id, node.version).await.unwrap();
-    let mut params = vec![libsql::Value::Text(id.clone())];
-    params.extend(columns);
+    let mut restore = RawNodeInsert::new(id.clone(), node_type)
+        .content(content)
+        .properties(serde_json::from_str(&properties).unwrap())
+        .lifecycle_status(lifecycle)
+        .version(version)
+        .timestamps(created_at)
+        .modified_at(modified_at);
+    if let Some(title) = title {
+        restore = restore.title(title);
+    }
     // A fresh connection: the read above holds an older snapshot.
-    db.connect().unwrap().execute(
-        "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params,
-    )
-    .await
-    .unwrap();
+    restore.execute(&db.connect().unwrap()).await;
     let back = get(&svc, &id).await;
     assert_eq!(
         (back.version, back.created_at),
