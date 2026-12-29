@@ -46,6 +46,7 @@ vi.mock('$lib/services/schema-authoring', () => ({
 
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from '../helpers/builders';
 
 function makeChat(
   id: string,
@@ -53,15 +54,13 @@ function makeChat(
   modifiedAt: string,
   nodeType: 'ai-chat-native' | 'ai-chat-pty' | 'ai-chat-acp' = 'ai-chat-native'
 ): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content,
     createdAt: modifiedAt,
-    modifiedAt,
-    version: 1,
-    properties: {}
-  } as Node;
+    modifiedAt
+  });
 }
 
 describe('aiChatsData', () => {

@@ -26,6 +26,7 @@ import {
   createTestExtension,
   resetTestExtension
 } from '../fixtures/test-extension';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 // Mock backend adapter
 vi.mock('$lib/services/backend-adapter', () => ({
@@ -48,7 +49,7 @@ function createMockSchemaNode(
     titleTemplate?: string;
   } = {}
 ): SchemaNode {
-  return {
+  return buildSchemaNode({
     lifecycleStatus: 'active' as const,
     properties: {},
     id,
@@ -63,7 +64,7 @@ function createMockSchemaNode(
     relationships: [],
     fields: [],
     ...(options.titleTemplate ? { titleTemplate: options.titleTemplate } : {})
-  };
+  });
 }
 
 describe('Schema Plugin Loader - createPluginFromSchema()', () => {
@@ -83,7 +84,7 @@ describe('Schema Plugin Loader - createPluginFromSchema()', () => {
       config: {
         // Entity types are not slash-creatable — no slash command is generated for
         // user-defined schema types. Instances are created via the sidenav's type view.
-        slashCommands: [],
+        slashCommands: []
       }
     });
   });
@@ -254,15 +255,14 @@ describe('Schema Plugin Loader - registerSchemaPlugin()', () => {
   it('should skip non-schema nodes gracefully', async () => {
     // Mock returns a value that fails isSchemaNode() check
     // (missing required typed fields like isCore, schemaVersion, fields)
-    const nonSchemaNode = {
+    const nonSchemaNode = buildNode({
       id: 'task-123',
       nodeType: 'task', // Not a schema node - isSchemaNode will return false
       content: 'Some task',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1
+      modifiedAt: new Date().toISOString()
       // Missing: isCore, schemaVersion, description, fields
-    } as unknown as SchemaNode;
+    }) as unknown as SchemaNode;
 
     vi.mocked(backendAdapter.getSchema).mockResolvedValue(nonSchemaNode);
 
@@ -273,9 +273,7 @@ describe('Schema Plugin Loader - registerSchemaPlugin()', () => {
 
   it('refreshes an already-registered plugin instead of leaving it stale', async () => {
     // First registration: no title_template yet.
-    vi.mocked(backendAdapter.getSchema).mockResolvedValue(
-      createMockSchemaNode('customer')
-    );
+    vi.mocked(backendAdapter.getSchema).mockResolvedValue(createMockSchemaNode('customer'));
     await registerSchemaPlugin('customer');
     expect(pluginRegistry.hasTitleTemplate('customer')).toBe(false);
 
@@ -406,17 +404,15 @@ describe('Schema Plugin Loader - resyncSchemaPluginsForDatabaseSwitch()', () => 
 
   it('unregisters a custom type absent from the newly-active database and registers a new one', async () => {
     // Simulate database A: 'invoice' was registered while A was active.
-    vi.mocked(backendAdapter.getSchema).mockResolvedValue(
-      createMockSchemaNode('invoice')
-    );
+    vi.mocked(backendAdapter.getSchema).mockResolvedValue(createMockSchemaNode('invoice'));
     await registerSchemaPlugin('invoice');
     expect(pluginRegistry.hasPlugin('invoice')).toBe(true);
 
     // Switch to database B, whose custom schemas are just 'customer'.
     const dbBSchemas = [createMockSchemaNode('customer')];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(dbBSchemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(
-      async (id) => dbBSchemas.find((s) => s.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
+      dbBSchemas.find((s) => s.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();
@@ -442,8 +438,8 @@ describe('Schema Plugin Loader - resyncSchemaPluginsForDatabaseSwitch()', () => 
       }
     ];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(dbBSchemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(
-      async (id) => dbBSchemas.find((s) => s.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
+      dbBSchemas.find((s) => s.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();
@@ -534,8 +530,8 @@ describe('Schema Plugin Loader - a type an extension registered', () => {
     const extensionPlugin = registerFixture();
     const schemas = [createMockSchemaNode(TEST_NODE_TYPE), createMockSchemaNode('invoice')];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(schemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(
-      async (id) => schemas.find((schema) => schema.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
+      schemas.find((schema) => schema.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();

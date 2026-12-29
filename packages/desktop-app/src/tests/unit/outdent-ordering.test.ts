@@ -20,49 +20,51 @@ import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 // vi.hoisted() runs before vi.mock hoisting — safe to reference in factory
 const { moveInMemoryRelationshipSpy } = vi.hoisted(() => ({
   moveInMemoryRelationshipSpy: vi.fn()
 }));
 
-vi.mock('$lib/services/backend-adapter', () => ({
-  backendAdapter: {
-    moveNode: vi.fn().mockResolvedValue({
-      node: {
-        id: 'mock-node',
-        nodeType: 'text',
-        content: '',
-        version: 2,
-        properties: {},
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString()
-      },
-      placement: null
-    }),
-    moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
-    getNode: vi.fn().mockResolvedValue(null),
-    createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
-    updateNode: vi.fn().mockResolvedValue(null),
-    deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
-    getChildren: vi.fn().mockResolvedValue([]),
-    getChildrenTree: vi.fn().mockResolvedValue(null),
-    getDescendants: vi.fn().mockResolvedValue([]),
-    createMention: vi.fn().mockResolvedValue(undefined),
-    deleteMention: vi.fn().mockResolvedValue(undefined),
-    getOutgoingMentions: vi.fn().mockResolvedValue([]),
-    getIncomingMentions: vi.fn().mockResolvedValue([]),
-    getMentioningContainers: vi.fn().mockResolvedValue([]),
-    queryNodes: vi.fn().mockResolvedValue([]),
-    mentionAutocomplete: vi.fn().mockResolvedValue([]),
-    updateTaskNode: vi.fn().mockResolvedValue(null)
-  },
-  insertPosition: {
-    beginning: () => ({ type: 'beginning' }),
-    end: () => ({ type: 'end' }),
-    after: (siblingId: string) => ({ type: 'after', siblingId })
-  }
-}));
+vi.mock('$lib/services/backend-adapter', async () => {
+  const { buildNode } = await import('../helpers/builders');
+  return {
+    backendAdapter: {
+      moveNode: vi.fn().mockResolvedValue({
+        node: buildNode({
+          id: 'mock-node',
+          content: '',
+          version: 2,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        placement: null
+      }),
+      moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
+      getNode: vi.fn().mockResolvedValue(null),
+      createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
+      updateNode: vi.fn().mockResolvedValue(null),
+      deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
+      getChildren: vi.fn().mockResolvedValue([]),
+      getChildrenTree: vi.fn().mockResolvedValue(null),
+      getDescendants: vi.fn().mockResolvedValue([]),
+      createMention: vi.fn().mockResolvedValue(undefined),
+      deleteMention: vi.fn().mockResolvedValue(undefined),
+      getOutgoingMentions: vi.fn().mockResolvedValue([]),
+      getIncomingMentions: vi.fn().mockResolvedValue([]),
+      getMentioningContainers: vi.fn().mockResolvedValue([]),
+      queryNodes: vi.fn().mockResolvedValue([]),
+      mentionAutocomplete: vi.fn().mockResolvedValue([]),
+      updateTaskNode: vi.fn().mockResolvedValue(null)
+    },
+    insertPosition: {
+      beginning: () => ({ type: 'beginning' }),
+      end: () => ({ type: 'end' }),
+      after: (siblingId: string) => ({ type: 'after', siblingId })
+    }
+  };
+});
 
 vi.mock('$lib/stores/reactive-structure-tree.svelte', () => ({
   structureTree: {
@@ -79,16 +81,12 @@ vi.mock('$lib/stores/reactive-structure-tree.svelte', () => ({
 }));
 
 function makeNode(id: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content: `Content ${id}`,
-    version: 1,
-    properties: {},
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString()
-  };
+  });
 }
 
 describe('C3a — outdentNode emits no fractional order values', () => {
@@ -400,7 +398,7 @@ describe('setNode: a re-triggered write to a focused/pending node must use a vie
     conflictNotifications.dismissAll();
   });
 
-  it('a `database`-sourced re-trigger on a focused, pending, unpersisted node is taken as the daemon\'s and marks it persisted (the defect a `viewer` source avoids)', () => {
+  it("a `database`-sourced re-trigger on a focused, pending, unpersisted node is taken as the daemon's and marks it persisted (the defect a `viewer` source avoids)", () => {
     const node = makeNode('child');
     sharedNodeStore.setNode(node, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');

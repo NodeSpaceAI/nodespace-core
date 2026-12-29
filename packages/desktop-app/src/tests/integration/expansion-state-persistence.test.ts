@@ -12,6 +12,7 @@ import { TabPersistenceService } from '$lib/services/tab-persistence-service';
 import { createReactiveNodeService } from '$lib/services/reactive-node-service.svelte';
 import type { Node } from '$lib/types';
 import type { TabState } from '$lib/stores/navigation.svelte';
+import { buildNode } from '../helpers/builders';
 
 describe('Expansion State Persistence Integration', () => {
   beforeEach(() => {
@@ -411,15 +412,10 @@ function createMockReactiveNodeService() {
 }
 
 function createMockNode(id: string, content: string, _parentId: string | null = null): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content,
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 }

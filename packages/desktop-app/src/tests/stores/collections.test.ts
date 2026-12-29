@@ -27,24 +27,22 @@ import {
   resetTestExtension,
   testExtensionFlags
 } from '../fixtures/test-extension';
+import { buildNode } from '../helpers/builders';
 
 // Convert mock data to CollectionInfo format for testing
 function createTestCollectionInfo(
   item: Omit<CollectionItem, 'nodeType'> & { nodeType?: string },
   parentId?: string
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id: item.id,
     content: item.name,
     memberCount: item.memberCount,
     nodeType: item.nodeType ?? 'collection',
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
     parentCollectionIds: parentId ? [parentId] : []
-  };
+  });
 }
 
 // Flatten collections tree to list for the data store
@@ -65,17 +63,17 @@ function createTestMembers(): Map<string, Node[]> {
   for (const [collectionId, members] of Object.entries(mockMembers)) {
     result.set(
       collectionId,
-      members.map((m) => ({
-        id: m.id,
-        content: m.name,
-        title: m.name,
-        lifecycleStatus: 'active' as const,
-        nodeType: m.nodeType,
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {}
-      }))
+      members.map((m) =>
+        buildNode({
+          id: m.id,
+          content: m.name,
+          title: m.name,
+          lifecycleStatus: 'active' as const,
+          nodeType: m.nodeType,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      )
     );
   }
   return result;
@@ -148,17 +146,14 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
+            buildNode({
               id: 'imported-root',
               content: '# ACP Integration Architecture',
               title: '',
               nodeType: 'header',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -479,17 +474,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'Another Task',
               title: '/',
               nodeType: 'task',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -517,17 +508,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'raw',
               title: 'Jane Doe',
               nodeType: 'widget-entity',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -559,17 +546,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'raw',
               title: 'Jane_Doe',
               nodeType: 'widget-entity',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -685,7 +668,14 @@ describe('Collections Store', () => {
   describe('buildCollectionsTree node types', () => {
     it("carries each collection's node type, a subtype's included, at every level", () => {
       const tree = buildCollectionsTree([
-        { ...createTestCollectionInfo({ id: 'top', name: 'Top', nodeType: 'collection', memberCount: 1 }) },
+        {
+          ...createTestCollectionInfo({
+            id: 'top',
+            name: 'Top',
+            nodeType: 'collection',
+            memberCount: 1
+          })
+        },
         {
           ...createTestCollectionInfo(
             { id: 'mid', name: 'Mid', nodeType: 'team-collection', memberCount: 1 },
@@ -712,17 +702,17 @@ describe('Collections Store', () => {
     // the real parent, whatever order the parent ids arrive in.
     const mk = (id: string, name: string, parents: string[]): CollectionInfo => ({
       ...createTestCollectionInfo({ id, name, memberCount: 1 }),
-      parentCollectionIds: parents,
+      parentCollectionIds: parents
     });
 
     it.each([
       ['container first', ['default', 'smoke']],
-      ['real parent first', ['smoke', 'default']],
+      ['real parent first', ['smoke', 'default']]
     ])('nests under the most specific parent (%s)', (_label, parents) => {
       const tree = buildCollectionsTree([
         mk('default', 'Default Collection', []),
         mk('smoke', 'Docs Sync Smoke', ['default']),
-        mk('arch', 'Architecture', parents),
+        mk('arch', 'Architecture', parents)
       ]);
 
       expect(tree.map((c) => c.id)).toEqual(['default']);
@@ -735,7 +725,7 @@ describe('Collections Store', () => {
       const tree = buildCollectionsTree([
         mk('a', 'Alpha', []),
         mk('b', 'Beta', []),
-        mk('shared', 'Shared', ['b', 'a']),
+        mk('shared', 'Shared', ['b', 'a'])
       ]);
 
       expect(tree.map((c) => c.id)).toEqual(['a', 'b']);
@@ -748,7 +738,7 @@ describe('Collections Store', () => {
         mk('top', 'Top', []),
         mk('a', 'Alpha', ['top']),
         mk('b', 'Beta', []),
-        mk('shared', 'Shared', ['top', 'a', 'b']),
+        mk('shared', 'Shared', ['top', 'a', 'b'])
       ]);
 
       // Not under Top: Alpha, which is inside Top, is more specific.
@@ -763,7 +753,7 @@ describe('Collections Store', () => {
         mk('a', 'Alpha', ['b']),
         mk('b', 'Beta', ['a']),
         mk('self', 'Self', ['self']),
-        mk('ok', 'Ok', ['a']),
+        mk('ok', 'Ok', ['a'])
       ]);
 
       // The cycle edges are dropped: no recursion, every collection still shown.
@@ -818,7 +808,7 @@ describe('Collections Store', () => {
       const tree = buildCollectionsTree([
         mk('x', 'X', ['y']),
         mk('y', 'Y', ['x']),
-        mk('z', 'Z', ['x', 'y']),
+        mk('z', 'Z', ['x', 'y'])
       ]);
 
       // No top-level row in a pure cycle; the point is that this returns.
@@ -1047,17 +1037,14 @@ describe('Collections Store', () => {
   describe('non-content node type member filter', () => {
     // Build a full Node for a given type (only the fields the filter/mapper read).
     function mkNode(id: string, nodeType: string, name: string): Node {
-      return {
-        lifecycleStatus: 'active',
+      return buildNode({
         id,
         content: name,
         title: name,
         nodeType,
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: new Date().toISOString()
+      });
     }
 
     it('exports the expected non-content node types', () => {

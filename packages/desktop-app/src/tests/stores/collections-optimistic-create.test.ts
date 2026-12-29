@@ -28,20 +28,18 @@ vi.mock('$lib/services/collection-service', () => ({
 }));
 
 import { collectionsData } from '$lib/stores/collections.svelte';
+import { buildNode } from '../helpers/builders';
 
 function makeCollection(id: string, name: string, memberCount: number): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
     memberCount,
     parentCollectionIds: []
-  };
+  });
 }
 
 describe('optimistic collection creation', () => {

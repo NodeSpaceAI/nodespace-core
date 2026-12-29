@@ -30,18 +30,16 @@ import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
 import type { Node, NodeWithChildren } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function makeNode(id: string, version = 1): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content: `Content ${id}`,
     version,
-    properties: {},
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString()
-  };
+  });
 }
 
 describe('outdentNode propagates root reparenting and sibling transfer', () => {
@@ -203,7 +201,10 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
     // Start the CREATE and hold it mid-RPC: it has already read the OLD parent.
     let releaseCreate!: () => void;
     createNodeSpy.mockImplementation(
-      (input) => new Promise((resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null })))
+      (input) =>
+        new Promise(
+          (resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null }))
+        )
     );
     const firstFlush = sharedNodeStore.flushAllPendingSaves();
     await vi.waitFor(() => expect(sharedNodeStore.isNodePersistenceExecuting('child')).toBe(true));
@@ -313,7 +314,10 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
 
     let releaseCreate!: () => void;
     createNodeSpy.mockImplementation(
-      (input) => new Promise((resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null })))
+      (input) =>
+        new Promise(
+          (resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null }))
+        )
     );
     const firstFlush = sharedNodeStore.flushAllPendingSaves();
     await vi.waitFor(() => expect(sharedNodeStore.isNodePersistenceExecuting('child')).toBe(true));

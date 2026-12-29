@@ -24,9 +24,10 @@ vi.mock('$lib/services/backend-adapter', () => ({
 import { playsData } from '$lib/stores/plays.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
+import { buildNode } from '../helpers/builders';
 
 function makePlay(id: string, content: string, fields: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'play',
     content,
@@ -38,7 +39,7 @@ function makePlay(id: string, content: string, fields: Record<string, unknown> =
     rules: [],
     enabled: true,
     ...fields
-  } as unknown as Node;
+  });
 }
 
 describe('playsData', () => {
@@ -126,7 +127,13 @@ describe('playsData', () => {
     });
 
     expect(playsData.plays).toEqual([
-      { id: 'p', nodeType: 'play', title: 'Play renamed', state: 'off', suspendedMessage: undefined }
+      {
+        id: 'p',
+        nodeType: 'play',
+        title: 'Play renamed',
+        state: 'off',
+        suspendedMessage: undefined
+      }
     ]);
     expect(mockQueryNodes).toHaveBeenCalledTimes(1);
   });

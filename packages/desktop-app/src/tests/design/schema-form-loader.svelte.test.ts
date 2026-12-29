@@ -13,6 +13,7 @@ import { backendAdapter } from '$lib/services/backend-adapter';
 import { taskNodePlugin, personNodePlugin } from '$lib/plugins/core-plugins';
 import { pluginRegistry } from '$lib/plugins/plugin-registry';
 import type { SchemaNode } from '$lib/types/schema-node';
+import { buildSchemaNode } from '../helpers/builders';
 
 vi.mock('$lib/services/backend-adapter', () => ({
   backendAdapter: {
@@ -25,20 +26,14 @@ const getSchema = vi.mocked(backendAdapter.getSchema);
 const CUSTOM_TYPE = '7b1c2d3e-4f56-7890-abcd-ef1234567890';
 
 function schemaFor(id: string): SchemaNode {
-  return {
+  return buildSchemaNode({
     lifecycleStatus: 'active' as const,
-    properties: {},
     id,
-    nodeType: 'schema',
     content: id,
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString(),
-    version: 1,
-    isCore: true,
-    schemaVersion: 1,
-    relationships: [],
-    fields: []
-  };
+    isCore: true
+  });
 }
 
 describe('SchemaFormLoader', () => {

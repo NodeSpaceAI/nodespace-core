@@ -29,6 +29,7 @@ import {
   isTreeInvariantViolation
 } from '$lib/types/errors';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 describe('CommandError Type Guard', () => {
   it('identifies valid CommandError objects', () => {
@@ -329,11 +330,7 @@ describe('NodeOperationError', () => {
   });
 
   it('creates error with message, nodeId, and operation', () => {
-    const error = new NodeOperationError(
-      'Failed to delete node',
-      'node-456',
-      'delete'
-    );
+    const error = new NodeOperationError('Failed to delete node', 'node-456', 'delete');
 
     expect(error.message).toBe('Failed to delete node');
     expect(error.nodeId).toBe('node-456');
@@ -383,16 +380,13 @@ describe('NodeOperationError', () => {
 });
 
 describe('isVersionConflict Type Guard (gRPC shape)', () => {
-  const createMockNode = (): Node => ({
-    lifecycleStatus: 'active',
-    id: 'node-123',
-    nodeType: 'text',
-    content: 'Test content',
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 5,
-    properties: {}
-  });
+  const createMockNode = (): Node =>
+    buildNode({
+      id: 'node-123',
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString(),
+      version: 5
+    });
 
   const makeConflict = (overrides?: Partial<VersionConflictData>): VersionConflictCommandError => ({
     message: 'Version conflict on node-123: expected 3, got 5',
@@ -424,7 +418,9 @@ describe('isVersionConflict Type Guard (gRPC shape)', () => {
   });
 
   it('rejects error with wrong code string', () => {
-    expect(isVersionConflict({ message: 'err', code: 'NODE_NOT_FOUND', conflictData: { node_id: 'x' } })).toBe(false);
+    expect(
+      isVersionConflict({ message: 'err', code: 'NODE_NOT_FOUND', conflictData: { node_id: 'x' } })
+    ).toBe(false);
   });
 
   it('rejects error without conflictData', () => {
@@ -432,11 +428,19 @@ describe('isVersionConflict Type Guard (gRPC shape)', () => {
   });
 
   it('rejects error with null conflictData', () => {
-    expect(isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: null })).toBe(false);
+    expect(
+      isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: null })
+    ).toBe(false);
   });
 
   it('rejects error with conflictData missing node_id', () => {
-    expect(isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: { expected: 1, actual: 2 } })).toBe(false);
+    expect(
+      isVersionConflict({
+        message: 'err',
+        code: 'VERSION_CONFLICT',
+        conflictData: { expected: 1, actual: 2 }
+      })
+    ).toBe(false);
   });
 
   it('rejects string values', () => {
@@ -729,16 +733,14 @@ describe('VersionConflictData Interface', () => {
       node_id: 'node-789',
       expected: 10,
       actual: 15,
-      current_node: {
-        lifecycleStatus: 'active',
+      current_node: buildNode({
         id: 'node-789',
         nodeType: 'task',
         content: 'Task content',
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        version: 15,
-        properties: {}
-      }
+        version: 15
+      })
     };
 
     expect(data.node_id).toBe('node-789');

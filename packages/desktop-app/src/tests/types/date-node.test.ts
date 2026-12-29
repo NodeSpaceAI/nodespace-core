@@ -16,6 +16,7 @@ import {
   generateDateId,
   DateNodeHelpers
 } from '$lib/types/date-node';
+import { buildNode } from '../helpers/builders';
 
 // Vitest's fake timers replace requestAnimationFrame along with the clock. Files share a
 // fork, so leaving them installed changes the environment for every test that runs after
@@ -27,46 +28,35 @@ afterEach(() => {
 
 describe('DateNode Type Guard', () => {
   it('identifies date nodes correctly', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     expect(isDateNode(dateNode)).toBe(true);
   });
 
   it('rejects non-date nodes', () => {
-    const textNode: Node = {
-      lifecycleStatus: 'active',
+    const textNode: Node = buildNode({
       id: 'text-node-1',
-      nodeType: 'text',
       content: 'Regular text',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     expect(isDateNode(textNode)).toBe(false);
   });
 
   it('rejects nodes with date-like IDs but wrong nodeType', () => {
-    const fakeNode: Node = {
-      lifecycleStatus: 'active',
+    const fakeNode: Node = buildNode({
       id: '2025-01-15',
-      nodeType: 'text',
       content: 'Not really a date node',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     expect(isDateNode(fakeNode)).toBe(false);
   });
@@ -74,31 +64,25 @@ describe('DateNode Type Guard', () => {
 
 describe('getDate', () => {
   it('extracts date from date node ID', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     expect(getDate(dateNode)).toBe('2025-01-15');
   });
 
   it('returns ID for leap year dates', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2024-02-29',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     expect(getDate(dateNode)).toBe('2024-02-29');
   });
@@ -106,16 +90,13 @@ describe('getDate', () => {
 
 describe('getDateObject', () => {
   it('converts date node to Date object', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     const dateObj = getDateObject(dateNode);
     expect(dateObj).toBeInstanceOf(Date);
@@ -125,16 +106,13 @@ describe('getDateObject', () => {
   });
 
   it('handles edge case dates correctly', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2000-01-01',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     const dateObj = getDateObject(dateNode);
     expect(dateObj.getFullYear()).toBe(2000);
@@ -143,16 +121,13 @@ describe('getDateObject', () => {
   });
 
   it('handles leap year dates', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2024-02-29',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     const dateObj = getDateObject(dateNode);
     expect(dateObj.getFullYear()).toBe(2024);
@@ -161,16 +136,13 @@ describe('getDateObject', () => {
   });
 
   it('preserves timezone at midnight', () => {
-    const dateNode: DateNode = {
-      lifecycleStatus: 'active',
+    const dateNode: DateNode = buildNode({
       id: '2025-06-15',
       nodeType: 'date',
       content: '',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     const dateObj = getDateObject(dateNode);
     // Should be at midnight in local timezone

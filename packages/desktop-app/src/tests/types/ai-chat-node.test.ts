@@ -11,9 +11,10 @@ import {
   nodeToAiChatPtyNode
 } from '$lib/types/ai-chat-node';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 function makeNode(overrides: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id: 'n1',
     nodeType: 'text',
     content: 'hello',
@@ -22,7 +23,7 @@ function makeNode(overrides: Record<string, unknown> = {}): Node {
     version: 1,
     properties: {},
     ...overrides
-  } as unknown as Node;
+  });
 }
 
 describe('chat node guards', () => {
@@ -173,7 +174,7 @@ describe('nodeToAiChatNativeNode', () => {
     expect(chat.contextTokens).toBe(0);
   });
 
-  it('carries no messages field: a chat\'s messages are its child nodes', () => {
+  it("carries no messages field: a chat's messages are its child nodes", () => {
     const chat = nodeToAiChatNativeNode(makeNode({ messages: [{ role: 'user', content: 'hi' }] }));
     expect('messages' in chat).toBe(false);
   });

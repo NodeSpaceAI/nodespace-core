@@ -20,9 +20,10 @@ vi.mock('$lib/services/backend-adapter', () => ({
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { savedQueriesData } from '$lib/stores/saved-queries.svelte';
+import { buildNode } from '../helpers/builders';
 
 function makeQuery(id: string, name: string, targetType?: string): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'query',
     content: name,
@@ -31,7 +32,7 @@ function makeQuery(id: string, name: string, targetType?: string): Node {
     version: 1,
     properties: {},
     ...(targetType === undefined ? {} : { targetType })
-  } as unknown as Node;
+  });
 }
 
 describe('savedQueriesData', () => {

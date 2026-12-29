@@ -7,27 +7,23 @@
 
 import { describe, it, expect } from 'vitest';
 import { type Node, isNode, createDefaultUIState } from '$lib/types/node';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 describe('isNode type guard', () => {
   describe('valid nodes', () => {
     it('accepts minimal valid node', () => {
-      const validNode = {
+      const validNode = buildNode({
         id: 'test-1',
-        nodeType: 'text',
-        content: 'Test content',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(validNode)).toBe(true);
     });
 
     it('accepts node with all optional fields', () => {
-      const fullNode = {
+      const fullNode = buildTaskNode({
         id: 'test-2',
-        nodeType: 'task',
         content: 'Complete task',
         createdAt: '2025-12-05T10:00:00Z',
         modifiedAt: '2025-12-05T10:00:00Z',
@@ -38,48 +34,40 @@ describe('isNode type guard', () => {
         status: 'todo',
         priority: 1,
         dueDate: '2025-12-31'
-      };
+      });
 
       expect(isNode(fullNode)).toBe(true);
     });
 
     it('accepts root node (no parentId field)', () => {
-      const rootNode: Node = {
-        lifecycleStatus: 'active',
+      const rootNode: Node = buildNode({
         id: 'root-1',
-        nodeType: 'text',
         content: 'Root node',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(rootNode)).toBe(true);
     });
 
     it('accepts node with empty content', () => {
-      const emptyContentNode = {
+      const emptyContentNode = buildNode({
         id: 'test-3',
-        nodeType: 'text',
         content: '',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(emptyContentNode)).toBe(true);
     });
 
     it('accepts node with nested properties', () => {
-      const nodeWithNestedProps = {
+      const nodeWithNestedProps = buildNode({
         id: 'test-4',
         nodeType: 'custom',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
         modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
         properties: {
           nested: {
             deep: {
@@ -88,7 +76,7 @@ describe('isNode type guard', () => {
           },
           array: [1, 2, 3]
         }
-      };
+      });
 
       expect(isNode(nodeWithNestedProps)).toBe(true);
     });
@@ -125,15 +113,12 @@ describe('isNode type guard', () => {
   });
 
   describe('invalid nodes - missing required fields', () => {
-    const validNode = {
+    const validNode = buildNode({
       id: 'test-5',
-      nodeType: 'text',
       content: 'Test',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
     it('rejects node without id', () => {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -174,99 +159,81 @@ describe('isNode type guard', () => {
 
   describe('invalid nodes - wrong field types', () => {
     it('rejects node with number id', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 123,
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with number nodeType', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-6',
         nodeType: 123,
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with number content', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-7',
-        nodeType: 'text',
         content: 123,
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with number createdAt', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-8',
-        nodeType: 'text',
         content: 'Test',
         createdAt: 1234567890,
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with number modifiedAt', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-9',
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: 1234567890,
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: 1234567890
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with null properties', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-10',
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
         modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
         properties: null
-      };
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
 
     it('rejects node with string properties', () => {
-      const invalidNode = {
+      const invalidNode = buildNode({
         id: 'test-11',
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
         modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
         properties: 'not an object'
-      };
+      });
 
       expect(isNode(invalidNode)).toBe(false);
     });
@@ -274,15 +241,13 @@ describe('isNode type guard', () => {
     it('accepts node with array properties (arrays are objects in JS)', () => {
       // Note: In JavaScript, typeof [] === 'object', so this passes the type check
       // The backend and validation layer should enforce proper properties structure
-      const nodeWithArrayProps = {
+      const nodeWithArrayProps = buildNode({
         id: 'test-12',
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
         modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
         properties: []
-      };
+      });
 
       expect(isNode(nodeWithArrayProps)).toBe(true);
     });
@@ -290,15 +255,12 @@ describe('isNode type guard', () => {
 
   describe('type narrowing', () => {
     it('works with TypeScript type narrowing', () => {
-      const maybeNode: unknown = {
+      const maybeNode: unknown = buildNode({
         id: 'test-13',
-        nodeType: 'text',
         content: 'Test',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       if (isNode(maybeNode)) {
         // TypeScript should narrow the type here
@@ -361,7 +323,6 @@ describe('createDefaultUIState', () => {
   });
 
   describe('overrides', () => {
-
     it('overrides expanded', () => {
       const uiState = createDefaultUIState('node-3', { expanded: true });
       expect(uiState.expanded).toBe(true);
@@ -417,16 +378,15 @@ describe('createDefaultUIState', () => {
 
     it('does not override nodeId through overrides', () => {
       // TypeScript won't allow this, but test the behavior
-      const uiState = createDefaultUIState(
-        'node-9',
-        { nodeId: 'different-id' } as unknown as Partial<{
-          depth: number;
-          expanded: boolean;
-          autoFocus: boolean;
-          inheritHeaderLevel: number;
-          isPlaceholder: boolean;
-        }>
-      );
+      const uiState = createDefaultUIState('node-9', {
+        nodeId: 'different-id'
+      } as unknown as Partial<{
+        depth: number;
+        expanded: boolean;
+        autoFocus: boolean;
+        inheritHeaderLevel: number;
+        isPlaceholder: boolean;
+      }>);
 
       // Should use the original nodeId, then apply overrides (which includes nodeId last)
       expect(uiState.nodeId).toBe('different-id');
@@ -490,7 +450,6 @@ describe('createDefaultUIState', () => {
   });
 
   describe('edge cases', () => {
-
     it('handles negative inheritHeaderLevel', () => {
       const uiState = createDefaultUIState('node-17', { inheritHeaderLevel: -1 });
       expect(uiState.inheritHeaderLevel).toBe(-1);
@@ -505,16 +464,12 @@ describe('createDefaultUIState', () => {
 
 describe('integration tests', () => {
   it('validates node and creates UI state', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'integration-1',
-      nodeType: 'text',
       content: 'Test node',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
     expect(isNode(node)).toBe(true);
 
@@ -523,27 +478,19 @@ describe('integration tests', () => {
   });
 
   it('creates UI state for hierarchical nodes', () => {
-    const rootNode: Node = {
-      lifecycleStatus: 'active',
+    const rootNode: Node = buildNode({
       id: 'root',
-      nodeType: 'text',
       content: 'Root',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
-    const childNode: Node = {
-      lifecycleStatus: 'active',
+    const childNode: Node = buildNode({
       id: 'child',
-      nodeType: 'text',
       content: 'Child',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
     expect(isNode(rootNode)).toBe(true);
     expect(isNode(childNode)).toBe(true);
@@ -557,17 +504,15 @@ describe('integration tests', () => {
 
   it('handles complete node lifecycle', () => {
     // Create a node-like object
-    const nodeData = {
+    const nodeData = buildTaskNode({
       id: 'lifecycle-1',
-      nodeType: 'task',
       content: 'Complete project',
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString(),
-      version: 1,
       properties: { priority: 'high' },
       status: 'todo',
       priority: 1
-    };
+    });
 
     // Validate it's a node
     expect(isNode(nodeData)).toBe(true);

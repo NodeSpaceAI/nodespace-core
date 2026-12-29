@@ -21,19 +21,16 @@ import { createReactiveNodeService } from '$lib/services/reactive-node-service.s
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 // Helper to create test nodes
 function createTestNode(id: string, content: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     content,
-    nodeType: 'text',
-    version: 1,
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    properties: {}
-  };
+    modifiedAt: new Date().toISOString()
+  });
 }
 
 // Helper to create mock events for ReactiveNodeService
@@ -151,8 +148,16 @@ describe('Multi-Tab/Pane Reactivity', () => {
       sharedNodeStore.setNode(child2, { type: 'database', reason: 'test-setup' });
 
       // Set up hierarchy: both children under parent
-      structureTree.__testOnly_addChild({ parentId: 'struct-parent', childId: 'struct-child-1', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'struct-parent', childId: 'struct-child-2', order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'struct-parent',
+        childId: 'struct-child-1',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'struct-parent',
+        childId: 'struct-child-2',
+        order: 2.0
+      });
 
       // Create two viewers of the same parent
       const viewer1Events = createMockEvents();
@@ -199,8 +204,16 @@ describe('Multi-Tab/Pane Reactivity', () => {
       sharedNodeStore.setNode(child1, { type: 'database', reason: 'test-setup' });
       sharedNodeStore.setNode(child2, { type: 'database', reason: 'test-setup' });
 
-      structureTree.__testOnly_addChild({ parentId: 'chevron-parent', childId: 'chevron-child-1', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'chevron-parent', childId: 'chevron-child-2', order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'chevron-parent',
+        childId: 'chevron-child-1',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'chevron-parent',
+        childId: 'chevron-child-2',
+        order: 2.0
+      });
 
       const viewer1 = createReactiveNodeService(createMockEvents() as never);
       viewer1.initializeNodes([parent, child1, child2]);
@@ -210,7 +223,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
 
       // Act: Move child2 under child1 (indent operation)
       // moveInMemoryRelationship(oldParentId, newParentId, childId)
-      structureTree.moveInMemoryRelationship('chevron-parent', 'chevron-child-1', 'chevron-child-2');
+      structureTree.moveInMemoryRelationship(
+        'chevron-parent',
+        'chevron-child-1',
+        'chevron-child-2'
+      );
 
       // Assert: child1 now has children (should show chevron)
       expect(structureTree.hasChildren('chevron-child-1')).toBe(true);
@@ -228,8 +245,16 @@ describe('Multi-Tab/Pane Reactivity', () => {
       sharedNodeStore.setNode(child1, { type: 'database', reason: 'test-setup' });
       sharedNodeStore.setNode(child2, { type: 'database', reason: 'test-setup' });
 
-      structureTree.__testOnly_addChild({ parentId: 'split-parent', childId: 'split-child-1', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'split-parent', childId: 'split-child-2', order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'split-parent',
+        childId: 'split-child-1',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'split-parent',
+        childId: 'split-child-2',
+        order: 2.0
+      });
 
       // Create two independent viewers (split panes)
       const leftPane = createReactiveNodeService(createMockEvents() as never);
@@ -257,8 +282,16 @@ describe('Multi-Tab/Pane Reactivity', () => {
       sharedNodeStore.setNode(child, { type: 'database', reason: 'test-setup' });
       sharedNodeStore.setNode(grandchild, { type: 'database', reason: 'test-setup' });
 
-      structureTree.__testOnly_addChild({ parentId: 'expand-parent', childId: 'expand-child', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'expand-child', childId: 'expand-grandchild', order: 1.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'expand-parent',
+        childId: 'expand-child',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'expand-child',
+        childId: 'expand-grandchild',
+        order: 1.0
+      });
 
       const leftPane = createReactiveNodeService(createMockEvents() as never);
       const rightPane = createReactiveNodeService(createMockEvents() as never);
@@ -305,7 +338,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       const placeholderId = 'placeholder-temp-123';
       const placeholderNode = createTestNode(placeholderId, '');
       sharedNodeStore.setNode(placeholderNode, { type: 'viewer', viewerId: 'test-viewer-1' });
-      structureTree.__testOnly_addChild({ parentId: 'promo-parent', childId: placeholderId, order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'promo-parent',
+        childId: placeholderId,
+        order: 2.0
+      });
 
       await waitForSubscribers();
 
@@ -314,7 +351,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       expect(sharedNodeStore.getNode(placeholderId)?.content).toBe('');
 
       // Simulate promotion: update placeholder with real content
-      sharedNodeStore.updateNode(placeholderId, { content: 'Promoted content' }, { type: 'viewer', viewerId: 'test-viewer-1' });
+      sharedNodeStore.updateNode(
+        placeholderId,
+        { content: 'Promoted content' },
+        { type: 'viewer', viewerId: 'test-viewer-1' }
+      );
       await waitForSubscribers();
 
       // Assert: Both viewers should see the same promoted node
@@ -346,7 +387,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       sharedNodeStore.deleteNode(tempId, { type: 'database', reason: 'promotion-cleanup' });
 
       // Update structure tree
-      structureTree.__testOnly_addChild({ parentId: 'id-parent', childId: permanentId, order: 1.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'id-parent',
+        childId: permanentId,
+        order: 1.0
+      });
 
       await waitForSubscribers();
 
@@ -418,7 +463,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       const initialVersion = sharedNodeStore.getVersion('occ-node');
 
       // Act: a local edit, then the daemon reports a newer version
-      sharedNodeStore.updateNode('occ-node', { content: 'Updated OCC content' }, { type: 'viewer', viewerId: 'test-viewer-1' });
+      sharedNodeStore.updateNode(
+        'occ-node',
+        { content: 'Updated OCC content' },
+        { type: 'viewer', viewerId: 'test-viewer-1' }
+      );
       expect(sharedNodeStore.getVersion('occ-node')).toBe(initialVersion);
 
       sharedNodeStore.setNode(
@@ -447,7 +496,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
 
       sharedNodeStore.setNode(node1, { type: 'database', reason: 'test' });
       sharedNodeStore.setNode(node2, { type: 'database', reason: 'test' });
-      sharedNodeStore.updateNode('notify-1', { content: 'Updated 1' }, { type: 'viewer', viewerId: 'test-viewer-1' });
+      sharedNodeStore.updateNode(
+        'notify-1',
+        { content: 'Updated 1' },
+        { type: 'viewer', viewerId: 'test-viewer-1' }
+      );
 
       await waitForSubscribers();
 
@@ -497,7 +550,10 @@ describe('Multi-Tab/Pane Reactivity', () => {
       });
 
       // First node should notify
-      sharedNodeStore.setNode(createTestNode('leak-1', 'Test'), { type: 'database', reason: 'test' });
+      sharedNodeStore.setNode(createTestNode('leak-1', 'Test'), {
+        type: 'database',
+        reason: 'test'
+      });
       await waitForSubscribers();
       expect(notifications).toContain('leak-1');
 
@@ -505,7 +561,10 @@ describe('Multi-Tab/Pane Reactivity', () => {
       unsubscribe();
 
       // Second node should NOT notify (unsubscribed)
-      sharedNodeStore.setNode(createTestNode('leak-2', 'Test'), { type: 'database', reason: 'test' });
+      sharedNodeStore.setNode(createTestNode('leak-2', 'Test'), {
+        type: 'database',
+        reason: 'test'
+      });
       await waitForSubscribers();
 
       // Assert: Only first notification received
@@ -520,7 +579,11 @@ describe('Multi-Tab/Pane Reactivity', () => {
       expect(structureTree.getChildren('reactivity-parent')).toEqual([]);
 
       // Act: Add child relationship
-      structureTree.__testOnly_addChild({ parentId: 'reactivity-parent', childId: 'reactivity-child', order: 1.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'reactivity-parent',
+        childId: 'reactivity-child',
+        order: 1.0
+      });
 
       // Assert: Children should be updated
       expect(structureTree.getChildren('reactivity-parent')).toContain('reactivity-child');
@@ -528,9 +591,21 @@ describe('Multi-Tab/Pane Reactivity', () => {
 
     it('should maintain sorted order for siblings', () => {
       // Add children out of order
-      structureTree.__testOnly_addChild({ parentId: 'sort-parent', childId: 'child-c', order: 3.0 });
-      structureTree.__testOnly_addChild({ parentId: 'sort-parent', childId: 'child-a', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'sort-parent', childId: 'child-b', order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'sort-parent',
+        childId: 'child-c',
+        order: 3.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'sort-parent',
+        childId: 'child-a',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'sort-parent',
+        childId: 'child-b',
+        order: 2.0
+      });
 
       // Assert: Children should be in sorted order
       const children = structureTree.getChildren('sort-parent');
@@ -539,18 +614,34 @@ describe('Multi-Tab/Pane Reactivity', () => {
 
     it('should handle fractional ordering for insertions between siblings', () => {
       // Setup: Two siblings with integer orders
-      structureTree.__testOnly_addChild({ parentId: 'frac-parent', childId: 'child-1', order: 1.0 });
-      structureTree.__testOnly_addChild({ parentId: 'frac-parent', childId: 'child-3', order: 3.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'frac-parent',
+        childId: 'child-1',
+        order: 1.0
+      });
+      structureTree.__testOnly_addChild({
+        parentId: 'frac-parent',
+        childId: 'child-3',
+        order: 3.0
+      });
 
       // Act: Insert between with fractional order
-      structureTree.__testOnly_addChild({ parentId: 'frac-parent', childId: 'child-2', order: 2.0 });
+      structureTree.__testOnly_addChild({
+        parentId: 'frac-parent',
+        childId: 'child-2',
+        order: 2.0
+      });
 
       // Assert: Order is maintained
       const children = structureTree.getChildren('frac-parent');
       expect(children).toEqual(['child-1', 'child-2', 'child-3']);
 
       // Insert with fractional order between 1 and 2
-      structureTree.__testOnly_addChild({ parentId: 'frac-parent', childId: 'child-1.5', order: 1.5 });
+      structureTree.__testOnly_addChild({
+        parentId: 'frac-parent',
+        childId: 'child-1.5',
+        order: 1.5
+      });
 
       const childrenAfter = structureTree.getChildren('frac-parent');
       expect(childrenAfter).toEqual(['child-1', 'child-1.5', 'child-2', 'child-3']);

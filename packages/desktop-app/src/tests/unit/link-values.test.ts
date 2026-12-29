@@ -9,9 +9,17 @@ import {
   linkFieldText,
   resolveLinkDraft
 } from '$lib/utils/link-values';
+import { buildSchemaField } from '../helpers/builders';
 
 function field(name: string, type: SchemaFieldType, extra: Partial<SchemaField> = {}): SchemaField {
-  return { name, type, friendlyName: name, protection: 'user', indexed: false, ...extra };
+  return buildSchemaField({
+    name,
+    type,
+    friendlyName: name,
+    protection: 'user',
+    indexed: false,
+    ...extra
+  });
 }
 
 const core = { title: 'Core', url: 'https://example.com/core' };
@@ -23,7 +31,14 @@ describe('asLinkValue', () => {
   });
 
   it('is null for anything that is not a link', () => {
-    for (const value of [null, undefined, 'https://example.com', [core], { url: 'x' }, { title: 1, url: 'x' }]) {
+    for (const value of [
+      null,
+      undefined,
+      'https://example.com',
+      [core],
+      { url: 'x' },
+      { title: 1, url: 'x' }
+    ]) {
       expect(asLinkValue(value)).toBeNull();
     }
   });
@@ -38,7 +53,9 @@ describe('linkLabel', () => {
   it('is the title, or the URL when there is none', () => {
     expect(linkLabel(core)).toBe('Core');
     expect(linkLabel(untitled)).toBe('https://example.com/raw');
-    expect(linkLabel({ title: '   ', url: 'https://example.com/raw' })).toBe('https://example.com/raw');
+    expect(linkLabel({ title: '   ', url: 'https://example.com/raw' })).toBe(
+      'https://example.com/raw'
+    );
   });
 });
 
@@ -95,8 +112,14 @@ describe('linkFieldText', () => {
 
 describe('resolveLinkDraft', () => {
   it('builds a trimmed link', () => {
-    expect(resolveLinkDraft('  Core ', ' https://example.com/core ')).toEqual({ kind: 'link', link: core });
-    expect(resolveLinkDraft('', 'https://example.com/raw')).toEqual({ kind: 'link', link: untitled });
+    expect(resolveLinkDraft('  Core ', ' https://example.com/core ')).toEqual({
+      kind: 'link',
+      link: core
+    });
+    expect(resolveLinkDraft('', 'https://example.com/raw')).toEqual({
+      kind: 'link',
+      link: untitled
+    });
   });
 
   it('clears when both inputs are blank', () => {
@@ -109,7 +132,11 @@ describe('resolveLinkDraft', () => {
   });
 
   it('refuses a URL with whitespace inside it, as the backend does', () => {
-    for (const url of ['https://example.com/a b', 'https://example.com/?q=a b', 'https://example.com/a\tb']) {
+    for (const url of [
+      'https://example.com/a b',
+      'https://example.com/?q=a b',
+      'https://example.com/a\tb'
+    ]) {
       expect(resolveLinkDraft('Core', url), url).toEqual({
         kind: 'invalid',
         message: 'A URL cannot contain spaces'

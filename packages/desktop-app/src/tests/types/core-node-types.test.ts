@@ -15,6 +15,7 @@ import {
   typeChain,
   type TypeDeclaration
 } from '$lib/types/core-node-types';
+import { buildSchemaField } from '../helpers/builders';
 
 /** A user-defined type that only declares the type it extends. */
 function declared(parent: string | undefined): TypeDeclaration | undefined {
@@ -81,13 +82,14 @@ describe('type helpers', () => {
   });
 
   it('finds a field in the nearest schema of the chain that declares it', () => {
-    const status = (label: string) => ({
-      name: 'status',
-      friendlyName: label,
-      type: 'enum' as const,
-      protection: 'core' as const,
-      indexed: true
-    });
+    const status = (label: string) =>
+      buildSchemaField({
+        name: 'status',
+        friendlyName: label,
+        type: 'enum' as const,
+        protection: 'core' as const,
+        indexed: true
+      });
     const schemas: Record<string, TypeDeclaration> = {
       task: { fields: [status('task')] },
       issue: { extends: 'task', fields: [status('issue')] },

@@ -8,21 +8,19 @@
  */
 import { vi } from 'vitest';
 import type { CollectionNode } from '$lib/types';
+import { buildNode } from './builders';
 
 export const COLLECTION_ID = 'col-1';
 export const COLLECTION_NAME = 'Architecture';
 
 function collectionNode(id: string): CollectionNode {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: 'collection',
     content: COLLECTION_NAME,
     createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {}
-  };
+    modifiedAt: '2026-01-01T00:00:00.000Z'
+  });
 }
 
 export function collectionServiceModule() {

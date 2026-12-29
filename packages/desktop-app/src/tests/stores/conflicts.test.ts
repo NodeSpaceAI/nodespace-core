@@ -39,6 +39,7 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { onWatchCatchUp } from '$lib/services/event-catch-up';
 import * as collectionRefresh from '$lib/utils/collection-refresh';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function record(overrides: Partial<ConflictRecord> = {}): ConflictRecord {
   return {
@@ -281,7 +282,10 @@ describe('conflicts store', () => {
 
     it('applies the renamed node to the store and refreshes the collections sidebar', async () => {
       const renamed = { id: 'coll-1', content: 'Work (EU)', version: 4 } as Node;
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValueOnce({ id: 'coll-1', version: 3 } as Node);
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValueOnce({
+        id: 'coll-1',
+        version: 3
+      } as Node);
       vi.spyOn(backendAdapter, 'updateNode').mockResolvedValueOnce(renamed);
       const setNode = vi.spyOn(sharedNodeStore, 'setNode').mockReturnValue(true);
       const refresh = vi
@@ -291,7 +295,11 @@ describe('conflicts store', () => {
 
       await conflictsStore.rename('c1', 'coll-1', 'Work', 'Work (EU)');
 
-      expect(setNode).toHaveBeenCalledWith(renamed, expect.objectContaining({ type: 'database' }), true);
+      expect(setNode).toHaveBeenCalledWith(
+        renamed,
+        expect.objectContaining({ type: 'database' }),
+        true
+      );
       expect(refresh).toHaveBeenCalled();
     });
 
@@ -337,7 +345,9 @@ describe('conflicts store', () => {
 
   describe('merge()', () => {
     it('calls merge_nodes with the survivor/loser/conflictId and refreshes the record', async () => {
-      conflictsStore.records = [record({ id: 'c1', status: 'open', nodeIds: ['survivor', 'loser'] })];
+      conflictsStore.records = [
+        record({ id: 'c1', status: 'open', nodeIds: ['survivor', 'loser'] })
+      ];
       const outcome = {
         survivorId: 'survivor',
         loserId: 'loser',
@@ -385,17 +395,11 @@ describe('conflicts store', () => {
       const collections = vi.spyOn(collectionRefresh, 'scheduleCollectionRefresh');
       const stop = onWatchCatchUp(reread);
       sharedNodeStore.setNode(
-        {
+        buildNode({
           id: 'survivor',
           nodeType: 'person',
-          content: '',
-          properties: {},
-          mentions: [],
-          lifecycleStatus: 'active',
-          createdAt: '2026-01-01T00:00:00Z',
-          modifiedAt: '2026-01-01T00:00:00Z',
-          version: 1
-        },
+          content: ''
+        }),
         { type: 'database', reason: 'test' },
         true
       );
@@ -455,9 +459,7 @@ describe('conflict kinds', () => {
         detail: { name: 'people' }
       })
     ];
-    mockInvoke.mockImplementation(async (cmd: string) =>
-      cmd === 'list_conflicts' ? records : []
-    );
+    mockInvoke.mockImplementation(async (cmd: string) => (cmd === 'list_conflicts' ? records : []));
 
     const view = render(ConflictsPane);
 
