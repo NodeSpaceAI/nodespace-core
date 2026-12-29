@@ -481,29 +481,42 @@ async fn test_an_edit_gives_a_failed_root_a_fresh_retry_budget() -> Result<()> {
 // Configuration Tests
 // =========================================================================
 
+/// The retry limit in the service's configuration decides how many failed
+/// passes a root gets. Without a model every attempt fails, as it does when
+/// inference keeps failing, so one pass with a limit of one uses the budget up.
 #[tokio::test]
-async fn test_service_with_custom_config() -> Result<()> {
-    let custom_config = EmbeddingConfig {
-        max_tokens_per_chunk: 256,
-        overlap_tokens: 25,
-        chars_per_token_estimate: 4,
-        max_descendants: 50,
-        max_content_size: 100_000,
-        debounce_duration_secs: 10,
-        max_retries: 5,
+async fn test_the_configured_retry_limit_bounds_the_passes_over_a_failing_root() -> Result<()> {
+    let config = EmbeddingConfig {
+        debounce_duration_secs: 0,
+        max_retries: 1,
+        ..EmbeddingConfig::default()
     };
+    let (embedding_service, node_service, store, _temp_dir) =
+        create_unified_test_env_with_config(config).await?;
+    let root = create_root_node(&node_service, "text", "Field notes").await?;
+    embedding_service.queue_for_embedding(&root.id).await?;
+    let queued = || async {
+        store
+            .get_stale_embedding_root_ids(None, 0, 1)
+            .await
+            .map(|ids| ids.contains(&root.id))
+    };
+    assert!(queued().await?, "queued before any pass");
 
-    let (service, _node_service, _store, _temp_dir) =
-        create_unified_test_env_with_config(custom_config).await?;
+    // A second pass finds nothing left to try once the limit is used up, so the
+    // root is failed exactly once, not once per pass.
+    for _ in 0..2 {
+        embedding_service
+            .process_stale_embeddings(Some(10_000))
+            .await?;
+    }
 
-    let config = service.config();
-    assert_eq!(config.max_tokens_per_chunk, 256);
-    assert_eq!(config.overlap_tokens, 25);
-    assert_eq!(config.chars_per_token_estimate, 4);
-    assert_eq!(config.max_descendants, 50);
-    assert_eq!(config.max_content_size, 100_000);
-    assert_eq!(config.debounce_duration_secs, 10);
-    assert_eq!(config.max_retries, 5);
+    assert!(!queued().await?, "one failed pass uses up a limit of one");
+    let rows = store.get_embeddings(&root.id).await?;
+    assert!(
+        !rows.is_empty() && rows.iter().all(|e| e.error_count == 1),
+        "the root failed once and was not tried again: {rows:?}"
+    );
     Ok(())
 }
 

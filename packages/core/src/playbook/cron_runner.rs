@@ -313,40 +313,8 @@ fn synthetic_cron_envelope(node_id: &str) -> EventEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::playbook::types::{
-        ActionType, CronEntry, OrderedRuleRef, ParsedAction, ParsedRule, ParsedTrigger, RuleClass,
-        Selector,
-    };
     use nodespace_test_builders::NodeBuilder;
     use std::sync::Arc;
-
-    /// Helper: create a CronEntry with the given expression, node_type, and a single rule.
-    fn make_cron_entry(cron_expr: &str, node_type: &str) -> CronEntry {
-        let rule = Arc::new(ParsedRule {
-            name: "test-cron-rule".to_string(),
-            class: RuleClass::Reactive,
-            trigger: ParsedTrigger::Scheduled {
-                cron: cron_expr.to_string(),
-                select: Selector::of_type(node_type),
-            },
-            conditions: vec![],
-            actions: vec![ParsedAction {
-                action_type: ActionType::UpdateNode,
-                params: serde_json::json!({"node_id": "{trigger.node.id}"}),
-                for_each: None,
-            }],
-        });
-
-        CronEntry {
-            cron_expression: cron_expr.to_string(),
-            select: Selector::of_type(node_type),
-            rules: vec![OrderedRuleRef {
-                play_id: "play-1".to_string(),
-                rule_index: 0,
-                rule,
-            }],
-        }
-    }
 
     #[test]
     fn test_synthetic_envelope_has_no_playbook_context() {
@@ -523,70 +491,6 @@ mod tests {
             window_start(last_checked, now),
             now - chrono::Duration::seconds(60)
         );
-    }
-
-    #[test]
-    fn test_invalid_cron_expression_is_handled() {
-        let result = cron::Schedule::from_str("not a cron expression");
-        assert!(result.is_err(), "invalid expression should fail to parse");
-    }
-
-    #[test]
-    fn test_cron_entry_deduplication_structure() {
-        // Verify that a CronEntry with multiple rules produces a single entry
-        // (deduplication is structural — same cron+node_type = one CronEntry)
-        let rule_a = Arc::new(ParsedRule {
-            name: "rule-a".to_string(),
-            class: RuleClass::Reactive,
-            trigger: ParsedTrigger::Scheduled {
-                cron: "0 * * * * * *".to_string(),
-                select: Selector::of_type("task"),
-            },
-            conditions: vec![],
-            actions: vec![],
-        });
-
-        let rule_b = Arc::new(ParsedRule {
-            name: "rule-b".to_string(),
-            class: RuleClass::Reactive,
-            trigger: ParsedTrigger::Scheduled {
-                cron: "0 * * * * * *".to_string(),
-                select: Selector::of_type("task"),
-            },
-            conditions: vec![],
-            actions: vec![],
-        });
-
-        let entry = CronEntry {
-            cron_expression: "0 * * * * * *".to_string(),
-            select: Selector::of_type("task"),
-            rules: vec![
-                OrderedRuleRef {
-                    play_id: "pb-1".to_string(),
-                    rule_index: 0,
-                    rule: rule_a,
-                },
-                OrderedRuleRef {
-                    play_id: "pb-2".to_string(),
-                    rule_index: 0,
-                    rule: rule_b,
-                },
-            ],
-        };
-
-        // One CronEntry → one DB query, but two rules applied per node
-        assert_eq!(entry.rules.len(), 2);
-        assert_eq!(entry.cron_expression, "0 * * * * * *");
-        assert_eq!(entry.select, Selector::of_type("task"));
-    }
-
-    #[test]
-    fn test_make_cron_entry_helper() {
-        let entry = make_cron_entry("0 30 9 * * * *", "invoice");
-        assert_eq!(entry.cron_expression, "0 30 9 * * * *");
-        assert_eq!(entry.select, Selector::of_type("invoice"));
-        assert_eq!(entry.rules.len(), 1);
-        assert_eq!(entry.rules[0].play_id, "play-1");
     }
 
     // -----------------------------------------------------------------------

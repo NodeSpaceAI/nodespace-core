@@ -218,76 +218,37 @@ Content under H3"#;
             .await
             .unwrap();
 
-        let node_ids = result["node_ids"].as_array().unwrap();
-
-        // Get nodes we need to verify
-        let _container = node_service
-            .get_node(node_ids[0].as_str().unwrap())
-            .await
+        let node_ids: Vec<String> = result["node_ids"]
+            .as_array()
             .unwrap()
-            .unwrap();
-        let _h1_first = node_service
-            .get_node(node_ids[1].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h2_a = node_service
-            .get_node(node_ids[2].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h3 = node_service
-            .get_node(node_ids[3].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h2_b = node_service
-            .get_node(node_ids[4].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h4 = node_service
-            .get_node(node_ids[5].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h2_c = node_service
-            .get_node(node_ids[6].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h1_second = node_service
-            .get_node(node_ids[7].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
-        let _h2_under_second = node_service
-            .get_node(node_ids[8].as_str().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
+            .iter()
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(node_ids.len(), 9);
 
-        // Verify complex hierarchy (using graph edges, not parent_id field)
-        // First H1 is child of container (verified via edges)
+        // Each node's parent, named by content ("" for the container, which
+        // has no parent).
+        let mut parents = Vec::new();
+        for id in &node_ids {
+            let parent = node_service.get_parent(id).await.unwrap();
+            parents.push(parent.map(|p| p.content).unwrap_or_default());
+        }
 
-        // H2-A is child of H1 (verified via edges)
-
-        // H3 is child of H2-A (verified via edges)
-
-        // CRITICAL: H2-B should be sibling of H2-A (both children of H1), not child of H3
-        // H2-B is child of H1 (sibling of H2-A), verified via edges
-
-        // H4 should be child of H2-B (even though H3 was skipped)
-        // H4 is child of H2-B, verified via edges
-
-        // CRITICAL: H2-C should be sibling of H2-A and H2-B, not child of H4
-        // H2-C is child of H1 (sibling of other H2s), verified via edges
-
-        // Second H1 should be child of container (sibling of first H1)
-        // Second H1 is child of container, verified via edges
-
-        // H2 under second H1 should be child of second H1
-        // H2 is child of second H1, verified via edges
+        assert_eq!(parents[0], "", "the container is the root");
+        // First H1 and second H1 are siblings under the container.
+        assert_eq!(parents[1], "Complex Test");
+        assert_eq!(parents[7], "Complex Test");
+        // H2-A is under H1, H3 under H2-A.
+        assert_eq!(parents[2], "# H1");
+        assert_eq!(parents[3], "## H2-A");
+        // H2-B is a sibling of H2-A (under H1), not a child of H3.
+        assert_eq!(parents[4], "# H1");
+        // H4 sits under H2-B even though H3 was skipped.
+        assert_eq!(parents[5], "## H2-B (back to H2 after H3)");
+        // H2-C is a sibling of the other H2s, not a child of H4.
+        assert_eq!(parents[6], "# H1");
+        // The H2 after the second H1 belongs to the second H1.
+        assert_eq!(parents[8], "# Another H1");
     }
 
     #[tokio::test]
@@ -605,18 +566,25 @@ Text content
             .await
             .unwrap();
 
-        let _root_id = result["root_id"].as_str().unwrap();
+        let root_id = result["root_id"].as_str().unwrap().to_string();
         let node_ids = result["node_ids"].as_array().unwrap();
+        assert_eq!(node_ids.len(), 4, "container, heading, text and list item");
 
-        // Verify all non-container nodes are descendants of the container (via graph edges)
+        // Every non-container node has the container among its ancestors.
         for node_id in node_ids.iter().skip(1) {
-            let _node = node_service
-                .get_node(node_id.as_str().unwrap())
-                .await
-                .unwrap()
-                .unwrap();
-
-            // All nodes are descendants of container (verified via graph traversal)
+            let mut current = node_id.as_str().unwrap().to_string();
+            let mut reached_container = false;
+            while let Some(parent) = node_service.get_parent(&current).await.unwrap() {
+                if parent.id == root_id {
+                    reached_container = true;
+                    break;
+                }
+                current = parent.id;
+            }
+            assert!(
+                reached_container,
+                "node {node_id} is not a descendant of the container"
+            );
         }
     }
 

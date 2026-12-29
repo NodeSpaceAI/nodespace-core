@@ -1403,3 +1403,5 @@ impl QueryService {
 
 #[cfg(test)]
 mod query_service_test;
+#[cfg(test)]
+mod query_types_test;

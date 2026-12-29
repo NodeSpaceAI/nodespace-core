@@ -1453,6 +1453,12 @@ fn resolve_script_installer() -> Result<Installer> {
         .join("skill")
         .join("dist")
         .join("install.js");
+    script_installer_at(path)
+}
+
+/// The script installer at `path`, or the not-found error naming where the
+/// compiled installer was looked for.
+fn script_installer_at(path: PathBuf) -> Result<Installer> {
     if !path.exists() {
         let searched = std::env::current_exe()
             .map(|exe| searched_locations(&exe))
@@ -3007,21 +3013,24 @@ mod tests {
     }
 
     #[test]
-    fn resolve_script_installer_errors_with_actionable_message_when_missing() {
-        // This crate's own checkout always has packages/skill as a sibling,
-        // and CI never runs `bun run build:skill` before `cargo test`, so
-        // dist/install.js genuinely does not exist at test time — exercising
-        // the real not-found path rather than a synthetic one.
-        let dist_install = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("skill")
-            .join("dist")
-            .join("install.js");
-        if dist_install.exists() {
-            return;
+    fn a_missing_installer_script_errors_with_the_not_found_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("dist").join("install.js");
+        let err = script_installer_at(missing).expect_err("a script that is not there is an error");
+        assert!(
+            err.to_string().contains("Skill installer not found"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_installer_script_that_exists_is_used_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("install.js");
+        std::fs::write(&script, "").unwrap();
+        match script_installer_at(script.clone()).expect("an existing script resolves") {
+            Installer::Script { path } => assert_eq!(path, script),
+            _ => panic!("expected the script installer"),
         }
-        let err =
-            resolve_script_installer().expect_err("dist/install.js is not built in this checkout");
-        assert!(err.to_string().contains("build:skill"));
     }
 }

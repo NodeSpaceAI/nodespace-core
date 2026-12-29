@@ -6,9 +6,9 @@
 //! - Sorting and relationship-path configuration round trips
 //!
 //! These tests do not generate SQL or touch a database. Query building and
-//! execution are covered by the unit tests beside the QueryService.
+//! execution are covered by the tests in `query_service_test`.
 
-use nodespace_core::services::query_service::{
+use super::{
     FilterOperator, FilterType, QueryDefinition, QueryFilter, RelationshipHop, RelationshipPath,
     SortConfig, SortDirection,
 };
@@ -142,60 +142,25 @@ fn test_filter_type_metadata() {
 // Operator Tests
 // =========================================================================
 
+/// Each operator is read from its wire name.
 #[test]
-fn test_operator_equals() {
-    let json = json!({ "type": "property", "operator": "equals", "property": "x", "value": 1 });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::Equals);
-}
-
-#[test]
-fn test_operator_contains() {
-    let json = json!({ "type": "content", "operator": "contains", "value": "test" });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::Contains);
-}
-
-#[test]
-fn test_operator_gt() {
-    let json = json!({ "type": "property", "operator": "gt", "property": "x", "value": 10 });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::GreaterThan);
-}
-
-#[test]
-fn test_operator_lt() {
-    let json = json!({ "type": "property", "operator": "lt", "property": "x", "value": 10 });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::LessThan);
-}
-
-#[test]
-fn test_operator_gte() {
-    let json = json!({ "type": "property", "operator": "gte", "property": "x", "value": 10 });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::GreaterThanOrEqual);
-}
-
-#[test]
-fn test_operator_lte() {
-    let json = json!({ "type": "property", "operator": "lte", "property": "x", "value": 10 });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::LessThanOrEqual);
-}
-
-#[test]
-fn test_operator_in() {
-    let json = json!({ "type": "property", "operator": "in", "property": "status", "value": ["open", "in_progress"] });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::In);
-}
-
-#[test]
-fn test_operator_exists() {
-    let json = json!({ "type": "property", "operator": "exists", "property": "assignee" });
-    let filter: QueryFilter = serde_json::from_value(json).unwrap();
-    assert_eq!(filter.operator, FilterOperator::Exists);
+fn test_operators_are_read_from_their_wire_names() {
+    for (wire, expected) in [
+        ("equals", FilterOperator::Equals),
+        ("contains", FilterOperator::Contains),
+        ("gt", FilterOperator::GreaterThan),
+        ("lt", FilterOperator::LessThan),
+        ("gte", FilterOperator::GreaterThanOrEqual),
+        ("lte", FilterOperator::LessThanOrEqual),
+        ("in", FilterOperator::In),
+        ("exists", FilterOperator::Exists),
+    ] {
+        let filter: QueryFilter = serde_json::from_value(
+            json!({ "type": "property", "operator": wire, "property": "x", "value": 1 }),
+        )
+        .unwrap();
+        assert_eq!(filter.operator, expected, "operator {wire}");
+    }
 }
 
 // =========================================================================

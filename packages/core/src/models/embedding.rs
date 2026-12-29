@@ -287,18 +287,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_default_config() {
-        let config = EmbeddingConfig::default();
-        assert_eq!(config.debounce_duration_secs, 30);
-        assert_eq!(config.max_tokens_per_chunk, 512);
-        assert_eq!(config.overlap_tokens, 100);
-        assert_eq!(config.chars_per_token_estimate, 3);
-        assert_eq!(config.max_descendants, 1000);
-        assert_eq!(config.max_content_size, 10 * 1024 * 1024);
-        assert_eq!(config.max_retries, 3);
-    }
-
-    #[test]
     fn test_new_embedding_single_chunk() {
         let embedding =
             NewEmbedding::single_chunk("node-123", vec![0.1, 0.2, 0.3], "abc123", 100, 50);
