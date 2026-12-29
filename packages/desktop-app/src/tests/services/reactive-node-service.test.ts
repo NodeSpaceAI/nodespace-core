@@ -2599,3 +2599,113 @@ describe('ReactiveNodeService - Debounced Operations Cleanup', () => {
     expect(service.findNode('no-debounce')).toBeNull();
   });
 });
+
+describe('ReactiveNodeService - header syntax inheritance on node creation', () => {
+  let service: ReactiveNodeService;
+  let events: NodeManagerEvents;
+
+  beforeEach(() => {
+    SharedNodeStore.resetInstance();
+    events = {
+      focusRequested: vi.fn(),
+      hierarchyChanged: vi.fn(),
+      nodeCreated: vi.fn(),
+      nodeDeleted: vi.fn()
+    };
+    service = createReactiveNodeService(events);
+
+    const rootNode: Node = {
+      lifecycleStatus: 'active',
+      id: 'root-node',
+      nodeType: 'text',
+      content: 'Root node',
+      version: 1,
+      properties: {},
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    };
+    service.initializeNodes([rootNode], {
+      expanded: true,
+      autoFocus: false,
+      inheritHeaderLevel: 0
+    });
+  });
+
+  afterEach(() => {
+    service.destroy();
+  });
+
+  it('an empty node created after a header node takes the header syntax and is a placeholder', () => {
+    const headerNodeId = service.createNode('root-node', '# My Header', 'text', 1);
+    expect(service.findNode(headerNodeId)!.content).toBe('# My Header');
+
+    const newNodeId = service.createNode(headerNodeId, '');
+
+    expect(service.findNode(newNodeId)!.content).toBe('# ');
+    expect(service.getUIState(newNodeId)?.isPlaceholder).toBe(true);
+  });
+
+  it('a node with content created after a header node gets the header syntax prepended and is not a placeholder', () => {
+    const headerNodeId = service.createNode('root-node', '## Section Header', 'text', 2);
+
+    const newNodeId = service.createNode(headerNodeId, 'New content');
+
+    expect(service.findNode(newNodeId)!.content).toBe('## New content');
+    expect(service.getUIState(newNodeId)?.isPlaceholder).toBe(false);
+  });
+
+  it('inherits the matching syntax for every header level from 1 to 6', () => {
+    for (let level = 1; level <= 6; level++) {
+      const headerSyntax = '#'.repeat(level) + ' ';
+      const headerNodeId = service.createNode(
+        'root-node',
+        `${headerSyntax}Header Level ${level}`,
+        'text',
+        level
+      );
+      const newNodeId = service.createNode(headerNodeId, '');
+
+      expect(service.findNode(newNodeId)!.content).toBe(headerSyntax);
+
+      service.deleteNode(newNodeId);
+      service.deleteNode(headerNodeId);
+    }
+  });
+
+  it('does not inherit header syntax from a plain text node', () => {
+    const textNodeId = service.createNode('root-node', 'Regular text content', 'text', 0);
+
+    const newNodeId = service.createNode(textNodeId, '');
+
+    expect(service.findNode(newNodeId)!.content).toBe('');
+    expect(service.getUIState(newNodeId)?.isPlaceholder).toBe(true);
+  });
+
+  it('inherits the header syntax when the node is inserted above the header node', () => {
+    const headerNodeId = service.createNode('root-node', '# Main Header', 'text', 1);
+
+    const newNodeId = service.createNode(headerNodeId, '', 'text', undefined, true);
+
+    expect(service.findNode(newNodeId)!.content).toBe('# ');
+    expect(service.getUIState(newNodeId)?.isPlaceholder).toBe(true);
+  });
+
+  it('a placeholder node created after a header node takes its header syntax', () => {
+    const headerNodeId = service.createNode('root-node', '#### Test Header', 'text', 4);
+
+    const newNodeId = service.createPlaceholderNode(headerNodeId, 'text', undefined, false);
+
+    expect(service.findNode(newNodeId)!.content).toBe('#### ');
+    expect(service.getUIState(newNodeId)?.isPlaceholder).toBe(true);
+  });
+
+  it('splitting a header node on Enter leaves the header syntax on the first part and gives the second part the syntax too', () => {
+    const originalNodeId = service.createNode('root-node', '# Some text', 'text', 1);
+    service.updateNodeContent(originalNodeId, '# ');
+
+    const newNodeId = service.createNode(originalNodeId, 'Some text');
+
+    expect(service.findNode(originalNodeId)!.content).toBe('# ');
+    expect(service.findNode(newNodeId)!.content).toBe('# Some text');
+  });
+});

@@ -45,13 +45,15 @@
  * new consumer that hasn't justified itself in `REACHABLE_WITHOUT_PIN` yet.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const srcRoot = path.join(packageRoot, 'src');
+// DOM-free source scan: it reads files and matches text, so it runs under
+// `bun test scripts/` with the other tooling checks, not in the Happy-DOM run.
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const srcRoot = path.join(repoRoot, 'packages/desktop-app/src');
 
 /** The one call site the eviction design itself exempts — see the module doc. */
 const REACTIVE_NODE_SERVICE = 'lib/services/reactive-node-service.svelte.ts';
@@ -164,16 +166,15 @@ describe('SharedNodeStore pin-reachability guard', () => {
       .filter((rel) => !(rel in REACHABLE_WITHOUT_PIN))
       .sort();
 
-    expect(
-      offenders,
-      offenders.length > 0
-        ? `${offenders.join(', ')} read a SharedNodeStore node without pinning it and without a documented ` +
-            `REACHABLE_WITHOUT_PIN exemption in this test file. A node this displays outside its own document's ` +
-            `structureTree can be silently evicted while still on screen. Either pin the id(s) it reads with ` +
-            `pinReachableNodes(ownerId, ids) (see pin-node-reachability.ts), or — only if it genuinely reads its ` +
-            `own tab's node or an id a parent already pinned — add it to REACHABLE_WITHOUT_PIN with the reason.`
-        : undefined
-    ).toEqual([]);
+    if (offenders.length > 0) {
+      throw new Error(
+        `${offenders.join(', ')} read a SharedNodeStore node without pinning it and without a documented ` +
+          `REACHABLE_WITHOUT_PIN exemption in this test file. A node this displays outside its own document's ` +
+          `structureTree can be silently evicted while still on screen. Either pin the id(s) it reads with ` +
+          `pinReachableNodes(ownerId, ids) (see pin-node-reachability.ts), or — only if it genuinely reads its ` +
+          `own tab's node or an id a parent already pinned — add it to REACHABLE_WITHOUT_PIN with the reason.`
+      );
+    }
+    expect(offenders).toEqual([]);
   });
-
 });
