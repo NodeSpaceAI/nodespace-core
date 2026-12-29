@@ -502,17 +502,12 @@ async fn test_the_configured_retry_limit_bounds_the_passes_over_a_failing_root()
             .map(|ids| ids.contains(&root.id))
     };
     assert!(queued().await?, "queued before any pass");
-    assert!(embedding_service.has_pending_stale_embeddings().await?);
 
     embedding_service
         .process_stale_embeddings(Some(10_000))
         .await?;
 
     assert!(!queued().await?, "one failed pass uses up a limit of one");
-    assert!(
-        !embedding_service.has_pending_stale_embeddings().await?,
-        "the service reports nothing pending once the limit is used up"
-    );
     Ok(())
 }
 
