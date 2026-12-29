@@ -40,8 +40,10 @@ describe('BacklinksPanel props contract', () => {
   });
 
   /** The trigger's text with its line breaks and indentation collapsed. */
-  const triggerText = (view: ReturnType<typeof render>) =>
-    (view.getByLabelText('Toggle backlinks panel').textContent ?? '').replace(/\s+/g, ' ');
+  const triggerText = (view: { container: HTMLElement }) =>
+    (
+      view.container.querySelector('[aria-label="Toggle backlinks panel"]')?.textContent ?? ''
+    ).replace(/\s+/g, ' ');
 
   async function renderOpen(backlinks?: NodeReference[]) {
     const view = render(BacklinksPanel, { props: backlinks ? { backlinks } : {} });

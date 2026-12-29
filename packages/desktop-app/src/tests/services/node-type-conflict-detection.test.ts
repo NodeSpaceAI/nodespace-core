@@ -9,7 +9,7 @@
  *   and for a plain edit alike.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
@@ -19,7 +19,7 @@ import { buildNode } from '../helpers/builders';
 
 describe('NodeType conversion and conflict detection', () => {
   let store: SharedNodeStore;
-  let updateSpy: ReturnType<typeof vi.spyOn>;
+  let updateSpy: MockInstance<typeof backendAdapter.updateNode>;
 
   const viewer1Source: UpdateSource = { type: 'viewer', viewerId: 'viewer-1' };
   const viewer2Source: UpdateSource = { type: 'viewer', viewerId: 'viewer-2' };
