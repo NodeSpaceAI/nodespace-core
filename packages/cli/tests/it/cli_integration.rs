@@ -37,6 +37,7 @@ use nodespace_daemon::{
     NodeServiceServer, SharedContext,
 };
 use nodespace_nlp_engine::EmbeddingService;
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::{oneshot, watch};
@@ -322,19 +323,7 @@ async fn create_with_relationship_links_the_node_or_creates_nothing() {
         .expect("raw client connect");
 
     let target = raw
-        .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "target".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("task", "target").build())
         .await
         .expect("seed target")
         .into_inner()
@@ -428,19 +417,7 @@ async fn create_get_update_children_delete_round_trip() {
         .expect("raw client connect");
 
     let created = raw_client
-        .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "parent".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "parent").build())
         .await
         .expect("seed parent")
         .into_inner();
@@ -1598,19 +1575,7 @@ async fn diagnostics_collect_reports_counts_and_recency() {
     assert_eq!(baseline.targeted_database_id, baseline.databases[0].id);
 
     let root = seed
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "root".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "root").build())
         .await
         .expect("seed root")
         .into_inner();
@@ -1619,19 +1584,11 @@ async fn diagnostics_collect_reports_counts_and_recency() {
     for label in ["child-1", "child-2"] {
         tokio::time::sleep(Duration::from_millis(20)).await;
         last_child_id = seed
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: label.into(),
-                parent_id: Some(root.node_id.clone()),
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(
+                CreateNodeRequestBuilder::new("text", label)
+                    .parent_id(root.node_id.clone())
+                    .build(),
+            )
             .await
             .unwrap_or_else(|e| panic!("seed {label}: {e}"))
             .into_inner()
@@ -1750,37 +1707,13 @@ async fn node_query_by_type() {
         .await
         .expect("raw connect");
 
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "task".into(),
-        content: "do the thing".into(),
-        parent_id: None,
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
-    .await
-    .expect("seed task");
+    raw.create_node(CreateNodeRequestBuilder::new("task", "do the thing").build())
+        .await
+        .expect("seed task");
 
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "text".into(),
-        content: "some text".into(),
-        parent_id: None,
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
-    .await
-    .expect("seed text");
+    raw.create_node(CreateNodeRequestBuilder::new("text", "some text").build())
+        .await
+        .expect("seed text");
 
     node_run(
         &mut client,
@@ -1813,19 +1746,9 @@ async fn node_query_with_root_names_each_matchs_root_and_snippet() {
         .expect("raw connect");
 
     let create = |node_type: &str, content: &str, parent: Option<&str>| {
-        let request = CreateNodeRequest {
-            compare_skills: false,
-            node_type: node_type.into(),
-            content: content.into(),
-            parent_id: parent.map(str::to_string),
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        };
+        let request = CreateNodeRequestBuilder::new(node_type, content)
+            .parent_id_opt(parent.map(str::to_string))
+            .build();
         let mut raw = raw.clone();
         async move {
             raw.create_node(request)
@@ -1961,19 +1884,10 @@ async fn node_get_reads_a_node_with_its_body() {
         .expect("raw connect");
 
     let create = |node_type: &str, content: &str, parent: Option<&str>, id: Option<&str>| {
-        let request = CreateNodeRequest {
-            compare_skills: false,
-            node_type: node_type.into(),
-            content: content.into(),
-            parent_id: parent.map(str::to_string),
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: id.map(str::to_string),
-            position: None,
-            relationships: Vec::new(),
-        };
+        let request = CreateNodeRequestBuilder::new(node_type, content)
+            .id_opt(id.map(str::to_string))
+            .parent_id_opt(parent.map(str::to_string))
+            .build();
         let mut raw = raw.clone();
         async move {
             raw.create_node(request)
@@ -2132,19 +2046,11 @@ async fn node_get_reads_a_node_with_its_body() {
     // `query run --with-context` reads each item as `node get` does, with
     // the same flags.
     let query = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "query".into(),
-            content: "Every task".into(),
-            parent_id: None,
-            properties: serde_json::json!({ "target_type": "task", "filters": [] }).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("query", "Every task")
+                .properties(serde_json::json!({ "target_type": "task", "filters": [] }))
+                .build(),
+        )
         .await
         .expect("seed the query")
         .into_inner()
@@ -2201,38 +2107,14 @@ async fn node_batch_get_and_update() {
         .expect("raw connect");
 
     let a = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "node-a".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "node-a").build())
         .await
         .expect("seed a")
         .into_inner()
         .node_id;
 
     let b = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "node-b".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "node-b").build())
         .await
         .expect("seed b")
         .into_inner()
@@ -2280,38 +2162,14 @@ async fn mention_create_query_delete() {
         .expect("raw connect");
 
     let source = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "source node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "source node").build())
         .await
         .expect("seed source")
         .into_inner()
         .node_id;
 
     let target = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "target node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "target node").build())
         .await
         .expect("seed target")
         .into_inner()
@@ -2549,19 +2407,7 @@ async fn schema_delete_refuses_a_node_that_is_not_a_schema() {
         .await
         .expect("connect");
     let node_id = client
-        .create_node(nodespace_daemon::nodespace::CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "not a schema".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "not a schema").build())
         .await
         .expect("seed node")
         .into_inner()
@@ -2632,19 +2478,11 @@ fn node_move_destination_and_position_flags_are_exclusive() {
 
 /// Create a text node through the raw client and return its ID.
 async fn seed_text_node(raw: &mut NodeClient, content: &str, parent: Option<&str>) -> String {
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "text".into(),
-        content: content.into(),
-        parent_id: parent.map(str::to_string),
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
+    raw.create_node(
+        CreateNodeRequestBuilder::new("text", content)
+            .parent_id_opt(parent.map(str::to_string))
+            .build(),
+    )
     .await
     .expect("seed text node")
     .into_inner()
@@ -3013,38 +2851,22 @@ async fn second_parent_edge_is_refused_with_the_move_command() {
 async fn seed_colliding_people(raw: &mut NodeClient, email_local_part: &str) -> (String, String) {
     let email = format!("{email_local_part}@example.com");
     let alice = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "person".into(),
-            content: String::new(),
-            parent_id: None,
-            properties: serde_json::json!({"person": {"email": email}}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("person", String::new())
+                .properties(serde_json::json!({"person": {"email": email}}))
+                .build(),
+        )
         .await
         .expect("seed alice")
         .into_inner()
         .node_id;
 
     let bob = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "person".into(),
-            content: String::new(),
-            parent_id: None,
-            properties: serde_json::json!({"person": {"email": email.to_uppercase()}}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("person", String::new())
+                .properties(serde_json::json!({"person": {"email": email.to_uppercase()}}))
+                .build(),
+        )
         .await
         .expect("seed bob (colliding email)")
         .into_inner()
@@ -3292,35 +3114,19 @@ async fn execute_query_filters_by_property() {
         .await
         .expect("raw connect");
 
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "task".into(),
-        content: "task one".into(),
-        parent_id: None,
-        properties: serde_json::json!({"status": "open"}).to_string(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
+    raw.create_node(
+        CreateNodeRequestBuilder::new("task", "task one")
+            .properties(serde_json::json!({"status": "open"}))
+            .build(),
+    )
     .await
     .expect("seed open task");
 
-    raw.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: "task".into(),
-        content: "task two".into(),
-        parent_id: None,
-        properties: serde_json::json!({"status": "done"}).to_string(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
+    raw.create_node(
+        CreateNodeRequestBuilder::new("task", "task two")
+            .properties(serde_json::json!({"status": "done"}))
+            .build(),
+    )
     .await
     .expect("seed done task");
 
@@ -3404,19 +3210,9 @@ async fn query_run_executes_a_saved_query_by_id_or_title() {
         .expect("raw connect");
 
     let create = |node_type: &str, content: &str, properties: serde_json::Value| {
-        let request = CreateNodeRequest {
-            compare_skills: false,
-            node_type: node_type.into(),
-            content: content.into(),
-            parent_id: None,
-            properties: properties.to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        };
+        let request = CreateNodeRequestBuilder::new(node_type, content)
+            .properties_raw(properties.to_string())
+            .build();
         let mut raw = raw.clone();
         async move {
             raw.create_node(request)
@@ -3698,20 +3494,14 @@ async fn relationship_update_sets_and_removes_a_skill_links_offered_mark() {
         .await
         .expect("connect");
     let skill = client
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "skill".into(),
-            content: "Recording a Decision".into(),
-            parent_id: None,
-            properties: serde_json::json!({ "use_for": "Record a decision the team made." })
-                .to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("skill", "Recording a Decision")
+                .properties_raw(
+                    serde_json::json!({ "use_for": "Record a decision the team made." })
+                        .to_string(),
+                )
+                .build(),
+        )
         .await
         .expect("create skill")
         .into_inner()
@@ -4213,38 +4003,14 @@ async fn relationship_create_and_get() {
     .expect("create ticket schema");
 
     let source = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "ticket".into(),
-            content: "source".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("ticket", "source").build())
         .await
         .expect("seed source")
         .into_inner()
         .node_id;
 
     let target = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "ticket".into(),
-            content: "target".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("ticket", "target").build())
         .await
         .expect("seed target")
         .into_inner()
@@ -4314,19 +4080,9 @@ async fn relationship_get_emits_flat_properties() {
 
     let make_ticket = |content: &str, severity: &str| {
         let mut raw = raw.clone();
-        let req = CreateNodeRequest {
-            compare_skills: false,
-            node_type: "ticket".into(),
-            content: content.into(),
-            parent_id: None,
-            properties: serde_json::json!({"severity": severity}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        };
+        let req = CreateNodeRequestBuilder::new("ticket", content)
+            .properties(serde_json::json!({"severity": severity}))
+            .build();
         async move {
             raw.create_node(req)
                 .await
@@ -4392,38 +4148,14 @@ async fn relationship_create_rejects_relationship_undefined_on_source_schema() {
     // any non-built-in relationship name must be rejected (find-then-edit
     // guidance: the relationship must already exist on the source's schema).
     let source = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "source".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "source").build())
         .await
         .expect("seed source")
         .into_inner()
         .node_id;
 
     let target = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "target".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "target").build())
         .await
         .expect("seed target")
         .into_inner()
@@ -4492,19 +4224,11 @@ async fn node_update_sets_properties_and_preserves_content() {
         .expect("raw connect");
 
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "original content".into(),
-            parent_id: None,
-            properties: serde_json::json!({"priority": "high"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "original content")
+                .properties(serde_json::json!({"priority": "high"}))
+                .build(),
+        )
         .await
         .expect("seed node")
         .into_inner()
@@ -4571,19 +4295,11 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
 
     // --- a core type -----------------------------------------------------
     let task_id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "Buy groceries".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "Buy groceries")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("create task")
         .into_inner()
@@ -4641,19 +4357,11 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
     .expect("schema create");
 
     let venue_id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "venue".into(),
-            content: "Grand Hall".into(),
-            parent_id: None,
-            properties: serde_json::json!({"capacity": 250}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("venue", "Grand Hall")
+                .properties(serde_json::json!({"capacity": 250}))
+                .build(),
+        )
         .await
         .expect("create venue")
         .into_inner()
@@ -4721,19 +4429,11 @@ async fn node_set_status_updates_status_property() {
         .expect("raw connect");
 
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "a task".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "a task")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("seed task")
         .into_inner()
@@ -4845,19 +4545,11 @@ async fn a_dry_run_update_or_set_status_writes_nothing() {
         .expect("raw connect");
 
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "a task".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "a task")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("seed task")
         .into_inner()
@@ -5095,19 +4787,11 @@ async fn update_and_set_status_write_only_at_the_version_named() {
         .expect("raw connect");
 
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "a task".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "a task")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("seed task")
         .into_inner()
@@ -5250,19 +4934,7 @@ async fn update_and_set_status_write_only_at_the_version_named() {
     // A node too large for the conflict header to carry is still reported
     // as a conflict, with its versions, across the socket.
     let large = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "日本語のノート ".repeat(4_000),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "日本語のノート ".repeat(4_000)).build())
         .await
         .expect("seed large node")
         .into_inner()
@@ -5337,19 +5009,11 @@ async fn node_set_status_rejects_invalid_status() {
     // property — a nonexistent id would fail with NotFound first and never
     // exercise the status check this test is for.
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "a task".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "a task")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("seed task")
         .into_inner()
@@ -5424,19 +5088,11 @@ async fn node_set_status_accepts_schema_extended_status() {
     .expect("extending task.status with 'backlog' should succeed");
 
     let id = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "task".into(),
-            content: "a task".into(),
-            parent_id: None,
-            properties: serde_json::json!({"status": "open"}).to_string(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("task", "a task")
+                .properties(serde_json::json!({"status": "open"}))
+                .build(),
+        )
         .await
         .expect("seed task")
         .into_inner()
@@ -5525,19 +5181,7 @@ async fn database_registry_round_trip() {
     // database serves requests immediately.
     let mut node_second = node_client_for(&sock, &second_id).await;
     node_second
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "open the second database".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "open the second database").build())
         .await
         .expect("open second database");
 
@@ -5844,21 +5488,9 @@ async fn query_nodes_simple_handles_response_over_the_default_grpc_limit() {
 
     let filler = "x".repeat(CONTENT_BYTES);
     for _ in 0..NODE_COUNT {
-        seed.create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: filler.clone(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
-        .await
-        .expect("seed large node");
+        seed.create_node(CreateNodeRequestBuilder::new("text", filler.clone()).build())
+            .await
+            .expect("seed large node");
     }
 
     // A client on tonic's default decode limit cannot read this response.
@@ -5906,21 +5538,9 @@ async fn diagnostics_reports_unknown_counts_when_the_node_query_fails() {
 
     // Seed real nodes so a reported count of 0 would be provably wrong.
     for label in ["alpha", "beta", "gamma"] {
-        seed.create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: label.into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
-        .await
-        .unwrap_or_else(|e| panic!("seed {label}: {e}"));
+        seed.create_node(CreateNodeRequestBuilder::new("text", label).build())
+            .await
+            .unwrap_or_else(|e| panic!("seed {label}: {e}"));
     }
 
     // Clamping the decode limit reproduces what an oversized response does to a
@@ -6097,19 +5717,7 @@ async fn node_update_collection_adds_and_removes_membership() {
         .expect("raw connect");
 
     let created = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "late joiner".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "late joiner").build())
         .await
         .expect("seed node")
         .into_inner();
@@ -6200,19 +5808,11 @@ async fn removing_by_path_instead_of_id_does_not_silently_drop_membership() {
         .expect("raw connect");
 
     let created = raw
-        .create_node(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "membership survives a bad removal".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: vec!["ops:oncall".into()],
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        })
+        .create_node(
+            CreateNodeRequestBuilder::new("text", "membership survives a bad removal")
+                .collections(vec!["ops:oncall".into()])
+                .build(),
+        )
         .await
         .expect("seed node")
         .into_inner();
@@ -8082,19 +7682,11 @@ async fn seed_tickets() -> (
     let mut ids = Vec::new();
     for content in ["first", "second"] {
         let created = raw
-            .create_node(CreateNodeRequest {
-                compare_skills: false,
-                node_type: "ticket".into(),
-                content: content.into(),
-                parent_id: None,
-                properties: serde_json::json!({"severity": "high", "area": "api"}).to_string(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            })
+            .create_node(
+                CreateNodeRequestBuilder::new("ticket", content)
+                    .properties(serde_json::json!({"severity": "high", "area": "api"}))
+                    .build(),
+            )
             .await
             .expect("seed ticket")
             .into_inner();
@@ -8415,19 +8007,7 @@ async fn comment_add_reply_edit_delete_and_read_through_node_get() {
         .expect("raw connect");
 
     let target = raw
-        .create_node(CreateNodeRequest {
-            node_type: "text".into(),
-            content: "commented on".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-            compare_skills: false,
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "commented on").build())
         .await
         .expect("seed target")
         .into_inner()
@@ -8620,19 +8200,11 @@ async fn node_get_comments_reads_the_comments_on_every_node_under_it() {
         let mut raw = raw.clone();
         let (node_type, content) = (node_type.to_string(), content.to_string());
         async move {
-            raw.create_node(CreateNodeRequest {
-                node_type,
-                content,
-                parent_id,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-                compare_skills: false,
-            })
+            raw.create_node(
+                CreateNodeRequestBuilder::new(node_type, content)
+                    .parent_id_opt(parent_id)
+                    .build(),
+            )
             .await
             .expect("seed a node")
             .into_inner()
@@ -8727,19 +8299,7 @@ async fn comment_add_by_quote_and_a_lost_highlight_through_node_get() {
         .expect("raw connect");
 
     let target = raw
-        .create_node(CreateNodeRequest {
-            node_type: "text".into(),
-            content: "the cat saw the **quick** fox".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-            compare_skills: false,
-        })
+        .create_node(CreateNodeRequestBuilder::new("text", "the cat saw the **quick** fox").build())
         .await
         .expect("seed target")
         .into_inner()

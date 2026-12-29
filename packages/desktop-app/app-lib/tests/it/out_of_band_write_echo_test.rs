@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use nodespace_app_lib::commands::nodes::{
     create_node, create_relationship, delete_relationship, update_node,
-    update_relationship_properties, CreateNodeInput,
+    update_relationship_properties,
 };
 use nodespace_app_lib::commands::onboarding::set_local_identity;
 use nodespace_app_lib::types::NodeUpdate;
 use nodespace_app_lib::watcher;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp,
+    DAEMON_CONNECT_TIMEOUT,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Listener};
@@ -68,19 +69,6 @@ async fn wait_until(
             );
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-fn text_input(id: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
     }
 }
 
@@ -143,9 +131,12 @@ async fn a_windows_store_writes_still_do_not_echo_back() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let own_id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&own_id, "v0"))
-        .await
-        .expect("create_node failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&own_id, "v0").build(),
+    )
+    .await
+    .expect("create_node failed");
     update_node(
         state.clone(),
         own_id.clone(),
@@ -160,9 +151,12 @@ async fn a_windows_store_writes_still_do_not_echo_back() {
     .expect("update_node failed");
 
     let marker_id = uuid::Uuid::new_v4().to_string();
-    create_node(other.client_state(), text_input(&marker_id, "marker"))
-        .await
-        .expect("marker create_node failed");
+    create_node(
+        other.client_state(),
+        CreateNodeInputBuilder::text(&marker_id, "marker").build(),
+    )
+    .await
+    .expect("marker create_node failed");
     wait_until(&seen, "the other window's marker node:created", |s| {
         s.iter()
             .any(|(n, id, _)| n == "node:created" && *id == marker_id)
@@ -233,7 +227,7 @@ async fn a_windows_typed_relationship_edits_reach_its_own_watcher() {
         uuid::Uuid::new_v4().to_string(),
     );
     for id in [&a, &b] {
-        let mut input = text_input(id, "task");
+        let mut input = CreateNodeInputBuilder::text(id, "task").build();
         input.node_type = "task".to_string();
         create_node(state.clone(), input)
             .await

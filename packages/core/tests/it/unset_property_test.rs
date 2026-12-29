@@ -10,7 +10,7 @@ use nodespace_core::{
     models::NodeUpdate,
     ops::node_ops,
     schema::handle_create_schema,
-    services::{InsertPositionOwned, NodeService, NodeServiceError},
+    services::{NodeService, NodeServiceError},
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -38,18 +38,9 @@ async fn venue(svc: &Arc<NodeService>) -> Result<String> {
     .map_err(|e| anyhow::anyhow!("venue schema: {e}"))?;
     let created = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "venue".to_string(),
-            content: "Berghain".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({ "title": "Berghain", "capacity": 1500, "notes": "club" }),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("venue", "Berghain")
+            .properties(json!({ "title": "Berghain", "capacity": 1500, "notes": "club" }))
+            .build(),
     )
     .await?;
     Ok(created.node_id)

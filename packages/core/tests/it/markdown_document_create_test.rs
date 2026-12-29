@@ -28,18 +28,7 @@ async fn test_service() -> (Arc<NodeService>, TempDir) {
 }
 
 fn input(node_type: &str, content: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: None,
-        node_type: node_type.to_string(),
-        content: content.to_string(),
-        parent_id: None,
-        position: InsertPositionOwned::End,
-        properties: json!({}),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        relationships: Vec::new(),
-    }
+    CreateNodeInput::builder(node_type.to_string(), content.to_string()).build()
 }
 
 /// The (type, content) of a node's children, in order.

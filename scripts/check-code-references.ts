@@ -31,6 +31,7 @@ export const SCAN_ROOTS = [
   "packages/skill",
   "packages/agent",
   "packages/nlp-engine",
+  "packages/test-builders",
 ];
 // Source files, plus `.proto`: a proto's comments become the generated
 // Rust's doc comments, so an issue number there reaches code too.

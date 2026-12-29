@@ -101,6 +101,8 @@ describe("classify", () => {
       scripts: true,
     });
     expect(classify(["packages/cli/README.md"]).rust).toBe(true);
+    // The test-builders crate and its recorded ceiling are Rust inputs: the scan in it reads every crate.
+    expect(classify(["packages/test-builders/literal-ceiling.json"]).rust).toBe(true);
   });
 
   test("a seeded skill's text alone runs only the tests of the crates that link nodespace-agent", () => {

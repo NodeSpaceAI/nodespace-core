@@ -21,25 +21,12 @@
 
 use std::time::Duration;
 
-use nodespace_app_lib::commands::nodes::{create_node, CreateNodeInput};
+use nodespace_app_lib::commands::nodes::create_node;
 use nodespace_app_test_support::{
-    hold_connect_mutex_and_socket_env, SpawnedDaemon, DAEMON_CONNECT_TIMEOUT,
+    hold_connect_mutex_and_socket_env, CreateNodeInputBuilder, SpawnedDaemon,
+    DAEMON_CONNECT_TIMEOUT,
 };
-use serde_json::json;
 use tauri::Manager;
-
-fn text_input(id: &str) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: "hello".to_string(),
-        parent_id: None,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 /// A `create_node` call issued while the daemon is not yet reachable must
 /// fail with a real, catchable error — not hang indefinitely and not panic
@@ -72,7 +59,10 @@ async fn a_command_fails_cleanly_before_readiness_and_succeeds_after_without_rec
     // error promptly, not hang.
     let early_result = tokio::time::timeout(
         Duration::from_secs(5),
-        create_node(state.clone(), text_input(&uuid::Uuid::new_v4().to_string())),
+        create_node(
+            state.clone(),
+            CreateNodeInputBuilder::text(uuid::Uuid::new_v4().to_string(), "hello").build(),
+        ),
     )
     .await;
     match early_result {
@@ -102,9 +92,12 @@ async fn a_command_fails_cleanly_before_readiness_and_succeeds_after_without_rec
     );
 
     let id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&id))
-        .await
-        .expect("create_node must succeed once the daemon is healthy, using the same client");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&id, "hello").build(),
+    )
+    .await
+    .expect("create_node must succeed once the daemon is healthy, using the same client");
 }
 
 /// The round trip the startup task gates the data-plane-ready event on must

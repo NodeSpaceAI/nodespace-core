@@ -16,7 +16,7 @@ use std::time::Duration;
 use nodespace_agent::pty::PtySessionManager;
 use nodespace_daemon::nodespace::DatabaseStatus as ProtoDatabaseStatus;
 use nodespace_daemon::nodespace::{
-    node_event::Event as NodeEventKind, CreateDatabaseRequest, CreateNodeRequest, GetNodeRequest,
+    node_event::Event as NodeEventKind, CreateDatabaseRequest, GetNodeRequest,
     ListDatabasesRequest, WatchRequest,
 };
 use nodespace_daemon::{
@@ -24,6 +24,7 @@ use nodespace_daemon::{
     DbManagerLayer, NodeServiceClient, NodeServiceServer, SharedContext, DATABASE_ID_HEADER,
 };
 use nodespace_nlp_engine::EmbeddingService;
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
@@ -163,19 +164,7 @@ async fn create_second_database_then_route_a_write_to_it() {
     // Write a node addressed to the second database via the routing header.
     let created = node
         .create_node(with_db_header(
-            CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: "only in the second database".into(),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            },
+            CreateNodeRequestBuilder::new("text", "only in the second database").build(),
             &second_id,
         ))
         .await
@@ -220,19 +209,7 @@ async fn create_second_database_then_route_a_write_to_it() {
     // silently served from the default.
     let rejected = node
         .create_node(with_db_header(
-            CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: "nowhere".into(),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            },
+            CreateNodeRequestBuilder::new("text", "nowhere").build(),
             "ZZZ-NOT-REGISTERED",
         ))
         .await
@@ -295,19 +272,7 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
     let mut writer = node.clone();
     let in_second = writer
         .create_node(with_db_header(
-            CreateNodeRequest {
-                compare_skills: false,
-                node_type: "text".into(),
-                content: "second-db node".into(),
-                parent_id: None,
-                properties: String::new(),
-                collections: Vec::new(),
-                collection_ids: Vec::new(),
-                lifecycle_status: None,
-                id: None,
-                position: None,
-                relationships: Vec::new(),
-            },
+            CreateNodeRequestBuilder::new("text", "second-db node").build(),
             &second_id,
         ))
         .await
@@ -321,19 +286,9 @@ async fn watch_events_are_stamped_with_the_serving_database_id() {
 
     // A header-less write → the default stream stamps the default database's id.
     let in_default = writer
-        .create_node(Request::new(CreateNodeRequest {
-            compare_skills: false,
-            node_type: "text".into(),
-            content: "default-db node".into(),
-            parent_id: None,
-            properties: String::new(),
-            collections: Vec::new(),
-            collection_ids: Vec::new(),
-            lifecycle_status: None,
-            id: None,
-            position: None,
-            relationships: Vec::new(),
-        }))
+        .create_node(Request::new(
+            CreateNodeRequestBuilder::new("text", "default-db node").build(),
+        ))
         .await
         .unwrap()
         .into_inner()

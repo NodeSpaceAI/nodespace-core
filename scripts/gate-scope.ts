@@ -83,6 +83,7 @@ const RUST_DIRS = [
   "packages/cli/",
   "packages/nlp-engine/",
   "packages/proto/",
+  "packages/test-builders/",
   "packages/nodespace-types/",
   "packages/desktop-app/src-tauri/",
   "packages/desktop-app/app-lib/",

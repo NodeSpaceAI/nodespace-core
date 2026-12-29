@@ -3546,6 +3546,7 @@ dependencies = [
  "libc",
  "nodespace-app-test-support",
  "nodespace-proto",
+ "nodespace-test-builders",
  "nodespace-types",
  "objc2 0.6.4",
  "plist",
@@ -3605,6 +3606,7 @@ dependencies = [
  "nodespace-daemon",
  "nodespace-nlp-engine",
  "nodespace-proto",
+ "nodespace-test-builders",
  "nodespace-types",
  "plist",
  "regex",
@@ -3640,7 +3642,9 @@ dependencies = [
  "keyring",
  "libsql",
  "libsql-sys",
+ "nodespace-core",
  "nodespace-nlp-engine",
+ "nodespace-test-builders",
  "nodespace-types",
  "proptest",
  "pulldown-cmark",
@@ -3685,6 +3689,7 @@ dependencies = [
  "nodespace-core",
  "nodespace-nlp-engine",
  "nodespace-proto",
+ "nodespace-test-builders",
  "nodespace-types",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
@@ -3750,6 +3755,22 @@ dependencies = [
  "serde_json",
  "tonic",
  "tonic-build",
+]
+
+[[package]]
+name = "nodespace-test-builders"
+version = "0.3.21"
+dependencies = [
+ "chrono",
+ "libsql",
+ "nodespace-proto",
+ "nodespace-types",
+ "proc-macro2",
+ "prost 0.13.5",
+ "serde_json",
+ "syn 2.0.117",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

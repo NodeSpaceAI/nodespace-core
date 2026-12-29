@@ -19,10 +19,11 @@ use std::time::Duration;
 use nodespace_agent::pty::PtySessionManager;
 use nodespace_core::services::EmbeddingScheduler;
 use nodespace_daemon::nodespace::node_service_server::NodeService as _;
-use nodespace_daemon::nodespace::{CreateNodeRequest, GetNodeRequest};
+use nodespace_daemon::nodespace::GetNodeRequest;
 use nodespace_daemon::services::DatabaseStatus;
 use nodespace_daemon::{DatabaseManager, SharedContext, DATABASE_ID_HEADER};
 use nodespace_nlp_engine::EmbeddingService;
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::sync::watch;
 use tonic::{Code, Request};
@@ -328,19 +329,11 @@ async fn ai_chat_nodes_do_not_leak_across_databases() {
         .clone();
 
     // Create an ai-chat node targeting the second database.
-    let mut create = Request::new(CreateNodeRequest {
-        compare_skills: false,
-        id: None,
-        node_type: "ai-chat-native".into(),
-        content: "in-second".into(),
-        parent_id: None,
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        properties: serde_json::json!({ "agent": "nodespace" }).to_string(),
-        position: None,
-        relationships: Vec::new(),
-    });
+    let mut create = Request::new(
+        CreateNodeRequestBuilder::new("ai-chat-native", "in-second")
+            .properties(serde_json::json!({ "agent": "nodespace" }))
+            .build(),
+    );
     create.extensions_mut().insert(manager.clone());
     create
         .metadata_mut()

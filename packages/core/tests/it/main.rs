@@ -88,6 +88,7 @@ mod skill_replaces_test;
 mod store_concurrency_test;
 mod structural_rules_test;
 mod system_field_writes_test;
+mod test_builders_valid_test;
 mod tool_subtypes_test;
 mod type_offered_skills_test;
 mod typed_flat_updates_test;

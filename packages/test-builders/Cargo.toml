@@ -1,0 +1,24 @@
+[package]
+name = "nodespace-test-builders"
+version.workspace = true
+description = "One builder per core type for tests, and the scan that keeps full struct literals of those types out of test sources"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+nodespace-types = { workspace = true }
+nodespace-proto = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+libsql = { workspace = true }
+
+[dev-dependencies]
+# The literal scan reads Rust sources as syntax.
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"
+tempfile = "3.0"
+prost = { workspace = true }

@@ -1221,6 +1221,7 @@ fn inject_nested_value(
 mod tests {
     use super::*;
     use cel_interpreter::objects::Key;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     // -----------------------------------------------------------------------
@@ -1396,38 +1397,22 @@ mod tests {
 
     #[test]
     fn get_property_direct_key() {
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({"status": "open"}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+        let node = NodeBuilder::new("task")
+            .id("n1")
+            .content("")
+            .properties(json!({"status": "open"}))
+            .build();
         assert_eq!(get_node_property(&node, "status"), Some(json!("open")));
         assert_eq!(get_node_property(&node, "missing"), None);
     }
 
     #[test]
     fn get_property_reads_a_custom_field_by_its_name() {
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({"amount": 1500}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+        let node = NodeBuilder::new("task")
+            .id("n1")
+            .content("")
+            .properties(json!({"amount": 1500}))
+            .build();
         // a custom field is read by the name it is stored under
         assert_eq!(get_node_property(&node, "amount"), Some(json!(1500)));
     }
@@ -1435,19 +1420,11 @@ mod tests {
     #[test]
     fn get_property_with_type_namespace() {
         // DB-stored format: properties are wrapped under the node_type key
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({"task": {"status": "open", "priority": "high"}}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+        let node = NodeBuilder::new("task")
+            .id("n1")
+            .content("")
+            .properties(json!({"task": {"status": "open", "priority": "high"}}))
+            .build();
         assert_eq!(get_node_property(&node, "status"), Some(json!("open")));
         assert_eq!(get_node_property(&node, "priority"), Some(json!("high")));
         // "task" itself should NOT be returned as a property (it's the namespace wrapper)
@@ -1459,22 +1436,14 @@ mod tests {
     /// type bucket resolves by the name it is stored under.
     #[test]
     fn get_property_reads_a_custom_field_inside_the_type_namespace() {
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({"task": {
+        let node = NodeBuilder::new("task")
+            .id("n1")
+            .content("")
+            .properties(json!({"task": {
                 "status": "open",
                 "review_notes": "ran the tests",
-            }}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+            }}))
+            .build();
         assert_eq!(
             get_node_property(&node, "review_notes"),
             Some(json!("ran the tests"))
@@ -1486,22 +1455,14 @@ mod tests {
     /// chain: a field is read from the bucket of the scope that holds it.
     #[test]
     fn get_property_reads_a_field_from_the_scope_that_holds_it() {
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "issue".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({
+        let node = NodeBuilder::new("issue")
+            .id("n1")
+            .content("")
+            .properties(json!({
                 "issue": {"estimate": "3"},
                 "task": {"status": "open"},
-            }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+            }))
+            .build();
         assert_eq!(
             get_node_property_at_scope(&node, "status", &["issue", "task"]),
             Some(json!("open"))
@@ -1516,23 +1477,15 @@ mod tests {
     fn get_property_excludes_underscore_prefixed_keys() {
         // Internal bookkeeping keys are stored both flat and inside the type
         // namespace, mirroring NodeService::normalize_flat_properties_to_namespace.
-        let node = crate::models::Node {
-            id: "n1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({
+        let node = NodeBuilder::new("task")
+            .id("n1")
+            .content("")
+            .properties(json!({
                 "_playbookChainDepth": 3,
                 "task": {"status": "open", "_seed": "abc123"},
                 "_internal": "visible-to-user"
-            }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+            }))
+            .build();
 
         // Flat internal key is excluded.
         assert_eq!(get_node_property(&node, "_playbookChainDepth"), None);
@@ -1619,19 +1572,12 @@ mod tests {
         }
 
         fn make_node(id: &str, node_type: &str, props: serde_json::Value) -> Node {
-            Node {
-                id: id.to_string(),
-                node_type: node_type.to_string(),
-                content: format!("{} content", id),
-                version: 1,
-                created_at: chrono::Utc::now(),
-                modified_at: chrono::Utc::now(),
-                properties: props,
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("{} title", id)),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(format!("{} content", id))
+                .properties(props)
+                .title(format!("{} title", id))
+                .build()
         }
 
         #[tokio::test(flavor = "multi_thread")]

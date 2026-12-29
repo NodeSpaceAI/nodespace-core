@@ -17,10 +17,7 @@
 
 use anyhow::Result;
 use nodespace_core::{
-    db::SqliteStore,
-    ops::node_ops,
-    schema::handle_create_schema,
-    services::{InsertPositionOwned, NodeService},
+    db::SqliteStore, ops::node_ops, schema::handle_create_schema, services::NodeService,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -86,18 +83,9 @@ async fn create_req_widget(
 ) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "req-widget".to_string(),
-            content: "Sprocket".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("req-widget", "Sprocket")
+            .properties(properties)
+            .build(),
     )
     .await?;
     Ok(output.node_id)
@@ -106,18 +94,9 @@ async fn create_req_widget(
 async fn create_widget(svc: &Arc<NodeService>, properties: serde_json::Value) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "widget".to_string(),
-            content: "Sprocket".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("widget", "Sprocket")
+            .properties(properties)
+            .build(),
     )
     .await?;
     Ok(output.node_id)
@@ -418,19 +397,7 @@ async fn a_wrongly_typed_default_bricks_creation_for_omitted_fields() -> Result<
 
     let err = node_ops::create_node(
         &svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "misconfigured".to_string(),
-            content: "x".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            // Omit `address` entirely so the bad default is what fills it in.
-            properties: json!({}),
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("misconfigured", "x").build(),
     )
     .await
     .expect_err(

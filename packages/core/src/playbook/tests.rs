@@ -10,23 +10,16 @@ mod playbook_tests {
     use crate::playbook::lifecycle::*;
     use crate::playbook::types::*;
     use chrono::Utc;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     /// Helper: create a minimal play node with the given rules JSON.
     fn make_play_node(id: &str, rules: serde_json::Value) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: "play".to_string(),
-            content: format!("Test Play {}", id),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({ "play": { "rules": rules } }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new("play")
+            .id(id.to_string())
+            .content(format!("Test Play {}", id))
+            .properties(json!({ "play": { "rules": rules } }))
+            .build()
     }
 
     /// Helper: create a play node with a specific created_at for ordering tests.
@@ -42,19 +35,11 @@ mod playbook_tests {
 
     /// Helper: create a minimal node for test events.
     fn make_node(id: &str, node_type: &str) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: node_type.to_string(),
-            content: String::new(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new(node_type.to_string())
+            .id(id.to_string())
+            .content(String::new())
+            .properties(json!({}))
+            .build()
     }
 
     // -----------------------------------------------------------------------
@@ -1315,19 +1300,12 @@ mod playbook_tests {
         let matched_rules = mgr.lookup_rules(&[key]);
         assert_eq!(matched_rules.len(), 1);
 
-        let trigger_node = Node {
-            id: "node:task-1".to_string(),
-            node_type: "task".to_string(),
-            content: "My task".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({"status": "open"}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: Some("My task".to_string()),
-            lifecycle_status: "active".to_string(),
-        };
+        let trigger_node = NodeBuilder::new("task")
+            .id("node:task-1")
+            .content("My task")
+            .properties(json!({"status": "open"}))
+            .title("My task".to_string())
+            .build();
 
         let envelope = EventEnvelope {
             event: DomainEvent::NodeCreated {
@@ -1362,19 +1340,11 @@ mod playbook_tests {
     fn test_execution_work_item_with_playbook_context() {
         use crate::db::events::PlaybookExecutionContext;
 
-        let trigger_node = Node {
-            id: "node:invoice-1".to_string(),
-            node_type: "invoice".to_string(),
-            content: "Invoice".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+        let trigger_node = NodeBuilder::new("invoice")
+            .id("node:invoice-1")
+            .content("Invoice")
+            .properties(json!({}))
+            .build();
 
         let envelope = EventEnvelope {
             event: DomainEvent::NodeUpdated {
@@ -1426,19 +1396,11 @@ mod playbook_tests {
             super::super::engine::EXECUTION_QUEUE_CAPACITY,
         );
 
-        let trigger_node = Node {
-            id: "node:1".to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        };
+        let trigger_node = NodeBuilder::new("task")
+            .id("node:1")
+            .content("")
+            .properties(json!({}))
+            .build();
 
         let envelope = EventEnvelope {
             event: DomainEvent::NodeCreated {
@@ -1470,19 +1432,11 @@ mod playbook_tests {
         let (tx, _rx) = tokio::sync::mpsc::channel::<ExecutionWorkItem>(1);
 
         let make_item = || {
-            let trigger_node = Node {
-                id: "node:1".to_string(),
-                node_type: "task".to_string(),
-                content: "".to_string(),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties: json!({}),
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: None,
-                lifecycle_status: "active".to_string(),
-            };
+            let trigger_node = NodeBuilder::new("task")
+                .id("node:1")
+                .content("")
+                .properties(json!({}))
+                .build();
             let envelope = EventEnvelope {
                 event: DomainEvent::NodeCreated {
                     node_id: "node:1".to_string(),
@@ -1577,19 +1531,11 @@ mod playbook_tests {
     // above do, rather than through a running engine + NodeService.
 
     fn node_with_properties(id: &str, properties: serde_json::Value) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: "task".to_string(),
-            content: "".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties,
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new("task")
+            .id(id.to_string())
+            .content("")
+            .properties(properties)
+            .build()
     }
 
     fn work_item_for(

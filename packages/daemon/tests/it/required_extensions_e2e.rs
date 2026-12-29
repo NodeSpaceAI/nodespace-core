@@ -28,6 +28,7 @@ use nodespace_daemon::{
 };
 use nodespace_nlp_engine::EmbeddingService;
 use nodespace_proto::{extension_names, requires_extension};
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
@@ -104,19 +105,7 @@ fn with_db_header<T>(msg: T, id: &str) -> Request<T> {
 }
 
 fn text_node(content: &str) -> CreateNodeRequest {
-    CreateNodeRequest {
-        compare_skills: false,
-        node_type: "text".into(),
-        content: content.into(),
-        parent_id: None,
-        properties: String::new(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    }
+    CreateNodeRequestBuilder::new("text", content).build()
 }
 
 #[tokio::test]

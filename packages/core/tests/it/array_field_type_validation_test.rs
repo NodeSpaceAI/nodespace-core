@@ -13,7 +13,7 @@ use nodespace_core::{
     db::SqliteStore,
     ops::node_ops,
     schema::{handle_create_schema, handle_update_schema},
-    services::{InsertPositionOwned, NodeService},
+    services::NodeService,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -73,18 +73,9 @@ async fn seed_listing_schema(svc: &Arc<NodeService>) -> Result<()> {
 async fn create_listing(svc: &Arc<NodeService>, properties: Value) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "listing".to_string(),
-            content: "Harbour flat".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("listing", "Harbour flat")
+            .properties(properties)
+            .build(),
     )
     .await?;
     Ok(output.node_id)

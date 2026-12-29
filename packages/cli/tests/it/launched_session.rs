@@ -18,13 +18,14 @@ use nodespace_cli::{
     connect, connect_database, connect_session, DatabaseIdInterceptor, NodeClient, SessionClient,
 };
 use nodespace_daemon::nodespace::{
-    CreateDatabaseRequest, CreateNodeRequest, GetNodeRequest, LaunchSessionRequest,
-    StreamOutputRequest, TerminateSessionRequest, UpdateNodeRequest, WriteInputRequest,
+    CreateDatabaseRequest, GetNodeRequest, LaunchSessionRequest, StreamOutputRequest,
+    TerminateSessionRequest, UpdateNodeRequest, WriteInputRequest,
 };
 use nodespace_daemon::{
     AgentSessionServiceServer, DatabaseManager, DatabaseServiceImpl, DatabaseServiceServer,
     DbManagerLayer, NodeServiceServer,
 };
+use nodespace_test_builders::CreateNodeRequestBuilder;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
@@ -191,19 +192,11 @@ async fn spawn_daemon() -> Daemon {
 }
 
 async fn create(node: &mut NodeClient, node_type: &str, content: &str, properties: &str) -> String {
-    node.create_node(CreateNodeRequest {
-        compare_skills: false,
-        node_type: node_type.into(),
-        content: content.into(),
-        parent_id: None,
-        properties: properties.into(),
-        collections: Vec::new(),
-        collection_ids: Vec::new(),
-        lifecycle_status: None,
-        id: None,
-        position: None,
-        relationships: Vec::new(),
-    })
+    node.create_node(
+        CreateNodeRequestBuilder::new(node_type, content)
+            .properties_raw(properties)
+            .build(),
+    )
     .await
     .unwrap_or_else(|e| panic!("create {node_type}: {e}"))
     .into_inner()

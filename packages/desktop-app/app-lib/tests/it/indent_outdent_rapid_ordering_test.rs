@@ -12,23 +12,11 @@
 //! calls are properly sequenced) is real, not simulated.
 
 use nodespace_app_lib::commands::nodes::{
-    create_node, get_children, move_node, reorder_node, CreateNodeInput, InsertPositionInput,
+    create_node, get_children, move_node, reorder_node, InsertPositionInput,
 };
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
-use serde_json::json;
-
-fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 
 /// Indent B under A, then immediately outdent B back to the root — the
 /// exact sequence `indent-outdent-race-condition.test.ts` describes.
@@ -45,15 +33,28 @@ async fn rapid_indent_then_outdent_survives_against_a_real_daemon() {
     let a_id = uuid::Uuid::new_v4().to_string();
     let b_id = uuid::Uuid::new_v4().to_string();
 
-    create_node(state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("create root failed");
-    create_node(state.clone(), text_input(&a_id, "A", Some(root_id.clone())))
-        .await
-        .expect("create A failed");
-    create_node(state.clone(), text_input(&b_id, "B", Some(root_id.clone())))
-        .await
-        .expect("create B failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("create root failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&a_id, "A")
+            .parent_id(root_id.clone())
+            .build(),
+    )
+    .await
+    .expect("create A failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&b_id, "B")
+            .parent_id(root_id.clone())
+            .build(),
+    )
+    .await
+    .expect("create B failed");
 
     // Indent: B becomes a child of A. move_node returns the new node,
     // whose version is the real, authoritative post-indent version.
@@ -116,15 +117,20 @@ async fn rapid_sibling_creation_preserves_insertion_order() {
     let state = harness.client_state();
 
     let root_id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("create root failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("create root failed");
 
     let mut ids = Vec::new();
     let mut prev_id: Option<String> = None;
     for i in 0..5 {
         let id = uuid::Uuid::new_v4().to_string();
-        let mut input = text_input(&id, &format!("line {i}"), Some(root_id.clone()));
+        let mut input = CreateNodeInputBuilder::text(&id, format!("line {i}"))
+            .parent_id(root_id.clone())
+            .build();
         input.insert_position = Some(match &prev_id {
             None => InsertPositionInput::Beginning,
             Some(sibling_id) => InsertPositionInput::After {
@@ -164,16 +170,21 @@ async fn concurrent_reorders_of_distinct_nodes_all_succeed() {
     let state = harness.client_state();
 
     let root_id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("create root failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("create root failed");
 
     let mut ids = Vec::new();
     for i in 0..3 {
         let id = uuid::Uuid::new_v4().to_string();
         create_node(
             state.clone(),
-            text_input(&id, &format!("n{i}"), Some(root_id.clone())),
+            CreateNodeInputBuilder::text(&id, format!("n{i}"))
+                .parent_id(root_id.clone())
+                .build(),
         )
         .await
         .unwrap_or_else(|e| panic!("create n{i} failed: {e:?}"));
@@ -214,16 +225,21 @@ async fn concurrent_reorders_produce_correct_final_order() {
     let state = harness.client_state();
 
     let root_id = uuid::Uuid::new_v4().to_string();
-    create_node(state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("create root failed");
+    create_node(
+        state.clone(),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("create root failed");
 
     let mut ids = Vec::new();
     for i in 0..3 {
         let id = uuid::Uuid::new_v4().to_string();
         create_node(
             state.clone(),
-            text_input(&id, &format!("n{i}"), Some(root_id.clone())),
+            CreateNodeInputBuilder::text(&id, format!("n{i}"))
+                .parent_id(root_id.clone())
+                .build(),
         )
         .await
         .unwrap_or_else(|e| panic!("create n{i} failed: {e:?}"));

@@ -9,22 +9,11 @@
 //! `TauriTestApp::connect` calls against the same `SpawnedDaemon` model:
 //! two independent command-layer clients, sharing nothing but the daemon.
 
-use nodespace_app_lib::commands::nodes::{create_node, get_children, move_node, CreateNodeInput};
-use nodespace_app_test_support::{SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT};
+use nodespace_app_lib::commands::nodes::{create_node, get_children, move_node};
+use nodespace_app_test_support::{
+    CreateNodeInputBuilder, SpawnedDaemon, TauriTestApp, DAEMON_CONNECT_TIMEOUT,
+};
 use serde_json::json;
-
-fn text_input(id: &str, content: &str, parent_id: Option<String>) -> CreateNodeInput {
-    CreateNodeInput {
-        id: id.to_string(),
-        node_type: "text".to_string(),
-        content: content.to_string(),
-        parent_id,
-        insert_position: None,
-        properties: json!({}),
-        collection_id: None,
-        compare_skills: false,
-    }
-}
 
 /// Window A creates the hierarchy and moves a node; Window B — a completely
 /// independent client, connected separately — observes the converged result
@@ -44,12 +33,17 @@ async fn a_second_independent_client_observes_hierarchy_changes_made_by_the_firs
     let child_id = uuid::Uuid::new_v4().to_string();
 
     // Window A creates the hierarchy.
-    create_node(a_state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("window A: create root failed");
     create_node(
         a_state.clone(),
-        text_input(&child_id, "child", Some(root_id.clone())),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("window A: create root failed");
+    create_node(
+        a_state.clone(),
+        CreateNodeInputBuilder::text(&child_id, "child")
+            .parent_id(root_id.clone())
+            .build(),
     )
     .await
     .expect("window A: create child failed");
@@ -66,7 +60,7 @@ async fn a_second_independent_client_observes_hierarchy_changes_made_by_the_firs
     let other_root_id = uuid::Uuid::new_v4().to_string();
     create_node(
         b_state.clone(),
-        text_input(&other_root_id, "other root", None),
+        CreateNodeInputBuilder::text(&other_root_id, "other root").build(),
     )
     .await
     .expect("window B: create other root failed");
@@ -107,14 +101,19 @@ async fn a_client_connecting_after_writes_immediately_sees_converged_state() {
     let a_state = window_a.client_state();
 
     let root_id = uuid::Uuid::new_v4().to_string();
-    create_node(a_state.clone(), text_input(&root_id, "root", None))
-        .await
-        .expect("create root failed");
+    create_node(
+        a_state.clone(),
+        CreateNodeInputBuilder::text(&root_id, "root").build(),
+    )
+    .await
+    .expect("create root failed");
     for i in 0..3 {
         let id = uuid::Uuid::new_v4().to_string();
         create_node(
             a_state.clone(),
-            text_input(&id, &format!("child {i}"), Some(root_id.clone())),
+            CreateNodeInputBuilder::text(&id, format!("child {i}"))
+                .parent_id(root_id.clone())
+                .build(),
         )
         .await
         .unwrap_or_else(|e| panic!("create child {i} failed: {e:?}"));

@@ -11,10 +11,7 @@
 
 use anyhow::Result;
 use nodespace_core::{
-    db::SqliteStore,
-    ops::node_ops,
-    schema::handle_create_schema,
-    services::{InsertPositionOwned, NodeService},
+    db::SqliteStore, ops::node_ops, schema::handle_create_schema, services::NodeService,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -49,18 +46,9 @@ async fn seed_ticket_schema(svc: &Arc<NodeService>) -> Result<()> {
 async fn create_ticket(svc: &Arc<NodeService>, properties: Value) -> Result<String> {
     let output = node_ops::create_node(
         svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "ticket".to_string(),
-            content: "Fix login".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties,
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("ticket", "Fix login")
+            .properties(properties)
+            .build(),
     )
     .await?;
     Ok(output.node_id)
@@ -372,18 +360,9 @@ async fn core_schema_scalar_fields_are_enforced() -> Result<()> {
 
     let err = node_ops::create_node(
         &svc,
-        node_ops::CreateNodeInput {
-            id: None,
-            node_type: "task".to_string(),
-            content: "Ship it".to_string(),
-            parent_id: None,
-            position: InsertPositionOwned::End,
-            properties: json!({ "due_date": "next week" }),
-            collections: vec![],
-            collection_ids: vec![],
-            lifecycle_status: None,
-            relationships: Vec::new(),
-        },
+        node_ops::CreateNodeInput::builder("task", "Ship it")
+            .properties(json!({ "due_date": "next week" }))
+            .build(),
     )
     .await
     .expect_err("free text must not satisfy task.due_date (date)");

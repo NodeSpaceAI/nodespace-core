@@ -1945,6 +1945,7 @@ fn guidance_schemas(found: &[Value], query: &str) -> Vec<GuidanceSchema> {
 mod tests {
     use super::*;
     use crate::models::{Node, SchemaNode};
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
     use std::collections::HashMap;
 
@@ -2889,19 +2890,11 @@ mod tests {
     }
 
     fn make_node(id: &str, content: &str) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: "text".to_string(),
-            content: content.to_string(),
-            version: 1,
-            created_at: chrono::Utc::now(),
-            modified_at: chrono::Utc::now(),
-            properties: json!({}),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new("text")
+            .id(id.to_string())
+            .content(content.to_string())
+            .properties(json!({}))
+            .build()
     }
 
     #[test]

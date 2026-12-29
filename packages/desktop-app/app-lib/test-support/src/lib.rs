@@ -31,6 +31,113 @@
 //! than one test in the same file to avoid the same daemon-spawn contention
 //! the gate serializes away.
 
+/// Builds the desktop app's `CreateNodeInput`, the argument of the
+/// `create_node` command: a root node appended among its siblings, with empty
+/// properties, no collection and no skill comparison, until a setter says
+/// otherwise. Every seam test builds its input here, so a new field on the
+/// command's input is added in one place.
+///
+/// (The core operation's `CreateNodeInput` has its own builder, in
+/// `nodespace_core::ops::node_ops`; the types share a name and nothing else.)
+#[derive(Debug)]
+pub struct CreateNodeInputBuilder {
+    id: String,
+    node_type: String,
+    content: String,
+    parent_id: Option<String>,
+    insert_position: Option<nodespace_app_lib::commands::nodes::InsertPositionInput>,
+    properties: serde_json::Value,
+    collection_id: Option<String>,
+    compare_skills: bool,
+}
+
+impl CreateNodeInputBuilder {
+    pub fn new(id: impl Into<String>, node_type: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            node_type: node_type.into(),
+            content: String::new(),
+            parent_id: None,
+            insert_position: None,
+            properties: serde_json::json!({}),
+            collection_id: None,
+            compare_skills: false,
+        }
+    }
+
+    /// A `text` node with content.
+    pub fn text(id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self::new(id, "text").content(content)
+    }
+
+    pub fn content(mut self, content: impl Into<String>) -> Self {
+        self.content = content.into();
+        self
+    }
+
+    pub fn parent_id(mut self, parent_id: impl Into<String>) -> Self {
+        self.parent_id = Some(parent_id.into());
+        self
+    }
+
+    /// The parent, set from a value that may be absent.
+    pub fn parent_id_opt(mut self, parent_id: Option<String>) -> Self {
+        self.parent_id = parent_id;
+        self
+    }
+
+    pub fn insert_position(
+        mut self,
+        position: nodespace_app_lib::commands::nodes::InsertPositionInput,
+    ) -> Self {
+        self.insert_position = Some(position);
+        self
+    }
+
+    /// The insert position, set from a value that may be absent.
+    pub fn insert_position_opt(
+        mut self,
+        position: Option<nodespace_app_lib::commands::nodes::InsertPositionInput>,
+    ) -> Self {
+        self.insert_position = position;
+        self
+    }
+
+    pub fn properties(mut self, properties: serde_json::Value) -> Self {
+        self.properties = properties;
+        self
+    }
+
+    pub fn collection_id(mut self, collection_id: impl Into<String>) -> Self {
+        self.collection_id = Some(collection_id.into());
+        self
+    }
+
+    /// The collection, set from a value that may be absent.
+    pub fn collection_id_opt(mut self, collection_id: Option<String>) -> Self {
+        self.collection_id = collection_id;
+        self
+    }
+
+    pub fn compare_skills(mut self, compare: bool) -> Self {
+        self.compare_skills = compare;
+        self
+    }
+
+    pub fn build(self) -> nodespace_app_lib::commands::nodes::CreateNodeInput {
+        nodespace_app_lib::commands::nodes::CreateNodeInput {
+            id: self.id,
+            node_type: self.node_type,
+            content: self.content,
+            parent_id: self.parent_id,
+            insert_position: self.insert_position,
+            properties: self.properties,
+            collection_id: self.collection_id,
+            compare_skills: self.compare_skills,
+        }
+    }
+}
+
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -796,4 +903,65 @@ fn resolve_daemon_binary() -> PathBuf {
         panic!("{explanation} (resolved via {chosen_via})");
     }
     binary
+}
+
+#[cfg(test)]
+mod builder_tests {
+    use super::CreateNodeInputBuilder;
+    use nodespace_app_lib::commands::nodes::{CreateNodeInput, InsertPositionInput};
+    use serde_json::json;
+
+    /// The command's input as the frontend sends it, field by field.
+    fn from_frontend(value: serde_json::Value) -> CreateNodeInput {
+        serde_json::from_value(value).expect("the frontend's JSON is a CreateNodeInput")
+    }
+
+    #[test]
+    fn a_default_built_input_equals_the_minimal_frontend_message() {
+        let built = CreateNodeInputBuilder::text("n1", "hi").build();
+        let sent = from_frontend(json!({
+            "id": "n1", "nodeType": "text", "content": "hi", "properties": {}
+        }));
+        assert_eq!(built.id, sent.id);
+        assert_eq!(built.node_type, sent.node_type);
+        assert_eq!(built.content, sent.content);
+        assert_eq!(built.parent_id, sent.parent_id);
+        assert!(built.insert_position.is_none() && sent.insert_position.is_none());
+        assert_eq!(built.properties, sent.properties);
+        assert_eq!(built.collection_id, sent.collection_id);
+        assert_eq!(built.compare_skills, sent.compare_skills);
+    }
+
+    #[test]
+    fn every_setter_reaches_its_field() {
+        let built = CreateNodeInputBuilder::new("n2", "task")
+            .content("c")
+            .parent_id("p")
+            .insert_position(InsertPositionInput::Beginning)
+            .properties(json!({"a": 1}))
+            .collection_id("col")
+            .compare_skills(true)
+            .build();
+        assert_eq!(
+            (
+                built.id.as_str(),
+                built.node_type.as_str(),
+                built.content.as_str()
+            ),
+            ("n2", "task", "c")
+        );
+        assert_eq!(built.parent_id.as_deref(), Some("p"));
+        assert!(matches!(
+            built.insert_position,
+            Some(InsertPositionInput::Beginning)
+        ));
+        assert_eq!(built.properties, json!({"a": 1}));
+        assert_eq!(built.collection_id.as_deref(), Some("col"));
+        assert!(built.compare_skills);
+        let absent = CreateNodeInputBuilder::new("n3", "text")
+            .parent_id_opt(None)
+            .collection_id_opt(None)
+            .build();
+        assert!(absent.parent_id.is_none() && absent.collection_id.is_none());
+    }
 }

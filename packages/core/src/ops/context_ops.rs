@@ -1239,6 +1239,7 @@ impl WorkspaceContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::{SchemaFieldBuilder, SchemaNodeBuilder};
 
     fn sample_context() -> WorkspaceContext {
         WorkspaceContext {
@@ -1550,43 +1551,23 @@ mod tests {
         fields: &[&str],
         relationships: Vec<crate::models::schema::SchemaRelationship>,
     ) -> crate::models::SchemaNode {
-        use crate::models::schema::SchemaField;
-        crate::models::SchemaNode {
-            envelope: SchemaNode::new(id.to_string(), display_name.to_string()).envelope,
-            context_paths: Vec::new(),
-            extends: None,
-            is_core: false,
-            is_abstract: false,
-            children: Default::default(),
-            parent: Default::default(),
-            schema_version: 1,
-            custom_fields: Vec::new(),
-            fields: fields
-                .iter()
-                .map(|name| SchemaField {
-                    name: name.to_string(),
-                    friendly_name: name.to_string(),
-                    field_type: crate::models::SchemaFieldType::Text,
-                    local_only: false,
-                    protection: crate::models::schema::SchemaProtectionLevel::User,
-                    core_values: None,
-                    user_values: None,
-                    indexed: false,
-                    required: None,
-                    extensible: None,
-                    default: None,
-                    description: None,
-                    item_type: None,
-                    fields: None,
-                    item_fields: None,
-                    unique: None,
-                    unique_case_insensitive: None,
-                })
-                .collect(),
-            relationships,
-            title_template: None,
-            properties_header_summary_template: None,
-        }
+        SchemaNodeBuilder::new(id, display_name)
+            .fields(
+                fields
+                    .iter()
+                    .map(|name| {
+                        SchemaFieldBuilder::new(
+                            name.to_string(),
+                            crate::models::SchemaFieldType::Text,
+                        )
+                        .friendly_name(name.to_string())
+                        .protection(crate::models::schema::SchemaProtectionLevel::User)
+                        .build()
+                    })
+                    .collect(),
+            )
+            .relationships(relationships)
+            .build()
     }
 
     fn outgoing_relationship(
@@ -1643,28 +1624,16 @@ mod tests {
 
     #[test]
     fn format_for_prompt_marks_required_fields() {
-        use crate::models::schema::{SchemaField, SchemaProtectionLevel};
+        use crate::models::schema::SchemaProtectionLevel;
 
         let mut schema = sample_schema("invoice", "Invoice", &["reference"]);
-        schema.fields.push(SchemaField {
-            name: "amount".to_string(),
-            friendly_name: "Amount".to_string(),
-            field_type: crate::models::SchemaFieldType::Number,
-            protection: SchemaProtectionLevel::User,
-            core_values: None,
-            user_values: None,
-            indexed: false,
-            required: Some(true),
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-            local_only: false,
-        });
+        schema.fields.push(
+            SchemaFieldBuilder::new("amount", crate::models::SchemaFieldType::Number)
+                .friendly_name("Amount")
+                .protection(SchemaProtectionLevel::User)
+                .required(true)
+                .build(),
+        );
 
         let mut ctx = sample_context();
         ctx.relevant_schemas = vec![described(schema)];
@@ -1679,31 +1648,21 @@ mod tests {
 
     #[test]
     fn format_for_prompt_renders_enum_values() {
-        use crate::models::schema::{EnumValue, SchemaField, SchemaProtectionLevel};
+        use crate::models::schema::{EnumValue, SchemaProtectionLevel};
 
         let mut schema = sample_schema("ticket", "Ticket", &[]);
-        schema.fields.push(SchemaField {
-            name: "status".to_string(),
-            friendly_name: "Status".to_string(),
-            field_type: crate::models::SchemaFieldType::Enum,
-            protection: SchemaProtectionLevel::User,
-            core_values: Some(vec![EnumValue::new("open".to_string(), "Open".to_string())]),
-            user_values: Some(vec![EnumValue::new(
-                "blocked".to_string(),
-                "Blocked".to_string(),
-            )]),
-            indexed: false,
-            required: Some(true),
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-            local_only: false,
-        });
+        schema.fields.push(
+            SchemaFieldBuilder::new("status", crate::models::SchemaFieldType::Enum)
+                .friendly_name("Status")
+                .protection(SchemaProtectionLevel::User)
+                .core_values(vec![EnumValue::new("open".to_string(), "Open".to_string())])
+                .user_values(vec![EnumValue::new(
+                    "blocked".to_string(),
+                    "Blocked".to_string(),
+                )])
+                .required(true)
+                .build(),
+        );
 
         let mut ctx = sample_context();
         ctx.relevant_schemas = vec![described(schema)];

@@ -2776,45 +2776,31 @@ mod tests {
     use super::*;
     use crate::db::events::{DomainEvent, PropertyChange};
     use crate::models::Node;
-    use chrono::Utc;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     /// Helper: create a minimal node for testing.
     fn make_test_node(id: &str, node_type: &str) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: node_type.to_string(),
-            content: "Test content".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({
+        NodeBuilder::new(node_type.to_string())
+            .id(id.to_string())
+            .content("Test content")
+            .properties(json!({
                 "task": { "status": "open", "priority": "high" }
-            }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: Some("Test Node".to_string()),
-            lifecycle_status: "active".to_string(),
-        }
+            }))
+            .title("Test Node".to_string())
+            .build()
     }
 
     /// Helper: like [`make_test_node`], but with caller-supplied properties
     /// -- used by the `add_days` binding tests, which need date-shaped
     /// fields `make_test_node`'s fixed `status`/`priority` shape doesn't have.
     fn make_test_node_with_properties(id: &str, node_type: &str, properties: Value) -> Node {
-        Node {
-            id: id.to_string(),
-            node_type: node_type.to_string(),
-            content: "Test content".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties,
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: Some("Test Node".to_string()),
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new(node_type.to_string())
+            .id(id.to_string())
+            .content("Test content")
+            .properties(properties)
+            .title("Test Node".to_string())
+            .build()
     }
 
     /// Helper: create a NodeCreated event.
@@ -3564,19 +3550,13 @@ mod tests {
             props.insert("status".to_string(), json!(status));
         }
         props.insert("estimate".to_string(), json!(estimate));
-        serde_json::to_value(Node {
-            id: id.to_string(),
-            node_type: "task".to_string(),
-            content: String::new(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({ "task": props }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        })
+        serde_json::to_value(
+            NodeBuilder::new("task")
+                .id(id.to_string())
+                .content(String::new())
+                .properties(json!({ "task": props }))
+                .build(),
+        )
         .unwrap()
     }
 
@@ -3724,19 +3704,13 @@ mod tests {
     /// `GraphResolver`-resolved collection item looks like (type-namespaced
     /// properties), the same shape `for_each` items are.
     fn make_collection_item_node(id: &str, node_type: &str, field: &str, value: Value) -> Value {
-        serde_json::to_value(Node {
-            id: id.to_string(),
-            node_type: node_type.to_string(),
-            content: String::new(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties: json!({ node_type: { field: value } }),
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        })
+        serde_json::to_value(
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(String::new())
+                .properties(json!({ node_type: { field: value } }))
+                .build(),
+        )
         .unwrap()
     }
 
@@ -4886,19 +4860,12 @@ mod tests {
         }
 
         fn make_trigger_node(id: &str, node_type: &str, properties: Value) -> Node {
-            Node {
-                id: id.to_string(),
-                node_type: node_type.to_string(),
-                content: format!("{id} content"),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties,
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("{id} title")),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(format!("{id} content"))
+                .properties(properties)
+                .title(format!("{id} title"))
+                .build()
         }
 
         fn exec_ctx(play_id: &str) -> PlaybookExecutionContext {
@@ -5329,19 +5296,12 @@ mod tests {
         }
 
         fn make_trigger_node(id: &str, node_type: &str, properties: Value) -> Node {
-            Node {
-                id: id.to_string(),
-                node_type: node_type.to_string(),
-                content: format!("{id} content"),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties,
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("{id} title")),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(format!("{id} content"))
+                .properties(properties)
+                .title(format!("{id} title"))
+                .build()
         }
 
         async fn declare_schema(svc: &Arc<NodeService>, node_type: &str, relationships: Value) {
@@ -5540,19 +5500,12 @@ mod tests {
         }
 
         fn make_trigger_node(id: &str, node_type: &str, properties: Value) -> Node {
-            Node {
-                id: id.to_string(),
-                node_type: node_type.to_string(),
-                content: format!("{id} content"),
-                version: 1,
-                created_at: Utc::now(),
-                modified_at: Utc::now(),
-                properties,
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some(format!("{id} title")),
-                lifecycle_status: "active".to_string(),
-            }
+            NodeBuilder::new(node_type.to_string())
+                .id(id.to_string())
+                .content(format!("{id} content"))
+                .properties(properties)
+                .title(format!("{id} title"))
+                .build()
         }
 
         fn exec_ctx(play_id: &str, depth: u8) -> PlaybookExecutionContext {

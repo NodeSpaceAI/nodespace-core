@@ -317,6 +317,7 @@ mod tests {
         ActionType, CronEntry, OrderedRuleRef, ParsedAction, ParsedRule, ParsedTrigger, RuleClass,
         Selector,
     };
+    use nodespace_test_builders::NodeBuilder;
     use std::sync::Arc;
 
     /// Helper: create a CronEntry with the given expression, node_type, and a single rule.
@@ -618,14 +619,10 @@ mod tests {
             let mut lm = PlaybookLifecycleManager::new();
 
             // Manually create a play node with a scheduled trigger and activate it
-            let play_node = Node {
-                id: "f63d374f-e304-519e-9876-3213bae0b20a".to_string(),
-                node_type: "play".to_string(),
-                content: "cron play".to_string(),
-                version: 1,
-                created_at: chrono::Utc::now(),
-                modified_at: chrono::Utc::now(),
-                properties: json!({
+            let play_node = NodeBuilder::new("play")
+                .id("f63d374f-e304-519e-9876-3213bae0b20a")
+                .content("cron play")
+                .properties(json!({
                     "play": {
                         "rules": [{
                             "name": "cron-rule-1",
@@ -643,12 +640,9 @@ mod tests {
                             }]
                         }]
                     }
-                }),
-                mentions: vec![],
-                mentioned_in: vec![],
-                title: Some("Cron Play".to_string()),
-                lifecycle_status: "active".to_string(),
-            };
+                }))
+                .title("Cron Play".to_string())
+                .build();
             lm.activate_play(&play_node).unwrap();
 
             Arc::new(RwLock::new(lm))

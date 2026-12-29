@@ -660,27 +660,13 @@ pub fn build_available_properties(
 mod tests {
     use super::*;
     use crate::models::schema::{EnumValue, SchemaField, SchemaProtectionLevel};
+    use nodespace_test_builders::{SchemaFieldBuilder, SchemaNodeBuilder};
 
     fn field(name: &str, ty: &str) -> SchemaField {
-        SchemaField {
-            name: name.to_string(),
-            friendly_name: name.to_string(),
-            field_type: ty.parse().expect("a field type"),
-            protection: SchemaProtectionLevel::User,
-            core_values: None,
-            user_values: None,
-            indexed: false,
-            required: None,
-            extensible: None,
-            default: None,
-            description: None,
-            item_type: None,
-            fields: None,
-            item_fields: None,
-            unique: None,
-            unique_case_insensitive: None,
-            local_only: false,
-        }
+        SchemaFieldBuilder::new(name, ty.parse().expect("a field type"))
+            .friendly_name(name)
+            .protection(SchemaProtectionLevel::User)
+            .build()
     }
 
     fn enum_value(value: &str) -> EnumValue {
@@ -697,18 +683,9 @@ mod tests {
         status.core_values = Some(vec![enum_value("draft")]);
         status.user_values = Some(vec![enum_value("sent")]);
 
-        SchemaNode {
-            envelope: SchemaNode::new("invoice".to_string(), "Invoice".to_string()).envelope,
-            context_paths: Vec::new(),
-            extends: None,
-            is_core: false,
-            is_abstract: false,
-            children: Default::default(),
-            parent: Default::default(),
-            schema_version: 1,
-            custom_fields: Vec::new(),
-            fields: vec![field("reference", "text"), amount, status],
-            relationships: vec![SchemaRelationship {
+        SchemaNodeBuilder::new("invoice", "Invoice")
+            .fields(vec![field("reference", "text"), amount, status])
+            .relationships(vec![SchemaRelationship {
                 name: "billed_to".to_string(),
                 target_type: Some("customer".to_string()),
                 direction: RelationshipDirection::Out,
@@ -718,10 +695,9 @@ mod tests {
                 reverse_cardinality: RelationshipCardinality::Many,
                 edge_fields: None,
                 description: Some("The customer this invoice is billed to".to_string()),
-            }],
-            title_template: Some("{reference}".to_string()),
-            properties_header_summary_template: None,
-        }
+            }])
+            .title_template("{reference}")
+            .build()
     }
 
     /// Golden test: the exact rendered line for a type with a display name,

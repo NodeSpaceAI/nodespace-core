@@ -1128,6 +1128,7 @@ mod tests {
     use super::*;
     use crate::db::events::PropertyChange;
     use chrono::Utc;
+    use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
     /// The parser panics on truncated input; `compile_condition` must turn
@@ -1142,19 +1143,11 @@ mod tests {
 
     /// Helper: create a test node with the given properties (already in wire format).
     fn test_node(node_type: &str, properties: serde_json::Value) -> Node {
-        Node {
-            id: "test-node-1".to_string(),
-            node_type: node_type.to_string(),
-            content: "Test content".to_string(),
-            version: 1,
-            created_at: Utc::now(),
-            modified_at: Utc::now(),
-            properties,
-            mentions: vec![],
-            mentioned_in: vec![],
-            title: None,
-            lifecycle_status: "active".to_string(),
-        }
+        NodeBuilder::new(node_type.to_string())
+            .id("test-node-1")
+            .content("Test content")
+            .properties(properties)
+            .build()
     }
 
     /// Helper: create a NodeCreated event.
