@@ -13,7 +13,6 @@ import { mockTauriCore } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
-import { collectionService } from '$lib/services/collection-service';
 import { buildNode } from '../helpers/builders';
 
 describe('getCollectionService dispatcher', () => {
