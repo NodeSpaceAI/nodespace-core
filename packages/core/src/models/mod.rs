@@ -17,7 +17,6 @@ pub mod embedding;
 mod node;
 pub mod schema;
 pub mod seed_update;
-pub mod time;
 
 // Type-safe node wrappers
 pub(crate) mod schema_node;
@@ -40,7 +39,6 @@ pub use schema::{
     LinkValue, RelationshipDirection, SchemaField, SchemaFieldType, SchemaProtectionLevel,
 };
 pub use seed_update::{PendingSeedUpdate, PendingSeedUpdateRow, SeedAspect};
-pub use time::{SystemTimeProvider, TimeProvider};
 
 // Export type-safe wrappers
 pub use embedding::{ChunkInfo, Embedding, EmbeddingConfig, EmbeddingSearchResult, NewEmbedding};

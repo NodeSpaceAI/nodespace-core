@@ -1700,10 +1700,7 @@ async fn connect_refused_reports_the_refusal_marker_in_the_given_state_dir() {
 
 #[tokio::test]
 async fn node_query_by_type() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
-    let mut client = connect(&sock, DatabaseIdInterceptor::none())
-        .await
-        .expect("connect");
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut raw = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("raw connect");
@@ -1716,22 +1713,17 @@ async fn node_query_by_type() {
         .await
         .expect("seed text");
 
-    node_run(
-        &mut client,
-        commands::node::NodeAction::Query(commands::node::QueryArgs {
-            id: None,
-            mentioned_by: None,
-            content_contains: None,
-            title_contains: None,
-            node_type: Some("task".into()),
-            limit: 0,
-            offset: 0,
-            with_root: false,
-        }),
-        true,
-    )
-    .await
-    .expect("query by type");
+    let listed = nodespace_json(&sock, &["node", "query", "--type", "task"])
+        .await
+        .to_string();
+    assert!(
+        listed.contains("do the thing"),
+        "the task is listed: {listed}"
+    );
+    assert!(
+        !listed.contains("some text"),
+        "a node of another type is not listed: {listed}"
+    );
 
     let _ = shutdown.send(());
 }
@@ -2099,7 +2091,7 @@ async fn node_get_reads_a_node_with_its_body() {
 
 #[tokio::test]
 async fn node_batch_get_and_update() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
@@ -2121,18 +2113,32 @@ async fn node_batch_get_and_update() {
         .into_inner()
         .node_id;
 
-    // batch-get: both found, one missing
-    node_run(
-        &mut client,
-        commands::node::NodeAction::BatchGet(commands::node::BatchGetArgs {
-            ids: vec![a.clone(), b.clone(), "does-not-exist".into()],
-        }),
-        true,
+    // batch-get returns both nodes that exist and names the one that does not.
+    let fetched = nodespace_json(
+        &sock,
+        &[
+            "node",
+            "batch-get",
+            "--id",
+            &a,
+            "--id",
+            &b,
+            "--id",
+            "does-not-exist",
+        ],
     )
-    .await
-    .expect("batch-get");
+    .await;
+    let mut contents: Vec<&str> = fetched["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .map(|n| n["content"].as_str().expect("content"))
+        .collect();
+    contents.sort_unstable();
+    assert_eq!(contents, ["node-a", "node-b"]);
+    assert_eq!(fetched["not_found"], serde_json::json!(["does-not-exist"]));
 
-    // batch-update (auto-version)
+    // batch-update (auto-version) changes both stored nodes.
     let updates_json = serde_json::json!([
         {"node_id": a, "content": "node-a updated"},
         {"node_id": b, "content": "node-b updated"},
@@ -2149,12 +2155,25 @@ async fn node_batch_get_and_update() {
     .await
     .expect("batch-update");
 
+    for (id, content) in [(&a, "node-a updated"), (&b, "node-b updated")] {
+        let stored = raw
+            .get_node(GetNodeRequest {
+                node_id: id.clone(),
+            })
+            .await
+            .expect("fetch the updated node")
+            .into_inner()
+            .node_data
+            .expect("node_data");
+        assert_eq!(stored.content, content);
+    }
+
     let _ = shutdown.send(());
 }
 
 #[tokio::test]
 async fn mention_create_query_delete() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
@@ -2187,25 +2206,18 @@ async fn mention_create_query_delete() {
     .await
     .expect("create mention");
 
-    commands::mention::run(
-        &mut client,
-        commands::mention::MentionAction::Outgoing(commands::mention::MentionQueryArgs {
-            id: source.clone(),
-        }),
-        true,
-    )
-    .await
-    .expect("outgoing mentions");
-
-    commands::mention::run(
-        &mut client,
-        commands::mention::MentionAction::Incoming(commands::mention::MentionQueryArgs {
-            id: target.clone(),
-        }),
-        true,
-    )
-    .await
-    .expect("incoming mentions");
+    let outgoing = nodespace_json(&sock, &["mention", "outgoing", &source]).await;
+    assert_eq!(
+        outgoing["outgoing_mention_ids"],
+        serde_json::json!([target]),
+        "outgoing: {outgoing}"
+    );
+    let incoming = nodespace_json(&sock, &["mention", "incoming", &target]).await;
+    assert_eq!(
+        incoming["incoming_mention_ids"],
+        serde_json::json!([source]),
+        "incoming: {incoming}"
+    );
 
     commands::mention::run(
         &mut client,
@@ -2218,34 +2230,72 @@ async fn mention_create_query_delete() {
     .await
     .expect("delete mention");
 
+    let outgoing = nodespace_json(&sock, &["mention", "outgoing", &source]).await;
+    assert_eq!(
+        outgoing["outgoing_mention_ids"],
+        serde_json::json!([]),
+        "the deleted mention is gone: {outgoing}"
+    );
+    let incoming = nodespace_json(&sock, &["mention", "incoming", &target]).await;
+    assert_eq!(
+        incoming["incoming_mention_ids"],
+        serde_json::json!([]),
+        "the deleted mention is gone: {incoming}"
+    );
+
     let _ = shutdown.send(());
 }
 
 #[tokio::test]
 async fn schema_list_and_get() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
 
-    // The test daemon has no custom schemas; list should return an empty result without error.
     commands::schema::run(
         &mut client,
-        commands::schema::SchemaAction::List(commands::schema::SchemaListArgs {}),
+        commands::schema::SchemaAction::Create(commands::schema::SchemaParamsArgs {
+            params: Some(
+                serde_json::json!({
+                    "name": "Invoice",
+                    "fields": [{"name": "amount", "type": "number"}]
+                })
+                .to_string(),
+            ),
+            params_file: None,
+        }),
         true,
     )
     .await
-    .expect("schema list");
+    .expect("schema create");
+
+    let listed = nodespace_json(&sock, &["schema", "list"]).await.to_string();
+    assert!(
+        listed.contains("invoice"),
+        "the new schema is listed: {listed}"
+    );
+
+    let fetched = nodespace_json(&sock, &["schema", "get", "invoice"])
+        .await
+        .to_string();
+    assert!(
+        fetched.contains("amount"),
+        "get returns its field: {fetched}"
+    );
 
     let _ = shutdown.send(());
 }
 
 #[tokio::test]
 async fn schema_create_and_update_round_trip() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
+    let mut raw = connect(&sock, DatabaseIdInterceptor::none())
+        .await
+        .expect("raw connect");
 
     commands::schema::run(
         &mut client,
@@ -2276,6 +2326,11 @@ async fn schema_create_and_update_round_trip() {
     )
     .await
     .expect("schema get after create");
+    assert_eq!(
+        stored_field_names(&mut raw, "invoice").await,
+        ["amount"],
+        "the created schema is stored with its field"
+    );
 
     commands::schema::run(
         &mut client,
@@ -2295,6 +2350,11 @@ async fn schema_create_and_update_round_trip() {
     )
     .await
     .expect("schema update");
+    assert_eq!(
+        stored_field_names(&mut raw, "invoice").await,
+        ["amount", "currency"],
+        "the update adds its field to the stored schema"
+    );
 
     let _ = shutdown.send(());
 }
@@ -3107,10 +3167,7 @@ async fn schema_create_rejects_malformed_params() {
 
 #[tokio::test]
 async fn execute_query_filters_by_property() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
-    let mut client = connect(&sock, DatabaseIdInterceptor::none())
-        .await
-        .expect("connect");
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut raw = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("raw connect");
@@ -3131,24 +3188,21 @@ async fn execute_query_filters_by_property() {
     .await
     .expect("seed done task");
 
-    commands::query::run(
-        &mut client,
-        commands::query::QueryArgs {
-            command: None,
-            target_type: Some("task".into()),
-            filters: Some(
-                serde_json::json!([
-                    {"type": "property", "operator": "equals", "property": "status", "value": "open"}
-                ])
-                .to_string(),
-            ),
-            sorting: None,
-            limit: 0,
-        },
-        true,
-    )
-    .await
-    .expect("execute query");
+    let filters = serde_json::json!([
+        {"type": "property", "operator": "equals", "property": "status", "value": "open"}
+    ])
+    .to_string();
+    let listed = nodespace_json(&sock, &["query", "--type", "task", "--filters", &filters])
+        .await
+        .to_string();
+    assert!(
+        listed.contains("task one"),
+        "the open task matches: {listed}"
+    );
+    assert!(
+        !listed.contains("task two"),
+        "the done task is filtered out: {listed}"
+    );
 
     let _ = shutdown.send(());
 }
@@ -3971,7 +4025,7 @@ async fn attached_skills_come_back_with_a_node_and_a_query_run_until_detached() 
 
 #[tokio::test]
 async fn relationship_create_and_get() {
-    let (sock, shutdown, _tempdir) = spawn_test_daemon().await;
+    let (sock, shutdown, _tempdir) = spawn_routing_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");
@@ -4041,6 +4095,38 @@ async fn relationship_create_and_get() {
     )
     .await
     .expect("get related nodes");
+
+    // The edge is stored: it reads back from the source going out and from the
+    // target going in, each naming the other end.
+    for (node, direction, other) in [(&source, "out", &target), (&target, "in", &source)] {
+        let response = raw
+            .get_related_nodes(GetRelatedNodesRequest {
+                node_id: node.clone(),
+                relationship_name: "blocks".into(),
+                direction: direction.into(),
+            })
+            .await
+            .expect("get related nodes")
+            .into_inner();
+        let related: serde_json::Value =
+            serde_json::from_str(&response.related_nodes_json).expect("parse related nodes");
+        let ids: Vec<&str> = related
+            .as_array()
+            .expect("a list of nodes")
+            .iter()
+            .map(|n| n["id"].as_str().expect("node id"))
+            .collect();
+        assert_eq!(ids, [other.as_str()], "{direction} from {node}");
+    }
+
+    // `relationship get` prints that same edge.
+    let printed = nodespace_json(&sock, &["relationship", "get", &source, "--type", "blocks"])
+        .await
+        .to_string();
+    assert!(
+        printed.contains(&target),
+        "get prints the target: {printed}"
+    );
 
     let _ = shutdown.send(());
 }
@@ -6757,6 +6843,40 @@ async fn skill_reset_fails_for_an_unknown_key() {
     let _ = shutdown.send(());
 }
 
+/// Run the compiled `nodespace` with `--json` against `sock` and parse what it prints.
+async fn nodespace_json(sock: &std::path::Path, args: &[&str]) -> serde_json::Value {
+    let mut full = vec!["--json"];
+    full.extend_from_slice(args);
+    let output = run_nodespace_binary(sock, &full).await;
+    assert!(
+        output.status.success(),
+        "nodespace {full:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "nodespace {full:?} did not print JSON ({e}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+/// The names of a stored schema's own fields, read from the daemon.
+async fn stored_field_names(client: &mut NodeClient, schema_id: &str) -> Vec<String> {
+    let schema: nodespace_core::models::SchemaNode = serde_json::from_str(
+        &client
+            .get_schema_definition(GetSchemaDefinitionRequest {
+                schema_id: schema_id.into(),
+            })
+            .await
+            .expect("read the schema")
+            .into_inner()
+            .schema_json,
+    )
+    .expect("a typed schema");
+    schema.fields.into_iter().map(|f| f.name).collect()
+}
+
 /// Run the compiled `nodespace` against `sock` and return its output.
 async fn run_nodespace_binary(sock: &std::path::Path, args: &[&str]) -> std::process::Output {
     let home = TempDir::new().expect("tempdir");
@@ -7272,6 +7392,8 @@ async fn playbook_get_workflow_state_round_trip() {
         .await
         .expect("create text node");
 
+    // The command succeeds, and the state the daemon computes for the node names
+    // the rule and the condition's outcome.
     commands::playbook::run(
         &mut client,
         commands::playbook::PlaybookAction::GetWorkflowState(
@@ -7283,6 +7405,19 @@ async fn playbook_get_workflow_state_round_trip() {
     )
     .await
     .expect("playbook get-workflow-state");
+    let state = client
+        .get_workflow_state(nodespace_daemon::nodespace::GetWorkflowStateRequest {
+            node_id: node_id.clone(),
+        })
+        .await
+        .expect("workflow state")
+        .into_inner()
+        .result_json;
+    let state: serde_json::Value = serde_json::from_str(&state).expect("a JSON state");
+    let rule = &state["rules"][0];
+    assert_eq!(rule["rule_name"], "r1", "the rule is evaluated: {state}");
+    assert_eq!(rule["all_conditions_satisfied"], true, "{state}");
+    assert_eq!(rule["conditions"][0]["state"], "satisfied", "{state}");
 
     let _ = shutdown.send(());
 }

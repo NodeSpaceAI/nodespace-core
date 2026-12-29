@@ -2756,23 +2756,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn n_ctx_minimum_exceeds_agent_system_prompt() {
-        // The agent's system prompt measures ~6,600 tokens with its full tool
-        // set registered. A window below that fails every tool-using turn, which
-        // is exactly the regression this constant guards against — the previous
-        // 4096 floor sat under it.
-        const {
-            assert!(
-                N_CTX_MINIMUM > 6_600,
-                "minimum window must hold the agent system prompt"
-            );
-            assert!(
-                N_CTX_MINIMUM.is_multiple_of(256),
-                "minimum must be 256-aligned"
-            );
-        }
-    }
+    // The agent's system prompt measures ~6,600 tokens with its full tool
+    // set registered. A window below that fails every tool-using turn, which
+    // is exactly the regression this constant guards against — the previous
+    // 4096 floor sat under it. Checked when the crate's tests compile.
+    const _: () = {
+        assert!(
+            N_CTX_MINIMUM > 6_600,
+            "minimum window must hold the agent system prompt"
+        );
+        assert!(
+            N_CTX_MINIMUM.is_multiple_of(256),
+            "minimum must be 256-aligned"
+        );
+    };
 
     // --- Gemma 4 argument-key constraint ---
 

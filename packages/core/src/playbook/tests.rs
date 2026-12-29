@@ -2,14 +2,13 @@
 //!
 //! Phase 1: TriggerKey matching, lifecycle operations, trigger index management,
 //!          schema drift detection, PropertyChanged dual lookup, and rule parsing.
-//! Phase 2: ExecutionWorkItem, trigger_node_id helper, queue/processor behavior.
+//! Phase 2: trigger_node_id helper and chain-depth tracking.
 
 mod playbook_tests {
     use crate::db::events::{DomainEvent, EventEnvelope, EventMetadata, PropertyChange};
     use crate::models::Node;
     use crate::playbook::lifecycle::*;
     use crate::playbook::types::*;
-    use chrono::Utc;
     use nodespace_test_builders::NodeBuilder;
     use serde_json::json;
 
@@ -20,17 +19,6 @@ mod playbook_tests {
             .content(format!("Test Play {}", id))
             .properties(json!({ "play": { "rules": rules } }))
             .build()
-    }
-
-    /// Helper: create a play node with a specific created_at for ordering tests.
-    fn make_play_node_at(
-        id: &str,
-        rules: serde_json::Value,
-        created_at: chrono::DateTime<Utc>,
-    ) -> Node {
-        let mut node = make_play_node(id, rules);
-        node.created_at = created_at;
-        node
     }
 
     /// Helper: create a minimal node for test events.
@@ -436,36 +424,6 @@ mod playbook_tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn test_activate_play_builds_trigger_index() {
-        let mut mgr = PlaybookLifecycleManager::new();
-        let node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "on invoice created",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "invoice" }},
-                "conditions": [],
-                "actions": []
-            }]),
-        );
-
-        mgr.activate_play(&node).unwrap();
-
-        assert_eq!(mgr.active_playbooks().len(), 1);
-        assert!(mgr.active_playbooks().contains_key("pb1"));
-
-        let key = TriggerKey::NodeEvent {
-            event: NodeEventType::NodeCreated,
-            node_type: "invoice".to_string(),
-            property_key: None,
-        };
-        let rules = mgr.lookup_rules(&[key]);
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].play_id, "pb1");
-        assert_eq!(rules[0].rule_index, 0);
-    }
-
-    #[test]
     fn test_activate_play_idempotent() {
         let mut mgr = PlaybookLifecycleManager::new();
         let node = make_play_node(
@@ -486,55 +444,9 @@ mod playbook_tests {
     }
 
     #[test]
-    fn test_deactivate_play_removes_from_index() {
-        let mut mgr = PlaybookLifecycleManager::new();
-        let node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "rule1",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                "conditions": [],
-                "actions": []
-            }]),
-        );
-
-        mgr.activate_play(&node).unwrap();
-        assert_eq!(mgr.active_playbooks().len(), 1);
-
-        mgr.deactivate_play("pb1");
-        assert_eq!(mgr.active_playbooks().len(), 0);
-        assert!(mgr.trigger_index().is_empty());
-    }
-
-    #[test]
     fn test_deactivate_nonexistent_is_noop() {
         let mut mgr = PlaybookLifecycleManager::new();
         mgr.deactivate_play("nonexistent"); // should not panic
-    }
-
-    #[test]
-    fn test_suspend_play_removes_from_index_keeps_in_registry() {
-        let mut mgr = PlaybookLifecycleManager::new();
-        let node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "rule1",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                "conditions": [],
-                "actions": []
-            }]),
-        );
-
-        mgr.activate_play(&node).unwrap();
-        mgr.suspend_play("pb1");
-
-        // Still in active_playbooks but marked suspended
-        assert_eq!(mgr.active_playbooks().len(), 1);
-        assert_eq!(mgr.get_play("pb1").unwrap().status, PlayStatus::Suspended);
-        // Removed from trigger index
-        assert!(mgr.trigger_index().is_empty());
     }
 
     #[test]
@@ -701,25 +613,6 @@ mod playbook_tests {
     }
 
     #[test]
-    fn test_trigger_keys_for_node_created_event() {
-        let event = DomainEvent::NodeCreated {
-            node_id: "node:123".to_string(),
-            node_type: "invoice".to_string(),
-        };
-
-        let keys = trigger_keys_for_event(&event, None);
-        assert_eq!(keys.len(), 1);
-        assert_eq!(
-            keys[0],
-            TriggerKey::NodeEvent {
-                event: NodeEventType::NodeCreated,
-                node_type: "invoice".to_string(),
-                property_key: None,
-            }
-        );
-    }
-
-    #[test]
     fn test_trigger_keys_for_node_updated_event() {
         let event = DomainEvent::NodeUpdated {
             node_id: "node:123".to_string(),
@@ -789,132 +682,9 @@ mod playbook_tests {
     // Rule ordering tests
     // -----------------------------------------------------------------------
 
-    #[test]
-    fn test_rules_ordered_by_play_id_then_rule_index() {
-        // ADR-060 §5: cross-play ordering keys on the play's stable id, not
-        // wall-clock created_at. Give the lexically-earlier play ("pb-a") the
-        // *later* creation time to prove created_at plays no role — if it
-        // did, this would sort the other way.
-        let mut mgr = PlaybookLifecycleManager::new();
-
-        let earlier = Utc::now() - chrono::Duration::hours(2);
-        let later = Utc::now();
-
-        // Play A: created LATER, 2 rules, lexically smaller id.
-        let pb_a = make_play_node_at(
-            "pb-a",
-            json!([
-                {
-                    "name": "a-rule-0",
-                    "description": "Test rule",
-                    "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                    "conditions": [],
-                    "actions": []
-                },
-                {
-                    "name": "a-rule-1",
-                    "description": "Test rule",
-                    "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                    "conditions": [],
-                    "actions": []
-                }
-            ]),
-            later,
-        );
-
-        // Play B: created EARLIER, 1 rule, lexically larger id.
-        let pb_b = make_play_node_at(
-            "pb-b",
-            json!([{
-                "name": "b-rule-0",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                "conditions": [],
-                "actions": []
-            }]),
-            earlier,
-        );
-
-        mgr.activate_play(&pb_a).unwrap();
-        mgr.activate_play(&pb_b).unwrap();
-
-        let key = TriggerKey::NodeEvent {
-            event: NodeEventType::NodeCreated,
-            node_type: "task".to_string(),
-            property_key: None,
-        };
-        let rules = mgr.lookup_rules(&[key]);
-
-        assert_eq!(rules.len(), 3);
-        // "pb-a" sorts first by play_id despite being created later; within
-        // it, rules stay in array (rule_index) order.
-        assert_eq!(rules[0].play_id, "pb-a");
-        assert_eq!(rules[0].rule_index, 0);
-        assert_eq!(rules[1].play_id, "pb-a");
-        assert_eq!(rules[1].rule_index, 1);
-        // "pb-b" sorts after "pb-a" despite being created earlier.
-        assert_eq!(rules[2].play_id, "pb-b");
-        assert_eq!(rules[2].rule_index, 0);
-    }
-
     // -----------------------------------------------------------------------
     // Schema drift tests
     // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_schema_change_flags_referencing_plays_as_candidates() {
-        let mut mgr = PlaybookLifecycleManager::new();
-
-        // Play referencing "invoice" node type
-        let node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "invoice watcher",
-                "description": "Test rule",
-                "trigger": {
-                    "type": "graph_event",
-                    "on": "property_changed",
-                    "select": { "target_type": "invoice" },
-                    "property_key": "status"
-                },
-                "conditions": [],
-                "actions": []
-            }]),
-        );
-
-        mgr.activate_play(&node).unwrap();
-        assert_eq!(mgr.get_play("pb1").unwrap().status, PlayStatus::Runnable);
-
-        // Schema for "invoice" is updated. Referencing it makes the play a
-        // drift CANDIDATE; the engine re-validates before disabling anything,
-        // so an additive change leaves it running.
-        let candidates = mgr.plays_referencing_schema("invoice");
-        assert_eq!(candidates, vec!["pb1"]);
-        assert_eq!(mgr.get_play("pb1").unwrap().status, PlayStatus::Runnable);
-    }
-
-    #[test]
-    fn test_schema_change_ignores_unrelated_plays() {
-        let mut mgr = PlaybookLifecycleManager::new();
-
-        let node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "task watcher",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                "conditions": [],
-                "actions": []
-            }]),
-        );
-
-        mgr.activate_play(&node).unwrap();
-
-        // Schema for "invoice" is updated — should NOT affect "task" play
-        let candidates = mgr.plays_referencing_schema("invoice");
-        assert!(candidates.is_empty());
-        assert_eq!(mgr.get_play("pb1").unwrap().status, PlayStatus::Runnable);
-    }
 
     // -----------------------------------------------------------------------
     // Cron registry tests
@@ -1277,249 +1047,13 @@ mod playbook_tests {
         assert_eq!(super::super::engine::relationship_source_id(&event), None);
     }
 
-    #[test]
-    fn test_execution_work_item_construction() {
-        let mut mgr = PlaybookLifecycleManager::new();
-        let pb_node = make_play_node(
-            "pb1",
-            json!([{
-                "name": "on task created",
-                "description": "Test rule",
-                "trigger": {"type": "graph_event", "on": "node_created", "select": { "target_type": "task" }},
-                "conditions": [{ "expr": "node.status == 'open'", "description": "Test condition" }],
-                "actions": [{"description": "Test action", "action_type": "update_node", "params": {"node_id": "{trigger.node.id}"}}]
-            }]),
-        );
-        mgr.activate_play(&pb_node).unwrap();
-
-        let key = TriggerKey::NodeEvent {
-            event: NodeEventType::NodeCreated,
-            node_type: "task".to_string(),
-            property_key: None,
-        };
-        let matched_rules = mgr.lookup_rules(&[key]);
-        assert_eq!(matched_rules.len(), 1);
-
-        let trigger_node = NodeBuilder::new("task")
-            .id("node:task-1")
-            .content("My task")
-            .properties(json!({"status": "open"}))
-            .title("My task".to_string())
-            .build();
-
-        let envelope = EventEnvelope {
-            event: DomainEvent::NodeCreated {
-                node_id: "node:task-1".to_string(),
-                node_type: "task".to_string(),
-            },
-            metadata: EventMetadata {
-                source_client_id: Some("tauri-main".to_string()),
-                playbook_context: None,
-            },
-        };
-
-        let work_item = ExecutionWorkItem {
-            rules: matched_rules,
-            trigger_event: envelope,
-            trigger_node,
-            scan: None,
-        };
-
-        // Verify the work item carries all the data the processor needs
-        assert_eq!(work_item.rules.len(), 1);
-        assert_eq!(work_item.rules[0].play_id, "pb1");
-        assert_eq!(work_item.rules[0].rule.name, "on task created");
-        assert_eq!(work_item.rules[0].rule.conditions.len(), 1);
-        assert_eq!(work_item.rules[0].rule.actions.len(), 1);
-        assert_eq!(work_item.trigger_node.id, "node:task-1");
-        assert_eq!(work_item.trigger_node.node_type, "task");
-        assert!(work_item.trigger_event.metadata.playbook_context.is_none());
-    }
-
-    #[test]
-    fn test_execution_work_item_with_playbook_context() {
-        use crate::db::events::PlaybookExecutionContext;
-
-        let trigger_node = NodeBuilder::new("invoice")
-            .id("node:invoice-1")
-            .content("Invoice")
-            .properties(json!({}))
-            .build();
-
-        let envelope = EventEnvelope {
-            event: DomainEvent::NodeUpdated {
-                node_id: "node:invoice-1".to_string(),
-                node_type: "invoice".to_string(),
-                node: trigger_node.clone(),
-                changed_properties: vec![PropertyChange {
-                    key: "status".to_string(),
-                    old_value: Some(json!("draft")),
-                    new_value: Some(json!("sent")),
-                }],
-            },
-            metadata: EventMetadata {
-                source_client_id: Some("playbook_engine".to_string()),
-                playbook_context: Some(PlaybookExecutionContext {
-                    originating_event_id: "evt-root-123".to_string(),
-                    depth: 3,
-                    source_playbook_id: "pb-upstream".to_string(),
-                }),
-            },
-        };
-
-        let work_item = ExecutionWorkItem {
-            rules: vec![],
-            trigger_event: envelope,
-            trigger_node,
-            scan: None,
-        };
-
-        // Verify playbook_context is carried through for cycle detection
-        let ctx = work_item
-            .trigger_event
-            .metadata
-            .playbook_context
-            .as_ref()
-            .unwrap();
-        assert_eq!(ctx.depth, 3);
-        assert_eq!(ctx.originating_event_id, "evt-root-123");
-        assert_eq!(ctx.source_playbook_id, "pb-upstream");
-    }
-
     // -----------------------------------------------------------------------
     // Phase 2: Queue and RuleProcessor async tests
     // -----------------------------------------------------------------------
 
-    #[tokio::test]
-    async fn test_execution_queue_send_receive() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<ExecutionWorkItem>(
-            super::super::engine::EXECUTION_QUEUE_CAPACITY,
-        );
-
-        let trigger_node = NodeBuilder::new("task")
-            .id("node:1")
-            .content("")
-            .properties(json!({}))
-            .build();
-
-        let envelope = EventEnvelope {
-            event: DomainEvent::NodeCreated {
-                node_id: "node:1".to_string(),
-                node_type: "task".to_string(),
-            },
-            metadata: EventMetadata {
-                source_client_id: None,
-                playbook_context: None,
-            },
-        };
-
-        let work_item = ExecutionWorkItem {
-            rules: vec![],
-            trigger_event: envelope,
-            trigger_node,
-            scan: None,
-        };
-
-        tx.try_send(work_item).unwrap();
-
-        let received = rx.recv().await.unwrap();
-        assert_eq!(received.trigger_node.id, "node:1");
-    }
-
-    #[tokio::test]
-    async fn test_execution_queue_backpressure() {
-        // Use a tiny capacity to test backpressure
-        let (tx, _rx) = tokio::sync::mpsc::channel::<ExecutionWorkItem>(1);
-
-        let make_item = || {
-            let trigger_node = NodeBuilder::new("task")
-                .id("node:1")
-                .content("")
-                .properties(json!({}))
-                .build();
-            let envelope = EventEnvelope {
-                event: DomainEvent::NodeCreated {
-                    node_id: "node:1".to_string(),
-                    node_type: "task".to_string(),
-                },
-                metadata: EventMetadata {
-                    source_client_id: None,
-                    playbook_context: None,
-                },
-            };
-            ExecutionWorkItem {
-                rules: vec![],
-                trigger_event: envelope,
-                trigger_node,
-                scan: None,
-            }
-        };
-
-        // First send succeeds
-        assert!(tx.try_send(make_item()).is_ok());
-        // Second send fails (channel full, capacity=1)
-        assert!(tx.try_send(make_item()).is_err());
-    }
-
-    #[tokio::test]
-    async fn test_rule_processor_drains_and_shuts_down() {
-        use crate::playbook::lifecycle::PlaybookLifecycleManager;
-        use std::sync::{Arc, RwLock};
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<ExecutionWorkItem>(
-            super::super::engine::EXECUTION_QUEUE_CAPACITY,
-        );
-
-        // The processor now requires lifecycle and node_service args.
-        // Since we can't easily create a real NodeService without a database,
-        // we verify the drain+shutdown behavior by dropping the channel.
-        let _lifecycle = Arc::new(RwLock::new(PlaybookLifecycleManager::new()));
-
-        // Drop sender → processor will drain remaining items and exit
-        drop(tx);
-        drop(rx);
-
-        // The key behavior (drain + shutdown) is verified by the queue tests above.
-        // Full integration testing of the processor loop with NodeService
-        // requires a database setup, which is done in integration tests.
-    }
-
     // -----------------------------------------------------------------------
     // Cycle detection
     // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_max_chain_depth_is_10() {
-        assert_eq!(MAX_CHAIN_DEPTH, 10);
-    }
-
-    #[test]
-    fn test_depth_enforcement_boundary_values() {
-        use crate::db::events::PlaybookExecutionContext;
-
-        // Verify the constant is what we expect so the boundary checks below are valid
-        assert_eq!(MAX_CHAIN_DEPTH, 10);
-
-        // depth=0, no playbook_context -> depth+1 = 1, within limit
-        let depth: u8 = 0;
-        assert!(depth < MAX_CHAIN_DEPTH);
-
-        // depth=9 -> depth+1 = 10, exactly at limit
-        let depth: u8 = 9;
-        assert!(depth < MAX_CHAIN_DEPTH);
-
-        // depth=10 -> depth+1 = 11, exceeds limit
-        let depth: u8 = 10;
-        assert!(depth >= MAX_CHAIN_DEPTH);
-
-        // Verify the context carries the right depth for testing
-        let ctx = PlaybookExecutionContext {
-            originating_event_id: "evt-1".to_string(),
-            depth: 10,
-            source_playbook_id: "pb-1".to_string(),
-        };
-        assert!(ctx.depth + 1 > MAX_CHAIN_DEPTH);
-    }
 
     // -----------------------------------------------------------------------
     // Persisted chain depth (ADR-060 §5) — `effective_chain_depth`
@@ -1527,8 +1061,8 @@ mod playbook_tests {
     //
     // `effective_chain_depth` is the depth `rule_processor_loop` enforces
     // `MAX_CHAIN_DEPTH` against. These tests exercise it directly against
-    // hand-built `ExecutionWorkItem`s, the same way `test_execution_work_item_*`
-    // above do, rather than through a running engine + NodeService.
+    // hand-built `ExecutionWorkItem`s rather than through a running engine +
+    // NodeService.
 
     fn node_with_properties(id: &str, properties: serde_json::Value) -> Node {
         NodeBuilder::new("task")

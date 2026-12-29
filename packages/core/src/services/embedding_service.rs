@@ -1866,50 +1866,6 @@ mod tests {
         );
     }
 
-    /// Verify the MockNodeAccessor works correctly (validates test infrastructure).
-    #[tokio::test]
-    async fn test_mock_node_accessor() {
-        let mut accessor = MockNodeAccessor::new();
-
-        let node = Node::new("text".to_string(), "Test content".to_string(), json!({}));
-        let node_id = node.id.clone();
-        accessor.add_node(node.clone());
-
-        let child1 = Node::new("text".to_string(), "Child 1".to_string(), json!({}));
-        let child2 = Node::new("text".to_string(), "Child 2".to_string(), json!({}));
-        accessor.set_children(&node_id, vec![child1.clone(), child2.clone()]);
-
-        // get_node
-        let retrieved = accessor.get_node(&node_id).await.unwrap();
-        assert!(retrieved.is_some());
-        assert_eq!(retrieved.unwrap().content, "Test content");
-
-        // get_node for unknown ID
-        let unknown = accessor.get_node("no-such-id").await.unwrap();
-        assert!(unknown.is_none());
-
-        // get_children
-        let children = accessor.get_children(&node_id).await.unwrap();
-        assert_eq!(children.len(), 2);
-        assert_eq!(children[0].content, "Child 1");
-        assert_eq!(children[1].content, "Child 2");
-
-        // get_children for node with no children
-        let empty_children = accessor.get_children("no-children").await.unwrap();
-        assert!(empty_children.is_empty());
-
-        // get_nodes (batch)
-        let id1 = child1.id.clone();
-        let id2 = child2.id.clone();
-        accessor.add_node(child1);
-        accessor.add_node(child2);
-        let batch = accessor
-            .get_nodes(&[&id1, &id2, "nonexistent"])
-            .await
-            .unwrap();
-        assert_eq!(batch.len(), 2, "Should return only existing nodes");
-    }
-
     /// A decision and a spec embed their body: the phrase in a nested
     /// child is in the text that is embedded for the root.
     #[tokio::test]

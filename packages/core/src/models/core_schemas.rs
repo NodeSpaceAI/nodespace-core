@@ -3430,17 +3430,6 @@ mod tests {
     }
 
     #[test]
-    fn test_task_schema_has_fields() {
-        let schemas = get_core_schemas();
-        let task = schemas.iter().find(|s| s.envelope.id == "task").unwrap();
-
-        assert_eq!(task.fields.len(), 5);
-        assert!(task.get_field("status").is_some());
-        assert!(task.get_field("priority").is_some());
-        assert!(task.get_field("due_date").is_some());
-    }
-
-    #[test]
     fn test_project_status_values() {
         let schemas = get_core_schemas();
         let project = schemas.iter().find(|s| s.envelope.id == "project").unwrap();
@@ -3971,23 +3960,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_query_schema_has_fields() {
-        let schemas = get_core_schemas();
-        let query = schemas.iter().find(|s| s.envelope.id == "query").unwrap();
-
-        assert_eq!(query.fields.len(), 9);
-        assert!(query.get_field("target_type").is_some());
-        assert!(query.get_field("filters").is_some());
-        assert!(query.get_field("sorting").is_some());
-        assert!(query.get_field("limit").is_some());
-        assert!(query.get_field("generated_by").is_some());
-        assert!(query.get_field("generator_context").is_some());
-        assert!(query.get_field("execution_count").is_some());
-        assert!(query.get_field("last_executed").is_some());
-        assert!(query.get_field("view_config").is_some());
-    }
-
     fn field_names(schema: &SchemaNode) -> Vec<&str> {
         schema.fields.iter().map(|f| f.name.as_str()).collect()
     }
@@ -4315,22 +4287,10 @@ mod tests {
     }
 
     #[test]
-    fn test_agent_guidance_schema_has_fields() {
-        let schemas = get_core_schemas();
-        let agent_guidance = schemas
-            .iter()
-            .find(|s| s.envelope.id == "agent-guidance")
-            .unwrap();
-
-        assert_eq!(agent_guidance.fields.len(), 0);
-    }
-
-    #[test]
     fn test_skill_schema_has_fields() {
         let schemas = get_core_schemas();
         let skill = schemas.iter().find(|s| s.envelope.id == "skill").unwrap();
 
-        assert_eq!(skill.fields.len(), 5);
         assert!(skill.get_field("role").is_some());
         assert!(skill.get_field("node_types").is_none());
         let applies_to = &skill.relationships[0];

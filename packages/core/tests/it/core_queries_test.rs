@@ -2,11 +2,10 @@
 //! two status boards, "Ready issues" and the three review queues, and that a
 //! user's edit to one survives a reopen.
 //!
-//! It also pins what the four task-level lists that are no longer seeded
-//! mean ("Ready tasks", "In progress", "Needs shaping" and "Waiting on you";
-//! ADR-099). Their definitions are kept in `fixtures/removed_task_queues.json`
-//! and built here as ordinary saved queries, so the conditions a rule or skill
-//! now carries are checked against the behaviour they had.
+//! The three task-level lists that are no longer seeded ("Ready tasks", "In
+//! progress" and "Needs shaping"; ADR-099) keep their definitions in
+//! `fixtures/removed_task_queues.json`; [`define_removed_queue`] builds one as
+//! an ordinary saved query for the tests of other areas that still run it.
 
 use anyhow::Result;
 use nodespace_core::db::SqliteStore;
@@ -64,15 +63,6 @@ pub(crate) async fn define_removed_queue(service: &NodeService, title: &str) -> 
         .await
         .unwrap();
     id
-}
-
-/// A service holding the three removed lists beside the seeded queries.
-async fn test_service_with_removed_queues() -> Result<(Arc<NodeService>, TempDir)> {
-    let (service, tmp) = test_service().await?;
-    for title in ["Ready tasks", "In progress", "Needs shaping"] {
-        define_removed_queue(&service, title).await;
-    }
-    Ok((service, tmp))
 }
 
 async fn create(service: &NodeService, node_type: &str, content: &str, props: Value) -> String {
@@ -200,102 +190,22 @@ async fn every_database_is_seeded_with_the_seven_queries_under_their_fixed_ids()
     Ok(())
 }
 
-/// Each condition of "Ready tasks" excludes a task on its own, and a task
-/// with a checklist and no blocker is ready.
-#[tokio::test]
-async fn ready_tasks_keeps_an_open_unblocked_task_with_a_checklist() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
-
-    // Ready: a checklist, no blocker.
-    ready_task(&service, "ready", json!({})).await;
-
-    // Excluded by status alone.
-    let started = ready_task(&service, "started", json!({})).await;
-    set(&service, &started, json!({ "status": "in_progress" })).await;
-
-    // Excluded by having no checkbox child alone: a text child is not one.
-    let no_checklist = create(&service, "task", "no checklist", json!({})).await;
-    create_child(&service, &no_checklist, "text", "Notes").await;
-
-    // Excluded by an unfinished blocker alone.
-    let blocker = ready_task(&service, "blocker", json!({})).await;
-    let blocked = ready_task(&service, "blocked", json!({})).await;
-    link(&service, &blocker, "blocks", &blocked).await;
-
-    // Kept: its only blocker is finished.
-    let finished = ready_task(&service, "finished blocker", json!({})).await;
-    let unblocked = ready_task(&service, "unblocked", json!({})).await;
-    link(&service, &finished, "blocks", &unblocked).await;
-    set(&service, &finished, json!({ "status": "cancelled" })).await;
-
-    let mut ready = run(&service, "Ready tasks").await;
-    ready.sort();
-    assert_eq!(ready, ["blocker", "ready", "unblocked"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn ready_tasks_are_ordered_by_priority_then_by_creation_time() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
-
-    ready_task(&service, "low", json!({ "priority": "low" })).await;
-    ready_task(&service, "first high", json!({ "priority": "high" })).await;
-    ready_task(&service, "highest", json!({ "priority": "highest" })).await;
-    ready_task(&service, "second high", json!({ "priority": "high" })).await;
-
-    assert_eq!(
-        run(&service, "Ready tasks").await,
-        ["highest", "first high", "second high", "low"]
-    );
-    Ok(())
-}
-
-/// A task is in exactly the queue of the stage it is in.
-#[tokio::test]
-async fn a_task_moves_from_queue_to_queue_with_its_status() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
-    let task = ready_task(&service, "the task", json!({})).await;
-    let queues = ["Ready tasks", "In progress"];
-
-    for (status, queue) in [
-        ("open", Some("Ready tasks")),
-        ("in_progress", Some("In progress")),
-        // A plain task in review is in no queue: Awaiting review lists issues.
-        ("in_review", None),
-        ("cancelled", None),
-    ] {
-        set(&service, &task, json!({ "status": status })).await;
-        for candidate in queues {
-            let listed = !run(&service, candidate).await.is_empty();
-            assert_eq!(
-                listed,
-                Some(candidate) == queue,
-                "a task that is {status} and the queue {candidate}"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// An issue is in exactly the queue of the status it stores: the three queues
 /// that follow it through review are written against `issue`, where
-/// `ready_to_merge` is not `in_review`. "In progress" is written against
-/// `task`, where `changes_requested` reads as `in_progress`, and compares the
-/// stored value to leave the issue to "Changes requested" alone.
+/// `ready_to_merge` is not `in_review`.
 #[tokio::test]
 async fn an_issue_is_in_the_review_queue_of_the_status_it_stores() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
+    let (service, _tmp) = test_service().await?;
     let issue = create(&service, "issue", "the issue", json!({})).await;
     create_child(&service, &issue, "checkbox", "- [x] It works").await;
     let queues = [
-        "In progress",
         AWAITING_REVIEW_QUERY_ID,
         CHANGES_REQUESTED_QUERY_ID,
         READY_TO_MERGE_QUERY_ID,
     ];
 
     for (status, queue) in [
-        ("in_progress", Some("In progress")),
+        ("in_progress", None),
         ("in_review", Some(AWAITING_REVIEW_QUERY_ID)),
         ("changes_requested", Some(CHANGES_REQUESTED_QUERY_ID)),
         ("in_review", Some(AWAITING_REVIEW_QUERY_ID)),
@@ -484,52 +394,13 @@ async fn another_person(service: &NodeService) -> String {
     .await
 }
 
-/// "Needs shaping" lists an open task with no checkbox child, the one typed
-/// in by hand, and leaves out a task that has a checklist or has moved on.
-#[tokio::test]
-async fn needs_shaping_lists_an_open_task_with_no_checklist() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
-
-    create(&service, "task", "typed by hand", json!({})).await;
-    let notes_only = create(&service, "task", "notes only", json!({})).await;
-    create_child(&service, &notes_only, "text", "Some notes").await;
-
-    ready_task(&service, "has a checklist", json!({})).await;
-    let started = create(&service, "task", "started", json!({})).await;
-    set(&service, &started, json!({ "status": "in_progress" })).await;
-
-    // A question task has no checklist and blocks the task it stopped: it is
-    // answered from Waiting on you, not shaped.
-    let stopped = ready_task(&service, "stopped work", json!({})).await;
-    let question = create(&service, "task", "a question", json!({})).await;
-    link(&service, &question, "blocks", &stopped).await;
-
-    let mut listed = run(&service, "Needs shaping").await;
-    listed.sort();
-    assert_eq!(listed, ["notes only", "typed by hand"]);
-
-    // Writing the checklist is what takes it out, and puts it in Ready tasks.
-    let shaped = create(&service, "task", "shaped", json!({})).await;
-    assert!(run(&service, "Needs shaping")
-        .await
-        .contains(&"shaped".to_string()));
-    create_child(&service, &shaped, "checkbox", "- [ ] It works").await;
-    assert!(!run(&service, "Needs shaping")
-        .await
-        .contains(&"shaped".to_string()));
-    assert!(run(&service, "Ready tasks")
-        .await
-        .contains(&"shaped".to_string()));
-    Ok(())
-}
-
 /// A task or issue that cannot go on without a person takes `needs_input` and
-/// names that person in `waiting_on`. It leaves "Ready tasks" and "Ready
+/// names that person in `waiting_on`. It leaves "Ready
 /// issues" while in `needs_input`, keeps its assignee, and appears in the
 /// shipped "Waiting on you" query for the person it waits on and nobody else.
 #[tokio::test]
 async fn waiting_on_you_lists_tasks_and_issues_in_needs_input_for_the_reader() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
+    let (service, _tmp) = test_service().await?;
     let me = service.get_local_person().await?.unwrap().id;
     let teammate = another_person(&service).await;
     let project = create(&service, "software-project", "Core", json!({})).await;
@@ -561,9 +432,6 @@ async fn waiting_on_you_lists_tasks_and_issues_in_needs_input_for_the_reader() -
     link(&service, &issue, "waiting_on", &me).await;
     set(&service, &issue, json!({ "status": "needs_input" })).await;
 
-    assert!(!run(&service, "Ready tasks")
-        .await
-        .contains(&"the task".to_string()));
     assert!(!run(&service, "Ready issues")
         .await
         .contains(&"the issue".to_string()));
@@ -607,7 +475,7 @@ async fn waiting_on_you_lists_tasks_and_issues_in_needs_input_for_the_reader() -
 /// is finished or cancelled.
 #[tokio::test]
 async fn a_separate_question_task_in_needs_input_blocks_multiple_items() -> Result<()> {
-    let (service, _tmp) = test_service_with_removed_queues().await?;
+    let (service, _tmp) = test_service().await?;
     let me = service.get_local_person().await?.unwrap().id;
     let project = create(&service, "software-project", "Core", json!({})).await;
 

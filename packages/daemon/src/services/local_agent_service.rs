@@ -9254,9 +9254,9 @@ mod tests {
             // and a change that put them there would be a real regression;
             // just do not read these two lines as proof the model cannot see
             // them. See
-            // `scenario_13_seeded_schema_reaches_the_prompt_but_its_instances_do_not`
+            // `scenario_13_seeded_schema_vocabulary_reaches_the_prompt`
             // in packages/core/src/ops/context_ops.rs for the channel that
-            // does carry them, and why 13 is still sound.
+            // does carry them.
             "incident_report",
             "on_call",
         ] {

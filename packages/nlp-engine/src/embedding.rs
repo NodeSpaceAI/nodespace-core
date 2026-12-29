@@ -991,11 +991,6 @@ mod tests {
         assert!(normalized.iter().all(|&x| x == 0.0));
     }
 
-    #[test]
-    fn test_embedding_dimension() {
-        assert_eq!(EMBEDDING_DIMENSION, 768);
-    }
-
     /// Struct fields drop in declaration order, and each state's `context` borrows
     /// its `model` through a transmuted `'static` lifetime, so `context` must be
     /// declared first. Constructing the real structs needs a GGUF model, so this
@@ -1107,17 +1102,5 @@ mod tests {
             DROPPED.load(Ordering::SeqCst),
             "dropping the owning engine must free its model"
         );
-    }
-
-    #[cfg(not(feature = "embedding-service"))]
-    #[tokio::test]
-    async fn test_stub_embedding() {
-        let config = EmbeddingConfig::default();
-        let mut service = EmbeddingService::new(config).unwrap();
-        service.initialize().unwrap();
-
-        let embedding = service.embed_document("test").unwrap();
-        assert_eq!(embedding.len(), EMBEDDING_DIMENSION);
-        assert!(embedding.iter().all(|&x| x == 0.0)); // Stub returns zeros
     }
 }

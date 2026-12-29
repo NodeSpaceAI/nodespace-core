@@ -887,7 +887,8 @@ mod scope_context_tests {
     /// The filter path must stay a plain synchronous function that receives
     /// no `NodeService` and no store handle.
     ///
-    /// This is a **compile-time** assertion, and that is the whole point:
+    /// This is a **compile-time** assertion (a `const`, not a test), and that
+    /// is the whole point:
     /// adding an `.await` inside `node_matches_property_filter` makes it
     /// `async`, which changes its type from `fn(..) -> bool` to
     /// `fn(..) -> impl Future`, and these coercions stop compiling. A runtime
@@ -897,14 +898,10 @@ mod scope_context_tests {
     /// Taking the functions as `fn` pointers (not closures) is what makes the
     /// check bite: a closure would coerce around an added parameter, a bare
     /// `fn` item will not.
-    #[test]
-    fn filter_path_is_synchronous_and_store_free() {
-        // `apply_property_filters` — the per-row loop's owner.
-        let _apply: ApplyFilters = NodeService::apply_property_filters;
+    const _: ApplyFilters = NodeService::apply_property_filters;
 
-        // `node_matches_property_filter` — the body evaluated once per row.
-        let _matches: MatchesFilter = NodeService::node_matches_property_filter;
-    }
+    /// `node_matches_property_filter` — the body evaluated once per row.
+    const _: MatchesFilter = NodeService::node_matches_property_filter;
 
     /// Every `ScopeContext` field is populated by construction, so nothing the
     /// per-row path consults can be lazily fetched later.
