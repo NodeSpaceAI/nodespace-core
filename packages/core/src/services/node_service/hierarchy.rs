@@ -1454,22 +1454,6 @@ mod tree_size_limit_tests {
     use nodespace_test_builders::RawNodeInsert;
     use tempfile::TempDir;
 
-    /// Creates 30k+ nodes; slow. Skipped unless explicitly opted in, matching
-    /// the convention in `db::sqlite_store::nodes::large_subtree_chunking_tests`.
-    /// Run explicitly with:
-    /// `RUN_LONG_TESTS=1 cargo test --lib -p nodespace-core tree_size_limit_tests -- --nocapture`.
-    macro_rules! require_long_tests {
-        () => {
-            if std::env::var("RUN_LONG_TESTS").is_err() {
-                eprintln!(
-                    "skipping {}: set RUN_LONG_TESTS=1 to run (creates 20k+ nodes; slow)",
-                    module_path!()
-                );
-                return Ok(());
-            }
-        };
-    }
-
     async fn create_test_service() -> Result<(NodeService, TempDir)> {
         let temp_dir = TempDir::new()?;
         let db_path = temp_dir.path().join("test.db");
@@ -1577,8 +1561,8 @@ mod tree_size_limit_tests {
     }
 
     #[tokio::test]
+    #[ignore = "creates 20k+ nodes and runs for minutes; run by `bun run rust:test:long`"]
     async fn get_children_tree_rejects_subtree_over_the_node_limit() -> Result<()> {
-        require_long_tests!();
         let (service, _tmp) = create_test_service().await?;
         let root_id = service
             .create_node(crate::models::Node::new(
@@ -1606,8 +1590,8 @@ mod tree_size_limit_tests {
     }
 
     #[tokio::test]
+    #[ignore = "creates 20k+ nodes and runs for minutes; run by `bun run rust:test:long`"]
     async fn get_children_tree_accepts_subtree_at_exactly_the_node_limit() -> Result<()> {
-        require_long_tests!();
         let (service, _tmp) = create_test_service().await?;
         let root_id = service
             .create_node(crate::models::Node::new(

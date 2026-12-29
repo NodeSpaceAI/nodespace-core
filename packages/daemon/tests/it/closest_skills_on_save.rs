@@ -36,9 +36,9 @@ enum Model {
     Loaded,
 }
 
-/// A daemon on a fresh database, or `None` when `Model::Loaded` was asked
-/// for and the model is not on disk.
-async fn daemon(model: Model) -> Option<(NodeServiceImpl, TempDir)> {
+/// A daemon on a fresh database. `Model::Loaded` fails the test, with the
+/// reason, when the model is not on disk.
+async fn daemon(model: Model) -> (NodeServiceImpl, TempDir) {
     let tempdir = TempDir::new().unwrap();
     let mut store = Arc::new(SqliteStore::new(tempdir.path().join("db")).await.unwrap());
     let node_service = Arc::new(CoreNodeService::new(&mut store).await.unwrap());
@@ -48,11 +48,14 @@ async fn daemon(model: Model) -> Option<(NodeServiceImpl, TempDir)> {
         Model::Absent => None,
         Model::NotLoaded => Some(EmbeddingService::new(EmbeddingConfig::default()).unwrap()),
         Model::Loaded => {
+            // Without the model file `initialize` still succeeds, in a stub mode
+            // that returns zero vectors, so the file is checked first.
+            nodespace_test_prerequisites::require_ok(
+                "the nomic-embed-text-v1.5 embedding model",
+                EmbeddingConfig::default().resolve_model_path(),
+            );
             let mut nlp = EmbeddingService::new(EmbeddingConfig::default()).unwrap();
-            if nlp.initialize().is_err() || !nlp.is_initialized() {
-                eprintln!("SKIP: the embedding model is not on disk");
-                return None;
-            }
+            nlp.initialize().expect("the embedding model must load");
             Some(nlp)
         }
     };
@@ -86,7 +89,7 @@ async fn daemon(model: Model) -> Option<(NodeServiceImpl, TempDir)> {
         Arc::new(RwLock::new(embedding_state)),
         scheduler,
     );
-    Some((service, tempdir))
+    (service, tempdir)
 }
 
 async fn create(
@@ -213,7 +216,7 @@ fn assert_comparison_did_not_run(comparison: &SkillComparison) {
 #[tokio::test]
 async fn without_a_model_a_skill_is_saved_and_the_comparison_says_it_could_not_run() {
     for model in [Model::Absent, Model::NotLoaded] {
-        let (service, _dir) = daemon(model).await.unwrap();
+        let (service, _dir) = daemon(model).await;
         let created = create_skill(
             &service,
             "Invoice Chasing",
@@ -246,7 +249,7 @@ async fn without_a_model_a_skill_is_saved_and_the_comparison_says_it_could_not_r
 
 #[tokio::test]
 async fn a_save_that_does_not_ask_is_not_compared() {
-    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let (service, _dir) = daemon(Model::NotLoaded).await;
     let created = service
         .create_node(Request::new(CreateNodeRequest {
             node_type: "skill".into(),
@@ -273,7 +276,7 @@ async fn a_save_that_does_not_ask_is_not_compared() {
 
 #[tokio::test]
 async fn only_a_save_of_a_skills_text_returns_a_comparison() {
-    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let (service, _dir) = daemon(Model::NotLoaded).await;
 
     let note = create(&service, "text", "A note about invoices", json!({})).await;
     assert_eq!(note.skill_comparison, None, "a note is not a skill");
@@ -320,9 +323,7 @@ async fn only_a_save_of_a_skills_text_returns_a_comparison() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn creating_a_skill_lists_the_closest_skills_of_its_role() {
-    let Some((service, _dir)) = daemon(Model::Loaded).await else {
-        return;
-    };
+    let (service, _dir) = daemon(Model::Loaded).await;
 
     let twin = create_skill(
         &service,
@@ -424,9 +425,7 @@ async fn creating_a_skill_lists_the_closest_skills_of_its_role() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn changing_a_skills_text_lists_against_the_text_just_saved() {
-    let Some((service, _dir)) = daemon(Model::Loaded).await else {
-        return;
-    };
+    let (service, _dir) = daemon(Model::Loaded).await;
 
     create_skill(
         &service,
@@ -501,7 +500,7 @@ async fn changing_a_skills_text_lists_against_the_text_just_saved() {
 
 #[tokio::test]
 async fn a_batch_returns_a_comparison_for_each_skill_whose_text_it_changed() {
-    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let (service, _dir) = daemon(Model::NotLoaded).await;
     let mut ids = Vec::new();
     for (name, use_for) in [
         ("Invoice Chasing", "Chase an unpaid invoice"),
@@ -560,7 +559,7 @@ async fn a_batch_returns_a_comparison_for_each_skill_whose_text_it_changed() {
 
 #[tokio::test]
 async fn a_batch_that_does_not_ask_or_whose_write_failed_is_not_compared() {
-    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let (service, _dir) = daemon(Model::NotLoaded).await;
     let skill = create_skill(
         &service,
         "Invoice Chasing",
@@ -601,7 +600,7 @@ async fn a_batch_that_does_not_ask_or_whose_write_failed_is_not_compared() {
 
 #[tokio::test]
 async fn the_typed_skill_update_returns_a_comparison_when_it_changes_use_for_or_not_for() {
-    let (service, _dir) = daemon(Model::NotLoaded).await.unwrap();
+    let (service, _dir) = daemon(Model::NotLoaded).await;
     let skill = create_skill(
         &service,
         "Invoice Chasing",
@@ -646,9 +645,7 @@ async fn the_typed_skill_update_returns_a_comparison_when_it_changes_use_for_or_
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn a_batch_and_the_typed_update_list_as_update_node_does() {
-    let Some((service, _dir)) = daemon(Model::Loaded).await else {
-        return;
-    };
+    let (service, _dir) = daemon(Model::Loaded).await;
 
     for (name, use_for) in [
         (

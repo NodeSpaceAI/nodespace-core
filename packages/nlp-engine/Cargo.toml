@@ -58,6 +58,8 @@ futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "charset", "stream", "json"] }
 
 [dev-dependencies]
+# Fails a test that needs a model on disk, with the reason, when it is absent.
+nodespace-test-prerequisites = { workspace = true }
 tokio-test = { workspace = true }
 criterion = { workspace = true }
 tempfile = "3.0"

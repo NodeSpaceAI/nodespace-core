@@ -6,6 +6,7 @@ members = [
     "packages/agent",
     "packages/proto",
     "packages/test-builders",
+    "packages/test-prerequisites",
     "packages/daemon",
     "packages/cli",
     "packages/desktop-app/app-build",
@@ -57,6 +58,7 @@ nodespace-nlp-engine = { path = "packages/nlp-engine" }
 nodespace-agent = { path = "packages/agent" }
 nodespace-proto = { path = "packages/proto" }
 nodespace-test-builders = { path = "packages/test-builders" }
+nodespace-test-prerequisites = { path = "packages/test-prerequisites" }
 nodespace-daemon = { path = "packages/daemon" }
 tonic = "0.12"
 prost = "0.13"

@@ -1095,14 +1095,15 @@ async fn install_ticket_domain(node_service: &Arc<CoreNodeService>) {
 
 /// A daemon serving a database seeded as a real one is — built-in skills,
 /// a ticket domain of its own — with a real embedding model behind it and every
-/// queued root embedded. `None` when the model is not on disk.
-async fn spawn_embedded_daemon() -> Option<(
+/// queued root embedded. Fails the test, with the reason, when the model is not
+/// on disk.
+async fn spawn_embedded_daemon() -> (
     PathBuf,
     oneshot::Sender<()>,
     TempDir,
     Arc<CoreNodeService>,
     Arc<nodespace_core::services::NodeEmbeddingService>,
-)> {
+) {
     use nodespace_core::services::{EmbeddingProcessor, NodeAccessor, NodeEmbeddingService};
     use nodespace_daemon::EmbeddingReady;
 
@@ -1119,12 +1120,15 @@ async fn spawn_embedded_daemon() -> Option<(
             .expect("failed to build NodeService"),
     );
 
+    // Without the model file `initialize` still succeeds, in a stub mode that
+    // returns zero vectors, so the file is checked first.
+    nodespace_test_prerequisites::require_ok(
+        "the nomic-embed-text-v1.5 embedding model",
+        nodespace_nlp_engine::EmbeddingConfig::default().resolve_model_path(),
+    );
     let mut nlp = EmbeddingService::new(nodespace_nlp_engine::EmbeddingConfig::default())
         .expect("config must validate");
-    if nlp.initialize().is_err() || !nlp.is_initialized() {
-        eprintln!("SKIP: nomic-embed-text-v1.5 model not found on disk");
-        return None;
-    }
+    nlp.initialize().expect("the embedding model must load");
     let node_accessor: Arc<dyn NodeAccessor> = node_service.clone();
     let embedding_service = Arc::new(NodeEmbeddingService::new(
         Arc::new(nlp),
@@ -1194,13 +1198,13 @@ async fn spawn_embedded_daemon() -> Option<(
             .await
             .is_ok()
         {
-            return Some((
+            return (
                 sock_path,
                 shutdown_tx,
                 tempdir,
                 node_service,
                 embedding_service,
-            ));
+            );
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -1217,19 +1221,12 @@ async fn spawn_embedded_daemon() -> Option<(
 /// generic node search, whose default scope drops every `skill` node.
 ///
 /// Ignored by default — loads a real embedding model from the standard
-/// NodeSpace catalog path. Run explicitly:
-///
-/// ```text
-/// .tools/bin/cargo-nextest nextest run -p nodespace-cli --test it cli_integration::skill_guidance_fetches --run-ignored all
-/// ```
+/// NodeSpace catalog path, and fails, naming the missing model, when it is not
+/// on disk. It runs in `bun run rust:test:model`, outside the merge gate.
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn skill_guidance_fetches_skills_and_schemas_end_to_end() {
-    let Some((sock, shutdown, _tempdir, node_service, embedding_service)) =
-        spawn_embedded_daemon().await
-    else {
-        return;
-    };
+    let (sock, shutdown, _tempdir, node_service, embedding_service) = spawn_embedded_daemon().await;
     let mut client = connect(&sock, DatabaseIdInterceptor::none())
         .await
         .expect("connect");

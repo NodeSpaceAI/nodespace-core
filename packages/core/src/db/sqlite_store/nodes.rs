@@ -7232,32 +7232,19 @@ mod query_nodes_wildcard_type_tests {
 /// operation aborted before touching a single row — a subtree that large was
 /// permanently undeletable and unopenable.
 ///
-/// **Gated behind `RUN_LONG_TESTS=1`** (the env var `rust:test:long` already
-/// wires up) and skipped otherwise: creating 30k+ nodes and deleting them
-/// again runs each `node` INSERT/DELETE through the FTS5 sync triggers
-/// (`db::schema`), which dominates the cost at this row
+/// **Ignored by default**, with the reason in the attribute, so a default run
+/// lists them as skipped instead of passing them: creating 30k+ nodes and
+/// deleting them again runs each `node` INSERT/DELETE through the FTS5 sync
+/// triggers (`db::schema`), which dominates the cost at this row
 /// count — measured ~90-390s per test depending on machine load, far past
 /// what belongs in the default `cargo test` / `bun run test:all` / pre-push
-/// path. Run explicitly before merging a change to this chunking:
-/// `RUN_LONG_TESTS=1 cargo test --lib -p nodespace-core large_subtree_chunking_tests -- --nocapture`.
+/// path. They run in `bun run rust:test:long`, outside the merge gate; run it
+/// before merging a change to this chunking.
 #[cfg(test)]
 mod large_subtree_chunking_tests {
     use super::*;
     use nodespace_test_builders::RawNodeInsert;
     use tempfile::TempDir;
-
-    /// Skip unless explicitly opted in — see the module doc comment.
-    macro_rules! require_long_tests {
-        () => {
-            if std::env::var("RUN_LONG_TESTS").is_err() {
-                eprintln!(
-                    "skipping {}: set RUN_LONG_TESTS=1 to run (creates 30k+ nodes; slow)",
-                    module_path!()
-                );
-                return Ok(());
-            }
-        };
-    }
 
     async fn bare_store() -> Result<(Arc<SqliteStore>, TempDir)> {
         let temp_dir = TempDir::new()?;
@@ -7338,8 +7325,8 @@ mod large_subtree_chunking_tests {
     }
 
     #[tokio::test]
+    #[ignore = "creates 30k+ nodes and runs for minutes; run by `bun run rust:test:long`"]
     async fn get_subtree_with_relationships_survives_over_ceiling_descendant_count() -> Result<()> {
-        require_long_tests!();
         let (store, _t) = bare_store().await?;
         let root = store
             .create_node(
@@ -7382,8 +7369,8 @@ mod large_subtree_chunking_tests {
     }
 
     #[tokio::test]
+    #[ignore = "creates 30k+ nodes and runs for minutes; run by `bun run rust:test:long`"]
     async fn delete_subtree_atomic_survives_over_ceiling_descendant_count() -> Result<()> {
-        require_long_tests!();
         let (store, _t) = bare_store().await?;
         let root = store
             .create_node(
@@ -7467,7 +7454,7 @@ mod large_subtree_chunking_tests {
     /// ceiling.
     /// Unlike `DESCENDANT_COUNT` above, this runs unconditionally in the
     /// default suite: the two ceiling-proving tests are the only ones slow
-    /// enough to need `RUN_LONG_TESTS`, and a bug in the loop-and-merge logic
+    /// enough to be ignored by default, and a bug in the loop-and-merge logic
     /// itself (wrong accumulator, an off-by-one on the last chunk, a chunk's
     /// results overwriting instead of extending) would otherwise ship
     /// undetected by every test that runs by default.

@@ -59,6 +59,8 @@ plist = "1.10"
 libc = "0.2"
 
 [dev-dependencies]
+# Fails a test that needs a model on disk, with the reason, when it is absent.
+nodespace-test-prerequisites = { workspace = true }
 # One builder per core type for tests (see that crate's docs).
 nodespace-test-builders = { workspace = true }
 nodespace-core = { workspace = true }

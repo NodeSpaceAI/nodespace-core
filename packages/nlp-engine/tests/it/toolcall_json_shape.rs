@@ -29,9 +29,10 @@
 use nodespace_nlp_engine::{ChatChunk, ChatConfig, ChatEngine, ChatMessage, Role, ToolSpec};
 use std::sync::{Arc, Mutex};
 
+/// The chat model's path; a test that needs it fails with the reason when it is
+/// not on disk.
 fn model_path() -> std::path::PathBuf {
-    let home = std::env::var("HOME").expect("HOME must be set");
-    std::path::PathBuf::from(home).join(".nodespace/models/gemma-4-E4B-it-Q4_K_M.gguf")
+    nodespace_test_prerequisites::require_model_file("gemma-4-E4B-it-Q4_K_M.gguf")
 }
 
 /// A tool whose parameters are an array of objects — the reported malformed
@@ -151,10 +152,6 @@ async fn run_turn(service: &ChatEngine, prompt: &str, tools: Vec<ToolSpec>) -> C
 #[ignore = "requires the Gemma 4 E4B GGUF; run explicitly with --ignored --nocapture"]
 async fn nested_object_array_arguments_encode_as_valid_json() {
     let path = model_path();
-    if !path.exists() {
-        eprintln!("SKIP: model not found at {}", path.display());
-        return;
-    }
 
     let service = ChatEngine::new(ChatConfig {
         n_ctx: 16384,
@@ -223,10 +220,6 @@ async fn nested_object_array_arguments_encode_as_valid_json() {
 #[ignore = "requires the Gemma 4 E4B GGUF; run explicitly with --ignored --nocapture"]
 async fn flat_arguments_control() {
     let path = model_path();
-    if !path.exists() {
-        eprintln!("SKIP: model not found at {}", path.display());
-        return;
-    }
 
     let service = ChatEngine::new(ChatConfig {
         n_ctx: 16384,
@@ -267,10 +260,6 @@ async fn flat_arguments_control() {
 #[ignore = "requires the Gemma 4 E4B GGUF; run explicitly with --ignored --nocapture"]
 async fn a_retry_cannot_copy_over_quoted_keys_from_the_prior_call() {
     let path = model_path();
-    if !path.exists() {
-        eprintln!("SKIP: model not found at {}", path.display());
-        return;
-    }
 
     let service = ChatEngine::new(ChatConfig {
         n_ctx: 16384,
@@ -453,10 +442,6 @@ fn keys_that_are_not_names(value: &serde_json::Value, found: &mut Vec<String>) {
 #[ignore = "requires the Gemma 4 E4B GGUF; run explicitly with --ignored --nocapture"]
 async fn a_retry_of_a_kwargs_shaped_call_stops_at_the_close_marker() {
     let path = model_path();
-    if !path.exists() {
-        eprintln!("SKIP: model not found at {}", path.display());
-        return;
-    }
 
     let service = ChatEngine::new(ChatConfig {
         n_ctx: 16384,

@@ -48,9 +48,12 @@ use nodespace_nlp_engine::{
     ToolCallRaw, ToolDefinition,
 };
 
+/// The chat model's path; a test that needs it fails with the reason when it is
+/// not on disk.
 fn model_path() -> String {
-    let home = std::env::var("HOME").expect("HOME must be set");
-    format!("{home}/.nodespace/models/gemma-4-E4B-it-Q4_K_M.gguf")
+    nodespace_test_prerequisites::require_model_file("gemma-4-E4B-it-Q4_K_M.gguf")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn load_engine() -> LlamaChatInferenceEngine {

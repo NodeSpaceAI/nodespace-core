@@ -31,10 +31,16 @@ use tempfile::TempDir;
 
 fn create_test_nlp_engine() -> Arc<EmbeddingService> {
     let config = NlpConfig::default();
+    // Without the model file `initialize` still succeeds, in a stub mode that
+    // returns zero vectors, so the file is checked first.
+    nodespace_test_prerequisites::require_ok(
+        "the nomic-embed-text-v1.5 embedding model",
+        config.resolve_model_path(),
+    );
     let mut service = EmbeddingService::new(config).unwrap();
     service
         .initialize()
-        .expect("embedding model should load from ~/.nodespace/models/");
+        .expect("the embedding model must load from ~/.nodespace/models/");
     Arc::new(service)
 }
 

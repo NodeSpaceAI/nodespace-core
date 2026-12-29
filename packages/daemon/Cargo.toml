@@ -81,6 +81,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# Fails a test that needs a model on disk, with the reason, when it is absent.
+nodespace-test-prerequisites = { workspace = true }
 # One builder per core type for tests (see that crate's docs), and core's own
 # `CreateNodeInput::builder`, which that feature turns on.
 nodespace-test-builders = { workspace = true }

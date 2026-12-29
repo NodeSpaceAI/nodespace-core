@@ -12,11 +12,8 @@
 //! produced a hit.
 //!
 //! Ignored by default — loads a real embedding model from the standard
-//! NodeSpace catalog path. Run explicitly:
-//!
-//! ```text
-//! cargo test -p nodespace-core --test it find_skills_schema_discovery_test:: -- --ignored --nocapture
-//! ```
+//! NodeSpace catalog path, and fails, naming the missing model, when it is not
+//! on disk. It runs in `bun run rust:test:model`, outside the merge gate.
 
 use nodespace_core::db::SqliteStore;
 use nodespace_core::ops::skill_ops::{find_skills, FindSkillsInput};
@@ -27,11 +24,9 @@ use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-/// Fresh DB + a real, initialized embedding model. Returns `None` (test
-/// skips cleanly) when the model isn't on disk, matching
-/// `nodespace_agent`'s `live_skill_retrieval_stability.rs` convention for
-/// this exact class of test.
-async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, TempDir)> {
+/// Fresh DB + a real, initialized embedding model. Fails the test, with the
+/// reason, when the model isn't on disk.
+async fn test_env() -> (Arc<NodeEmbeddingService>, Arc<NodeService>, TempDir) {
     let temp_dir = TempDir::new().expect("tempdir");
     let db_path = temp_dir.path().join("test.db");
     let mut store = Arc::new(SqliteStore::new(db_path).await.expect("store must open"));
@@ -42,12 +37,13 @@ async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, Temp
     );
 
     let mut nlp = EmbeddingService::new(EmbeddingConfig::default()).expect("config must validate");
-    if nlp.initialize().is_err() || !nlp.is_initialized() {
-        eprintln!(
-            "SKIP find_skills_schema_discovery_test: nomic-embed-text-v1.5 model not found on disk"
-        );
-        return None;
-    }
+    // Without the model file `initialize` still succeeds, in a stub mode that
+    // returns zero vectors, so the file is checked first.
+    nodespace_test_prerequisites::require_ok(
+        "the nomic-embed-text-v1.5 embedding model",
+        EmbeddingConfig::default().resolve_model_path(),
+    );
+    nlp.initialize().expect("the embedding model must load");
     let nlp = Arc::new(nlp);
 
     let node_accessor: Arc<dyn NodeAccessor> = node_service.clone();
@@ -58,7 +54,7 @@ async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, Temp
         node_service.behaviors().clone(),
     ));
 
-    Some((embedding_service, node_service, temp_dir))
+    (embedding_service, node_service, temp_dir)
 }
 
 /// The core acceptance criterion: a schema with no associated hand-authored
@@ -66,9 +62,7 @@ async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, Temp
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn schema_with_no_skill_is_discoverable_once_embedded() {
-    let Some((embedding_service, node_service, _temp_dir)) = test_env().await else {
-        return;
-    };
+    let (embedding_service, node_service, _temp_dir) = test_env().await;
 
     let created = handle_create_schema(
         &node_service,
@@ -177,9 +171,7 @@ async fn schema_with_no_skill_is_discoverable_once_embedded() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn unembedded_schema_named_in_the_query_is_still_recovered() {
-    let Some((embedding_service, node_service, _temp_dir)) = test_env().await else {
-        return;
-    };
+    let (embedding_service, node_service, _temp_dir) = test_env().await;
 
     let created = handle_create_schema(
         &node_service,
@@ -236,9 +228,7 @@ async fn unembedded_schema_named_in_the_query_is_still_recovered() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn unembedded_schema_not_named_in_the_query_is_not_recovered() {
-    let Some((embedding_service, node_service, _temp_dir)) = test_env().await else {
-        return;
-    };
+    let (embedding_service, node_service, _temp_dir) = test_env().await;
 
     let created = handle_create_schema(
         &node_service,
@@ -286,9 +276,7 @@ async fn unembedded_schema_not_named_in_the_query_is_not_recovered() {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn queued_schemas_embed_and_are_found_by_meaning() {
-    let Some((embedding_service, node_service, _temp_dir)) = test_env().await else {
-        return;
-    };
+    let (embedding_service, node_service, _temp_dir) = test_env().await;
 
     for params in [
         json!({

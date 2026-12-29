@@ -11,13 +11,8 @@
 //! retrieval, still find them all.
 //!
 //! Ignored by default: it loads the real embedding model from the standard
-//! NodeSpace catalog path and skips when the model is not on disk. Run it
-//! explicitly:
-//!
-//! ```text
-//! .tools/bin/cargo-nextest nextest run -p nodespace-core --test it \
-//!     default_scope_schema_search_live_test:: --run-ignored only --no-capture
-//! ```
+//! NodeSpace catalog path and fails, naming the missing model, when it is not
+//! on disk. It runs in `bun run rust:test:model`, outside the merge gate.
 
 use nodespace_core::db::SqliteStore;
 use nodespace_core::models::Node;
@@ -30,9 +25,9 @@ use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-/// Fresh database and a real, initialized embedding model. `None` (the test
-/// skips) when the model is not on disk.
-async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, TempDir)> {
+/// Fresh database and a real, initialized embedding model. Fails the test, with
+/// the reason, when the model is not on disk.
+async fn test_env() -> (Arc<NodeEmbeddingService>, Arc<NodeService>, TempDir) {
     let temp_dir = TempDir::new().expect("tempdir");
     let db_path = temp_dir.path().join("test.db");
     let mut store = Arc::new(SqliteStore::new(db_path).await.expect("store must open"));
@@ -43,12 +38,13 @@ async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, Temp
     );
 
     let mut nlp = EmbeddingService::new(EmbeddingConfig::default()).expect("config must validate");
-    if nlp.initialize().is_err() || !nlp.is_initialized() {
-        eprintln!(
-            "SKIP default_scope_schema_search_live_test: nomic-embed-text-v1.5 model not found on disk"
-        );
-        return None;
-    }
+    // Without the model file `initialize` still succeeds, in a stub mode that
+    // returns zero vectors, so the file is checked first.
+    nodespace_test_prerequisites::require_ok(
+        "the nomic-embed-text-v1.5 embedding model",
+        EmbeddingConfig::default().resolve_model_path(),
+    );
+    nlp.initialize().expect("the embedding model must load");
     let nlp = Arc::new(nlp);
 
     let node_accessor: Arc<dyn NodeAccessor> = node_service.clone();
@@ -58,7 +54,7 @@ async fn test_env() -> Option<(Arc<NodeEmbeddingService>, Arc<NodeService>, Temp
         node_accessor,
         node_service.behaviors().clone(),
     ));
-    Some((embedding_service, node_service, temp_dir))
+    (embedding_service, node_service, temp_dir)
 }
 
 /// A root text note, embedded.
@@ -114,9 +110,7 @@ fn is_built_in_schema(node: &Node) -> bool {
 #[tokio::test]
 #[ignore = "requires the locked nomic-embed-text-v1.5 GGUF on disk"]
 async fn untyped_search_leaves_built_in_schemas_out_and_keeps_user_schemas() {
-    let Some((embedding_service, node_service, _temp_dir)) = test_env().await else {
-        return;
-    };
+    let (embedding_service, node_service, _temp_dir) = test_env().await;
 
     let created = handle_create_schema(
         &node_service,
