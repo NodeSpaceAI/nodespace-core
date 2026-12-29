@@ -39,8 +39,8 @@ use tokio_stream::StreamExt;
 const MODEL_ID: &str = "gemma-4-e4b-q4km";
 // Filename mapped from MODEL_ID by the CATALOG entry in
 // packages/agent/src/local_agent/model_manager.rs — kept in sync manually
-// since this test has no dependency on that crate. If this test starts
-// skipping spuriously (`spawn_with_user_model` finds no such file), confirm
+// since this test has no dependency on that crate. If the model test starts
+// failing as missing (`spawn_with_user_model` finds no such file), confirm
 // that mapping hasn't changed.
 const MODEL_FILENAME: &str = "gemma-4-E4B-it-Q4_K_M.gguf";
 
@@ -111,47 +111,12 @@ async fn poll_until_idle_with_new_assistant_reply(
     }
 }
 
-#[tokio::test]
-async fn ai_chat_send_reaches_idle_with_no_stuck_processing_state() {
-    // No provisioning step downloads this model in bun install/test-gate.ts
-    // today. Skip cleanly with a clear message rather than silently kicking
-    // off a live multi-gigabyte HuggingFace fetch and hanging the pre-push
-    // gate on a machine that hasn't run `model load` for it before.
-    let Some(daemon) = SpawnedDaemon::spawn_with_user_model(MODEL_FILENAME) else {
-        eprintln!(
-            "SKIPPED: {MODEL_ID} not found under ~/.nodespace/models/{MODEL_FILENAME} — \
-             run `target/debug/nodespace model load {MODEL_ID}` once to provision it, \
-             then re-run this test."
-        );
-        return;
-    };
-    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
-    let state = harness.client_state();
-
-    // chat_model_load's gRPC call only updates the model manager's
-    // bookkeeping — it does NOT swap in a real inference engine (that swap,
-    // `LocalAgentServiceImpl::replace_engine`, only happens inside
-    // `load_model_and_collect_events`, reached solely via the
-    // `EnsureModelReady` streaming RPC). Drive that RPC directly so the
-    // daemon's ai-chat turn actually has a working engine to run against.
-    let mut local_agent_client = state.local_agent_client().await;
-    let mut ready_stream = local_agent_client
-        .ensure_model_ready(EnsureModelReadyRequest {
-            model_id: MODEL_ID.to_string(),
-        })
-        .await
-        .expect("EnsureModelReady RPC failed")
-        .into_inner();
-    while let Some(event) = ready_stream.next().await {
-        let event = event.expect("EnsureModelReady stream yielded a transport error");
-        if event.event_type == "error" {
-            panic!(
-                "EnsureModelReady reached an error state: {:?}",
-                event.error_message
-            );
-        }
-    }
-
+/// "Sends a message": creates a chat and its user message and flips
+/// `turn_status` to processing, returning the chat id and `update_node`'s own
+/// response. Needs no model: the write path is the same with or without one.
+async fn send_user_message(
+    state: &tauri::State<'_, nodespace_app_lib::services::GrpcClient>,
+) -> (String, serde_json::Value) {
     let id = uuid::Uuid::new_v4().to_string();
     create_node(state.clone(), ai_chat_input(&id, MODEL_ID, "idle"))
         .await
@@ -210,6 +175,69 @@ async fn ai_chat_send_reaches_idle_with_no_stuck_processing_state() {
         json!("processing"),
         "update_node's own response must reflect the processing turnStatus just written: {after_send:?}"
     );
+    (id, after_send)
+}
+
+/// Model-free: sending a message writes the user message and flips the chat to
+/// processing. Runs against a daemon with no model, so it passes on any
+/// machine that has the daemon binary and never loads a model.
+#[tokio::test]
+async fn ai_chat_send_marks_the_chat_processing_without_a_model() {
+    let daemon = SpawnedDaemon::spawn();
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+
+    let (id, after_send) = send_user_message(&state).await;
+    assert_eq!(after_send["turnStatus"], json!("processing"));
+
+    let user_messages = chat_messages(&state, &id)
+        .await
+        .into_iter()
+        .filter(|m| m["role"] == json!("user"))
+        .count();
+    assert_eq!(
+        user_messages, 1,
+        "the user's message is a child of the chat"
+    );
+}
+
+// No provisioning step downloads this model in bun install/test-gate.ts, so
+// this test is ignored by default (a run lists it as skipped, with the reason)
+// rather than starting a live multi-gigabyte HuggingFace fetch. Selecting it
+// on a machine without the model fails it with the missing path; it never
+// passes without the model.
+#[tokio::test]
+#[ignore = "needs the downloaded chat model; a missing model fails"]
+async fn ai_chat_send_reaches_idle_with_no_stuck_processing_state() {
+    let daemon = SpawnedDaemon::spawn_with_user_model(MODEL_FILENAME);
+    let harness = TauriTestApp::connect(&daemon, DAEMON_CONNECT_TIMEOUT).await;
+    let state = harness.client_state();
+
+    // chat_model_load's gRPC call only updates the model manager's
+    // bookkeeping — it does NOT swap in a real inference engine (that swap,
+    // `LocalAgentServiceImpl::replace_engine`, only happens inside
+    // `load_model_and_collect_events`, reached solely via the
+    // `EnsureModelReady` streaming RPC). Drive that RPC directly so the
+    // daemon's ai-chat turn actually has a working engine to run against.
+    let mut local_agent_client = state.local_agent_client().await;
+    let mut ready_stream = local_agent_client
+        .ensure_model_ready(EnsureModelReadyRequest {
+            model_id: MODEL_ID.to_string(),
+        })
+        .await
+        .expect("EnsureModelReady RPC failed")
+        .into_inner();
+    while let Some(event) = ready_stream.next().await {
+        let event = event.expect("EnsureModelReady stream yielded a transport error");
+        if event.event_type == "error" {
+            panic!(
+                "EnsureModelReady reached an error state: {:?}",
+                event.error_message
+            );
+        }
+    }
+
+    let (id, _after_send) = send_user_message(&state).await;
 
     // 300s, not the 180s this used to be: this is a real inference call
     // competing for the same CPU as every other daemon-spawning test in this

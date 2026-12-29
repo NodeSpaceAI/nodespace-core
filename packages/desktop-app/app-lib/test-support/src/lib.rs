@@ -176,15 +176,17 @@ impl SpawnedDaemon {
     }
 
     /// Like [`Self::spawn`], with the model file `filename` from the user's
-    /// own `~/.nodespace/models/` made available to the daemon, or `None`
-    /// when the user has not downloaded it, so the caller skips.
+    /// own `~/.nodespace/models/` made available to the daemon. A missing
+    /// model FAILS the test with the reason (see [`require_model_file`]); it
+    /// never returns early, because a test that returns early is reported as
+    /// passed.
     ///
     /// Tests that need a REAL loaded model (ai-chat send, model-download
-    /// terminal state) use this to skip cleanly, with a clear message, on a
-    /// machine that hasn't downloaded the model, instead of silently kicking
-    /// off a live multi-gigabyte fetch from HuggingFace and hanging the merge
-    /// gate for anyone but the one machine that already has it cached. There
-    /// is no provisioning step in `bun install`/`test-gate.ts` for this file.
+    /// terminal state) are `#[ignore]`d with a reason, so a default run lists
+    /// them as skipped, and a run that selects them on a machine without the
+    /// model fails instead of silently kicking off a live multi-gigabyte fetch
+    /// from HuggingFace. There is no provisioning step in
+    /// `bun install`/`test-gate.ts` for this file.
     ///
     /// The daemon's models directory sits under its isolated `NODESPACE_HOME`,
     /// so the user's model is invisible to it unless linked in. The check and
@@ -192,14 +194,17 @@ impl SpawnedDaemon {
     /// model is. Only that one file is linked, never the directory: the
     /// embedding model beside it must stay invisible, or every isolated
     /// daemon would load it and start GPU work nobody asked for.
-    pub fn spawn_with_user_model(filename: &str) -> Option<Self> {
-        let user_model = std::env::home_dir()?
-            .join(".nodespace")
-            .join("models")
-            .join(filename);
-        if !user_model.exists() {
-            return None;
-        }
+    pub fn spawn_with_user_model(filename: &str) -> Self {
+        let home = std::env::home_dir()
+            .unwrap_or_else(|| panic!("PREREQUISITE MISSING: no home directory for {filename}"));
+        Self::spawn_with_model_from(&home, filename)
+    }
+
+    /// [`Self::spawn_with_user_model`] with the home directory named by the
+    /// caller, so the missing-model failure can be exercised without touching
+    /// the real home.
+    pub fn spawn_with_model_from(home: &Path, filename: &str) -> Self {
+        let user_model = require_model_file(home, filename);
 
         let tmp_dir = tempfile::tempdir().expect("create temp dir for daemon fixture");
         let models_dir = tmp_dir.path().join(".nodespace").join("models");
@@ -208,7 +213,7 @@ impl SpawnedDaemon {
             .expect("link the user's model into the daemon's models directory");
 
         let socket_path = tmp_dir.path().join("daemon.sock");
-        Some(Self::spawn_with_socket(tmp_dir, socket_path))
+        Self::spawn_with_socket(tmp_dir, socket_path)
     }
 
     /// Like [`Self::spawn`], but with the socket at a caller-chosen path
@@ -709,6 +714,25 @@ pub fn daemon_binary_freshness(binary: &Path, root: &Path) -> Result<(), String>
         binary.display(),
         source_path.display(),
     ))
+}
+
+/// The path of the model file `filename` under `home`'s `.nodespace/models/`,
+/// or a panic that names what is missing and how to provision it.
+///
+/// Rust has no runtime "skipped" result: a test that returns early is reported
+/// as passed. A missing prerequisite therefore fails the test, with a message
+/// beginning `PREREQUISITE MISSING`, and the tests that need it are `#[ignore]`d
+/// with a reason so a default run lists them as skipped.
+pub fn require_model_file(home: &Path, filename: &str) -> PathBuf {
+    let model = home.join(".nodespace").join("models").join(filename);
+    assert!(
+        model.exists(),
+        "PREREQUISITE MISSING: model file {filename} not found at {} - run \
+         `target/debug/nodespace model load <model id>` once to provision it, \
+         then re-run this test.",
+        model.display()
+    );
+    model
 }
 
 /// Resolve the `nodespaced` binary to spawn.

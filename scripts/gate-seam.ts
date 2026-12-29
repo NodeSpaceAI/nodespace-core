@@ -23,14 +23,21 @@ const MINUTE = 60_000;
  * Exact test names in `nodespace-app-lib --test it` that load a real GGUF chat
  * model onto the GPU (`LlamaChatInferenceEngine`).
  *
- * Both must stay behind the model lock:
+ * Every one is `#[ignore]`d in its source, so a default `cargo test` lists it
+ * as skipped and only the model stage (which passes `--ignored`) runs it. All
+ * four need the model file and stay behind the model lock:
  * - `ai_chat_send_reaches_idle_with_no_stuck_processing_state` drives
  *   `EnsureModelReady` and runs real inference.
  * - `load_then_unload_reaches_a_clean_terminal_state` drives `chat_model_load`,
  *   which eagerly loads the full GGUF engine in `local_agent_service.rs`.
+ * - `download_of_an_already_present_model_reaches_ready_with_no_error` and
+ *   `chat_model_list_still_succeeds_after_a_download` need the downloaded file
+ *   linked into the daemon.
  */
 export const MODEL_SEAM_TESTS = [
   "ai_chat_send_to_idle_test::ai_chat_send_reaches_idle_with_no_stuck_processing_state",
+  "model_download_terminal_state_test::download_of_an_already_present_model_reaches_ready_with_no_error",
+  "model_download_terminal_state_test::chat_model_list_still_succeeds_after_a_download",
   "model_download_terminal_state_test::load_then_unload_reaches_a_clean_terminal_state",
 ] as const;
 
@@ -108,13 +115,15 @@ export function nonModelSeamStage(daemonBinary: string): StageSpec {
 
 /**
  * The Tauri-seam stage that loads a real chat model: only `MODEL_SEAM_TESTS`,
- * run under the model lock.
+ * run under the model lock. They are `#[ignore]`d, so the command passes
+ * `--ignored`: without it cargo runs none of them and reports ok. On a machine
+ * without the model they fail with PREREQUISITE MISSING.
  */
 export function modelSeamStage(daemonBinary: string): StageSpec {
   const filters = MODEL_SEAM_TESTS.join(" ");
   return {
     label: "Tauri-seam model-loading tests",
-    command: `cargo test -p nodespace-app-lib --test it -- --test-threads=1 --exact ${filters}`,
+    command: `cargo test -p nodespace-app-lib --test it -- --test-threads=1 --ignored --exact ${filters}`,
     timeoutMs: 15 * MINUTE,
     env: { NODESPACED_TEST_BIN: daemonBinary },
   };
