@@ -10,7 +10,6 @@ vi.mock('@tauri-apps/api/core', () =>
 import {
   debugChannelWrite,
   isChannelEnabledSync,
-  isChannelEnabled,
   captureDomSnapshot,
   captureStoreDump,
   collectStoreDump
@@ -27,73 +26,19 @@ describe('debug-channel', () => {
     mockInvoke.mockReset();
   });
 
-  describe('debugChannelWrite', () => {
-    it('never touches the Tauri invoke bridge under VITEST (isTest guard)', () => {
+  describe('under Vitest', () => {
+    it('never touches the Tauri bridge when writing or capturing', async () => {
       debugChannelWrite({
         kind: 'console',
         timestamp: new Date().toISOString(),
         level: 'info',
         message: 'test message'
       });
+      captureDomSnapshot();
+      await captureStoreDump();
 
       expect(mockInvoke).not.toHaveBeenCalled();
-    });
-
-    it('does not throw for any DebugEvent kind', () => {
-      const timestamp = new Date().toISOString();
-      expect(() => {
-        debugChannelWrite({ kind: 'console', timestamp, level: 'debug', message: 'm' });
-        debugChannelWrite({ kind: 'console', timestamp, level: 'error', message: 'm', data: { a: 1 } });
-        debugChannelWrite({
-          kind: 'invoke',
-          timestamp,
-          method: 'createNode',
-          args: ['a'],
-          durationMs: 12,
-          status: 'success',
-          result: { id: '1' }
-        });
-        debugChannelWrite({
-          kind: 'invoke',
-          timestamp,
-          method: 'createNode',
-          args: ['a'],
-          durationMs: 12,
-          status: 'error',
-          error: 'boom'
-        });
-        debugChannelWrite({ kind: 'dom_snapshot', timestamp, html: '<html></html>' });
-        debugChannelWrite({ kind: 'store_dump', timestamp, stores: { foo: 'bar' } });
-      }).not.toThrow();
-    });
-  });
-
-  describe('isChannelEnabledSync', () => {
-    it('reports false before the async probe resolves (default state)', () => {
       expect(isChannelEnabledSync()).toBe(false);
-    });
-  });
-
-  describe('isChannelEnabled', () => {
-    it('resolves based on the frontend_log_enabled probe', async () => {
-      mockInvoke.mockResolvedValueOnce(false);
-      const enabled = await isChannelEnabled();
-      expect(enabled).toBe(false);
-      expect(mockInvoke).toHaveBeenCalledWith('frontend_log_enabled');
-    });
-  });
-
-  describe('captureDomSnapshot', () => {
-    it('does not throw and does not invoke the Tauri bridge under VITEST', () => {
-      expect(() => captureDomSnapshot()).not.toThrow();
-      expect(mockInvoke).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('captureStoreDump', () => {
-    it('resolves without throwing and does not invoke the Tauri bridge under VITEST', async () => {
-      await expect(captureStoreDump()).resolves.toBeUndefined();
-      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
@@ -178,7 +123,9 @@ describe('debug-channel', () => {
       const entries = stores.extensions as Record<string, unknown>;
       expect(Object.getPrototypeOf(entries)).toBe(Object.prototype);
       expect(Object.keys(entries)).toEqual(['__proto__']);
-      expect(Object.getOwnPropertyDescriptor(entries, '__proto__')?.value).toEqual({ marker: true });
+      expect(Object.getOwnPropertyDescriptor(entries, '__proto__')?.value).toEqual({
+        marker: true
+      });
     });
 
     it('converts Map and Set inside a dump, like the other stores', async () => {

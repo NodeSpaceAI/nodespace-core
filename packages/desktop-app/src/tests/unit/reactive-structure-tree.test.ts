@@ -370,33 +370,7 @@ describe('ReactiveStructureTree', () => {
     });
   });
 
-  describe('memory efficiency', () => {
-    it('should use less memory than simple array approach', () => {
-      const parentId = 'parent1';
-
-      // Create tree with 100 nodes
-      const children: Array<{ nodeId: string; order: number }> = [];
-      for (let i = 0; i < 100; i++) {
-        children.push({ nodeId: `child${i}`, order: i });
-      }
-
-      structureTree.children.set(parentId, children);
-
-      // Verify structure
-      expect(structureTree.getChildren(parentId)).toHaveLength(100);
-
-      // This test mainly ensures the store works at scale
-      // Actual memory comparison would require external profiling
-    });
-  });
-
   describe('reactivity', () => {
-    it('should have reactive children property', () => {
-      // Verify children property is reactive (Svelte $state)
-      expect(structureTree.children).toBeDefined();
-      expect(structureTree.children).toBeInstanceOf(Map);
-    });
-
     it('should maintain reactivity through Map operations', () => {
       const parentId = 'parent1';
 

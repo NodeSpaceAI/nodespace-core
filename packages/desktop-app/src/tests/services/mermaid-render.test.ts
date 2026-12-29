@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// Happy-DOM tier. sanitizeSvg's actual XSS-stripping behavior is covered in the
-// browser tier (src/tests/browser/mermaid-sanitize.test.ts) because DOMPurify
+// Happy-DOM tier. sanitizeSvg is tested only in the browser tier
+// (src/tests/browser/mermaid-sanitize.test.ts) because DOMPurify
 // versions past 3.4.7 fail open under Happy-DOM's DOM approximation. Here we only
 // exercise renderMermaid's control flow: theme-caching, mermaid module init/render
 // wiring, error handling, and temp-element cleanup.
@@ -39,9 +39,27 @@ describe('renderMermaid', () => {
     const result = await renderMermaid('graph TD; A-->B;', 'test-id', false);
 
     expect(mermaidInitialize).toHaveBeenCalledTimes(1);
-    const config = mermaidInitialize.mock.calls[0][0] as { themeVariables?: { background?: string } };
-    expect(config.themeVariables?.background).toBeDefined();
-    expect(typeof result).toBe('string');
+    expect(mermaidInitialize.mock.calls[0][0]).toMatchObject({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'base',
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+      class: { htmlLabels: false },
+      themeVariables: { background: '#fafafa', primaryTextColor: '#262626' }
+    });
+    expect(result).toContain('diagram');
+  });
+
+  it('initializes mermaid with the dark palette when isDark is true', async () => {
+    mermaidRender.mockResolvedValue({ svg: '<svg><text>diagram</text></svg>' });
+
+    const { renderMermaid } = await import('$lib/services/mermaid-render');
+    await renderMermaid('graph TD; A-->B;', 'dark-id', true);
+
+    expect(mermaidInitialize.mock.calls[0][0]).toMatchObject({
+      themeVariables: { background: '#1e1e1e', primaryTextColor: '#e5e5e5' }
+    });
   });
 
   it('resolves a CSS custom property when one is set on the document root', async () => {
@@ -55,7 +73,9 @@ describe('renderMermaid', () => {
       const { renderMermaid } = await import('$lib/services/mermaid-render');
       await renderMermaid('graph TD; A-->B;', 'css-var-id', false);
 
-      const config = mermaidInitialize.mock.calls[0][0] as { themeVariables?: { background?: string } };
+      const config = mermaidInitialize.mock.calls[0][0] as {
+        themeVariables?: { background?: string };
+      };
       expect(config.themeVariables?.background).toBe('hsl(200 40% 55%)');
     } finally {
       document.documentElement.style.removeProperty('--background');
@@ -80,6 +100,10 @@ describe('renderMermaid', () => {
     await renderMermaid('graph TD; A-->B;', 'dark-call', true);
 
     expect(mermaidInitialize).toHaveBeenCalledTimes(2);
+    const backgrounds = mermaidInitialize.mock.calls.map(
+      (call) => (call[0] as { themeVariables: { background: string } }).themeVariables.background
+    );
+    expect(backgrounds).toEqual(['#fafafa', '#1e1e1e']);
   });
 
   it('returns a sanitized string on successful render', async () => {
@@ -88,8 +112,10 @@ describe('renderMermaid', () => {
     const { renderMermaid } = await import('$lib/services/mermaid-render');
     const result = await renderMermaid('graph TD; A-->B;', 'success-id', false);
 
-    expect(mermaidRender).toHaveBeenCalledWith(expect.stringContaining('mermaid-success-id-'), 'graph TD; A-->B;');
-    expect(typeof result).toBe('string');
+    expect(mermaidRender).toHaveBeenCalledWith(
+      expect.stringContaining('mermaid-success-id-'),
+      'graph TD; A-->B;'
+    );
     expect(result).toContain('flowchart');
   });
 
@@ -132,32 +158,9 @@ describe('renderMermaid', () => {
     const { renderMermaid } = await import('$lib/services/mermaid-render');
     await renderMermaid('graph TD; A-->B;', 'cleanup-success-id', false);
 
-    const leftover = Array.from(document.body.querySelectorAll('[id^="mermaid-cleanup-success-id-"]'));
+    const leftover = Array.from(
+      document.body.querySelectorAll('[id^="mermaid-cleanup-success-id-"]')
+    );
     expect(leftover).toHaveLength(0);
-  });
-});
-
-describe('sanitizeSvg', () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-
-  it('invokes DOMPurify with the svg/svgFilters profile', async () => {
-    const { sanitizeSvg } = await import('$lib/services/mermaid-render');
-    // We can't assert XSS-stripping under Happy-DOM (see file header comment),
-    // but we can assert the function runs against a real DOMPurify instance
-    // and returns a string for well-formed input.
-    const result = sanitizeSvg('<svg><rect/></svg>');
-    expect(typeof result).toBe('string');
-  });
-
-  it('exercises the uponSanitizeAttribute style hook without asserting stripping semantics', async () => {
-    // Under Happy-DOM, DOMPurify's traversal is unreliable for stripping guarantees
-    // (see file header comment), but simply having a `style` attribute present is
-    // enough to route through the hook body at mermaid-render.ts lines 108-112 —
-    // covering that branch without depending on DOMPurify's real sanitization output.
-    const { sanitizeSvg } = await import('$lib/services/mermaid-render');
-    const result = sanitizeSvg('<svg><rect style="fill:red"/></svg>');
-    expect(typeof result).toBe('string');
   });
 });

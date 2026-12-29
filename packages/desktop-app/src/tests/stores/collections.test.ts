@@ -10,9 +10,7 @@ import {
   buildCollectionsTree,
   MAX_TREE_DEPTH,
   isNonContentNodeType,
-  type CollectionsState,
-  type CollectionItem,
-  type CollectionMember
+  type CollectionItem
 } from '$lib/stores/collections.svelte';
 import type { CollectionInfo } from '$lib/services/collection-service';
 import type { Node } from '$lib/types';
@@ -354,69 +352,6 @@ describe('Collections Store', () => {
       expect(result).toBeDefined();
       expect(result?.id).toBe('col-2-2-1');
       expect(result?.name).toBe('Sprint Reviews');
-    });
-  });
-
-  describe('Mock Data', () => {
-    it('mockCollections has expected structure', () => {
-      expect(mockCollections).toHaveLength(4);
-      expect(mockCollections[0].id).toBe('col-1');
-      expect(mockCollections[0].children).toBeDefined();
-      expect(mockCollections[0].children).toHaveLength(2);
-    });
-
-    it('mockCollections has 3 levels of nesting', () => {
-      // Level 1: col-1
-      const level1 = mockCollections[0];
-      expect(level1.id).toBe('col-1');
-
-      // Level 2: col-1-1
-      const level2 = level1.children?.[0];
-      expect(level2?.id).toBe('col-1-1');
-
-      // Level 3: col-1-1-1
-      const level3 = level2?.children?.[0];
-      expect(level3?.id).toBe('col-1-1-1');
-    });
-
-    it('mockMembers has members for all collections', () => {
-      // Check that each collection in the tree has an entry in mockMembers
-      const allCollectionIds = [
-        'col-1',
-        'col-1-1',
-        'col-1-1-1',
-        'col-1-1-2',
-        'col-1-2',
-        'col-2',
-        'col-2-1',
-        'col-2-2',
-        'col-2-2-1',
-        'col-2-2-2',
-        'col-3',
-        'col-4'
-      ];
-
-      allCollectionIds.forEach((id) => {
-        expect(mockMembers).toHaveProperty(id);
-      });
-    });
-
-    it('mockMembers includes an empty collection', () => {
-      expect(mockMembers['col-3']).toEqual([]);
-    });
-
-    it('mockMembers has correct member structure', () => {
-      const members = mockMembers['col-1'];
-
-      expect(members).toHaveLength(3);
-      members.forEach((member) => {
-        expect(member).toHaveProperty('id');
-        expect(member).toHaveProperty('name');
-        expect(member).toHaveProperty('nodeType');
-        expect(typeof member.id).toBe('string');
-        expect(typeof member.name).toBe('string');
-        expect(typeof member.nodeType).toBe('string');
-      });
     });
   });
 
@@ -1083,48 +1018,6 @@ describe('Collections Store', () => {
       // Only genuine content survives, in original order.
       expect(members.map((m) => m.id)).toEqual(['text-1', 'task-1', 'code-1']);
       expect(members.every((m) => !isNonContentNodeType(m.nodeType))).toBe(true);
-    });
-  });
-
-  describe('Type Definitions', () => {
-    it('CollectionItem interface is correctly structured', () => {
-      const item: CollectionItem = {
-        id: 'test-id',
-        name: 'Test Name',
-        nodeType: 'collection',
-        memberCount: 5,
-        children: [{ id: 'child-id', name: 'Child Name', nodeType: 'collection', memberCount: 2 }]
-      };
-
-      expect(item.id).toBe('test-id');
-      expect(item.name).toBe('Test Name');
-      expect(item.nodeType).toBe('collection');
-      expect(item.memberCount).toBe(5);
-      expect(item.children).toHaveLength(1);
-    });
-
-    it('CollectionMember interface is correctly structured', () => {
-      const member: CollectionMember = {
-        id: 'node-id',
-        name: 'Node Name',
-        nodeType: 'text'
-      };
-
-      expect(member.id).toBe('node-id');
-      expect(member.name).toBe('Node Name');
-      expect(member.nodeType).toBe('text');
-    });
-
-    it('CollectionsState interface is correctly structured', () => {
-      const state: CollectionsState = {
-        selectedCollectionId: 'col-1',
-        subPanelOpen: true,
-        expandedCollectionIds: new Set(['col-1', 'col-2'])
-      };
-
-      expect(state.selectedCollectionId).toBe('col-1');
-      expect(state.subPanelOpen).toBe(true);
-      expect(state.expandedCollectionIds.size).toBe(2);
     });
   });
 });

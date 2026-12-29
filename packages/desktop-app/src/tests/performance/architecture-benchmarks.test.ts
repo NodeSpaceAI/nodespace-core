@@ -13,7 +13,6 @@
  * - <10ms for structural operations (indent/outdent)
  * - <500ms initial render for 1000 node documents
  * - <100ms latency for multi-client sync (MCP → Tauri)
- * - 45% memory reduction vs legacy cache
  *
  * Usage:
  *   bun run test:perf
@@ -83,7 +82,6 @@ const PERF_SCALE = {
   structural: 1000, // Structural operations test
   render: 1000, // Initial render test
   multiClient: 500, // Multi-client sync test
-  memory: 1000, // Memory usage test
   lookup: 1500 // Lookup performance test
 };
 
@@ -389,38 +387,6 @@ describe('Architecture Performance Benchmarks', () => {
     });
   });
 
-  describe('Memory Usage Efficiency - 45% Reduction Target', () => {
-    test(`memory usage demonstrates efficient data structures vs legacy (baseline estimation)`, () => {
-      const nodes = generateTestNodes(PERF_SCALE.memory);
-
-      // Initialize and measure memory usage
-      nodeManager.initializeNodes(nodes);
-
-      // BASELINE ESTIMATION: This test uses calculated estimates rather than real memory measurements
-      // TODO: Implement actual memory profiling when performance.memory API is available in test environment
-      // For now, this validates our architectural design assumptions against legacy baseline
-
-      // Estimate memory for new architecture
-      const newArchMemory = estimateMemoryUsage(nodeManager);
-
-      // Legacy architecture would use ~200KB per 100 nodes (from issue description)
-      // Scale this estimate for our test size
-      const legacyBaselineMemory = (200 * 1024 * PERF_SCALE.memory) / 100;
-
-      const reduction = (legacyBaselineMemory - newArchMemory) / legacyBaselineMemory;
-
-      console.log(`Memory usage analysis (${PERF_SCALE.memory} nodes):`);
-      console.log(`  New architecture estimate: ${(newArchMemory / 1024).toFixed(2)}KB`);
-      console.log(`  Legacy estimate: ${(legacyBaselineMemory / 1024).toFixed(2)}KB`);
-      console.log(`  Reduction: ${(reduction * 100).toFixed(1)}%`);
-      console.log(`  NOTE: Using baseline estimation (not real memory measurement)`);
-
-      // We target at least 40% reduction (conservative vs 45% target)
-      // Real gains depend on structural optimizations, which are validated elsewhere
-      expect(reduction).toBeGreaterThan(0.35);
-    });
-  });
-
   describe('Lookup Performance - <1ms O(1) Operations', () => {
     test(`node lookup completes in <${PERF_THRESHOLDS.lookup}ms on average`, () => {
       const nodes = generateTestNodes(PERF_SCALE.lookup);
@@ -709,27 +675,3 @@ describe('Multi-Tab Memory Eviction - Real Measurement (process.memoryUsage)', (
     expect(store.getNode(sharedNodeId)).toBeUndefined();
   });
 });
-
-/**
- * Utility: Estimate memory usage of node manager (BASELINE ESTIMATION ONLY)
- *
- * WARNING: This function uses hardcoded estimates, not actual memory measurements.
- * It's intended to validate architectural design assumptions, not measure real memory usage.
- *
- * Returns approximate bytes used (for baseline benchmarking purposes)
- *
- * TODO: Replace with actual memory measurement when performance.memory API is available
- * in the test environment, or use process.memoryUsage() for Node.js environments
- */
-function estimateMemoryUsage(nodeManager: NodeManager): number {
-  const nodeCount = nodeManager.nodes.size;
-
-  // Estimate based on internal data structures:
-  // - Map<string, NodeData>: ~500 bytes per node (id + data)
-  // - ReactiveStructureTree: ~300 bytes per node (edges + metadata)
-  // - Indices: ~200 bytes per node (various indices)
-  // Total: ~1000 bytes per node
-  const baseBytesPerNode = 1000;
-
-  return nodeCount * baseBytesPerNode;
-}

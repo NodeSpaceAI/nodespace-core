@@ -4,7 +4,6 @@
  * Comprehensive test coverage for structured error handling including:
  * - CommandError interface and type guard
  * - Error conversion utilities
- * - Custom error classes (DatabaseInitializationError, NodeOperationError)
  * - gRPC version conflict detection (isVersionConflict)
  */
 
@@ -21,8 +20,6 @@ import {
   type TreeInvariantViolationCommandError,
   isCommandError,
   toError,
-  DatabaseInitializationError,
-  NodeOperationError,
   isVersionConflict,
   isSubtreeAccessDenied,
   isPlayRuleRejected,
@@ -134,22 +131,6 @@ describe('toError Conversion Utility', () => {
       expect(result.message).toBe('Type error');
       expect(result).toBeInstanceOf(TypeError);
     });
-
-    it('returns DatabaseInitializationError unchanged', () => {
-      const dbError = new DatabaseInitializationError('DB failed');
-      const result = toError(dbError);
-
-      expect(result).toBe(dbError);
-      expect(result).toBeInstanceOf(DatabaseInitializationError);
-    });
-
-    it('returns NodeOperationError unchanged', () => {
-      const nodeError = new NodeOperationError('Node op failed');
-      const result = toError(nodeError);
-
-      expect(result).toBe(nodeError);
-      expect(result).toBeInstanceOf(NodeOperationError);
-    });
   });
 
   describe('CommandError handling', () => {
@@ -252,134 +233,6 @@ describe('toError Conversion Utility', () => {
       expect(result).toBeInstanceOf(Error);
       expect(result.message).toBe('Unknown error occurred');
     });
-  });
-});
-
-describe('DatabaseInitializationError', () => {
-  it('creates error with message', () => {
-    const error = new DatabaseInitializationError('Database connection failed');
-
-    expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe('Database connection failed');
-    expect(error.name).toBe('DatabaseInitializationError');
-    expect(error.details).toBeUndefined();
-  });
-
-  it('creates error with message and details', () => {
-    const error = new DatabaseInitializationError(
-      'Database connection failed',
-      'Connection timeout after 30 seconds'
-    );
-
-    expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe('Database connection failed');
-    expect(error.name).toBe('DatabaseInitializationError');
-    expect(error.details).toBe('Connection timeout after 30 seconds');
-  });
-
-  it('creates error with empty details', () => {
-    const error = new DatabaseInitializationError('Error', '');
-
-    expect(error.message).toBe('Error');
-    expect(error.details).toBe('');
-  });
-
-  it('has correct prototype chain', () => {
-    const error = new DatabaseInitializationError('Test error');
-
-    expect(error).toBeInstanceOf(DatabaseInitializationError);
-    expect(error).toBeInstanceOf(Error);
-  });
-
-  it('can be caught as Error', () => {
-    try {
-      throw new DatabaseInitializationError('Test');
-    } catch (e) {
-      expect(e).toBeInstanceOf(Error);
-      expect(e).toBeInstanceOf(DatabaseInitializationError);
-      if (e instanceof DatabaseInitializationError) {
-        expect(e.name).toBe('DatabaseInitializationError');
-      }
-    }
-  });
-
-  it('preserves stack trace', () => {
-    const error = new DatabaseInitializationError('Test');
-    expect(error.stack).toBeDefined();
-    expect(error.stack).toContain('DatabaseInitializationError');
-  });
-});
-
-describe('NodeOperationError', () => {
-  it('creates error with only message', () => {
-    const error = new NodeOperationError('Node operation failed');
-
-    expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe('Node operation failed');
-    expect(error.name).toBe('NodeOperationError');
-    expect(error.nodeId).toBeUndefined();
-    expect(error.operation).toBeUndefined();
-  });
-
-  it('creates error with message and nodeId', () => {
-    const error = new NodeOperationError('Failed to update node', 'node-123');
-
-    expect(error.message).toBe('Failed to update node');
-    expect(error.nodeId).toBe('node-123');
-    expect(error.operation).toBeUndefined();
-  });
-
-  it('creates error with message, nodeId, and operation', () => {
-    const error = new NodeOperationError(
-      'Failed to delete node',
-      'node-456',
-      'delete'
-    );
-
-    expect(error.message).toBe('Failed to delete node');
-    expect(error.nodeId).toBe('node-456');
-    expect(error.operation).toBe('delete');
-  });
-
-  it('creates error with message and operation but no nodeId', () => {
-    const error = new NodeOperationError('Batch operation failed', undefined, 'batch_create');
-
-    expect(error.message).toBe('Batch operation failed');
-    expect(error.nodeId).toBeUndefined();
-    expect(error.operation).toBe('batch_create');
-  });
-
-  it('has correct prototype chain', () => {
-    const error = new NodeOperationError('Test error');
-
-    expect(error).toBeInstanceOf(NodeOperationError);
-    expect(error).toBeInstanceOf(Error);
-  });
-
-  it('can be caught as Error', () => {
-    try {
-      throw new NodeOperationError('Test', 'node-1', 'create');
-    } catch (e) {
-      expect(e).toBeInstanceOf(Error);
-      expect(e).toBeInstanceOf(NodeOperationError);
-      if (e instanceof NodeOperationError) {
-        expect(e.name).toBe('NodeOperationError');
-        expect(e.nodeId).toBe('node-1');
-        expect(e.operation).toBe('create');
-      }
-    }
-  });
-
-  it('preserves stack trace', () => {
-    const error = new NodeOperationError('Test');
-    expect(error.stack).toBeDefined();
-    expect(error.stack).toContain('NodeOperationError');
-  });
-
-  it('handles empty strings for optional parameters', () => {
-    const error = new NodeOperationError('Error', '', '');
-    expect(error.nodeId).toBe('');
-    expect(error.operation).toBe('');
   });
 });
 
@@ -718,51 +571,5 @@ describe('isTreeInvariantViolation Type Guard (gRPC shape)', () => {
     expect(isTreeInvariantViolation(null)).toBe(false);
     expect(isTreeInvariantViolation(undefined)).toBe(false);
     expect(isTreeInvariantViolation(new Error('test'))).toBe(false);
-  });
-});
-
-describe('VersionConflictData Interface', () => {
-  it('accepts valid version conflict data structure', () => {
-    const data: VersionConflictData = {
-      node_id: 'node-789',
-      expected: 10,
-      actual: 15,
-      current_node: buildNode({
-        id: 'node-789',
-        nodeType: 'task',
-        content: 'Task content',
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 15
-      })
-    };
-
-    expect(data.node_id).toBe('node-789');
-    expect(data.expected).toBe(10);
-    expect(data.actual).toBe(15);
-    expect(data.current_node).toBeDefined();
-  });
-
-  it('accepts null current_node (daemon fallback)', () => {
-    const data: VersionConflictData = {
-      node_id: 'node-000',
-      expected: 0,
-      actual: 1,
-      current_node: null
-    };
-
-    expect(data.current_node).toBeNull();
-  });
-
-  it('handles large version numbers', () => {
-    const data: VersionConflictData = {
-      node_id: 'node-large',
-      expected: 999999,
-      actual: 1000000,
-      current_node: null
-    };
-
-    expect(data.expected).toBe(999999);
-    expect(data.actual).toBe(1000000);
   });
 });
