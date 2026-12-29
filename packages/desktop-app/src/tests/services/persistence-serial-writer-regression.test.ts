@@ -17,15 +17,6 @@ import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS, PERSISTENCE_DEBOUNCE_MS } from '../utils/test-constants';
 import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, content: string, version = 1): Node =>
-  buildNode({
-    id,
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version
-  });
-
 // Own timeout of the hang regression test below; its flush is given a longer
 // one so that a hang surfaces as this timeout firing.
 const HANG_TEST_TIMEOUT_MS = 10_000;
@@ -51,7 +42,12 @@ describe('Persistence serial writer regression', () => {
 
   it('a keystroke arriving mid-RPC collapses into a single follow-up write, not a re-fire per round-trip', async () => {
     const nodeId = 'serial-writer-1';
-    const initialNode = makeNode(nodeId, 'a', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'a',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
 
     let callCount = 0;
     // Each RPC takes a tick to resolve, simulating an in-flight round-trip.
@@ -108,7 +104,13 @@ describe('Persistence serial writer regression', () => {
 
   it('the follow-up write always reads the version confirmed by the prior write — no self-conflict', async () => {
     const nodeId = 'serial-writer-2';
-    const initialNode = makeNode(nodeId, 'x', 5);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'x',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z',
+      version: 5
+    });
 
     const versionsSeen: number[] = [];
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, version, node) => {
@@ -156,7 +158,12 @@ describe('Persistence serial writer regression', () => {
     'an OCC conflict on the in-flight write settles the collapsed follow-up write instead of hanging it',
     async () => {
       const nodeId = 'serial-writer-3';
-      const initialNode = makeNode(nodeId, 'a', 1);
+      const initialNode = buildNode({
+        id: nodeId,
+        content: 'a',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        modifiedAt: '2024-01-01T00:00:00.000Z'
+      });
 
       // This mock latency must STAY: the test needs the first RPC to still be
       // in flight when the second edit's own debounce fires, so it has to

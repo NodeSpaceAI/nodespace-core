@@ -8,7 +8,6 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
-import type { SchemaField } from '$lib/types/schema-node';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
@@ -16,14 +15,16 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import SchemaFieldLeaf from '$lib/components/schema/schema-field-leaf.svelte';
 import NestedFieldEditor from '$lib/components/schema/nested-field-editor.svelte';
+import { buildSchemaField } from '../helpers/builders';
 
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+const stored = (...parts: [number, number, number, number, number]) =>
+  new Date(...parts).toISOString();
 
-const stored = (...parts: [number, number, number, number, number]) => new Date(...parts).toISOString();
-
-const visitedAt = field({ name: 'visited_at', friendlyName: 'Visited at', type: 'datetime' });
+const visitedAt = buildSchemaField({
+  name: 'visited_at',
+  friendlyName: 'Visited at',
+  type: 'datetime'
+});
 
 /** Open the day picker and return the calendar cell for a day of the shown month. */
 async function openCalendarDay(trigger: Element, isoDay: string): Promise<Element> {
@@ -102,7 +103,7 @@ describe('SchemaFieldLeaf — datetime', () => {
 
 describe('NestedFieldEditor — datetime', () => {
   it('renders a datetime sub-field of an object with its control', () => {
-    const visit = field({ name: 'visit', type: 'object', fields: [visitedAt] });
+    const visit = buildSchemaField({ name: 'visit', type: 'object', fields: [visitedAt] });
     const { getByText, getByLabelText, queryByText } = render(NestedFieldEditor, {
       props: { field: visit, value: { visited_at: stored(2026, 2, 1, 9, 30) }, onChange: vi.fn() }
     });
@@ -111,7 +112,12 @@ describe('NestedFieldEditor — datetime', () => {
     expect((getByLabelText('Visited at time') as HTMLInputElement).value).toBe('09:30');
   });
 
-  const visits = field({ name: 'visits', friendlyName: 'Visits', type: 'array', itemType: 'datetime' });
+  const visits = buildSchemaField({
+    name: 'visits',
+    friendlyName: 'Visits',
+    type: 'array',
+    itemType: 'datetime'
+  });
 
   it('adds an item at the current time and renders it as an editable control', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -139,7 +145,10 @@ describe('NestedFieldEditor — datetime', () => {
     const { container } = render(NestedFieldEditor, {
       props: { field: visits, value: [stored(2026, 2, 1, 9, 30)], onChange }
     });
-    const day = await openCalendarDay(container.querySelector('#nested-visits-0-0') as Element, '2026-03-01');
+    const day = await openCalendarDay(
+      container.querySelector('#nested-visits-0-0') as Element,
+      '2026-03-01'
+    );
     await fireEvent.click(day);
     expect(onChange).not.toHaveBeenCalled();
   });

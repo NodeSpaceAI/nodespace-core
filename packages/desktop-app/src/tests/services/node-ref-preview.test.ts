@@ -20,21 +20,6 @@ import { sharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import type { Node } from '../../lib/types';
 import { buildNode } from '../helpers/builders';
 
-function makeNode(overrides: Partial<Node> = {}): Node {
-  return buildNode({
-    lifecycleStatus: 'active',
-    id: 'node-1',
-    nodeType: 'text',
-    content: 'Body content',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: {},
-    mentions: [],
-    ...overrides
-  });
-}
-
 function anchor(href: string): HTMLElement {
   const a = document.createElement('a');
   a.className = 'ns-noderef ns-noderef-valid';
@@ -44,44 +29,88 @@ function anchor(href: string): HTMLElement {
 
 describe('buildPreviewTitle', () => {
   it('prefers the indexed title', () => {
-    expect(buildPreviewTitle(makeNode({ title: '  My Title  ', content: 'x' }))).toBe('My Title');
+    expect(
+      buildPreviewTitle(
+        buildNode({
+          title: '  My Title  ',
+          content: 'x'
+        })
+      )
+    ).toBe('My Title');
   });
 
   it('falls back to the first content line when no title', () => {
-    expect(buildPreviewTitle(makeNode({ title: null, content: 'First line\nSecond line' }))).toBe(
-      'First line'
-    );
+    expect(
+      buildPreviewTitle(
+        buildNode({
+          title: null,
+          content: 'First line\nSecond line'
+        })
+      )
+    ).toBe('First line');
   });
 
   it('is empty when there is no title and no content', () => {
-    expect(buildPreviewTitle(makeNode({ title: null, content: '' }))).toBe('');
+    expect(
+      buildPreviewTitle(
+        buildNode({
+          title: null,
+          content: ''
+        })
+      )
+    ).toBe('');
   });
 });
 
 describe('buildPreviewSnippet', () => {
   it('collapses whitespace of the full content when a title exists', () => {
-    const node = makeNode({ title: 'T', content: 'line one\n\n  line   two ' });
+    const node = buildNode({
+      title: 'T',
+      content: 'line one\n\n  line   two '
+    });
     expect(buildPreviewSnippet(node)).toBe('line one line two');
   });
 
   it('drops the first line (used as title) when the node has no title', () => {
-    const node = makeNode({ title: null, content: 'Title line\nreal body here' });
+    const node = buildNode({
+      title: null,
+      content: 'Title line\nreal body here'
+    });
     expect(buildPreviewSnippet(node)).toBe('real body here');
   });
 
   it('returns empty when a title-less node has only one line', () => {
-    expect(buildPreviewSnippet(makeNode({ title: null, content: 'only a title' }))).toBe('');
+    expect(
+      buildPreviewSnippet(
+        buildNode({
+          title: null,
+          content: 'only a title'
+        })
+      )
+    ).toBe('');
   });
 
   it('truncates long content with an ellipsis', () => {
     const long = 'a'.repeat(SNIPPET_MAX_LENGTH + 50);
-    const result = buildPreviewSnippet(makeNode({ title: 'T', content: long }));
+    const result = buildPreviewSnippet(
+      buildNode({
+        title: 'T',
+        content: long
+      })
+    );
     expect(result.endsWith('…')).toBe(true);
     expect(result.length).toBe(SNIPPET_MAX_LENGTH + 1);
   });
 
   it('is empty for empty content', () => {
-    expect(buildPreviewSnippet(makeNode({ title: 'T', content: '' }))).toBe('');
+    expect(
+      buildPreviewSnippet(
+        buildNode({
+          title: 'T',
+          content: ''
+        })
+      )
+    ).toBe('');
   });
 });
 
@@ -98,7 +127,11 @@ describe('nodeRefPreview controller', () => {
   });
 
   it('reveals a cached node after the delay', async () => {
-    const node = makeNode({ id: 'abc', title: 'Cached', content: 'Cached\nsnippet body' });
+    const node = buildNode({
+      id: 'abc',
+      title: 'Cached',
+      content: 'Cached\nsnippet body'
+    });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(node);
     const ensure = vi.spyOn(sharedNodeStore, 'ensureNode');
 
@@ -119,8 +152,16 @@ describe('nodeRefPreview controller', () => {
     // A daemon reconnect can leave a cached node's title/snippet stale (a
     // WatchNodes outage silently drops the update that would have kept it
     // current) — the preview must re-fetch, not just serve the cache hit.
-    const staleCached = makeNode({ id: 'abc', title: 'Stale', content: 'Stale\nold body' });
-    const refreshed = makeNode({ id: 'abc', title: 'Fresh', content: 'Fresh\nnew body' });
+    const staleCached = buildNode({
+      id: 'abc',
+      title: 'Stale',
+      content: 'Stale\nold body'
+    });
+    const refreshed = buildNode({
+      id: 'abc',
+      title: 'Fresh',
+      content: 'Fresh\nnew body'
+    });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(staleCached);
     vi.spyOn(sharedNodeStore, 'isPossiblyStale').mockReturnValue(true);
     const ensure = vi.spyOn(sharedNodeStore, 'ensureNode').mockResolvedValue(refreshed);
@@ -134,7 +175,11 @@ describe('nodeRefPreview controller', () => {
   });
 
   it('fetches an uncached node then reveals it', async () => {
-    const node = makeNode({ id: 'xyz', title: 'Fetched', content: 'Fetched\nfrom store' });
+    const node = buildNode({
+      id: 'xyz',
+      title: 'Fetched',
+      content: 'Fetched\nfrom store'
+    });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(undefined);
     vi.spyOn(sharedNodeStore, 'ensureNode').mockResolvedValue(node);
 
@@ -177,7 +222,13 @@ describe('nodeRefPreview controller', () => {
   it('does not reset the delay on repeated requests for the same reference', async () => {
     // Crossing nested spans re-fires requestPreview; the timer must keep counting
     // from the first request, not restart, or the card never appears.
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(makeNode({ id: 'abc', title: 'X' }));
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        content: 'Body content',
+        id: 'abc',
+        title: 'X'
+      })
+    );
     const a = anchor('nodespace://abc');
 
     nodeRefPreview.requestPreview(a);
@@ -189,7 +240,13 @@ describe('nodeRefPreview controller', () => {
   });
 
   it('links the anchor to the card via aria-describedby while shown, and clears it on hide', async () => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(makeNode({ id: 'abc', title: 'X' }));
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        content: 'Body content',
+        id: 'abc',
+        title: 'X'
+      })
+    );
     const a = anchor('nodespace://abc');
 
     nodeRefPreview.requestPreview(a);
@@ -201,7 +258,13 @@ describe('nodeRefPreview controller', () => {
   });
 
   it('moves aria-describedby off the old anchor when re-anchoring to the same node', async () => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(makeNode({ id: 'abc', title: 'X' }));
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        content: 'Body content',
+        id: 'abc',
+        title: 'X'
+      })
+    );
     const a = anchor('nodespace://abc');
     const b = anchor('nodespace://abc');
 
@@ -218,7 +281,11 @@ describe('nodeRefPreview controller', () => {
   });
 
   it('cancels a pending reveal when hidden before the delay elapses', async () => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(makeNode());
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        content: 'Body content'
+      })
+    );
     nodeRefPreview.requestPreview(anchor('nodespace://abc'));
     nodeRefPreview.hide();
     await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS);
@@ -238,7 +305,13 @@ describe('nodeRefPreview controller', () => {
     await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS); // fires reveal → awaits fetch
     // User moves away before the fetch settles.
     nodeRefPreview.hide();
-    resolveFetch(makeNode({ id: 'slow', title: 'Too late' }));
+    resolveFetch(
+      buildNode({
+        content: 'Body content',
+        id: 'slow',
+        title: 'Too late'
+      })
+    );
     await Promise.resolve();
     await Promise.resolve();
 

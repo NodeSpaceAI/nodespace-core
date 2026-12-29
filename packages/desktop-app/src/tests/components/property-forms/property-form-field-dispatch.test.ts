@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/svelte';
-import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
+
 import type { Node } from '$lib/types';
 
 import { mockTauriCore } from '../../helpers/mock-tauri-core';
@@ -30,29 +30,15 @@ import TaskSchemaForm from '$lib/components/property-forms/task-schema-form.svel
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { loadNodeRelationshipsView } from '$lib/services/relationship-viewer-service';
-import { buildNode, buildSchemaNode } from '../../helpers/builders';
-
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+import { buildNode, buildSchemaField, buildSchemaNode } from '../../helpers/builders';
 
 // One object field with a single string sub-field: enough to make an edit and
 // observe the whole rebuilt object being persisted.
-const ADDRESS_FIELD = field({
+const ADDRESS_FIELD = buildSchemaField({
   name: 'address',
   type: 'object',
-  fields: [field({ name: 'street', friendlyName: 'Street', type: 'text' })]
+  fields: [buildSchemaField({ name: 'street', friendlyName: 'Street', type: 'text' })]
 });
-
-function schemaWith(fields: SchemaField[], nodeType: string): SchemaNode {
-  return buildSchemaNode({
-    nodeType: 'schema' as const,
-    lifecycleStatus: 'active' as const,
-    id: `schema-${nodeType}`,
-    content: nodeType,
-    fields
-  });
-}
 
 function nodeWith(nodeType: string, properties: Record<string, unknown>): Node {
   return buildNode({
@@ -118,7 +104,17 @@ describe('GenericSchemaForm — nested values persist FLAT', () => {
 
   it('writes properties[<field>] and leaves other properties intact', async () => {
     render(GenericSchemaForm, {
-      props: { nodeId: 'node-1', schema: schemaWith([ADDRESS_FIELD], 'gadget'), autoOpen: true }
+      props: {
+        nodeId: 'node-1',
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: `schema-${'gadget'}`,
+          content: 'gadget',
+          fields: [ADDRESS_FIELD]
+        }),
+        autoOpen: true
+      }
     });
 
     await editStreetThroughModal();
@@ -133,7 +129,13 @@ describe('GenericSchemaForm — nested values persist FLAT', () => {
 describe('TaskSchemaForm — nested values persist FLAT', () => {
   beforeEach(() => {
     vi.spyOn(backendAdapter, 'getSchema').mockResolvedValue(
-      schemaWith([ADDRESS_FIELD], 'task') as never
+      buildSchemaNode({
+        nodeType: 'schema' as const,
+        lifecycleStatus: 'active' as const,
+        id: `schema-${'task'}`,
+        content: 'task',
+        fields: [ADDRESS_FIELD]
+      }) as never
     );
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(nodeWith('task', { estimate: 3 }));
   });
@@ -162,7 +164,17 @@ describe('GenericSchemaForm — existing nested values', () => {
 
   it('shows an existing nested value instead of an empty editor', async () => {
     render(GenericSchemaForm, {
-      props: { nodeId: 'node-1', schema: schemaWith([ADDRESS_FIELD], 'invoice'), autoOpen: true }
+      props: {
+        nodeId: 'node-1',
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: `schema-${'invoice'}`,
+          content: 'invoice',
+          fields: [ADDRESS_FIELD]
+        }),
+        autoOpen: true
+      }
     });
 
     await waitFor(() => expect(screen.getByText('2 fields')).toBeTruthy());
@@ -170,7 +182,17 @@ describe('GenericSchemaForm — existing nested values', () => {
 
   it('does not destroy sibling keys the user was never shown', async () => {
     render(GenericSchemaForm, {
-      props: { nodeId: 'node-1', schema: schemaWith([ADDRESS_FIELD], 'invoice'), autoOpen: true }
+      props: {
+        nodeId: 'node-1',
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: `schema-${'invoice'}`,
+          content: 'invoice',
+          fields: [ADDRESS_FIELD]
+        }),
+        autoOpen: true
+      }
     });
 
     await fireEvent.click(screen.getByText('2 fields'));
@@ -195,10 +217,13 @@ describe('GenericSchemaForm — boolean fields', () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith(
-          [field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })],
-          'invoice'
-        ),
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: `schema-${'invoice'}`,
+          content: 'invoice',
+          fields: [buildSchemaField({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })]
+        }),
         autoOpen: true
       }
     });
@@ -212,10 +237,13 @@ describe('GenericSchemaForm — boolean fields', () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith(
-          [field({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })],
-          'invoice'
-        ),
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: `schema-${'invoice'}`,
+          content: 'invoice',
+          fields: [buildSchemaField({ name: 'paid', friendlyName: 'Paid', type: 'boolean' })]
+        }),
         autoOpen: true
       }
     });

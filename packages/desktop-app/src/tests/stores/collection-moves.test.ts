@@ -19,7 +19,7 @@ import type { CollectionInfo } from '$lib/services/collection-service';
 import { buildNode } from '../helpers/builders';
 
 function collection(id: string, name: string, parentCollectionIds: string[] = []): CollectionInfo {
-  return buildNode({
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',

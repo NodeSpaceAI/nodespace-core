@@ -28,7 +28,7 @@ afterEach(() => {
 
 describe('DateNode Type Guard', () => {
   it('identifies date nodes correctly', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
@@ -64,7 +64,7 @@ describe('DateNode Type Guard', () => {
 
 describe('getDate', () => {
   it('extracts date from date node ID', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
@@ -76,7 +76,7 @@ describe('getDate', () => {
   });
 
   it('returns ID for leap year dates', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2024-02-29',
       nodeType: 'date',
       content: '',
@@ -90,7 +90,7 @@ describe('getDate', () => {
 
 describe('getDateObject', () => {
   it('converts date node to Date object', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2025-01-15',
       nodeType: 'date',
       content: '',
@@ -106,7 +106,7 @@ describe('getDateObject', () => {
   });
 
   it('handles edge case dates correctly', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2000-01-01',
       nodeType: 'date',
       content: '',
@@ -121,7 +121,7 @@ describe('getDateObject', () => {
   });
 
   it('handles leap year dates', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2024-02-29',
       nodeType: 'date',
       content: '',
@@ -136,7 +136,7 @@ describe('getDateObject', () => {
   });
 
   it('preserves timezone at midnight', () => {
-    const dateNode: DateNode = buildNode({
+    const dateNode: DateNode = buildNode<DateNode>({
       id: '2025-06-15',
       nodeType: 'date',
       content: '',

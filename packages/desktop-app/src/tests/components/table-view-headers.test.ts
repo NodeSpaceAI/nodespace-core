@@ -10,29 +10,13 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/svelte';
-import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import TableView from '$lib/components/query/table-view.svelte';
-import { buildSchemaNode } from '../helpers/builders';
-
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
-
-function schemaWith(fields: SchemaField[]): SchemaNode {
-  return buildSchemaNode({
-    nodeType: 'schema' as const,
-    lifecycleStatus: 'active' as const,
-    id: 'person',
-    content: 'Person',
-    isCore: true,
-    fields
-  });
-}
+import { buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 afterEach(() => {
   cleanup();
@@ -40,26 +24,33 @@ afterEach(() => {
 
 describe('TableView column headers', () => {
   it('reads friendlyName, not description, for the person schema (First name / Last name / Email)', () => {
-    const schema = schemaWith([
-      field({
-        name: 'first_name',
-        friendlyName: 'First name',
-        type: 'text',
-        description: 'First name; optional — a person may exist before a name is set'
-      }),
-      field({
-        name: 'last_name',
-        friendlyName: 'Last name',
-        type: 'text',
-        description: 'Last name; optional — a person may exist before a name is set'
-      }),
-      field({
-        name: 'email',
-        friendlyName: 'Email',
-        type: 'text',
-        description: 'Email address (optional)'
-      })
-    ]);
+    const schema = buildSchemaNode({
+      nodeType: 'schema' as const,
+      lifecycleStatus: 'active' as const,
+      id: 'person',
+      content: 'Person',
+      isCore: true,
+      fields: [
+        buildSchemaField({
+          name: 'first_name',
+          friendlyName: 'First name',
+          type: 'text',
+          description: 'First name; optional — a person may exist before a name is set'
+        }),
+        buildSchemaField({
+          name: 'last_name',
+          friendlyName: 'Last name',
+          type: 'text',
+          description: 'Last name; optional — a person may exist before a name is set'
+        }),
+        buildSchemaField({
+          name: 'email',
+          friendlyName: 'Email',
+          type: 'text',
+          description: 'Email address (optional)'
+        })
+      ]
+    });
 
     const { getByText, queryByText } = render(TableView, {
       props: { nodeIds: [], schema, fieldSchemaMap: new Map(), onRowClick: vi.fn() }
@@ -74,20 +65,27 @@ describe('TableView column headers', () => {
   });
 
   it('reads friendlyName for task-shaped fields unchanged from their prior label text', () => {
-    const schema = schemaWith([
-      field({
-        name: 'status',
-        friendlyName: 'Status',
-        type: 'enum',
-        description: 'Current workflow state of the task: open, in_progress, done, or cancelled.'
-      }),
-      field({
-        name: 'due_date',
-        friendlyName: 'Due date',
-        type: 'date',
-        description: 'Date by which the task should be completed.'
-      })
-    ]);
+    const schema = buildSchemaNode({
+      nodeType: 'schema' as const,
+      lifecycleStatus: 'active' as const,
+      id: 'person',
+      content: 'Person',
+      isCore: true,
+      fields: [
+        buildSchemaField({
+          name: 'status',
+          friendlyName: 'Status',
+          type: 'enum',
+          description: 'Current workflow state of the task: open, in_progress, done, or cancelled.'
+        }),
+        buildSchemaField({
+          name: 'due_date',
+          friendlyName: 'Due date',
+          type: 'date',
+          description: 'Date by which the task should be completed.'
+        })
+      ]
+    });
 
     const { getByText } = render(TableView, {
       props: { nodeIds: [], schema, fieldSchemaMap: new Map(), onRowClick: vi.fn() }

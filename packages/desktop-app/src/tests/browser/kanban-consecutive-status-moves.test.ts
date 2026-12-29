@@ -67,7 +67,7 @@ function task(id: string, status: string, title: string, version = 1): Node {
     version,
     properties: { status },
     status
-  }) as unknown as Node;
+  });
 }
 
 function seed(node: Node): void {

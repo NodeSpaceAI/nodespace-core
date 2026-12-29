@@ -197,7 +197,7 @@ describe('SharedNodeStore', () => {
         skip
       );
 
-      const node = store.getNode(aiChatNode.id) as unknown as Node;
+      const node = store.getNode(aiChatNode.id)!;
       expect(node.properties['x']).toBe('keep');
       expect(node.properties.provider).toBe('native');
     });
@@ -2421,14 +2421,6 @@ describe('SharedNodeStore', () => {
   });
 
   describe('ensureNode in-flight de-duplication', () => {
-    const makeNode = (id: string): Node =>
-      buildNode({
-        id,
-        content: `content-${id}`,
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString()
-      });
-
     it('issues a single backend fetch for concurrent ensureNode calls on the same id', async () => {
       let resolveGet: (n: Node | null) => void = () => {};
       const getPromise = new Promise<Node | null>((r) => (resolveGet = r));
@@ -2439,7 +2431,14 @@ describe('SharedNodeStore', () => {
       const p2 = store.ensureNode('n1');
       const p3 = store.ensureNode('n1');
 
-      resolveGet(makeNode('n1'));
+      resolveGet(
+        buildNode({
+          id: 'n1',
+          content: `content-${'n1'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      );
       const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
 
       expect(spy).toHaveBeenCalledTimes(1); // one fetch, not three
@@ -2449,7 +2448,14 @@ describe('SharedNodeStore', () => {
     });
 
     it('fetches again only on a later cache miss (in-flight entry cleared once settled)', async () => {
-      const spy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('n2'));
+      const spy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: 'n2',
+          content: `content-${'n2'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      );
 
       await store.ensureNode('n2'); // fetch → caches n2
       await store.ensureNode('n2'); // cache hit → no fetch
@@ -2462,7 +2468,14 @@ describe('SharedNodeStore', () => {
       const spy = vi
         .spyOn(backendAdapter, 'getNode')
         .mockRejectedValueOnce(new Error('boom'))
-        .mockResolvedValueOnce(makeNode('n3'));
+        .mockResolvedValueOnce(
+          buildNode({
+            id: 'n3',
+            content: `content-${'n3'}`,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        );
 
       await expect(store.ensureNode('n3')).rejects.toThrow('boom');
       // The in-flight entry was cleared on rejection, so a retry issues a fresh fetch.

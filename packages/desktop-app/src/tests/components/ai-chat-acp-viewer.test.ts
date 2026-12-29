@@ -39,7 +39,7 @@ function seedChat(
       agent: 'claude-code',
       sessionStatus,
       ...(sessionId ? { sessionId } : {})
-    }) as unknown as Node,
+    }),
     databaseSource
   );
 }
@@ -572,20 +572,20 @@ describe('AiChatAcpNodeViewer', () => {
 
   describe('the project a chat runs in', () => {
     const PROJECTS = [
-      {
+      buildNode({
         id: 'p-core',
         nodeType: 'software-project',
         content: 'Core',
         title: 'Core',
         checkoutPath: '/src/core'
-      },
-      { id: 'p-new', nodeType: 'software-project', content: 'New', title: 'New' }
+      }),
+      buildNode({ id: 'p-new', nodeType: 'software-project', content: 'New', title: 'New' })
     ];
 
     /** A chat with no project and no session yet, as a fresh one is. */
     function freshChat(): FixtureAcpSession {
       seedChat('active', null);
-      vi.spyOn(backendAdapter, 'queryNodes').mockResolvedValue(PROJECTS as unknown as Node[]);
+      vi.spyOn(backendAdapter, 'queryNodes').mockResolvedValue(PROJECTS);
       const session = new FixtureAcpSession();
       session.running = false;
       session.project = null;

@@ -12,15 +12,6 @@ import { conflictNotifications } from '../../lib/stores/conflict-notifications.s
 import type { Node } from '../../lib/types';
 import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, content: string, version = 1): Node =>
-  buildNode({
-    id,
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version
-  });
-
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
@@ -42,7 +33,12 @@ describe('Node content persistence regression', () => {
 
   it('write → flush → read-back: content written via updateNode reaches the backend', async () => {
     const nodeId = 'persist-regression-1';
-    const initialNode = makeNode(nodeId, 'Original content', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'Original content',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
     const updatedContent = 'Edited content that must persist';
 
     // Simulate the backend storing the update and returning an incremented version
@@ -75,7 +71,12 @@ describe('Node content persistence regression', () => {
 
   it('write → flush → read-back: content persists across multiple sequential edits', async () => {
     const nodeId = 'persist-regression-2';
-    const initialNode = makeNode(nodeId, 'Start', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'Start',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
 
     let callCount = 0;
     const updateSpy = vi
@@ -113,7 +114,12 @@ describe('Node content persistence regression', () => {
 
   it('write → flush: a new node created via setNode is persisted via createNode', async () => {
     const nodeId = 'persist-regression-3';
-    const newNode = makeNode(nodeId, 'Brand new node content', 1);
+    const newNode = buildNode({
+      id: nodeId,
+      content: 'Brand new node content',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
 
     // createNode returns the node ID and its placement, not a Node object
     const createSpy = vi
@@ -133,7 +139,12 @@ describe('Node content persistence regression', () => {
 
   it('write failure surfaces a write-failure conflict notification', async () => {
     const nodeId = 'persist-regression-4';
-    const initialNode = makeNode(nodeId, 'Content', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'Content',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
 
     vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
       new Error('Network error: daemon unreachable')
@@ -169,7 +180,12 @@ describe('Node content persistence regression', () => {
     // (content + unchanged nodeType together) — the other tests in this file
     // send `{ content }` alone, which never exercised this path.
     const nodeId = 'persist-regression-nodetype-bundle';
-    const initialNode = makeNode(nodeId, '', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: '',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
 
     let updateCallCount = 0;
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async (_id, _v, node) => {
@@ -219,7 +235,12 @@ describe('Node content persistence regression', () => {
 
   it('database broadcast does not clobber an actively-edited node', async () => {
     const nodeId = 'persist-regression-5';
-    const initialNode = makeNode(nodeId, 'Server state', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: 'Server state',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
     const userTyped = 'User is typing this right now';
 
     vi.spyOn(backendAdapter, 'updateNode').mockResolvedValue({
@@ -234,7 +255,12 @@ describe('Node content persistence regression', () => {
     store.updateNode(nodeId, { content: userTyped }, viewerSource);
 
     // Daemon echoes back an older server snapshot while the user is still typing
-    const olderServerSnapshot = makeNode(nodeId, 'Older server snapshot', 1);
+    const olderServerSnapshot = buildNode({
+      id: nodeId,
+      content: 'Older server snapshot',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
     store.setNode(olderServerSnapshot, dbSource);
 
     // The in-memory store must still hold the user's latest content
@@ -255,7 +281,12 @@ describe('Node content persistence regression', () => {
     // so without syncing the full response back, they stayed undefined
     // forever even though the write succeeded server-side.
     const nodeId = 'persist-regression-properties-flatten';
-    const initialNode = makeNode(nodeId, '', 1);
+    const initialNode = buildNode({
+      id: nodeId,
+      content: '',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z'
+    });
     // Mark the node persisted so updateNode() takes the UPDATE path (not
     // CREATE) — setNode() only marks a node persisted for a database-sourced
     // load when the store has already seen it once (see setNode's
@@ -264,16 +295,18 @@ describe('Node content persistence regression', () => {
     store.setNode(initialNode, dbSource);
     store.setNode(initialNode, dbSource);
 
-    vi.spyOn(backendAdapter, 'updateNode').mockResolvedValueOnce({
-      ...initialNode,
-      version: 2,
-      properties: { provider: 'native', model: 'gemma-4-e4b-q4km' },
-      // Simulates node_to_typed_value's flattening: promoted to top-level,
-      // as the backend does for ai-chat's provider/model, task's
-      // status/priority, etc.
-      provider: 'native',
-      model: 'gemma-4-e4b-q4km'
-    } as unknown as Node);
+    vi.spyOn(backendAdapter, 'updateNode').mockResolvedValueOnce(
+      buildNode({
+        ...initialNode,
+        version: 2,
+        properties: { provider: 'native', model: 'gemma-4-e4b-q4km' },
+        // Simulates node_to_typed_value's flattening: promoted to top-level,
+        // as the backend does for ai-chat's provider/model, task's
+        // status/priority, etc.
+        provider: 'native',
+        model: 'gemma-4-e4b-q4km'
+      })
+    );
 
     store.updateNode(
       nodeId,

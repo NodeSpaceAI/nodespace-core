@@ -46,17 +46,6 @@ type TaskLikeNode = Node & {
   priority?: string;
 };
 
-const makeTaskNode = (id: string, status: string, priority: string, version = 1): TaskLikeNode =>
-  buildTaskNode({
-    id,
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    status,
-    priority
-  }) as unknown as TaskLikeNode;
-
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
@@ -83,7 +72,16 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
       '(status)',
     async () => {
       const nodeId = 'samefield-clobber-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       const coord = SimplePersistenceCoordinator.getInstance();
 
@@ -163,7 +161,16 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
       'normal eventual consistency, and is genuinely self-correcting)',
     async () => {
       const nodeId = 'samefield-clobber-2';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       let updateCallCount = 0;
       vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
@@ -226,7 +233,16 @@ describe('updateTaskNode success-path clobber — same-field concurrent-write re
       'field is actually racing (field-scoping is preserved)',
     async () => {
       const nodeId = 'samefield-clobber-3';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       let updateCallCount = 0;
       vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(

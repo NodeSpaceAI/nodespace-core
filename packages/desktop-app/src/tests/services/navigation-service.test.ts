@@ -757,16 +757,6 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
 describe('NavigationService - Entity node navigation', () => {
   let navService: ReturnType<typeof getNavigationService>;
 
-  function makeNode(id: string, nodeType: string, content: string = ''): Node {
-    return buildNode({
-      id,
-      nodeType,
-      content,
-      createdAt: Date.now().toString(),
-      modifiedAt: Date.now().toString()
-    });
-  }
-
   beforeEach(() => {
     resetTabState();
     structureTree.clear();
@@ -775,8 +765,20 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('task node nested under date node opens as task (not parent date)', async () => {
     // Setup: date node -> task node (task has its own viewer)
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const taskNode = makeNode('task-under-date', 'task', 'Buy groceries');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const taskNode = buildNode({
+      id: 'task-under-date',
+      nodeType: 'task',
+      content: 'Buy groceries',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test' }, true);
@@ -797,8 +799,20 @@ describe('NavigationService - Entity node navigation', () => {
   });
 
   it('task node nested under date opens correctly in other pane', async () => {
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const taskNode = makeNode('task-other-pane', 'task', 'Write report');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const taskNode = buildNode({
+      id: 'task-other-pane',
+      nodeType: 'task',
+      content: 'Write report',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test' }, true);
@@ -819,8 +833,20 @@ describe('NavigationService - Entity node navigation', () => {
   it('project node under date opens as project (not parent date)', async () => {
     // `project` is a core type with no registered viewer or node component — it renders as
     // a read-only entity row, so it must open directly rather than resolving to its parent.
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const projectNode = makeNode('project-under-date', 'project', 'Website redesign');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const projectNode = buildNode({
+      id: 'project-under-date',
+      nodeType: 'project',
+      content: 'Website redesign',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(projectNode, { type: 'database', reason: 'test' }, true);
@@ -837,8 +863,19 @@ describe('NavigationService - Entity node navigation', () => {
   });
 
   it('primitive text node under date still resolves to date ancestor', async () => {
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const textNode = makeNode('text-child', 'text', 'Some note text');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const textNode = buildNode({
+      id: 'text-child',
+      content: 'Some note text',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test' }, true);
@@ -857,8 +894,19 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('date node nested under another node still opens as date', async () => {
     // date nodes have their own viewer, so they should not walk up
-    const parentText = makeNode('parent-text', 'text', 'Parent');
-    const dateNode = makeNode('2025-07-01', 'date', '2025-07-01');
+    const parentText = buildNode({
+      id: 'parent-text',
+      content: 'Parent',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const dateNode = buildNode({
+      id: '2025-07-01',
+      nodeType: 'date',
+      content: '2025-07-01',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(parentText, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
@@ -876,9 +924,26 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('deeply nested primitive walks up to nearest viewer-owning ancestor', async () => {
     // Structure: date -> text -> header (both text and header are primitives)
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const textNode = makeNode('mid-text', 'text', 'Middle text');
-    const headerNode = makeNode('deep-header', 'header', '# Title');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const textNode = buildNode({
+      id: 'mid-text',
+      content: 'Middle text',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const headerNode = buildNode({
+      id: 'deep-header',
+      nodeType: 'header',
+      content: '# Title',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test' }, true);

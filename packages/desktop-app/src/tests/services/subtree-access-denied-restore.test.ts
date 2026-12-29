@@ -16,7 +16,6 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { getSubtreeAccessDeniedState } from '../../lib/services/subtree-access-denied.svelte';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
 import { buildNode } from '../helpers/builders';
 
@@ -24,18 +23,6 @@ const NODE_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 
 const dbSource = { type: 'database' as const, reason: 'test-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'test-viewer' };
-
-const makeNode = (overrides: Partial<Node> = {}): Node =>
-  buildNode({
-    id: NODE_ID,
-    nodeType: 'text',
-    content: 'about to be deleted',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version: 4,
-    properties: {},
-    ...overrides
-  });
 
 const makeRefusalError = (inaccessibleCount: number) => ({
   message: `Delete refused: subtree contains ${inaccessibleCount} node(s) not accessible to the current actor`,
@@ -50,7 +37,11 @@ const makeRefusalError = (inaccessibleCount: number) => ({
  * so this runs twice (mirrors the OCC regression test's seeding).
  */
 function seedPersistedNode(store: SharedNodeStore): void {
-  const node = makeNode();
+  const node = buildNode({
+    id: NODE_ID,
+    content: 'about to be deleted',
+    version: 4
+  });
   store.setNode(node, dbSource);
   store.setNode(node, dbSource);
 }

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/svelte';
-import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
+import type { SchemaNode } from '$lib/types/schema-node';
 import type { Node } from '$lib/types';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
@@ -21,11 +21,7 @@ import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createInstancePlaceholder } from '$lib/services/schema-authoring';
-import { buildNode, buildSchemaNode } from '../helpers/builders';
-
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 const schema: SchemaNode = buildSchemaNode({
   nodeType: 'schema' as const,
@@ -33,8 +29,13 @@ const schema: SchemaNode = buildSchemaNode({
   id: 'widget',
   content: 'Widget',
   fields: [
-    field({ name: 'description', friendlyName: 'Description', type: 'text', required: true }),
-    field({ name: 'notes', friendlyName: 'Notes', type: 'text' })
+    buildSchemaField({
+      name: 'description',
+      friendlyName: 'Description',
+      type: 'text',
+      required: true
+    }),
+    buildSchemaField({ name: 'notes', friendlyName: 'Notes', type: 'text' })
   ]
 });
 

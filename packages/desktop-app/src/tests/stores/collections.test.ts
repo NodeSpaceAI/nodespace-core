@@ -34,7 +34,7 @@ function createTestCollectionInfo(
   item: Omit<CollectionItem, 'nodeType'> & { nodeType?: string },
   parentId?: string
 ): CollectionInfo {
-  return buildNode({
+  return buildNode<CollectionInfo>({
     id: item.id,
     content: item.name,
     memberCount: item.memberCount,

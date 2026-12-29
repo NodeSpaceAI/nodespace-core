@@ -20,7 +20,7 @@ import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
-import type { Node } from '$lib/types/node';
+
 import { buildChatNode, buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'chat-with-message-children';
@@ -32,7 +32,7 @@ function seedChat(turnStatus: 'idle' | 'processing' = 'idle'): void {
       id: CHAT_ID,
       model: 'test-model',
       turnStatus
-    }) as unknown as Node,
+    }),
     databaseSource
   );
 }

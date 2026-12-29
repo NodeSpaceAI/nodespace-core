@@ -82,7 +82,7 @@ function schema(): SchemaNode {
 
 /** A query node as the backend returns it: typed top-level fields. */
 function materializedQueryNode(id: string): QueryNode & Node {
-  return buildNode({
+  return buildNode<QueryNode & Node>({
     id,
     nodeType: 'query',
     content: 'Untitled Query',

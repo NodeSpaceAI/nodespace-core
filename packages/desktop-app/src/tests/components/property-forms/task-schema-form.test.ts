@@ -169,7 +169,7 @@ function issueNode(overrides: Record<string, unknown> = {}): Node {
     properties: {},
     status: 'open',
     ...overrides
-  }) as unknown as Node;
+  });
 }
 
 function taskNode(overrides: Record<string, unknown> = {}): Node {
@@ -183,7 +183,7 @@ function taskNode(overrides: Record<string, unknown> = {}): Node {
     properties: {},
     status: 'open',
     ...overrides
-  }) as unknown as Node;
+  });
 }
 
 /**

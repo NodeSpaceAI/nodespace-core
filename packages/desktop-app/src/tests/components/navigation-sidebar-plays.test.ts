@@ -50,20 +50,19 @@ import { playsData } from '$lib/stores/plays.svelte';
 import { labsFlags } from '$lib/stores/labs-flags.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
-import type { Node } from '$lib/types';
+
+import { buildNode } from '../helpers/builders';
 
 function play(id: string, content: string, fields: Record<string, unknown> = {}) {
-  return {
+  return buildNode({
     id,
     nodeType: 'play',
     content,
-    properties: {},
-    version: 1,
     isSeeded: false,
     rules: [],
     enabled: true,
     ...fields
-  };
+  });
 }
 
 function setLayout(sidebarCollapsed: boolean, playsExpanded = true) {
@@ -79,9 +78,9 @@ function rows(container: HTMLElement): Array<[string, string]> {
 }
 
 function row(container: HTMLElement, title: string): HTMLElement {
-  const found = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="play-item"]')).find(
-    (el) => el.querySelector('.play-name')?.textContent?.trim() === title
-  );
+  const found = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-testid="play-item"]')
+  ).find((el) => el.querySelector('.play-name')?.textContent?.trim() === title);
   if (!found) throw new Error(`No play row titled "${title}"`);
   return found;
 }
@@ -213,7 +212,9 @@ describe('NavigationSidebar — Plays section', () => {
       ])
     );
     expect(row(container, 'A').querySelector('.play-state')?.getAttribute('data-state')).toBe('on');
-    expect(row(container, 'B').querySelector('.play-state')?.getAttribute('data-state')).toBe('off');
+    expect(row(container, 'B').querySelector('.play-state')?.getAttribute('data-state')).toBe(
+      'off'
+    );
     expect(row(container, 'C').querySelector('.play-state')?.getAttribute('data-state')).toBe(
       'suspended'
     );
@@ -241,7 +242,7 @@ describe('NavigationSidebar — Plays section', () => {
     await waitFor(() => expect(rows(container)).toEqual([['Task status', 'On']]));
 
     // The viewer writes through the node store.
-    sharedNodeStore.setNode(play('p', 'Task status', { enabled: false }) as unknown as Node, {
+    sharedNodeStore.setNode(play('p', 'Task status', { enabled: false }), {
       type: 'database',
       reason: 'test'
     });

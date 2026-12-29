@@ -13,18 +13,8 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS, CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
 import { buildNode } from '../helpers/builders';
-
-const makeNode = (id: string, content: string, version = 1): Node =>
-  buildNode({
-    id,
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version
-  });
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -66,7 +56,15 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
       'conflict falls back to resyncNodeFromServer with a second write queued',
     async () => {
       const nodeId = 'queued-write-1';
-      store.setNode(makeNode(nodeId, 'seed', 1), dbSource);
+      store.setNode(
+        buildNode({
+          id: nodeId,
+          content: 'seed',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z'
+        }),
+        dbSource
+      );
 
       const coord = SimplePersistenceCoordinator.getInstance();
 
@@ -94,9 +92,15 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
       // The fetch resync performs after A's OCC failure — reflects server
       // state from BEFORE B was ever attempted (the server has no idea B
       // exists yet).
-      const getNodeSpy = vi
-        .spyOn(backendAdapter, 'getNode')
-        .mockResolvedValue(makeNode(nodeId, 'server-state-before-B', 2));
+      const getNodeSpy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: nodeId,
+          content: 'server-state-before-B',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          version: 2
+        })
+      );
 
       // Write A: content-only change -> debounced.
       store.updateNode(nodeId, { content: 'A-edit' }, viewerSource);
@@ -147,13 +151,29 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
       'else queued (no false-positive skip — regression check for the isolated-failure false positive)',
     async () => {
       const nodeId = 'isolated-failure-1';
-      store.setNode(makeNode(nodeId, 'seed', 1), dbSource);
+      store.setNode(
+        buildNode({
+          id: nodeId,
+          content: 'seed',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z'
+        }),
+        dbSource
+      );
 
       vi.spyOn(backendAdapter, 'updateNode').mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 300));
         throw makeVersionConflictErrorNoCurrentNode(nodeId);
       });
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode(nodeId, 'server-fresh', 5));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: nodeId,
+          content: 'server-fresh',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          version: 5
+        })
+      );
 
       store.updateNode(nodeId, { content: 'A-edit-isolated' }, viewerSource);
 

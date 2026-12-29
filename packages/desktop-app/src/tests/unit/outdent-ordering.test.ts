@@ -19,7 +19,6 @@ import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
-import type { Node } from '$lib/types';
 import { buildNode } from '../helpers/builders';
 
 // vi.hoisted() runs before vi.mock hoisting — safe to reference in factory
@@ -80,15 +79,6 @@ vi.mock('$lib/stores/reactive-structure-tree.svelte', () => ({
   }
 }));
 
-function makeNode(id: string): Node {
-  return buildNode({
-    id,
-    content: `Content ${id}`,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString()
-  });
-}
-
 describe('C3a — outdentNode emits no fractional order values', () => {
   let service: ReactiveNodeService;
   let events: NodeManagerEvents;
@@ -130,7 +120,12 @@ describe('C3a — outdentNode emits no fractional order values', () => {
   });
 
   function addPersistedNode(id: string) {
-    const node = makeNode(id);
+    const node = buildNode({
+      id,
+      content: `Content ${id}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     // source.type === 'database' triggers shouldMarkAsPersisted=true in determinePersistenceBehavior
     sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
     return node;
@@ -164,7 +159,12 @@ describe('C3a — outdentNode emits no fractional order values', () => {
     // Use viewer source so the node is NOT added to persistedNodeIds.
     // source.type === 'viewer' → determinePersistenceBehavior returns shouldMarkAsPersisted: false,
     // so isNodePersisted('child') is false and the CREATE-cancel branch executes.
-    const child = makeNode('child');
+    const child = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(child, { type: 'viewer', viewerId: 'test-viewer' });
 
     await service.outdentNode('child');
@@ -231,7 +231,12 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
   });
 
   function addPersistedNode(id: string) {
-    const node = makeNode(id);
+    const node = buildNode({
+      id,
+      content: `Content ${id}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
     return node;
   }
@@ -256,7 +261,12 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
     // setNode schedules a DEBOUNCED create and leaves the node "pending" in
     // PersistenceCoordinator, and the node keeps focus — matching a
     // just-created node inside the 500ms persistence debounce window.
-    const child = makeNode('child');
+    const child = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(child, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
 
@@ -303,7 +313,12 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
     addPersistedNode('parent');
     // 'sibling' is the indent target's previous sibling — indentNode moves the
     // new node under it, so it must be able to have children.
-    const sibling = makeNode('sibling');
+    const sibling = buildNode({
+      id: 'sibling',
+      content: `Content ${'sibling'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(sibling, { type: 'database', reason: 'test' });
 
     vi.mocked(structureTree.getParent).mockImplementation((nodeId: string) => {
@@ -318,7 +333,12 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
       return child ? [sibling, child] : [sibling];
     });
 
-    const child = makeNode('child');
+    const child = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(child, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
 
@@ -355,7 +375,12 @@ describe('Outdenting/indenting an unpersisted, actively-edited node does not dro
       return [];
     });
 
-    const child = makeNode('child');
+    const child = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(child, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
 
@@ -399,7 +424,12 @@ describe('setNode: a re-triggered write to a focused/pending node must use a vie
   });
 
   it("a `database`-sourced re-trigger on a focused, pending, unpersisted node is taken as the daemon's and marks it persisted (the defect a `viewer` source avoids)", () => {
-    const node = makeNode('child');
+    const node = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(node, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
     expect(sharedNodeStore.hasPendingSave('child')).toBe(true);
@@ -418,7 +448,12 @@ describe('setNode: a re-triggered write to a focused/pending node must use a vie
   });
 
   it('a `viewer`-sourced re-trigger on a focused, pending, unpersisted node is always applied and never marks it persisted', () => {
-    const node = makeNode('child');
+    const node = buildNode({
+      id: 'child',
+      content: `Content ${'child'}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    });
     sharedNodeStore.setNode(node, { type: 'viewer', viewerId: 'test-viewer' });
     focusManager.focusNode('child', 'default');
     expect(sharedNodeStore.hasPendingSave('child')).toBe(true);

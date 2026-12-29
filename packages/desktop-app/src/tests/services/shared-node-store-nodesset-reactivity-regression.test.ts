@@ -42,16 +42,6 @@ import { buildNode, buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & { status: string };
 
-const makeTaskNode = (id: string, status: string, version = 1): TaskLikeNode =>
-  buildTaskNode({
-    id,
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    status
-  }) as unknown as TaskLikeNode;
-
 const viewerSource = { type: 'viewer' as const, viewerId: 'kanban-view' };
 
 describe('SharedNodeStore.nodesSet() — reference-identity reactivity regression', () => {
@@ -80,7 +70,15 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
     // localNode)`), so asserting on its outcome proves the fix without
     // reaching into store internals.
     const nodeId = 'reactivity-1';
-    store.setNode(makeTaskNode(nodeId, 'open', 1), { type: 'database', reason: 'seed' });
+    store.setNode(
+      buildTaskNode({
+        id: nodeId,
+        content: '- [ ] seed task',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        modifiedAt: '2024-01-01T00:00:00.000Z'
+      }) as unknown as TaskLikeNode,
+      { type: 'database', reason: 'seed' }
+    );
 
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
       async (id: string, version: number, update: TaskNodeUpdate) => {

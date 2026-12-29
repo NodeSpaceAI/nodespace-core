@@ -36,18 +36,6 @@ describe('SharedNodeStore - reconnect staleness', () => {
 
   const databaseSource: UpdateSource = { type: 'database', reason: 'ensure-node' };
 
-  // `content` stands in for what the node holds: the tests assert which copy of
-  // the chat the store ends up with after a reconnect.
-  const makeChatNode = (id: string, content: string, version = 1): Node =>
-    buildNode({
-      id,
-      nodeType: 'ai-chat-native',
-      content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version
-    });
-
   beforeEach(() => {
     SharedNodeStore.resetInstance();
     store = SharedNodeStore.getInstance();
@@ -60,7 +48,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
   });
 
   it('a node fetched before any reconnect is not possibly-stale', () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
     expect(store.isPossiblyStale('chat-1')).toBe(false);
   });
 
@@ -70,7 +67,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
   });
 
   it('marks an already-cached node possibly-stale on reconnect, without evicting it', () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
 
     store.markPossiblyStaleAfterReconnect();
 
@@ -82,7 +88,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
 
   it('a node cached AFTER the reconnect is not retroactively marked stale', () => {
     store.markPossiblyStaleAfterReconnect();
-    store.setNode(makeChatNode('chat-2', 'later'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-2',
+        nodeType: 'ai-chat-native',
+        content: 'later',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
 
     expect(store.isPossiblyStale('chat-2')).toBe(false);
   });
@@ -92,7 +107,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
       'refreshed content (the reconnect-then-navigate-back repro)',
     async () => {
       // Before the outage: the conversation is cached with its full history.
-      store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'chat-1',
+          nodeType: 'ai-chat-native',
+          content: 'cached',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       expect(store.getNode('chat-1')?.content).toBe('cached');
 
       // Outage + reconnect: WatchNodes dropped whatever happened while it was
@@ -103,7 +127,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
 
       // Backend is asked again — DB content was intact all along; this was
       // never a persistence bug.
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeChatNode('chat-1', 'refreshed', 2));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: 'chat-1',
+          nodeType: 'ai-chat-native',
+          content: 'refreshed',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        })
+      );
 
       const result = await store.ensureNode('chat-1');
 
@@ -115,7 +148,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
   );
 
   it('ensureNode does not re-fetch a cached node that is not possibly-stale', async () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
     vi.spyOn(backendAdapter, 'getNode');
 
     const result = await store.ensureNode('chat-1');
@@ -125,7 +167,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
   });
 
   it('a failed re-confirm leaves the node possibly-stale for the next attempt, without throwing away the cached copy', async () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
     store.markPossiblyStaleAfterReconnect();
 
     vi.spyOn(backendAdapter, 'getNode').mockRejectedValue(new Error('daemon still unreachable'));
@@ -138,7 +189,16 @@ describe('SharedNodeStore - reconnect staleness', () => {
   });
 
   it('concurrent ensureNode calls for the same possibly-stale node de-dupe to one fetch', async () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
     store.markPossiblyStaleAfterReconnect();
 
     let resolveGetNode: (node: Node) => void = () => {};
@@ -150,17 +210,44 @@ describe('SharedNodeStore - reconnect staleness', () => {
     const first = store.ensureNode('chat-1');
     const second = store.ensureNode('chat-1');
 
-    resolveGetNode(makeChatNode('chat-1', 'refreshed', 2));
+    resolveGetNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'refreshed',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString(),
+        version: 2
+      })
+    );
     await Promise.all([first, second]);
 
     expect(backendAdapter.getNode).toHaveBeenCalledTimes(1);
   });
 
   it('a second reconnect after a successful refresh flags the node stale again', async () => {
-    store.setNode(makeChatNode('chat-1', 'cached'), databaseSource);
+    store.setNode(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'cached',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      databaseSource
+    );
 
     store.markPossiblyStaleAfterReconnect();
-    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeChatNode('chat-1', 'refreshed', 2));
+    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+      buildNode({
+        id: 'chat-1',
+        nodeType: 'ai-chat-native',
+        content: 'refreshed',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString(),
+        version: 2
+      })
+    );
     await store.ensureNode('chat-1');
     expect(store.isPossiblyStale('chat-1')).toBe(false);
 

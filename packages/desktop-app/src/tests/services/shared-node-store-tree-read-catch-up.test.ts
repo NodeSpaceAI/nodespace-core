@@ -14,15 +14,6 @@ import { resetEventCatchUp, stampChange } from '../../lib/services/event-catch-u
 import type { ChildTreeNode, Node, NodeWithChildren } from '../../lib/types';
 import { buildNode } from '../helpers/builders';
 
-const makeNode = (id: string, version = 1, content = `content-${id}`): Node =>
-  buildNode({
-    id,
-    content,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version
-  });
-
 const child = (node: Node, siblingOrder: number, children: ChildTreeNode[] = []) =>
   ({ ...node, siblingOrder, children }) as ChildTreeNode;
 
@@ -53,9 +44,11 @@ describe('SharedNodeStore tree read', () => {
   it('removes parent links under the node read that the database no longer has', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
     getTree.mockResolvedValueOnce(
-      tree(makeNode('page'), [
-        child(makeNode('a'), 1, [child(makeNode('a1'), 1)]),
-        child(makeNode('b'), 2)
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1, [
+          child(buildNode({ id: 'a1', content: `content-${'a1'}` }), 1)
+        ]),
+        child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
       ])
     );
     await store.loadChildrenTree('page');
@@ -63,7 +56,11 @@ describe('SharedNodeStore tree read', () => {
     expect(structureTree.getChildren('a')).toEqual(['a1']);
 
     // Another writer deleted b and moved a1 away; this window missed the events.
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     expect(structureTree.getChildren('page')).toEqual(['a']);
@@ -74,7 +71,11 @@ describe('SharedNodeStore tree read', () => {
 
   it('keeps a child the daemon has not created yet', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValue(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    getTree.mockResolvedValue(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     // A child created in this window whose create has not gone out yet.
@@ -86,7 +87,10 @@ describe('SharedNodeStore tree read', () => {
 
   it('does not restore a parent link an event removed while the read was in flight', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    const before = tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+      child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+      child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+    ]);
     getTree.mockResolvedValueOnce(before);
     await store.loadChildrenTree('page');
 
@@ -107,12 +111,24 @@ describe('SharedNodeStore tree read', () => {
 
   it('does not overwrite a node with an older version', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('a', 1, 'old'), 1)]));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: 'old' }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     // An event brought a newer a before an older read resolved.
-    store.setNode(makeNode('a', 3, 'new'), { type: 'database', reason: 'domain-event' }, true);
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('a', 2, 'older'), 1)]));
+    store.setNode(
+      buildNode({ id: 'a', content: 'new', version: 3 }),
+      { type: 'database', reason: 'domain-event' },
+      true
+    );
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: 'older', version: 2 }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     expect(store.getNode('a')?.content).toBe('new');
@@ -121,10 +137,12 @@ describe('SharedNodeStore tree read', () => {
 
   it('takes a newer version of the page node itself', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValueOnce(tree(makeNode('page', 1, 'title'), []));
+    getTree.mockResolvedValueOnce(tree(buildNode({ id: 'page', content: 'title' }), []));
     await store.loadChildrenTree('page');
 
-    getTree.mockResolvedValueOnce(tree(makeNode('page', 2, 'renamed'), []));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: 'renamed', version: 2 }), [])
+    );
     await store.loadChildrenTree('page');
 
     expect(store.getNode('page')?.content).toBe('renamed');
@@ -132,7 +150,7 @@ describe('SharedNodeStore tree read', () => {
 
   it('re-reads the page backlinks', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValue(tree(makeNode('page'), []));
+    getTree.mockResolvedValue(tree(buildNode({ id: 'page', content: `content-${'page'}` }), []));
     await store.loadChildrenTree('page');
     expect(store.getNode('page')?.mentionedIn).toEqual([]);
 
@@ -148,7 +166,11 @@ describe('SharedNodeStore tree read', () => {
 
   it('keeps a child this window created while the read was in flight', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     // A read served before this window's create of `mine` committed.
@@ -160,10 +182,14 @@ describe('SharedNodeStore tree read', () => {
     // no event for it.
     vi.spyOn(backendAdapter, 'createNode').mockResolvedValueOnce({ id: 'mine', placement: null });
     structureTree.addChild({ parentId: 'page', childId: 'mine', order: 2 });
-    store.setNode(makeNode('mine'), viewer);
+    store.setNode(buildNode({ id: 'mine', content: `content-${'mine'}` }), viewer);
     await store.flushAllPendingSaves(3000);
 
-    serve(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    serve(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1)
+      ])
+    );
     await read;
 
     expect(structureTree.getChildren('page')).toEqual(['a', 'mine']);
@@ -172,7 +198,10 @@ describe('SharedNodeStore tree read', () => {
   it('still corrects a node whose content this window saved during the read', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
     getTree.mockResolvedValueOnce(
-      tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)])
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+        child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+      ])
     );
     await store.loadChildrenTree('page');
 
@@ -187,7 +216,11 @@ describe('SharedNodeStore tree read', () => {
     });
     await save.promise;
 
-    serve(tree(makeNode('page'), [child(makeNode('a'), 1)]));
+    serve(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'a', content: `content-${'a'}` }), 1)
+      ])
+    );
     await read;
 
     expect(structureTree.getChildren('page')).toEqual(['a']);
@@ -195,7 +228,10 @@ describe('SharedNodeStore tree read', () => {
 
   it('does not restore a node this window is deleting', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    const before = tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+      child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+      child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+    ]);
     getTree.mockResolvedValueOnce(before);
     await store.loadChildrenTree('page');
 
@@ -230,7 +266,10 @@ describe('SharedNodeStore tree read', () => {
 
   it('leaves the children a transfer moved while the read was in flight', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    const before = tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+      child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+      child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+    ]);
     getTree.mockResolvedValueOnce(before);
     await store.loadChildrenTree('page');
 
@@ -263,7 +302,10 @@ describe('SharedNodeStore tree read', () => {
 
   it('leaves a node where this window moved it while the read was in flight', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    const before = tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+      child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+      child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+    ]);
     getTree.mockResolvedValueOnce(before);
     await store.loadChildrenTree('page');
 
@@ -292,7 +334,11 @@ describe('SharedNodeStore tree read', () => {
     // node:updated for x arrives while the read is in flight.
     stampChange('node', 'x');
 
-    serve(tree(makeNode('page'), [child(makeNode('x'), 1)]));
+    serve(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'x', content: `content-${'x'}` }), 1)
+      ])
+    );
     await read;
 
     expect(structureTree.getChildren('page')).toEqual(['x']);
@@ -300,7 +346,10 @@ describe('SharedNodeStore tree read', () => {
 
   it('returns what the store holds, not a node deleted during the read', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
-    const before = tree(makeNode('page'), [child(makeNode('a'), 1), child(makeNode('b'), 2)]);
+    const before = tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+      child(buildNode({ id: 'a', content: `content-${'a'}` }), 1),
+      child(buildNode({ id: 'b', content: `content-${'b'}` }), 2)
+    ]);
     getTree.mockResolvedValueOnce(before);
     await store.loadChildrenTree('page');
 
@@ -324,11 +373,20 @@ describe('SharedNodeStore tree read', () => {
   it('keeps a newer node when an older snapshot carries another creation time', async () => {
     const getTree = vi.spyOn(backendAdapter, 'getChildrenTree');
     // A node this window created holds its own clock's creation time.
-    const local = { ...makeNode('d', 5, 'newer'), createdAt: new Date().toISOString() };
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(local, 1)]));
+    const local = {
+      ...buildNode({ id: 'd', content: 'newer', version: 5 }),
+      createdAt: new Date().toISOString()
+    };
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [child(local, 1)])
+    );
     await store.loadChildrenTree('page');
 
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('d', 4, 'older'), 1)]));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'd', content: 'older', version: 4 }), 1)
+      ])
+    );
     await store.loadChildrenTree('page');
 
     expect(store.getNode('d')?.content).toBe('newer');
@@ -341,12 +399,16 @@ describe('SharedNodeStore tree read', () => {
     const oldRead = store.loadChildrenTree('page');
 
     store.markPossiblyStaleAfterReconnect();
-    getTree.mockResolvedValueOnce(tree(makeNode('page'), [child(makeNode('fresh'), 1)]));
+    getTree.mockResolvedValueOnce(
+      tree(buildNode({ id: 'page', content: `content-${'page'}` }), [
+        child(buildNode({ id: 'fresh', content: `content-${'fresh'}` }), 1)
+      ])
+    );
     const freshRead = store.loadChildrenTree('page');
 
     expect(getTree).toHaveBeenCalledTimes(2);
     await freshRead;
-    serveOld(tree(makeNode('page'), []));
+    serveOld(tree(buildNode({ id: 'page', content: `content-${'page'}` }), []));
     await oldRead;
     expect(structureTree.getChildren('page')).toEqual(['fresh']);
   });

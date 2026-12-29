@@ -44,7 +44,6 @@ import {
 } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type { Node } from '../../lib/types';
 import { DEBOUNCED_WRITE_WAIT_MS } from '../utils/test-constants';
 import { buildNode } from '../helpers/builders';
 
@@ -204,15 +203,6 @@ describe('Dependency-wait cancellation propagation', () => {
   describe('SharedNodeStore.updateNode() — end-to-end production call site', () => {
     let store: SharedNodeStore;
 
-    const makeNode = (id: string, content: string, version = 1): Node =>
-      buildNode({
-        id,
-        content,
-        createdAt: '2024-01-01T00:00:00.000Z',
-        modifiedAt: '2024-01-01T00:00:00.000Z',
-        version
-      });
-
     const dbSource = { type: 'database' as const, reason: 'initial-load' };
     const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
@@ -233,13 +223,13 @@ describe('Dependency-wait cancellation propagation', () => {
       // Seed both nodes as persisted (setNode called twice, mirroring the
       // pattern used elsewhere in this suite — the UPDATE path is what
       // exercises PersistenceCoordinator.persist(), not CREATE).
-      store.setNode(makeNode('node-a', 'seed-a', 1), dbSource);
-      store.setNode(makeNode('node-a', 'seed-a', 1), dbSource);
-      store.setNode(makeNode('node-b', 'seed-b', 1), dbSource);
-      store.setNode(makeNode('node-b', 'seed-b', 1), dbSource);
+      store.setNode(buildNode({ id: 'node-a', content: 'seed-a' }), dbSource);
+      store.setNode(buildNode({ id: 'node-a', content: 'seed-a' }), dbSource);
+      store.setNode(buildNode({ id: 'node-b', content: 'seed-b' }), dbSource);
+      store.setNode(buildNode({ id: 'node-b', content: 'seed-b' }), dbSource);
 
       const updateSpy = vi.spyOn(backendAdapter, 'updateNode').mockResolvedValue({
-        ...makeNode('node-a', 'confirmed', 2)
+        ...buildNode({ id: 'node-a', content: 'confirmed', version: 2 })
       });
 
       // A: content-only change -> debounce mode, stays on its debounce
@@ -281,11 +271,11 @@ describe('Dependency-wait cancellation propagation', () => {
     }, 5000);
 
     it('a normal cancellation (no dependency involved) is still silently ignored — regression check', async () => {
-      store.setNode(makeNode('node-solo', 'seed', 1), dbSource);
-      store.setNode(makeNode('node-solo', 'seed', 1), dbSource);
+      store.setNode(buildNode({ id: 'node-solo', content: 'seed' }), dbSource);
+      store.setNode(buildNode({ id: 'node-solo', content: 'seed' }), dbSource);
 
       vi.spyOn(backendAdapter, 'updateNode').mockResolvedValue({
-        ...makeNode('node-solo', 'confirmed', 2)
+        ...buildNode({ id: 'node-solo', content: 'confirmed', version: 2 })
       });
 
       // First edit, debounced, then superseded by a second before it fires —

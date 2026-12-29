@@ -36,21 +36,19 @@ const NO_STALL_MS = 1500;
 const dbSource = { type: 'database' as const, reason: 'test' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'test-viewer' };
 
-function makeNode(id: string, nodeType = 'text', version = 1): Node {
-  return buildNode({
-    id,
-    nodeType,
-    content: `Content ${id}`,
-    version,
-    properties: {},
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    ...(nodeType === 'task' ? { status: 'open' } : {})
-  });
-}
-
 function typedResponse(id: string, version: number, payload: object): TaskNode {
-  return { ...makeNode(id, 'task', version), ...payload } as unknown as TaskNode;
+  return {
+    ...buildNode({
+      id,
+      nodeType: 'task',
+      content: `Content ${id}`,
+      version,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString(),
+      status: 'open'
+    }),
+    ...payload
+  } as unknown as TaskNode;
 }
 
 function versionConflict(node: Node) {
@@ -108,7 +106,19 @@ describe('per-node write sequencing', () => {
   });
 
   function addPersistedNode(id: string, parentId: string | null, order: number, type = 'text') {
-    store.setNode(makeNode(id, type), dbSource);
+    store.setNode(
+      buildNode({
+        id,
+        nodeType: type,
+        content: `Content ${id}`,
+        version: 1,
+        properties: {},
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString(),
+        ...(type === 'task' ? { status: 'open' } : {})
+      }),
+      dbSource
+    );
     if (parentId) structureTree.addInMemoryRelationship(parentId, id, order);
   }
 
@@ -119,7 +129,17 @@ describe('per-node write sequencing', () => {
 
       // Enter: a viewer-sourced task node whose CREATE is pending.
       structureTree.addInMemoryRelationship('parent', 'task-1', 2);
-      store.setNode(makeNode('task-1', 'task'), viewerSource);
+      store.setNode(
+        buildNode({
+          id: 'task-1',
+          nodeType: 'task',
+          content: `Content ${'task-1'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          status: 'open'
+        }),
+        viewerSource
+      );
       expect(store.isNodePersisted('task-1')).toBe(false);
 
       const createGate = deferred();
@@ -135,7 +155,15 @@ describe('per-node write sequencing', () => {
       const moveSpy = vi
         .spyOn(backendAdapter, 'moveNode')
         .mockImplementation(async (id, version) => ({
-          node: makeNode(id, 'task', version + 1),
+          node: buildNode({
+            id,
+            nodeType: 'task',
+            content: `Content ${id}`,
+            version: version + 1,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString(),
+            status: 'open'
+          }),
           placement: null
         }));
 
@@ -170,7 +198,18 @@ describe('per-node write sequencing', () => {
         .spyOn(backendAdapter, 'moveNode')
         .mockImplementation(async (id, version) => {
           if (moveSpy.mock.calls.length === 1) await firstMoveGate.promise;
-          return { node: makeNode(id, 'task', version + 1), placement: null };
+          return {
+            node: buildNode({
+              id,
+              nodeType: 'task',
+              content: `Content ${id}`,
+              version: version + 1,
+              createdAt: new Date().toISOString(),
+              modifiedAt: new Date().toISOString(),
+              status: 'open'
+            }),
+            placement: null
+          };
         });
       const typedSpy = vi
         .spyOn(backendAdapter, 'updateTaskNode')
@@ -205,11 +244,25 @@ describe('per-node write sequencing', () => {
 
       const updateSpy = vi
         .spyOn(backendAdapter, 'updateNode')
-        .mockImplementation(async (id, version) => makeNode(id, 'text', version + 1));
+        .mockImplementation(async (id, version) =>
+          buildNode({
+            id,
+            content: `Content ${id}`,
+            version: version + 1,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        );
       const moveSpy = vi
         .spyOn(backendAdapter, 'moveNode')
         .mockImplementation(async (id, version) => ({
-          node: makeNode(id, 'text', version + 1),
+          node: buildNode({
+            id,
+            content: `Content ${id}`,
+            version: version + 1,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          }),
           placement: null
         }));
 
@@ -234,7 +287,13 @@ describe('per-node write sequencing', () => {
       .spyOn(backendAdapter, 'updateNode')
       .mockImplementation(async (id, version) => {
         if (updateSpy.mock.calls.length === 1) await firstWriteGate.promise;
-        return makeNode(id, 'text', version + 1);
+        return buildNode({
+          id,
+          content: `Content ${id}`,
+          version: version + 1,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        });
       });
 
     // Typing, flushed into an in-flight RPC.
@@ -261,7 +320,13 @@ describe('per-node write sequencing', () => {
       .spyOn(backendAdapter, 'updateNode')
       .mockImplementation(async (id, version) => {
         if (updateSpy.mock.calls.length === 1) await firstWriteGate.promise;
-        return makeNode(id, 'text', version + 1);
+        return buildNode({
+          id,
+          content: `Content ${id}`,
+          version: version + 1,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        });
       });
 
     store.updateNode('text-3', { content: 'a' }, viewerSource);
@@ -292,7 +357,17 @@ describe('per-node write sequencing', () => {
 
     const updateSpy = vi
       .spyOn(backendAdapter, 'updateNode')
-      .mockImplementation(async (id, version) => makeNode(id, 'task', version + 1));
+      .mockImplementation(async (id, version) =>
+        buildNode({
+          id,
+          nodeType: 'task',
+          content: `Content ${id}`,
+          version: version + 1,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          status: 'open'
+        })
+      );
 
     const firstTypedGate = deferred();
     const droppedFieldError = vi.fn();

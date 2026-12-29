@@ -8,24 +8,20 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/svelte';
-import type { SchemaField } from '$lib/types/schema-node';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import NestedPropertyModal from '$lib/components/schema/nested-property-modal.svelte';
+import { buildSchemaField } from '../helpers/builders';
 
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
-
-const addressField = field({
+const addressField = buildSchemaField({
   name: 'address',
   type: 'object',
   fields: [
-    field({ name: 'street', friendlyName: 'Street', type: 'text' }),
-    field({ name: 'city', friendlyName: 'City', type: 'text' })
+    buildSchemaField({ name: 'street', friendlyName: 'Street', type: 'text' }),
+    buildSchemaField({ name: 'city', friendlyName: 'City', type: 'text' })
   ]
 });
 

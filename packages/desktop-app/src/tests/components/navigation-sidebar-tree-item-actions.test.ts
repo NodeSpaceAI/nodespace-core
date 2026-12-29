@@ -32,7 +32,7 @@ function collection(
   parentCollectionIds: string[] = [],
   nodeType = 'collection'
 ): CollectionInfo {
-  return buildNode({
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType,

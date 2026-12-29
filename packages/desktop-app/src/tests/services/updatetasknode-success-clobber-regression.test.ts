@@ -52,17 +52,6 @@ type TaskLikeNode = Node & {
   completedAt?: string | null;
 };
 
-const makeTaskNode = (id: string, status: string, priority: string, version = 1): TaskLikeNode =>
-  buildTaskNode({
-    id,
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    status,
-    priority
-  }) as unknown as TaskLikeNode;
-
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
@@ -89,7 +78,16 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
       'reference Object.assign',
     async () => {
       const nodeId = 'success-clobber-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       const coord = SimplePersistenceCoordinator.getInstance();
 
@@ -170,7 +168,16 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
       'normal eventual consistency)',
     async () => {
       const nodeId = 'success-clobber-2';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       let updateCallCount = 0;
       vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(

@@ -16,6 +16,7 @@ import BaseNodeViewerInContext from '../fixtures/base-node-viewer-in-context.sve
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 const PERSON_ID = 'title-header-person';
 const PAGE_ID = 'title-header-page';
@@ -23,16 +24,10 @@ const databaseSource = { type: 'database' as const, reason: 'test' };
 
 function seed(node: Partial<Node> & { id: string; nodeType: string }): void {
   sharedNodeStore.setNode(
-    {
+    buildNode({
       content: '',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {},
-      lifecycleStatus: 'active',
-      mentions: [],
       ...node
-    } as unknown as Node,
+    }),
     databaseSource
   );
 }

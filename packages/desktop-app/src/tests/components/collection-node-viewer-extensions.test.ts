@@ -29,6 +29,7 @@ import {
   testExtensionFlags
 } from '../fixtures/test-extension';
 import { COLLECTION_ID, COLLECTION_NAME } from '../helpers/collection-viewer-mocks';
+import type { Node } from '$lib/types/node';
 import { buildNode } from '../helpers/builders';
 
 async function renderViewer() {
@@ -49,7 +50,7 @@ describe('CollectionNodeViewer extension tabs', () => {
   it("shows a collection's tabs on a node of a type that extends collection", async () => {
     setTypeResolver((id) => (id === 'board' ? ({ extends: 'collection' } as never) : undefined));
     const loadBoard = vi.spyOn(collectionService, 'getCollectionByName').mockResolvedValue(
-      buildNode({
+      buildNode<Node>({
         id: COLLECTION_ID,
         nodeType: 'board',
         content: COLLECTION_NAME,

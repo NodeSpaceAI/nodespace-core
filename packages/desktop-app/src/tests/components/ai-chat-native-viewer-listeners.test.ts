@@ -27,7 +27,7 @@ function agentListenCalls(): number {
 
 import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
-import type { Node } from '$lib/types/node';
+
 import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = 'native-chat-listeners';
@@ -46,7 +46,7 @@ describe('AiChatNativeNodeViewer listener cleanup', () => {
       buildChatNode({
         id: CHAT_ID,
         model: 'test-model'
-      }) as unknown as Node,
+      }),
       { type: 'database', reason: 'test' }
     );
   });

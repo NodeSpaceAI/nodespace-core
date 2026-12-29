@@ -227,7 +227,7 @@ describe('matchesFilter', () => {
   });
 
   it('declines a related-node filter, which is a condition on other nodes', () => {
-    const anyNode = { id: 'n', nodeType: 'task', content: '', properties: {} } as unknown as Node;
+    const anyNode = buildNode({ id: 'n', nodeType: 'task', content: '' });
     // No `value`, the shape an `equals` on an absent subject would otherwise pass.
     expect(
       matchesFilter(anyNode, {

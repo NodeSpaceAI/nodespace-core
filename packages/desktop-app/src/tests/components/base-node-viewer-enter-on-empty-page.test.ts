@@ -36,7 +36,7 @@ function rowIds(container: HTMLElement): string[] {
 describe('BaseNodeViewer: Enter on a brand-new empty page', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-    sharedNodeStore.setNode(buildNode({ id: PAGE_ID, nodeType: 'text', content: 'Empty page' }), {
+    sharedNodeStore.setNode(buildNode({ id: PAGE_ID, content: 'Empty page' }), {
       type: 'database',
       reason: 'test'
     });

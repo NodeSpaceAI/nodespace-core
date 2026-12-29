@@ -31,7 +31,7 @@ import { collectionsData } from '$lib/stores/collections.svelte';
 import { buildNode } from '../helpers/builders';
 
 function makeCollection(id: string, name: string, memberCount: number): CollectionInfo {
-  return buildNode({
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',

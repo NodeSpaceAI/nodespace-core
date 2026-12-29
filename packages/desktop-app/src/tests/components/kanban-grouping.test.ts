@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Node } from '$lib/types';
 import { buildNode, buildSchemaField } from '../helpers/builders';
-import type { SchemaField, SchemaFieldType, SchemaNode } from '$lib/types/schema-node';
+import type { SchemaNode } from '$lib/types/schema-node';
 import {
   UNASSIGNED,
   eligibleGroupByFields,
@@ -20,17 +20,6 @@ import {
   growRevealed
 } from '$lib/components/query/kanban-grouping';
 
-function field(name: string, type: SchemaFieldType, extra: Partial<SchemaField> = {}): SchemaField {
-  return buildSchemaField({
-    name,
-    type,
-    friendlyName: name,
-    protection: 'user',
-    indexed: false,
-    ...extra
-  });
-}
-
 function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {}): Node {
   return buildNode({
     id,
@@ -42,7 +31,9 @@ function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {
   });
 }
 
-const statusField = field('status', 'enum', {
+const statusField = buildSchemaField({
+  name: 'status',
+  type: 'enum',
   coreValues: [
     { value: 'open', label: 'Open' },
     { value: 'closed', label: 'Closed' }
@@ -53,7 +44,17 @@ const statusField = field('status', 'enum', {
 describe('eligibleGroupByFields', () => {
   it('returns only enum fields', () => {
     const schema = {
-      fields: [field('name', 'text'), statusField, field('count', 'number')]
+      fields: [
+        buildSchemaField({
+          name: 'name',
+          type: 'text'
+        }),
+        statusField,
+        buildSchemaField({
+          name: 'count',
+          type: 'number'
+        })
+      ]
     } as SchemaNode;
     expect(eligibleGroupByFields(schema).map((f) => f.name)).toEqual(['status']);
   });
@@ -61,8 +62,15 @@ describe('eligibleGroupByFields', () => {
   it('never offers a link field, or a list of links, as a grouping field', () => {
     const schema = {
       fields: [
-        field('repository', 'link'),
-        field('commits', 'array', { itemType: 'link' }),
+        buildSchemaField({
+          name: 'repository',
+          type: 'link'
+        }),
+        buildSchemaField({
+          name: 'commits',
+          type: 'array',
+          itemType: 'link'
+        }),
         statusField
       ]
     } as SchemaNode;
@@ -72,7 +80,16 @@ describe('eligibleGroupByFields', () => {
 
   it('returns [] for a null schema or a schema with no enum fields', () => {
     expect(eligibleGroupByFields(null)).toEqual([]);
-    expect(eligibleGroupByFields({ fields: [field('name', 'text')] } as SchemaNode)).toEqual([]);
+    expect(
+      eligibleGroupByFields({
+        fields: [
+          buildSchemaField({
+            name: 'name',
+            type: 'text'
+          })
+        ]
+      } as SchemaNode)
+    ).toEqual([]);
   });
 
   it('excludes an enum field whose values include the UNASSIGNED sentinel', () => {
@@ -80,10 +97,14 @@ describe('eligibleGroupByFields', () => {
     // "__unassigned__" — groupByColumn's bucketing can't tell that value
     // apart from a genuinely-unset node if it were allowed through, so the
     // field itself is excluded rather than ever reaching that bucketing.
-    const collidingCore = field('stage', 'enum', {
+    const collidingCore = buildSchemaField({
+      name: 'stage',
+      type: 'enum',
       coreValues: [{ value: UNASSIGNED, label: 'Somehow Unassigned' }]
     });
-    const collidingUser = field('phase', 'enum', {
+    const collidingUser = buildSchemaField({
+      name: 'phase',
+      type: 'enum',
       userValues: [{ value: UNASSIGNED, label: 'Also Unassigned' }]
     });
     const schema = {
@@ -104,7 +125,14 @@ describe('enumColumns', () => {
 
   it('returns [] for a missing field or a field with no values', () => {
     expect(enumColumns(null)).toEqual([]);
-    expect(enumColumns(field('x', 'enum'))).toEqual([]);
+    expect(
+      enumColumns(
+        buildSchemaField({
+          name: 'x',
+          type: 'enum'
+        })
+      )
+    ).toEqual([]);
   });
 
   const values = (order?: string[]) => enumColumns(statusField, order).map((c) => c.value);
@@ -132,7 +160,9 @@ describe('enumColumns', () => {
 });
 
 describe('readGroupValueAtScope', () => {
-  const taskStatus = field('status', 'enum', {
+  const taskStatus = buildSchemaField({
+    name: 'status',
+    type: 'enum',
     required: true,
     coreValues: [
       { value: 'open', label: 'Open' },
@@ -142,7 +172,9 @@ describe('readGroupValueAtScope', () => {
       { value: 'done', label: 'Done' }
     ]
   });
-  const issueStatus = field('status', 'enum', {
+  const issueStatus = buildSchemaField({
+    name: 'status',
+    type: 'enum',
     required: true,
     coreValues: [
       ...(taskStatus.coreValues ?? []),
@@ -279,7 +311,16 @@ describe('groupByColumn', () => {
 });
 
 describe('resolveActiveGroupBy', () => {
-  const eligible = [field('status', 'enum'), field('priority', 'enum')];
+  const eligible = [
+    buildSchemaField({
+      name: 'status',
+      type: 'enum'
+    }),
+    buildSchemaField({
+      name: 'priority',
+      type: 'enum'
+    })
+  ];
 
   it('keeps the stored selection when it is still eligible', () => {
     expect(resolveActiveGroupBy(eligible, 'priority')).toBe('priority');

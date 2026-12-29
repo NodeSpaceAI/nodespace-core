@@ -14,7 +14,7 @@ vi.mock('$lib/utils/logger', () => ({
 import AiChatNativeNodeViewer from '$lib/components/viewers/ai-chat-native-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { agentStore } from '$lib/stores/agent-store.svelte';
-import type { Node } from '$lib/types/node';
+
 import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = 'native-chat-to-retype';
@@ -23,7 +23,7 @@ function seedNativeChat(): void {
   const node = buildChatNode({
     id: CHAT_ID,
     model: 'test-model'
-  }) as unknown as Node;
+  });
   sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 }
 

@@ -28,19 +28,9 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type { Node } from '../../lib/types';
+
 import { DEBOUNCED_WRITE_WAIT_MS } from '../utils/test-constants';
 import { buildTaskNode } from '../helpers/builders';
-
-const makeTaskNode = (id: string, status: string, version = 1): Node =>
-  buildTaskNode({
-    id,
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    status
-  }) as unknown as Node;
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -68,7 +58,13 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
       'unconditional rollback',
     async () => {
       const nodeId = 'task-rollback-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task'
+        }),
+        dbSource
+      );
 
       const coord = SimplePersistenceCoordinator.getInstance();
 
@@ -126,7 +122,13 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
       "the failed write's patch",
     async () => {
       const nodeId = 'task-rollback-isolated-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task'
+        }),
+        dbSource
+      );
 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(new Error('offline'));
 

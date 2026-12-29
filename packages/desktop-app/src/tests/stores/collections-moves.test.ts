@@ -14,7 +14,7 @@ function collection(
   parentCollectionIds: string[] = [],
   version = 1
 ): CollectionInfo {
-  return buildNode({
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',

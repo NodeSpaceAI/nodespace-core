@@ -14,9 +14,10 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import BoundChatButton from '$lib/components/chat/bound-chat-button.svelte';
 import { getNavigationService } from '$lib/services/navigation-service';
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
-import type { Node } from '$lib/types';
 
-const chat = { id: 'chat-1', nodeType: 'ai-chat-native' } as unknown as Node;
+import { buildNode } from '../helpers/builders';
+
+const chat = buildNode({ id: 'chat-1', nodeType: 'ai-chat-native' });
 
 describe('BoundChatButton', () => {
   afterEach(() => {

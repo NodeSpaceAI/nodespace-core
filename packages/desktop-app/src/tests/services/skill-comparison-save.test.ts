@@ -17,20 +17,6 @@ import { buildNode } from '../helpers/builders';
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
 
-function makeNode(id: string, nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return buildNode({
-    id,
-    nodeType,
-    content: 'Expense reports',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {},
-    mentions: [],
-    ...typed
-  });
-}
-
 const comparison: SkillComparison = {
   closest: [
     { id: 'other', name: 'Travel claims', similarity: 0.82, useFor: 'File a claim', notFor: null }
@@ -55,11 +41,27 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('asks once for a rename typed a keystroke at a time, after it is persisted', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const comparing = vi
       .spyOn(backendAdapter, 'updateNodeComparingSkills')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as Node,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as Node,
         skillComparison: comparison
       }));
     const plain = vi.spyOn(backendAdapter, 'updateNode');
@@ -81,14 +83,25 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('does not ask when the node renamed is not a skill', async () => {
-    store.setNode(makeNode('t1', 'text'), dbSource);
+    store.setNode(
+      buildNode({
+        id: 't1',
+        content: 'Expense reports'
+      }),
+      dbSource
+    );
     const comparing = vi.spyOn(backendAdapter, 'updateNodeComparingSkills');
-    const plain = vi
-      .spyOn(backendAdapter, 'updateNode')
-      .mockImplementation(
-        async (id, version, update) =>
-          ({ ...makeNode(id, 'text'), ...update, version: version + 1 }) as Node
-      );
+    const plain = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
+      async (id, version, update) =>
+        ({
+          ...buildNode({
+            id,
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        }) as Node
+    );
 
     store.updateNode('t1', { content: 'Hello' }, viewerSource);
 
@@ -97,11 +110,27 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('asks once for a useFor typed a keystroke at a time, after the debounce', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const typed = vi
       .spyOn(backendAdapter, 'updateSkillNode')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as SkillNode,
         skillComparison: comparison
       }));
 
@@ -118,11 +147,27 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('sends a change to the tools at once and does not ask', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const typed = vi
       .spyOn(backendAdapter, 'updateSkillNode')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as SkillNode,
         skillComparison: null
       }));
 
@@ -133,10 +178,26 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('keeps the list a later save without a comparison returns, until it is dismissed', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     skillComparisons.record('s1', 'Expense reports', comparison);
     vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(async (id, version, update) => ({
-      node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+      node: {
+        ...buildNode({
+          id,
+          nodeType: 'skill',
+          content: 'Expense reports'
+        }),
+        ...update,
+        version: version + 1
+      } as SkillNode,
       skillComparison: null
     }));
 

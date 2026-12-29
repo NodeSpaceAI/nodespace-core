@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import type { SchemaField, SchemaFieldType } from '$lib/types/schema-node';
 import {
   asLinkValue,
   asLinkList,
@@ -10,17 +9,6 @@ import {
   resolveLinkDraft
 } from '$lib/utils/link-values';
 import { buildSchemaField } from '../helpers/builders';
-
-function field(name: string, type: SchemaFieldType, extra: Partial<SchemaField> = {}): SchemaField {
-  return buildSchemaField({
-    name,
-    type,
-    friendlyName: name,
-    protection: 'user',
-    indexed: false,
-    ...extra
-  });
-}
 
 const core = { title: 'Core', url: 'https://example.com/core' };
 const untitled = { title: '', url: 'https://example.com/raw' };
@@ -91,19 +79,63 @@ describe('isAbsoluteUrl', () => {
 
 describe('linkFieldText', () => {
   it('shows a link as its title and a list as its titles', () => {
-    expect(linkFieldText(field('repository', 'link'), core)).toBe('Core');
-    expect(linkFieldText(field('commits', 'array', { itemType: 'link' }), [core, untitled])).toBe(
-      'Core, https://example.com/raw'
-    );
+    expect(
+      linkFieldText(
+        buildSchemaField({
+          name: 'repository',
+          type: 'link'
+        }),
+        core
+      )
+    ).toBe('Core');
+    expect(
+      linkFieldText(
+        buildSchemaField({
+          name: 'commits',
+          type: 'array',
+          itemType: 'link'
+        }),
+        [core, untitled]
+      )
+    ).toBe('Core, https://example.com/raw');
   });
 
   it('is null for a field that holds no links', () => {
-    expect(linkFieldText(field('address', 'object'), core)).toBeNull();
-    expect(linkFieldText(field('tags', 'array', { itemType: 'text' }), ['a'])).toBeNull();
+    expect(
+      linkFieldText(
+        buildSchemaField({
+          name: 'address',
+          type: 'object'
+        }),
+        core
+      )
+    ).toBeNull();
+    expect(
+      linkFieldText(
+        buildSchemaField({
+          name: 'tags',
+          type: 'array',
+          itemType: 'text'
+        }),
+        ['a']
+      )
+    ).toBeNull();
     expect(linkFieldText(undefined, core)).toBeNull();
-    expect(linkFieldText(field('repository', 'link'), 'https://example.com')).toBeNull();
+    expect(
+      linkFieldText(
+        buildSchemaField({
+          name: 'repository',
+          type: 'link'
+        }),
+        'https://example.com'
+      )
+    ).toBeNull();
     // A list that is not all links is not read as one, as in the backend's title.
-    const commits = field('commits', 'array', { itemType: 'link' });
+    const commits = buildSchemaField({
+      name: 'commits',
+      type: 'array',
+      itemType: 'link'
+    });
     expect(linkFieldText(commits, [core, 'x'])).toBeNull();
     expect(linkFieldText(commits, core)).toBeNull();
     expect(linkFieldText(commits, [])).toBe('');

@@ -62,7 +62,7 @@ const guard: RuleDefinition = {
 };
 
 function play(fields: Partial<PlayNode> = {}): Node {
-  const node: PlayNode = buildNode({
+  const node: PlayNode = buildNode<PlayNode>({
     id: PLAY_ID,
     nodeType: 'play',
     content: 'Roll completion up',
@@ -77,7 +77,7 @@ function play(fields: Partial<PlayNode> = {}): Node {
     isSeeded: false,
     ...fields
   });
-  return node as unknown as Node;
+  return node;
 }
 
 function open(fields: Partial<PlayNode> = {}) {

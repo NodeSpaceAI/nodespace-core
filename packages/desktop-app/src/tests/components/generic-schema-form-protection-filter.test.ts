@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, waitFor } from '@testing-library/svelte';
-import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
+
 import type { Node } from '$lib/types';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
@@ -29,14 +29,10 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
-import { buildNode, buildSchemaNode } from '../helpers/builders';
-
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 /** A generic System-protected field, shaped like a typical internal marker. */
-const SYSTEM_MARKER_FIELD = field({
+const SYSTEM_MARKER_FIELD = buildSchemaField({
   name: '_synthetic_system_field',
   friendlyName: 'Synthetic system field',
   type: 'boolean',
@@ -44,23 +40,18 @@ const SYSTEM_MARKER_FIELD = field({
   default: false
 });
 
-const NAME_FIELD = field({ name: 'name', friendlyName: 'Name', type: 'text', protection: 'core' });
-const EMAIL_FIELD = field({
+const NAME_FIELD = buildSchemaField({
+  name: 'name',
+  friendlyName: 'Name',
+  type: 'text',
+  protection: 'core'
+});
+const EMAIL_FIELD = buildSchemaField({
   name: 'email',
   friendlyName: 'Email',
   type: 'text',
   protection: 'core'
 });
-
-function schemaWith(fields: SchemaField[]): SchemaNode {
-  return buildSchemaNode({
-    nodeType: 'schema' as const,
-    lifecycleStatus: 'active' as const,
-    id: 'person-like',
-    content: 'PersonLike',
-    fields
-  });
-}
 
 function nodeWith(properties: Record<string, unknown>): Node {
   return buildNode({
@@ -94,7 +85,13 @@ describe('GenericSchemaForm — protection-level filtering', () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith([NAME_FIELD, EMAIL_FIELD, SYSTEM_MARKER_FIELD]),
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: 'person-like',
+          content: 'PersonLike',
+          fields: [NAME_FIELD, EMAIL_FIELD, SYSTEM_MARKER_FIELD]
+        }),
         autoOpen: true
       }
     });
@@ -114,7 +111,13 @@ describe('GenericSchemaForm — protection-level filtering', () => {
     render(GenericSchemaForm, {
       props: {
         nodeId: 'node-1',
-        schema: schemaWith([NAME_FIELD, EMAIL_FIELD, SYSTEM_MARKER_FIELD]),
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: 'person-like',
+          content: 'PersonLike',
+          fields: [NAME_FIELD, EMAIL_FIELD, SYSTEM_MARKER_FIELD]
+        }),
         autoOpen: true
       }
     });
@@ -130,7 +133,17 @@ describe('GenericSchemaForm — protection-level filtering', () => {
       nodeWith({ name: 'Alice', email: 'alice@example.com' })
     );
     render(GenericSchemaForm, {
-      props: { nodeId: 'node-1', schema: schemaWith([NAME_FIELD, EMAIL_FIELD]), autoOpen: true }
+      props: {
+        nodeId: 'node-1',
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: 'person-like',
+          content: 'PersonLike',
+          fields: [NAME_FIELD, EMAIL_FIELD]
+        }),
+        autoOpen: true
+      }
     });
 
     await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
@@ -143,7 +156,17 @@ describe('GenericSchemaForm — protection-level filtering', () => {
       nodeWith({ _synthetic_system_field: true })
     );
     const { container } = render(GenericSchemaForm, {
-      props: { nodeId: 'node-1', schema: schemaWith([SYSTEM_MARKER_FIELD]), autoOpen: true }
+      props: {
+        nodeId: 'node-1',
+        schema: buildSchemaNode({
+          nodeType: 'schema' as const,
+          lifecycleStatus: 'active' as const,
+          id: 'person-like',
+          content: 'PersonLike',
+          fields: [SYSTEM_MARKER_FIELD]
+        }),
+        autoOpen: true
+      }
     });
 
     // No field grid renders at all — same "0 visible fields" behavior as a schema

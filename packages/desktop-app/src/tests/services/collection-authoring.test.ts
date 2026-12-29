@@ -38,18 +38,6 @@ const invokeMock = vi.mocked(invoke);
 const createNodeMock = vi.mocked(backendAdapter.createNode);
 const addNodeToCollectionMock = vi.mocked(collectionService.addNodeToCollection);
 
-// Minimal Node builder (only the required fields; nodeType/id are what the
-// filter cares about).
-function makeNode(id: string, nodeType: string): Node {
-  return buildNode({
-    id,
-    nodeType,
-    content: id,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z'
-  });
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -112,7 +100,9 @@ describe('searchAddableNodes', () => {
     // `search_roots` now merges keyword and semantic hits server-side, so
     // "add existing" can offer a non-embeddable node (ADR-029) whose title the
     // user typed. `task` is a content type, so nothing downstream filters it.
-    invokeMock.mockResolvedValue([makeNode('task-1', 'task')]);
+    invokeMock.mockResolvedValue([
+      buildNode({ id: 'task-1', nodeType: 'task', content: 'task-1' })
+    ]);
 
     const found = await searchAddableNodes('Draft Q3 architecture review', 'col-1', new Set());
 
@@ -123,9 +113,9 @@ describe('searchAddableNodes', () => {
     // One already-ranked list arrives from the backend; the filter step may
     // only drop rows, never reorder the ones it keeps.
     invokeMock.mockResolvedValue([
-      makeNode('keyword-hit', 'task'),
-      makeNode('person-1', 'person'), // dropped: non-content
-      makeNode('semantic-hit', 'text')
+      buildNode({ id: 'keyword-hit', nodeType: 'task', content: 'keyword-hit' }),
+      buildNode({ id: 'person-1', nodeType: 'person', content: 'person-1' }), // dropped: non-content
+      buildNode({ id: 'semantic-hit', content: 'semantic-hit' })
     ]);
 
     const found = await searchAddableNodes('Draft Q3 architecture review', 'col-1', new Set());
@@ -135,16 +125,16 @@ describe('searchAddableNodes', () => {
 
   it('filters out the collection itself, excluded ids, and non-content node types', async () => {
     const results: Node[] = [
-      makeNode('text-1', 'text'),
-      makeNode('task-1', 'task'),
-      makeNode('code-1', 'code-block'),
-      makeNode('col-1', 'text'), // the collection id itself (even if content type)
-      makeNode('already-in', 'text'), // already a member (excluded)
-      makeNode('person-1', 'person'), // non-content
-      makeNode('schema-1', 'schema'), // non-content
-      makeNode('settings-1', 'database-settings'), // non-content
-      makeNode('other-collection', 'collection'), // non-content
-      makeNode('divider-1', 'horizontal-line') // non-content
+      buildNode({ id: 'text-1', content: 'text-1' }),
+      buildNode({ id: 'task-1', nodeType: 'task', content: 'task-1' }),
+      buildNode({ id: 'code-1', nodeType: 'code-block', content: 'code-1' }),
+      buildNode({ id: 'col-1', content: 'col-1' }), // the collection id itself (even if content type)
+      buildNode({ id: 'already-in', content: 'already-in' }), // already a member (excluded)
+      buildNode({ id: 'person-1', nodeType: 'person', content: 'person-1' }), // non-content
+      buildNode({ id: 'schema-1', nodeType: 'schema', content: 'schema-1' }), // non-content
+      buildNode({ id: 'settings-1', nodeType: 'database-settings', content: 'settings-1' }), // non-content
+      buildNode({ id: 'other-collection', nodeType: 'collection', content: 'other-collection' }), // non-content
+      buildNode({ id: 'divider-1', nodeType: 'horizontal-line', content: 'divider-1' }) // non-content
     ];
     invokeMock.mockResolvedValue(results);
 
@@ -156,10 +146,10 @@ describe('searchAddableNodes', () => {
 
   it('keeps all content nodes when nothing is excluded', async () => {
     const results: Node[] = [
-      makeNode('a', 'text'),
-      makeNode('b', 'task'),
-      makeNode('c', 'header'),
-      makeNode('d', 'date')
+      buildNode({ id: 'a', content: 'a' }),
+      buildNode({ id: 'b', nodeType: 'task', content: 'b' }),
+      buildNode({ id: 'c', nodeType: 'header', content: 'c' }),
+      buildNode({ id: 'd', nodeType: 'date', content: 'd' })
     ];
     invokeMock.mockResolvedValue(results);
 

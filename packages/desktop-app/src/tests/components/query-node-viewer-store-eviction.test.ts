@@ -58,7 +58,7 @@ const schema: SchemaNode = buildSchemaNode({
   content: 'Widget'
 });
 
-const queryNode: QueryNode & Node = buildNode({
+const queryNode: QueryNode & Node = buildNode<QueryNode & Node>({
   id: QUERY_ID,
   nodeType: 'query',
   content: 'Widgets',

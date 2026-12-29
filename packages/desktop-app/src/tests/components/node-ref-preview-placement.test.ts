@@ -30,7 +30,7 @@ describe('NodeRefPreview placement', () => {
         id: 'n1',
         content: 'Body',
         title: 'Target'
-      }) as never
+      })
     );
     vi.spyOn(sharedNodeStore, 'isPossiblyStale').mockReturnValue(false);
     const anchor = document.createElement('a');

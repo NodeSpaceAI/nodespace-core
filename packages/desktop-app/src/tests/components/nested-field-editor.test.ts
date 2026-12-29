@@ -8,29 +8,25 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/svelte';
-import type { SchemaField } from '$lib/types/schema-node';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import NestedFieldEditor from '$lib/components/schema/nested-field-editor.svelte';
-
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+import { buildSchemaField } from '../helpers/builders';
 
 afterEach(() => {
   cleanup();
 });
 
 describe('NestedFieldEditor — object of leaves', () => {
-  const objectField = field({
+  const objectField = buildSchemaField({
     name: 'address',
     type: 'object',
     fields: [
-      field({ name: 'street', friendlyName: 'Street', type: 'text' }),
-      field({ name: 'city', friendlyName: 'City', type: 'text' })
+      buildSchemaField({ name: 'street', friendlyName: 'Street', type: 'text' }),
+      buildSchemaField({ name: 'city', friendlyName: 'City', type: 'text' })
     ]
   });
 
@@ -79,11 +75,11 @@ describe('NestedFieldEditor — object of leaves', () => {
 });
 
 describe('NestedFieldEditor — array of objects', () => {
-  const arrayField = field({
+  const arrayField = buildSchemaField({
     name: 'contacts',
     type: 'array',
     itemType: 'object',
-    itemFields: [field({ name: 'email', type: 'text' })]
+    itemFields: [buildSchemaField({ name: 'email', type: 'text' })]
   });
 
   it('renders an Item row per element plus an Add item control', () => {
@@ -123,7 +119,7 @@ describe('NestedFieldEditor — array of objects', () => {
 });
 
 describe('NestedFieldEditor — array of scalars', () => {
-  const scalarArrayField = field({ name: 'tags', type: 'array', itemType: 'text' });
+  const scalarArrayField = buildSchemaField({ name: 'tags', type: 'array', itemType: 'text' });
 
   it('replaces the element at an index on edit', async () => {
     const onChange = vi.fn();
@@ -147,7 +143,7 @@ describe('NestedFieldEditor — array of scalars', () => {
 });
 
 describe('NestedFieldEditor — array of links', () => {
-  const linksField = field({ name: 'commits', type: 'array', itemType: 'link' });
+  const linksField = buildSchemaField({ name: 'commits', type: 'array', itemType: 'link' });
   const a = { title: 'a1b2', url: 'https://example.com/c/a1b2' };
   const b = { title: 'c3d4', url: 'https://example.com/c/c3d4' };
 

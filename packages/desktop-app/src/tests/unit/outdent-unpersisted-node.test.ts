@@ -29,18 +29,8 @@ import { focusManager } from '$lib/services/focus-manager.svelte';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
-import type { Node, NodeWithChildren } from '$lib/types';
+import type { NodeWithChildren } from '$lib/types';
 import { buildNode } from '../helpers/builders';
-
-function makeNode(id: string, version = 1): Node {
-  return buildNode({
-    id,
-    content: `Content ${id}`,
-    version,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString()
-  });
-}
 
 describe('outdentNode propagates root reparenting and sibling transfer', () => {
   let service: ReactiveNodeService;
@@ -60,13 +50,28 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
       .spyOn(backendAdapter, 'createNode')
       .mockImplementation(async (input) => ({ id: input.id ?? '', placement: null }));
     vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(null);
-    moveNodeSpy = vi
-      .spyOn(backendAdapter, 'moveNode')
-      .mockImplementation(async (id) => ({ node: makeNode(id, 2), placement: null }));
+    moveNodeSpy = vi.spyOn(backendAdapter, 'moveNode').mockImplementation(async (id) => ({
+      node: buildNode({
+        id,
+        content: `Content ${id}`,
+        version: 2,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      placement: null
+    }));
     moveChildrenSpy = vi
       .spyOn(backendAdapter, 'moveChildrenToParent')
       .mockImplementation(async (_parentId, children) => ({
-        nodes: children.map((c) => makeNode(c.id, 2)),
+        nodes: children.map((c) =>
+          buildNode({
+            id: c.id,
+            content: `Content ${c.id}`,
+            version: 2,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        ),
         orders: children.map((c, i) => ({ nodeId: c.id, order: 100 + i }))
       }));
     conflictNotifications.dismissAll();
@@ -88,14 +93,30 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
   });
 
   function addPersistedNode(id: string, parentId: string | null, order: number) {
-    sharedNodeStore.setNode(makeNode(id), { type: 'database', reason: 'test' });
+    sharedNodeStore.setNode(
+      buildNode({
+        id,
+        content: `Content ${id}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'database', reason: 'test' }
+    );
     if (parentId) structureTree.addInMemoryRelationship(parentId, id, order);
   }
 
   /** Create a node the way Enter does: viewer-sourced, debounced CREATE pending, focused. */
   function addUnpersistedFocusedNode(id: string, parentId: string, order: number) {
     structureTree.addInMemoryRelationship(parentId, id, order);
-    sharedNodeStore.setNode(makeNode(id), { type: 'viewer', viewerId: 'test-viewer' });
+    sharedNodeStore.setNode(
+      buildNode({
+        id,
+        content: `Content ${id}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'viewer', viewerId: 'test-viewer' }
+    );
     focusManager.focusNode(id, 'default');
     expect(sharedNodeStore.isNodePersisted(id)).toBe(false);
     expect(sharedNodeStore.hasPendingSave(id)).toBe(true);
@@ -367,7 +388,23 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
 
   it('rolls back an indent of a root node when the CREATE re-trigger is declined', async () => {
     // Empty text nodes initialize as unpersisted placeholders with a pending CREATE
-    service.initializeNodes([makeNode('first'), { ...makeNode('second'), content: '' }]);
+    service.initializeNodes([
+      buildNode({
+        id: 'first',
+        content: `Content ${'first'}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      {
+        ...buildNode({
+          id: 'second',
+          content: `Content ${'second'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        content: ''
+      }
+    ]);
     expect(sharedNodeStore.isNodePersisted('second')).toBe(false);
     vi.spyOn(sharedNodeStore, 'setNode').mockReturnValue(false);
 
@@ -396,13 +433,23 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
     addPersistedNode('child', 'parent', 1);
     addPersistedNode('after', 'parent', 2);
     const node = (id: string, children: unknown[] = [], siblingOrder = 1) => ({
-      ...makeNode(id),
+      ...buildNode({
+        id,
+        content: `Content ${id}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
       siblingOrder,
       children
     });
     // The database as it was before the outdent.
     const before = {
-      ...makeNode('grandparent'),
+      ...buildNode({
+        id: 'grandparent',
+        content: `Content ${'grandparent'}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
       children: [node('parent', [node('child', [], 1), node('after', [], 2)])]
     } as unknown as NodeWithChildren;
     vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);

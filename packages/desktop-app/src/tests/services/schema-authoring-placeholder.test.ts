@@ -9,16 +9,7 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
 import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
-import { buildSchemaNode } from '../helpers/builders';
-
-function field(overrides: Partial<SchemaField> & { name: string }): SchemaField {
-  return {
-    type: 'text',
-    protection: 'user',
-    indexed: false,
-    ...overrides
-  } as SchemaField;
-}
+import { buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function schema(id: string, fields: SchemaField[]): SchemaNode {
   return buildSchemaNode({
@@ -29,9 +20,9 @@ function schema(id: string, fields: SchemaField[]): SchemaNode {
 }
 
 const skillLike = schema('skill', [
-  field({ name: 'use_for', required: true }),
-  field({ name: 'tool_whitelist', required: true, default: [], type: 'array' }),
-  field({ name: 'notes' })
+  buildSchemaField({ name: 'use_for', required: true, type: 'text' }),
+  buildSchemaField({ name: 'tool_whitelist', required: true, default: [], type: 'array' }),
+  buildSchemaField({ name: 'notes', type: 'text' })
 ]);
 
 describe('placeholder eligibility', () => {
@@ -41,10 +32,14 @@ describe('placeholder eligibility', () => {
 
   it('needs a placeholder only when such a field exists', () => {
     expect(needsUnsavedPlaceholder(skillLike)).toBe(true);
-    expect(needsUnsavedPlaceholder(schema('note', [field({ name: 'body' })]))).toBe(false);
+    expect(
+      needsUnsavedPlaceholder(schema('note', [buildSchemaField({ name: 'body', type: 'text' })]))
+    ).toBe(false);
     expect(
       needsUnsavedPlaceholder(
-        schema('note', [field({ name: 'body', required: true, default: '' })])
+        schema('note', [
+          buildSchemaField({ name: 'body', required: true, default: '', type: 'text' })
+        ])
       )
     ).toBe(false);
     expect(needsUnsavedPlaceholder(null)).toBe(false);
@@ -53,13 +48,17 @@ describe('placeholder eligibility', () => {
   it('decides a typed core type by its schema, like any other', () => {
     // `task.status` is required but defaults to `open`, so a task is created
     // right away; `skill.use_for` has no default, so a skill waits.
-    const task = schema('task', [field({ name: 'status', required: true, default: 'open' })]);
+    const task = schema('task', [
+      buildSchemaField({ name: 'status', required: true, default: 'open', type: 'text' })
+    ]);
     expect(needsUnsavedPlaceholder(task)).toBe(false);
     expect(needsUnsavedPlaceholder(skillLike)).toBe(true);
   });
 
   it('ignores required system-managed fields', () => {
-    const s = schema('x', [field({ name: 'internal', required: true, protection: 'system' })]);
+    const s = schema('x', [
+      buildSchemaField({ name: 'internal', required: true, protection: 'system', type: 'text' })
+    ]);
     expect(needsUnsavedPlaceholder(s)).toBe(false);
   });
 
@@ -77,7 +76,7 @@ describe('placeholder eligibility', () => {
       missingRequiredFields({ nodeType: 'skill', properties: {}, useFor: 'x' } as never, required)
     ).toEqual([]);
     // A user-defined type's field is read from `properties`.
-    const noteRequired = [field({ name: 'body', required: true })];
+    const noteRequired = [buildSchemaField({ name: 'body', required: true, type: 'text' })];
     expect(
       missingRequiredFields({ nodeType: 'note', properties: { body: 'x' } } as never, noteRequired)
     ).toEqual([]);
@@ -228,7 +227,7 @@ describe('createInstancePlaceholder', () => {
   });
 
   it('creates a user-defined type with its required property', async () => {
-    const note = schema('note', [field({ name: 'body', required: true })]);
+    const note = schema('note', [buildSchemaField({ name: 'body', required: true, type: 'text' })]);
     const node = createInstancePlaceholder(note);
 
     sharedNodeStore.updateNode(
