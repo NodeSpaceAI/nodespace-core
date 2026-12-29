@@ -1,12 +1,10 @@
 /**
  * Tests for C3a: Frontend outdent ordering math removal
  *
- * Verifies that:
- * 1. No frontend code computes fractional order values for optimistic placement.
- * 2. moveInMemoryRelationship is called without an order argument (relative-after intent).
- * 3. applyHasChildUpdated reconciles the optimistic placement to the daemon-supplied order.
- * 4. The three outdent variants (normal, in-flight not-persisted, in-flight CREATE executing)
- *    all call moveInMemoryRelationship without a hand-computed order.
+ * Verifies that outdenting places the node by relative intent and never by an
+ * order the frontend computed: the in-memory move carries no order argument and
+ * the backend move asks for "after the old parent". Also covers outdenting or
+ * indenting a node whose create is still pending.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -19,6 +17,7 @@ import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { focusManager } from '$lib/services/focus-manager.svelte';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
+import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { buildNode } from '../helpers/builders';
 
 // vi.hoisted() runs before vi.mock hoisting — safe to reference in factory
@@ -131,68 +130,78 @@ describe('C3a — outdentNode emits no fractional order values', () => {
     return node;
   }
 
-  it('outdent of persisted node calls moveInMemoryRelationship WITHOUT a numeric order argument', async () => {
+  /** Make the node store report child -> parent -> grandparent, as the real tree would. */
+  function stubHierarchy(): void {
+    const grandparent = sharedNodeStore.getNode('grandparent')!;
+    const parent = sharedNodeStore.getNode('parent')!;
+    vi.spyOn(sharedNodeStore, 'getParentsForNode').mockImplementation((nodeId: string) => {
+      if (nodeId === 'child') return [parent];
+      if (nodeId === 'parent') return [grandparent];
+      return [];
+    });
+    vi.spyOn(sharedNodeStore, 'getNodesForParent').mockImplementation((nodeId: string | null) => {
+      const child = sharedNodeStore.getNode('child');
+      if (nodeId === 'parent') return child ? [child] : [];
+      if (nodeId === 'grandparent') return [parent];
+      return [];
+    });
+  }
+
+  it('outdent of a persisted node moves it in memory from parent to grandparent with no order argument', async () => {
     addPersistedNode('grandparent');
     addPersistedNode('parent');
     addPersistedNode('child');
+    stubHierarchy();
+
+    const result = await service.outdentNode('child');
+    await waitForPendingMoveOperations();
+
+    expect(result).toBe(true);
+    expect(moveInMemoryRelationshipSpy).toHaveBeenCalledTimes(1);
+    // Exactly three arguments: where the node leaves, where it goes and which node.
+    // A fourth, numeric argument would be a frontend-computed order.
+    expect(moveInMemoryRelationshipSpy.mock.calls[0]).toEqual(['parent', 'grandparent', 'child']);
+  });
+
+  it('outdent of a persisted node asks the backend to place it after its old parent, with no order', async () => {
+    const { backendAdapter } = await import('$lib/services/backend-adapter');
+    vi.mocked(backendAdapter.moveNode).mockClear();
+    addPersistedNode('grandparent');
+    addPersistedNode('parent');
+    addPersistedNode('child');
+    stubHierarchy();
+
+    await service.outdentNode('child');
+    await waitForPendingMoveOperations();
+
+    expect(backendAdapter.moveNode).toHaveBeenCalledTimes(1);
+    const [movedId, , newParentId, position] = vi.mocked(backendAdapter.moveNode).mock.calls[0];
+    expect(movedId).toBe('child');
+    expect(newParentId).toBe('grandparent');
+    expect(position).toEqual({ type: 'after', siblingId: 'parent' });
+  });
+
+  it('outdent of a not-yet-persisted node also moves it in memory with no order argument', async () => {
+    addPersistedNode('grandparent');
+    addPersistedNode('parent');
+    // A viewer source leaves the node unpersisted, so the outdent takes the branch
+    // that cancels the pending create and reschedules it.
+    sharedNodeStore.setNode(
+      buildNode({
+        id: 'child',
+        content: 'Content child',
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'viewer', viewerId: 'test-viewer' }
+    );
+    stubHierarchy();
 
     const result = await service.outdentNode('child');
 
-    // outdentNode returns a boolean (true if outdent ran, false if validation failed)
-    expect(typeof result).toBe('boolean');
-
-    // No moveInMemoryRelationship call should pass a fractional order value.
-    // Frontend uses only relative-after placement (no order) or integer sibling-transfer order.
-    for (const call of moveInMemoryRelationshipSpy.mock.calls) {
-      const order = call[3];
-      if (typeof order === 'number') {
-        // Sibling-transfer uses integer i+1 — verify it is an integer, not a fractional midpoint
-        expect(order % 1).toBe(0);
-      }
-    }
-  });
-
-  it('outdent of NOT-YET-PERSISTED node: optimistic moveInMemoryRelationship has no fractional order', async () => {
-    addPersistedNode('grandparent');
-    addPersistedNode('parent');
-
-    // Use viewer source so the node is NOT added to persistedNodeIds.
-    // source.type === 'viewer' → determinePersistenceBehavior returns shouldMarkAsPersisted: false,
-    // so isNodePersisted('child') is false and the CREATE-cancel branch executes.
-    const child = buildNode({
-      id: 'child',
-      content: `Content ${'child'}`,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString()
-    });
-    sharedNodeStore.setNode(child, { type: 'viewer', viewerId: 'test-viewer' });
-
-    await service.outdentNode('child');
-
-    // No moveInMemoryRelationship call should pass a fractional order value.
-    // The CREATE-cancel path calls moveInMemoryRelationship(oldParentId, newParentId, nodeId)
-    // with no order arg — positional intent only.
-    for (const call of moveInMemoryRelationshipSpy.mock.calls) {
-      if (call[3] !== undefined) {
-        expect(Number.isInteger(call[3])).toBe(true);
-      }
-    }
-  });
-
-  it('no call to moveInMemoryRelationship passes a value between 0 and 1 (no fractional midpoints)', async () => {
-    addPersistedNode('grandparent');
-    addPersistedNode('parent');
-    addPersistedNode('child');
-
-    await service.outdentNode('child');
-
-    for (const call of moveInMemoryRelationshipSpy.mock.calls) {
-      const order = call[3];
-      if (typeof order === 'number') {
-        // Fractional midpoints (like 2.5) are daemon-side only; frontend only uses integers
-        expect(order % 1).toBe(0);
-      }
-    }
+    expect(result).toBe(true);
+    expect(moveInMemoryRelationshipSpy.mock.calls.map((call) => call.length)).toEqual([3]);
+    expect(moveInMemoryRelationshipSpy.mock.calls[0]).toEqual(['parent', 'grandparent', 'child']);
   });
 });
 
