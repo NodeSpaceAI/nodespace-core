@@ -503,11 +503,20 @@ async fn test_the_configured_retry_limit_bounds_the_passes_over_a_failing_root()
     };
     assert!(queued().await?, "queued before any pass");
 
-    embedding_service
-        .process_stale_embeddings(Some(10_000))
-        .await?;
+    // A second pass finds nothing left to try once the limit is used up, so the
+    // root is failed exactly once, not once per pass.
+    for _ in 0..2 {
+        embedding_service
+            .process_stale_embeddings(Some(10_000))
+            .await?;
+    }
 
     assert!(!queued().await?, "one failed pass uses up a limit of one");
+    let rows = store.get_embeddings(&root.id).await?;
+    assert!(
+        !rows.is_empty() && rows.iter().all(|e| e.error_count == 1),
+        "the root failed once and was not tried again: {rows:?}"
+    );
     Ok(())
 }
 
