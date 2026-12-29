@@ -2477,54 +2477,54 @@ fn write_plist(
 /// already-enabled label is a no-op.
 #[cfg(target_os = "macos")]
 fn bootstrap_launchd_agent(plist_path: &Path) -> Result<()> {
-    let uid = get_uid();
+    bootstrap_launchd_agent_with(&real_launchctl, get_uid(), launch_agent_label(), plist_path)
+}
+
+/// [`bootstrap_launchd_agent`] over an injected `launchctl`, so the order of
+/// its recovery steps can be tested without touching this machine's agents.
+#[cfg(target_os = "macos")]
+fn bootstrap_launchd_agent_with(
+    launchctl: &dyn Fn(&[String]) -> std::io::Result<LaunchctlResult>,
+    uid: u32,
+    label: &str,
+    plist_path: &Path,
+) -> Result<()> {
+    let run = |parts: &[&str]| launchctl(&parts.iter().map(|p| p.to_string()).collect::<Vec<_>>());
     let gui_target = format!("gui/{}", uid);
-    let label = launch_agent_label();
     let service_target = format!("{}/{}", gui_target, label);
+    let plist = plist_path.to_string_lossy();
     tracing::info!("Bootstrapping launchd agent {} for {}", label, gui_target);
 
-    let output = std::process::Command::new("launchctl")
-        .args(["bootstrap", &gui_target, &plist_path.to_string_lossy()])
-        .output()
-        .context("Failed to run launchctl bootstrap")?;
+    let output =
+        run(&["bootstrap", &gui_target, &plist]).context("Failed to run launchctl bootstrap")?;
 
-    if output.status.success() {
+    if output.success {
         tracing::info!("launchd agent bootstrapped successfully");
         return Ok(());
     }
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
     tracing::warn!(
-        "launchctl bootstrap exited with status {} ({}); attempting enable + bootout + retry",
-        output.status,
-        stderr.trim()
+        "launchctl bootstrap failed ({}); attempting enable + bootout + retry",
+        output.stderr.trim()
     );
 
     // Clear a disabled-label override before bootout -- bootout alone
     // cannot, and a still-disabled label would make the retry below fail
     // with the exact same error.
-    let _ = std::process::Command::new("launchctl")
-        .args(["enable", &service_target])
-        .output();
+    let _ = run(&["enable", &service_target]);
 
     // Attempt to remove any stale launchd registration (ignoring errors — the
     // service may not actually be registered, which is fine).
-    let _ = std::process::Command::new("launchctl")
-        .args(["bootout", &gui_target, &plist_path.to_string_lossy()])
-        .output();
+    let _ = run(&["bootout", &gui_target, &plist]);
 
     // Also try by service target label in case the plist path changed.
-    let _ = std::process::Command::new("launchctl")
-        .args(["bootout", &service_target])
-        .output();
+    let _ = run(&["bootout", &service_target]);
 
     // Retry the bootstrap now that stale state has been cleared.
-    let retry = std::process::Command::new("launchctl")
-        .args(["bootstrap", &gui_target, &plist_path.to_string_lossy()])
-        .output()
+    let retry = run(&["bootstrap", &gui_target, &plist])
         .context("Failed to run launchctl bootstrap (retry)")?;
 
-    if retry.status.success() {
+    if retry.success {
         tracing::info!("launchd agent bootstrapped successfully (after bootout)");
         return Ok(());
     }
@@ -2557,18 +2557,15 @@ fn bootstrap_launchd_agent(plist_path: &Path) -> Result<()> {
     // (`NODESPACED_DB_PATH` does not appear in this plist at all -- only
     // `NODESPACED_SOCKET`, `NODESPACE_UI_BINARY` and whatever the profile's
     // `service_env` adds -- so there is nothing for a restart to drop.)
-    let retry_stderr = String::from_utf8_lossy(&retry.stderr);
     tracing::warn!(
         "launchctl bootstrap retry failed ({}); attempting kickstart",
-        retry_stderr.trim()
+        retry.stderr.trim()
     );
-    let kickstart = std::process::Command::new("launchctl")
-        .args(["kickstart", "-k", &service_target])
-        .output()
-        .context("Failed to run launchctl kickstart")?;
+    let kickstart =
+        run(&["kickstart", "-k", &service_target]).context("Failed to run launchctl kickstart")?;
 
-    if !kickstart.status.success() {
-        let ks_err = String::from_utf8_lossy(&kickstart.stderr);
+    if !kickstart.success {
+        let ks_err = &kickstart.stderr;
         // Every fallback exhausted -- bootstrap, enable + bootout + retry,
         // and kickstart all failed. Returning here (rather than swallowing
         // this into Ok, as before) is what lets `ensure_daemon_running`'s
@@ -2590,78 +2587,93 @@ fn bootstrap_launchd_agent(plist_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `bootstrap_launchd_agent` shells out to the real `launchctl` and would,
-/// under test, operate on this machine's actual dev-build agent label
-/// (tests compile with `cfg(debug_assertions)`) -- risking disruption of a
-/// developer's own running dev daemon rather than a safe, isolated
-/// fixture. Pinned at the source level instead, the same technique
-/// `lib.rs`'s `persist_window_geometry_captures_inner_size_not_outer_size...`
-/// test uses for the same reason (no safe way to exercise real OS-level
-/// window/process state under test).
+/// The order of `bootstrap_launchd_agent`'s recovery steps, through a faked
+/// `launchctl` (the real one would act on this machine's own agents).
 #[cfg(all(test, target_os = "macos"))]
 mod bootstrap_launchd_agent_recovery_order_tests {
-    /// Slices out exactly `bootstrap_launchd_agent`'s own body by counting
-    /// balanced braces from its opening one, rather than searching for the
-    /// next item's name -- a name-based end marker is fragile to whatever
-    /// happens to be declared next in the file (this test module itself
-    /// used to sit between the function and `fn get_uid`, which made an
-    /// earlier version of this helper's slice silently include the test
-    /// module's own source, including its own assertion strings).
-    fn function_source() -> &'static str {
-        let source = include_str!("daemon_setup.rs");
-        let start = source
-            .find("fn bootstrap_launchd_agent")
-            .expect("bootstrap_launchd_agent not found in daemon_setup.rs");
-        let body_start = source[start..]
-            .find('{')
-            .map(|offset| start + offset)
-            .expect("bootstrap_launchd_agent has no opening brace");
-        let mut depth = 0usize;
-        let mut end = None;
-        for (i, ch) in source[body_start..].char_indices() {
-            match ch {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(body_start + i + 1);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let end = end.expect("bootstrap_launchd_agent's braces never balance to zero");
-        &source[start..end]
+    use super::{bootstrap_launchd_agent_with, LaunchctlResult};
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    const LABEL: &str = "app.nodespace.test";
+    const PLIST: &str = "/Users/someone/Library/LaunchAgents/x.plist";
+
+    /// Runs the bootstrap against a fake `launchctl` that fails every
+    /// subcommand named in `failing`, and returns the result and the calls seen.
+    fn run(failing: &[&str]) -> (anyhow::Result<()>, Vec<String>) {
+        let calls = Mutex::new(Vec::<String>::new());
+        let launchctl = |args: &[String]| -> std::io::Result<LaunchctlResult> {
+            calls.lock().unwrap().push(args.join(" "));
+            Ok(LaunchctlResult {
+                success: !failing.contains(&args[0].as_str()),
+                stderr: format!("{} refused", args[0]),
+            })
+        };
+        let result = bootstrap_launchd_agent_with(&launchctl, 501, LABEL, Path::new(PLIST));
+        (result, calls.into_inner().unwrap())
     }
 
+    #[test]
+    fn a_first_bootstrap_that_works_runs_nothing_else() {
+        let (result, calls) = run(&[]);
+
+        result.unwrap();
+        assert_eq!(calls, vec![format!("bootstrap gui/501 {PLIST}")]);
+    }
+
+    /// A disabled label survives `bootout`, so it is enabled before the stale
+    /// registration is removed and the bootstrap is retried.
     #[test]
     fn enable_runs_before_bootout_on_a_bootstrap_failure() {
-        let src = function_source();
-        let enable_pos = src
-            .find(r#"["enable", &service_target]"#)
-            .expect("must call `launchctl enable` on the failed label before bootout+retry");
-        let first_bootout_pos = src
-            .find(r#"["bootout""#)
-            .expect("must still attempt bootout after enable");
+        // The first bootstrap fails and the retry works: only the two
+        // bootstraps are told apart by their place in the sequence.
+        let calls = Mutex::new(Vec::<String>::new());
+        let launchctl = |args: &[String]| -> std::io::Result<LaunchctlResult> {
+            let mut seen = calls.lock().unwrap();
+            seen.push(args.join(" "));
+            let first_bootstrap = args[0] == "bootstrap" && seen.len() == 1;
+            Ok(LaunchctlResult {
+                success: !first_bootstrap,
+                stderr: "Input/output error".into(),
+            })
+        };
+
+        bootstrap_launchd_agent_with(&launchctl, 501, LABEL, Path::new(PLIST)).unwrap();
+
+        assert_eq!(
+            calls.into_inner().unwrap(),
+            vec![
+                format!("bootstrap gui/501 {PLIST}"),
+                format!("enable gui/501/{LABEL}"),
+                format!("bootout gui/501 {PLIST}"),
+                format!("bootout gui/501/{LABEL}"),
+                format!("bootstrap gui/501 {PLIST}"),
+            ]
+        );
+    }
+
+    /// The last fallback is the job restart, and its failure is returned with
+    /// the reason, not swallowed.
+    #[test]
+    fn a_kickstart_failure_returns_an_error_instead_of_being_swallowed() {
+        let (result, calls) = run(&["bootstrap", "kickstart"]);
+
+        let err = result.expect_err("every fallback failed");
         assert!(
-            enable_pos < first_bootout_pos,
-            "`launchctl enable` must run BEFORE the first `bootout` -- a disabled label \
-             survives bootout, so enabling it after bootout (or not at all) leaves the \
-             identical failure on retry"
+            format!("{err:#}").contains("kickstart refused"),
+            "the error carries launchctl's reason: {err:#}"
+        );
+        assert_eq!(
+            calls.last().map(String::as_str),
+            Some(format!("kickstart -k gui/501/{LABEL}").as_str())
         );
     }
 
     #[test]
-    fn a_kickstart_failure_returns_an_error_instead_of_being_swallowed() {
-        let src = function_source();
-        assert!(
-            src.contains("return Err(anyhow::anyhow!"),
-            "a kickstart failure -- the last fallback -- must return Err so \
-             `ensure_daemon_running`'s `?` can surface a real reason, instead of always \
-             returning Ok(()) and leaving the caller to discover the daemon never started \
-             from an unrelated, contextless check further downstream"
-        );
+    fn a_kickstart_that_works_ends_the_recovery_with_success() {
+        let (result, _) = run(&["bootstrap"]);
+
+        result.unwrap();
     }
 }
 
@@ -3564,18 +3576,20 @@ mod macos_codesign_tests {
 
     /// Copy a real Mach-O binary into a scratch dir so tampering with its
     /// signature (via a byte flip) doesn't touch anything on the real system.
-    fn scratch_copy(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("ns-codesign-test-{}-{}", tag, std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dest = dir.join("bin");
+    /// The directory is removed when the returned handle drops.
+    fn scratch_copy(tag: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("ns-codesign-test-{tag}-"))
+            .tempdir()
+            .unwrap();
+        let dest = dir.path().join("bin");
         std::fs::copy("/bin/cat", &dest).unwrap();
-        dest
+        (dir, dest)
     }
 
     #[test]
     fn resign_then_verify_succeeds() {
-        let bin = scratch_copy("resign-ok");
+        let (_scratch, bin) = scratch_copy("resign-ok");
         resign_binary(&bin).expect("codesign --force --sign - should succeed");
         assert!(
             verify_signature(&bin),
@@ -3585,7 +3599,7 @@ mod macos_codesign_tests {
 
     #[test]
     fn tampering_after_sign_invalidates_signature() {
-        let bin = scratch_copy("tamper");
+        let (_scratch, bin) = scratch_copy("tamper");
         resign_binary(&bin).expect("codesign should succeed");
         assert!(
             verify_signature(&bin),
@@ -3619,7 +3633,7 @@ mod macos_codesign_tests {
 
     #[test]
     fn clear_quarantine_removes_a_real_quarantine_attribute() {
-        let bin = scratch_copy("clear-quarantine");
+        let (_scratch, bin) = scratch_copy("clear-quarantine");
         // `xattr -w` on a freshly-copied scratch file — not a claim about how
         // the daemon's own extraction path acquires the attribute (that's a
         // plain `cp` of an already-quarantined source, verified separately
@@ -3650,7 +3664,7 @@ mod macos_codesign_tests {
         // The common case: a source that was never quarantined in the first
         // place. `xattr -d` on an absent attribute exits non-zero — this must
         // not surface as a hard failure that aborts extraction.
-        let bin = scratch_copy("no-quarantine");
+        let (_scratch, bin) = scratch_copy("no-quarantine");
         assert!(
             !has_quarantine_attr(&bin),
             "fixture must start with no quarantine attribute"
@@ -3668,13 +3682,13 @@ mod macos_codesign_tests {
         // removal, so a bug here would either skip a real removal (leaving a
         // binary quarantined) or attempt — and potentially fail loudly on —
         // a removal that was never needed.
-        let unquarantined = scratch_copy("presence-check-absent");
+        let (_scratch_a, unquarantined) = scratch_copy("presence-check-absent");
         assert!(
             !has_quarantine_attribute(&unquarantined),
             "must report false when the attribute was never set"
         );
 
-        let quarantined = scratch_copy("presence-check-present");
+        let (_scratch_b, quarantined) = scratch_copy("presence-check-present");
         std::process::Command::new("xattr")
             .args(["-w", "com.apple.quarantine", "0081;00000000;test;"])
             .arg(&quarantined)
@@ -3697,7 +3711,7 @@ mod macos_codesign_tests {
         // the same behavior at the level that can run in an ordinary `#[test]`:
         // `clear_quarantine` must be safe and effective to call on a file that
         // is already up-to-date, not just on a freshly-copied temp file.
-        let bin = scratch_copy("skip-path-quarantine");
+        let (_scratch, bin) = scratch_copy("skip-path-quarantine");
         std::process::Command::new("xattr")
             .args(["-w", "com.apple.quarantine", "0081;00000000;test;"])
             .arg(&bin)
@@ -4929,14 +4943,10 @@ mod log_rotation_watcher_tests {
         );
     }
 
-    /// The behavior this issue actually requires: a session that never
-    /// restarts the daemon on its own still gets checked repeatedly, not just
-    /// once. Runs the real loop against a real (short) interval and counts
-    /// real elapsed ticks -- deliberately not `tokio::time::pause`, which the
-    /// `tokio` `full` feature set this crate depends on does not enable -- so
-    /// this is a genuine behavioral test of the timer firing on a schedule,
-    /// not an assertion about the loop's source text.
-    #[tokio::test(flavor = "multi_thread")]
+    /// A session that never restarts the daemon on its own still gets checked
+    /// repeatedly, not just once. Runs the real loop on a paused clock, so each
+    /// interval is stepped exactly and nothing waits on wall time.
+    #[tokio::test(start_paused = true)]
     async fn periodic_check_fires_repeatedly_until_cancelled() {
         let ticks = Arc::new(AtomicUsize::new(0));
         let cancel = CancellationToken::new();
@@ -4954,15 +4964,14 @@ mod log_rotation_watcher_tests {
             .await;
         });
 
-        // Let several intervals elapse on the real clock.
-        tokio::time::sleep(interval * 6).await;
-        let seen_before_cancel = ticks.load(Ordering::SeqCst);
-        assert!(
-            seen_before_cancel >= 3,
-            "expected several ticks within {:?}, saw {}",
-            interval * 6,
-            seen_before_cancel
-        );
+        // Not before the first interval has passed.
+        tokio::time::sleep(interval / 2).await;
+        assert_eq!(ticks.load(Ordering::SeqCst), 0);
+
+        // One check per interval: half an interval already passed, so a
+        // further five and a half intervals make six.
+        tokio::time::sleep(interval * 5 + interval / 2).await;
+        assert_eq!(ticks.load(Ordering::SeqCst), 6);
 
         cancel.cancel();
         handle.await.expect("watcher task must not panic");
@@ -4970,11 +4979,10 @@ mod log_rotation_watcher_tests {
         // No further ticks land once cancelled, even after waiting past
         // another interval -- proves the loop actually exited rather than
         // just skipping one wait.
-        let seen_at_cancel = ticks.load(Ordering::SeqCst);
         tokio::time::sleep(interval * 3).await;
         assert_eq!(
             ticks.load(Ordering::SeqCst),
-            seen_at_cancel,
+            6,
             "cancellation must stop the loop, not just the wait it's currently in"
         );
     }
@@ -5469,6 +5477,20 @@ mod sidecar_source_stamp_tests {
         sidecar_stamp_path(bin_dir, &super::bundled_sidecar_name(NAME))
     }
 
+    /// Writes `bytes` to `path` and gives it a modification time later than it
+    /// had, so a change is told by its time as well as its content, without
+    /// waiting for the clock to move.
+    fn write_with_newer_mtime(path: &Path, bytes: &[u8]) {
+        let before = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, bytes).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(before + std::time::Duration::from_secs(60))
+            .unwrap();
+    }
+
     /// An installed copy that is smaller than its source, with the stamp the
     /// extraction would have recorded: the state a re-signed Developer ID
     /// bundle leaves behind.
@@ -5605,8 +5627,7 @@ mod sidecar_source_stamp_tests {
     fn a_source_touched_without_changing_is_still_current() {
         let dir = tempfile::tempdir().unwrap();
         let (src, dest) = smaller_copy_with_stamp(dir.path());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&src, vec![7u8; 2000]).unwrap(); // same bytes, new mtime
+        write_with_newer_mtime(&src, &[7u8; 2000]); // same bytes, new mtime
 
         assert!(current(&src, &dest, dir.path()));
     }
@@ -5628,8 +5649,7 @@ mod sidecar_source_stamp_tests {
     fn a_copy_replaced_behind_the_stamps_back_is_stale() {
         let dir = tempfile::tempdir().unwrap();
         let (src, dest) = smaller_copy_with_stamp(dir.path());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&dest, vec![1u8; 1500]).unwrap(); // foreign binary, same size
+        write_with_newer_mtime(&dest, &[1u8; 1500]); // foreign binary, same size
 
         assert!(!current(&src, &dest, dir.path()));
     }
@@ -5693,8 +5713,7 @@ mod sidecar_source_stamp_tests {
     fn extraction_replaces_a_copy_overwritten_behind_the_stamps_back() {
         let dir = tempfile::tempdir().unwrap();
         let (src, dest) = smaller_copy_with_stamp(dir.path());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&dest, vec![1u8; 1500]).unwrap();
+        write_with_newer_mtime(&dest, &[1u8; 1500]);
 
         assert!(extract_sidecar_from(&src, NAME, &dir.path().join("bin")).unwrap());
 
@@ -5748,8 +5767,7 @@ mod sidecar_source_stamp_tests {
         );
 
         // A different binary dropped over the copy behind the stamp's back is replaced.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::copy("/bin/echo", &dest).unwrap();
+        write_with_newer_mtime(&dest, &std::fs::read("/bin/echo").unwrap());
         assert!(!installed_matches_source(&src, &dest, &stamp));
         assert!(extract_sidecar_from(&src, NAME, &bin_dir).unwrap());
         assert_eq!(
@@ -6063,8 +6081,14 @@ mod bundle_marker_tests {
             bundled.display().to_string()
         );
 
+        // Age the marker, so a rewrite would show as a newer modification time.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&marker)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
         let before = std::fs::metadata(&marker).unwrap().modified().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
         record_bundle_marker(dir.path(), &bundled).unwrap();
         assert_eq!(
             std::fs::metadata(&marker).unwrap().modified().unwrap(),

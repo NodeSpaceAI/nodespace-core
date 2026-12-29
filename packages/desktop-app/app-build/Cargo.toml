@@ -12,3 +12,6 @@ name = "nodespace_app_build"
 # ordinary workspace run, and an app crate takes it as a build dependency.
 [dependencies]
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
