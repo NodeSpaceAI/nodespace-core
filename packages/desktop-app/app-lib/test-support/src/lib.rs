@@ -969,7 +969,6 @@ mod freshness_tests {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
-
     /// Write `path` (creating parents) and stamp its modification time.
     fn write_at(path: &Path, mtime: SystemTime) {
         std::fs::create_dir_all(path.parent().expect("path must have a parent"))

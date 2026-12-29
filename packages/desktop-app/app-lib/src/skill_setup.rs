@@ -1610,10 +1610,9 @@ mod tests {
             tokio::task::yield_now().await;
             let _ = tx.send(());
         });
-        let heard = run_blocking_bool(move || {
-            rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok()
-        })
-        .await;
+        let heard =
+            run_blocking_bool(move || rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok())
+                .await;
         sender.await.expect("sender task");
         assert!(heard, "a task on the runtime ran while the probe blocked");
         assert!(!run_blocking_bool(|| panic!("probe panicked")).await);

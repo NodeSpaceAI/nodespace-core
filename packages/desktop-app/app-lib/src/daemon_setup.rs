@@ -2477,7 +2477,7 @@ fn write_plist(
 /// already-enabled label is a no-op.
 #[cfg(target_os = "macos")]
 fn bootstrap_launchd_agent(plist_path: &Path) -> Result<()> {
-    bootstrap_launchd_agent_with(&real_launchctl, get_uid(), &launch_agent_label(), plist_path)
+    bootstrap_launchd_agent_with(&real_launchctl, get_uid(), launch_agent_label(), plist_path)
 }
 
 /// [`bootstrap_launchd_agent`] over an injected `launchctl`, so the order of
@@ -2495,8 +2495,8 @@ fn bootstrap_launchd_agent_with(
     let plist = plist_path.to_string_lossy();
     tracing::info!("Bootstrapping launchd agent {} for {}", label, gui_target);
 
-    let output = run(&["bootstrap", &gui_target, &plist])
-        .context("Failed to run launchctl bootstrap")?;
+    let output =
+        run(&["bootstrap", &gui_target, &plist]).context("Failed to run launchctl bootstrap")?;
 
     if output.success {
         tracing::info!("launchd agent bootstrapped successfully");
@@ -2561,8 +2561,8 @@ fn bootstrap_launchd_agent_with(
         "launchctl bootstrap retry failed ({}); attempting kickstart",
         retry.stderr.trim()
     );
-    let kickstart = run(&["kickstart", "-k", &service_target])
-        .context("Failed to run launchctl kickstart")?;
+    let kickstart =
+        run(&["kickstart", "-k", &service_target]).context("Failed to run launchctl kickstart")?;
 
     if !kickstart.success {
         let ks_err = &kickstart.stderr;
