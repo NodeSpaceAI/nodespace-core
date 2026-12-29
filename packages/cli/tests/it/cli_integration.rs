@@ -38,6 +38,7 @@ use nodespace_daemon::{
 };
 use nodespace_nlp_engine::EmbeddingService;
 use nodespace_test_builders::CreateNodeRequestBuilder;
+use nodespace_test_builders::TaskProps;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::{oneshot, watch};
@@ -4271,9 +4272,13 @@ async fn node_update_sets_properties_and_preserves_content() {
     // Typed properties are namespaced under the node's type key on the wire
     // (properties.<node_type>.<field>), per the typed-value shape produced by
     // crate::models::node_to_typed_value.
-    assert_eq!(props["task"]["status"], "in_progress");
     assert_eq!(
-        props["task"]["priority"], "high",
+        TaskProps::in_properties(&props).status(),
+        Some("in_progress")
+    );
+    assert_eq!(
+        TaskProps::in_properties(&props).priority(),
+        Some("high"),
         "existing properties must be deep-merged, not replaced"
     );
 
@@ -4319,7 +4324,8 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
     let stored: serde_json::Value =
         serde_json::from_str(&task.properties).expect("parse stored properties");
     assert_eq!(
-        stored["task"]["status"], "open",
+        TaskProps::in_properties(&stored).status(),
+        Some("open"),
         "storage must stay nested under the type key"
     );
 
@@ -4330,7 +4336,7 @@ async fn cli_json_output_is_flat_while_storage_stays_nested() {
         "`jq '.properties.status'` must work with no second parse"
     );
     assert!(
-        emitted["properties"].get("task").is_none(),
+        !TaskProps::in_properties(&emitted["properties"]).exists(),
         "the schema id must not be observable in CLI output"
     );
     assert!(
@@ -4463,7 +4469,7 @@ async fn node_set_status_updates_status_property() {
         .expect("node_data");
     let props: serde_json::Value =
         serde_json::from_str(&node.properties).expect("parse properties");
-    assert_eq!(props["task"]["status"], "done");
+    assert_eq!(TaskProps::in_properties(&props).status(), Some("done"));
 
     let _ = shutdown.send(());
 }
@@ -4866,7 +4872,10 @@ async fn update_and_set_status_write_only_at_the_version_named() {
     assert_eq!(node.content, "a task");
     let props: serde_json::Value =
         serde_json::from_str(&node.properties).expect("parse properties");
-    assert_eq!(props["task"]["status"], "in_progress");
+    assert_eq!(
+        TaskProps::in_properties(&props).status(),
+        Some("in_progress")
+    );
 
     // Naming the current version lands; naming none applies to what is there.
     node_run(&mut client, update("renamed", Some(2)), false)
@@ -5122,7 +5131,7 @@ async fn node_set_status_accepts_schema_extended_status() {
         .expect("node_data");
     let props: serde_json::Value =
         serde_json::from_str(&node.properties).expect("parse properties");
-    assert_eq!(props["task"]["status"], "backlog");
+    assert_eq!(TaskProps::in_properties(&props).status(), Some("backlog"));
 
     let _ = shutdown.send(());
 }

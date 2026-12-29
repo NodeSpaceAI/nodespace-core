@@ -3,7 +3,7 @@
 //! over an existing database changes nothing.
 
 use nodespace_core::db::schema;
-use nodespace_test_builders::{RawNodeInsert, TaskPropertiesBuilder};
+use nodespace_test_builders::{RawNodeInsert, TaskPropertiesBuilder, TaskProps};
 use nodespace_types::TaskStatus;
 
 async fn open_raw(db_path: &std::path::Path) -> libsql::Connection {
@@ -195,7 +195,10 @@ async fn task_status_filter_uses_a_partial_expression_index() {
 
     let mut rows = conn
         .query(
-            "EXPLAIN QUERY PLAN SELECT * FROM node WHERE node_type = 'task' AND json_extract(properties, '$.task.status') = 'open'",
+            &format!(
+                "EXPLAIN QUERY PLAN SELECT * FROM node WHERE node_type = 'task' AND {} = 'open'",
+                TaskProps::json_extract("status")
+            ),
             (),
         )
         .await

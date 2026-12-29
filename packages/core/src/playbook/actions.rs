@@ -2777,6 +2777,7 @@ mod tests {
     use crate::db::events::{DomainEvent, PropertyChange};
     use crate::models::Node;
     use nodespace_test_builders::NodeBuilder;
+    use nodespace_test_builders::TaskProps;
     use serde_json::json;
 
     /// Helper: create a minimal node for testing.
@@ -5632,8 +5633,8 @@ mod tests {
                 "update_node must stamp the chain depth even though the action's own params never set `properties`"
             );
             assert_eq!(
-                updated.properties["task"]["priority"],
-                json!("low"),
+                TaskProps::of(&updated).priority(),
+                Some("low"),
                 "the depth stamp must merge in, not replace, the node's existing properties"
             );
             assert_eq!(updated.content, "updated");

@@ -1956,6 +1956,7 @@ mod tests {
 
     use super::*;
     use nodespace_daemon::nodespace::CloseSkill;
+    use nodespace_test_builders::TaskProps;
 
     fn compared() -> SkillComparison {
         SkillComparison {
@@ -2523,7 +2524,7 @@ mod tests {
 
         assert_eq!(json["properties"]["status"], "open");
         // The schema id must not be observable anywhere on the CLI surface.
-        assert!(json["properties"].get("task").is_none());
+        assert!(!TaskProps::in_properties(&json["properties"]).exists());
     }
 
     /// `_`-prefixed keys are internal in the fallback branch too, where the

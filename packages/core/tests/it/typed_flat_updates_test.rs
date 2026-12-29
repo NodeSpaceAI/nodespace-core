@@ -10,6 +10,7 @@ use nodespace_core::models::{
     SoftwareProjectNodeUpdate, SpecNodeUpdate, SpecStatus, TaskNodeUpdate, TaskStatus,
 };
 use nodespace_core::services::{NodeService, NodeServiceError};
+use nodespace_test_builders::TaskProps;
 use serde_json::json;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -722,7 +723,7 @@ async fn a_task_takes_in_review_and_refuses_an_undeclared_status() {
         )
         .await
         .expect("in_review is a core status");
-    assert_eq!(updated.properties["task"]["status"], "in_review");
+    assert_eq!(TaskProps::of(&updated).status(), Some("in_review"));
 
     let error = svc
         .update_task_node(

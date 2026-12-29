@@ -26,10 +26,14 @@ pub(crate) fn bucket_field_path(bucket: &str, field: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nodespace_test_builders::TaskProps;
 
     #[test]
     fn a_plain_bucket_is_left_bare_so_expression_indexes_match() {
-        assert_eq!(bucket_field_path("task", "status"), "$.task.status");
+        assert_eq!(
+            bucket_field_path("task", "status"),
+            TaskProps::json_path("status")
+        );
     }
 
     #[test]

@@ -3796,6 +3796,7 @@ mod tests {
     use super::*;
     use crate::db::SqliteStore;
     use crate::models::SkillFields;
+    use nodespace_test_builders::TaskProps;
 
     /// A UUID derived from a readable name, for a test that creates many
     /// nodes and needs to name them again.
@@ -5835,8 +5836,8 @@ mod tests {
 
         assert_eq!(retrieved.node_type, "task");
         // Internal API returns namespaced properties (client-facing API flattens)
-        assert_eq!(retrieved.properties["task"]["status"], "in_progress");
-        assert_eq!(retrieved.properties["task"]["priority"], "high");
+        assert_eq!(TaskProps::of(&retrieved).status(), Some("in_progress"));
+        assert_eq!(TaskProps::of(&retrieved).priority(), Some("high"));
     }
 
     #[tokio::test]
@@ -14762,7 +14763,7 @@ mod tests {
             .update_task_node(&id, created.version, update)
             .await
             .expect("update_task_node should succeed");
-        assert_eq!(task.properties["task"]["status"], "done");
+        assert_eq!(TaskProps::of(&task).status(), Some("done"));
 
         let refetched = service.get_node(&id).await.unwrap().unwrap();
         assert_eq!(
@@ -14862,7 +14863,7 @@ mod tests {
             .update_task_node(&id, created.version, update)
             .await
             .expect("a status added via add_field_values must be accepted");
-        assert_eq!(task.properties["task"]["status"], "backlog");
+        assert_eq!(TaskProps::of(&task).status(), Some("backlog"));
     }
 
     /// Set a `title_template` on the built-in "task" schema, preserving its other
@@ -15878,8 +15879,8 @@ mod tests {
         assert_eq!(retyped.node_type, "task");
         let stored = service.get_node(&id).await.unwrap().unwrap();
         assert_eq!(
-            stored.properties["task"]["status"],
-            json!("open"),
+            TaskProps::of(&stored).status(),
+            Some("open"),
             "the retype must store the task's default status: {}",
             stored.properties
         );

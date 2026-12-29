@@ -7,7 +7,24 @@
 //! - a struct expression whose path ends in a tracked type name and that has
 //!   no `..base` (a literal with `..Default::default()` or `..other` survives
 //!   a new field, so it is not a ripple);
-//! - an occurrence of `INSERT [OR <verb>] INTO node` in a string literal.
+//! - an occurrence of `INSERT [OR <verb>] INTO node` in a string literal;
+//! - a raw read of a stored task's properties bucket, kind `TaskPropertyRead`:
+//!   an index expression whose index is the string literal `"task"`
+//!   (`x["task"]`, read or written), a `.get("task")` / `.get_mut("task")` call
+//!   whose receiver is a field named `properties` or an index by the literal
+//!   `"properties"` (`node.properties.get("task")`,
+//!   `out["properties"].get("task")`), and a `.pointer("/task...")` /
+//!   `.pointer_mut("/task...")` call whose literal path starts with `/task`;
+//! - a SQL or JSON path to a task field, kind `TaskJsonPath`: each occurrence
+//!   of `$.task` or `$."task"` that is followed by a path separator (`.`, `[`)
+//!   or the end of the path (a quote, a space, a closing bracket, the end of
+//!   the string) in a string literal, so `'$.task.status'` counts and
+//!   `'$.task_queue'` does not. It is not tied to `json_extract`: the same
+//!   stored name appears in `->`, `json_each` and EXPLAIN text, and any of them
+//!   breaks when the bucket moves.
+//!
+//! A task read through `nodespace_test_builders::TaskProps`, or a path written
+//! with `TaskProps::json_path`, contains neither literal, so it is not counted.
 //!
 //! "In test code" means: a file under `tests/`, `benches/`, `examples/` or a
 //! `test-support` crate (its sources exist only for tests); a
@@ -33,6 +50,13 @@
 //!   b]`, `format!`) are read.
 //! - SQL assembled from pieces at run time (`format!("INSERT INTO {t} ..")`)
 //!   is not seen, and a statement in a `.sql` file is not read.
+//! - A raw read is counted by the literal `"task"` where the index or the
+//!   pointer is written: a key held in a variable or constant
+//!   (`props[BUCKET]`), a bucket read through `.get(key)` on a local alias
+//!   (`let props = &node.properties; props.get("task")`), and a path built at
+//!   run time (`format!("$.{bucket}.status")`) are not seen. An index by the
+//!   literal `"task"` on something that is not a node's properties (a map keyed
+//!   by that word) is counted too, since the scan does not resolve types.
 //! - Nothing reads a literal of the typed task properties (`json!({"task":
 //!   ..})`): it is a JSON value, not a struct.
 
@@ -57,12 +81,18 @@ pub const KINDS: &[(&str, &[&str])] = &[
 /// The kind for raw SQL inserts, counted by text rather than by type.
 pub const RAW_INSERT_KIND: &str = "RawNodeInsert";
 
+/// The kind for raw reads of a stored task's properties bucket.
+pub const TASK_READ_KIND: &str = "TaskPropertyRead";
+
+/// The kind for SQL or JSON paths to a task field.
+pub const TASK_PATH_KIND: &str = "TaskJsonPath";
+
 /// Every kind the ceiling file must name.
 pub fn all_kinds() -> Vec<&'static str> {
     KINDS
         .iter()
         .map(|(k, _)| *k)
-        .chain(std::iter::once(RAW_INSERT_KIND))
+        .chain([RAW_INSERT_KIND, TASK_READ_KIND, TASK_PATH_KIND])
         .collect()
 }
 
@@ -136,6 +166,48 @@ pub fn raw_node_inserts_in(text: &str) -> u64 {
         }
     }
     hits
+}
+
+/// Occurrences of a JSON path into the `task` bucket in `text`: `$.task` or
+/// `$."task"` followed by `.`, `[` or the end of the path.
+pub fn task_paths_in(text: &str) -> u64 {
+    let mut hits = 0;
+    for needle in ["$.task", "$.\"task\""] {
+        let mut rest = text;
+        while let Some(at) = rest.find(needle) {
+            rest = &rest[at + needle.len()..];
+            let next = rest.chars().next();
+            if !next.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+                hits += 1;
+            }
+        }
+    }
+    hits
+}
+
+fn str_lit(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Lit(l) => match &l.lit {
+            Lit::Str(s) => Some(s.value()),
+            _ => None,
+        },
+        Expr::Group(g) => str_lit(&g.expr),
+        Expr::Paren(p) => str_lit(&p.expr),
+        _ => None,
+    }
+}
+
+/// A node's properties as the receiver of a call: a field named `properties`
+/// or an index by the literal `"properties"`.
+fn is_properties(e: &Expr) -> bool {
+    match e {
+        Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "properties"),
+        Expr::Index(i) => str_lit(&i.index).is_some_and(|k| k == "properties"),
+        Expr::Paren(p) => is_properties(&p.expr),
+        Expr::Reference(r) => is_properties(&r.expr),
+        Expr::Group(g) => is_properties(&g.expr),
+        _ => false,
+    }
 }
 
 /// Whether `rel` (a path under the scanned `packages` directory) is a place
@@ -300,6 +372,33 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         if n > 0 {
             self.hit(RAW_INSERT_KIND, n);
         }
+        let n = task_paths_in(&s.value());
+        if n > 0 {
+            self.hit(TASK_PATH_KIND, n);
+        }
+    }
+
+    fn visit_expr_index(&mut self, e: &'ast syn::ExprIndex) {
+        if str_lit(&e.index).is_some_and(|k| k == "task") {
+            self.hit(TASK_READ_KIND, 1);
+        }
+        syn::visit::visit_expr_index(self, e);
+    }
+
+    fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
+        let method = e.method.to_string();
+        let first = e.args.first().and_then(str_lit);
+        let raw = match (method.as_str(), first) {
+            ("get" | "get_mut", Some(key)) => key == "task" && is_properties(&e.receiver),
+            ("pointer" | "pointer_mut", Some(path)) => {
+                path == "/task" || path.starts_with("/task/")
+            }
+            _ => false,
+        };
+        if raw {
+            self.hit(TASK_READ_KIND, 1);
+        }
+        syn::visit::visit_expr_method_call(self, e);
     }
 
     fn visit_macro(&mut self, m: &'ast syn::Macro) {

@@ -1,7 +1,8 @@
 use nodespace_types::{Node, Priority, TaskNode, TaskStatus};
 use serde_json::{json, Map, Value};
 
-use crate::NodeBuilder;
+use crate::task_props::{COMPLETED_AT, DUE_DATE, PRIORITY, STARTED_AT, STATUS};
+use crate::{NodeBuilder, TASK_BUCKET};
 
 /// Builds a [`TaskNode`], the typed shape of a `task` node: status `open`, no
 /// priority and no dates, until a setter says otherwise. The envelope is
@@ -124,23 +125,25 @@ impl TaskPropertiesBuilder {
         self
     }
 
-    /// The `properties` value: `{"task": {...}}`.
+    /// The `properties` value: the fields under the task bucket (`{"task": {...}}`).
     pub fn build(self) -> Value {
         let mut bucket = Map::new();
-        bucket.insert("status".into(), json!(self.status.as_str()));
+        bucket.insert(STATUS.into(), json!(self.status.as_str()));
         if let Some(priority) = &self.priority {
-            bucket.insert("priority".into(), json!(priority.as_str()));
+            bucket.insert(PRIORITY.into(), json!(priority.as_str()));
         }
         for (key, value) in [
-            ("due_date", self.due_date),
-            ("started_at", self.started_at),
-            ("completed_at", self.completed_at),
+            (DUE_DATE, self.due_date),
+            (STARTED_AT, self.started_at),
+            (COMPLETED_AT, self.completed_at),
         ] {
             if let Some(value) = value {
                 bucket.insert(key.into(), json!(value));
             }
         }
-        json!({ "task": Value::Object(bucket) })
+        let mut properties = Map::new();
+        properties.insert(TASK_BUCKET.into(), Value::Object(bucket));
+        Value::Object(properties)
     }
 
     /// A stored `task` node holding these properties.

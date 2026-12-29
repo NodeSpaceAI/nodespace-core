@@ -22,6 +22,7 @@ use nodespace_core::services::{
     NodeServiceError,
 };
 use nodespace_core::PlaybookEngine;
+use nodespace_test_builders::TaskProps;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -2447,7 +2448,7 @@ async fn needs_input_requires_waiting_on_and_replaces_person() -> Result<()> {
         h.link(&item, "waiting_on", &alice).await?;
         h.set_status(&item, "needs_input").await?;
         let stored = h.service.get_node(&item).await?.unwrap();
-        assert_eq!(stored.properties["task"]["started_at"], json!(null));
+        assert_eq!(TaskProps::of(&stored).field("started_at"), &json!(null));
         let status_bucket = if node_type == "issue" {
             "issue"
         } else {

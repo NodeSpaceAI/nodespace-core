@@ -22,6 +22,7 @@ use nodespace_core::{NodeService as CoreNodeService, SqliteStore};
 use nodespace_daemon::nodespace::{DeleteNodeRequest, UpdateNodeRequest};
 use nodespace_daemon::{NodeServiceImpl, NodeServiceServer};
 use nodespace_test_builders::CreateNodeRequestBuilder;
+use nodespace_test_builders::TaskProps;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::runtime::Runtime;
@@ -323,10 +324,9 @@ fn met_node_status(outcome: Outcome) -> String {
     };
     let node = context.node.expect("context node").node.expect("node");
     let properties: serde_json::Value = serde_json::from_str(&node.properties).expect("properties");
-    properties
-        .pointer("/task/status")
-        .or_else(|| properties.get("status"))
-        .and_then(|status| status.as_str())
+    TaskProps::in_properties(&properties)
+        .status()
+        .or_else(|| properties.get("status").and_then(|status| status.as_str()))
         .expect("a status")
         .to_string()
 }

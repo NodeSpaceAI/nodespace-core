@@ -19,6 +19,7 @@ use nodespace_core::services::query_service::core_queries::{
     AWAITING_REVIEW_QUERY_ID, CHANGES_REQUESTED_QUERY_ID, READY_TO_MERGE_QUERY_ID,
 };
 use nodespace_core::services::NodeServiceError;
+use nodespace_test_builders::TaskProps;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -202,14 +203,14 @@ async fn an_issue_keeps_inherited_fields_in_the_task_bucket_and_its_own_in_its_o
 
     let node = stored(&h, &id).await;
     assert_eq!(node.node_type, "issue");
-    assert_eq!(node.properties["task"]["priority"], "high");
-    assert_eq!(node.properties["task"]["due_date"], "2026-11-01");
+    assert_eq!(TaskProps::of(&node).priority(), Some("high"));
+    assert_eq!(TaskProps::of(&node).due_date(), Some("2026-11-01"));
     assert_eq!(node.properties["issue"]["status"], "in_review");
     assert_eq!(
         node.properties["issue"]["pull_request"]["url"],
         "https://example.com/pull/7"
     );
-    assert!(node.properties["task"].get("status").is_none());
+    assert!(!TaskProps::of(&node).has_field("status"));
 
     let wire = typed(&h, &id).await;
     assert_eq!(wire["nodeType"], "issue");
@@ -586,7 +587,7 @@ async fn a_task_query_reads_an_issue_status_as_the_one_it_maps_to() -> Result<()
         .project_nodes_to_scope(nodes, Some("task"))
         .await?;
     let issue_row = projected.iter().find(|n| n.id == changes).expect("matched");
-    assert_eq!(issue_row.properties["task"]["status"], "in_progress");
+    assert_eq!(TaskProps::of(issue_row).status(), Some("in_progress"));
     assert!(issue_row.properties.get("issue").is_none());
 
     // "In progress" is written against `task`, where `changes_requested`
@@ -827,9 +828,7 @@ async fn the_roll_up_treats_an_issue_as_a_task() -> Result<()> {
         "the roll-up finishes an issue parent once every sub-task is done"
     );
     // The roll-up wrote the parent's status where an issue keeps it.
-    assert!(stored(&h, &parent).await.properties["task"]
-        .get("status")
-        .is_none());
+    assert!(!TaskProps::of(&stored(&h, &parent).await).has_field("status"));
 
     // A task parent is finished by its issue children too.
     let task_parent = h.task().await?;
@@ -1101,8 +1100,8 @@ async fn a_task_retyped_into_an_issue_keeps_its_fields() -> Result<()> {
         "{}",
         node.properties
     );
-    assert!(node.properties["task"].get("status").is_none());
-    assert_eq!(node.properties["task"]["priority"], "high");
+    assert!(!TaskProps::of(&node).has_field("status"));
+    assert_eq!(TaskProps::of(&node).priority(), Some("high"));
     let wire = typed(&h, &id).await;
     assert_eq!(wire["status"], "in_review");
     assert_eq!(wire["priority"], "high");
@@ -1136,8 +1135,8 @@ async fn a_status_addressed_to_the_task_bucket_is_written_as_the_issues() -> Res
         "{}",
         node.properties
     );
-    assert!(node.properties["task"].get("status").is_none());
-    assert_eq!(node.properties["task"]["priority"], "high");
+    assert!(!TaskProps::of(&node).has_field("status"));
+    assert_eq!(TaskProps::of(&node).priority(), Some("high"));
     assert_eq!(typed(&h, &id).await["status"], "in_review");
 
     // The same field named in both buckets at once: the `issue` bucket is
@@ -1153,7 +1152,7 @@ async fn a_status_addressed_to_the_task_bucket_is_written_as_the_issues() -> Res
         "{}",
         node.properties
     );
-    assert!(node.properties["task"].get("status").is_none());
+    assert!(!TaskProps::of(&node).has_field("status"));
 
     // Named in the `task` bucket beside an `issue` bucket that does not name
     // it: the stored status stands. The write does not move the issue to a
@@ -1166,7 +1165,7 @@ async fn a_status_addressed_to_the_task_bucket_is_written_as_the_issues() -> Res
         "{}",
         node.properties
     );
-    assert!(node.properties["task"].get("status").is_none());
+    assert!(!TaskProps::of(&node).has_field("status"));
     h.stop().await;
     Ok(())
 }
