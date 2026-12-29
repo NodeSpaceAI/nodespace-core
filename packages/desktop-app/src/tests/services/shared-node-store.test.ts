@@ -874,6 +874,10 @@ describe('SharedNodeStore', () => {
     });
 
     describe('cancelBatch', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
       it('should cancel active batch without persisting', () => {
         store.setNode(quoteNode, viewerSource);
         store.startBatch('quote-node-1');
@@ -887,17 +891,42 @@ describe('SharedNodeStore', () => {
         expect(node?.content).toBe('> Hello world');
       });
 
-      it('should clean up timeout on cancel', () => {
+      it('should clear the auto-commit timer of a cancelled batch so it cannot commit a later batch', async () => {
+        vi.useFakeTimers();
+        const updateSpy = vi.spyOn(backendAdapter, 'updateNode');
+        store.setNode(quoteNode, { type: 'database', reason: 'test' });
+
         store.startBatch('quote-node-1', 100);
         store.cancelBatch('quote-node-1');
+        // A new, longer batch on the same node: the cancelled batch's 100ms timer
+        // must not commit it early.
+        store.startBatch('quote-node-1', 60_000);
+        store.addToBatch('quote-node-1', { content: '> Still batching' });
 
-        // Should not throw or warn after timeout would have fired
-        // (timeout was cleared)
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(updateSpy).not.toHaveBeenCalled();
+        // The batch is still open, so a later commit still writes it.
+        store.commitBatch('quote-node-1');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(updateSpy).toHaveBeenCalledTimes(1);
+        expect(updateSpy.mock.calls[0][2]).toMatchObject({ content: '> Still batching' });
       });
 
-      it('should handle cancelling non-existent batch gracefully', () => {
-        // Should not throw
+      it('should leave other batches and nodes alone when cancelling a batch that does not exist', () => {
+        store.setNode(quoteNode, viewerSource);
+        store.startBatch('quote-node-1');
+        store.addToBatch('quote-node-1', { content: '> Batched' });
+        const nodeCountBefore = store.getNodeCount();
+
         store.cancelBatch('non-existent-node');
+
+        expect(store.getNodeCount()).toBe(nodeCountBefore);
+        expect(store.getNode('non-existent-node')).toBeUndefined();
+        // The unrelated batch is intact and still holds its change.
+        expect(store.getNode('quote-node-1')?.content).toBe('> Batched');
+        store.cancelBatch('quote-node-1');
+        expect(store.getNode('quote-node-1')?.content).toBe('> Hello world');
       });
     });
 
@@ -1866,30 +1895,61 @@ describe('SharedNodeStore', () => {
         expect(store.hasPendingSave('any-node')).toBe(false);
       });
 
-      it('should check pending writes', () => {
-        // May have pending writes depending on prior test operations
-        // Just verify the method exists and returns a boolean
-        expect(typeof store.hasPendingWrites()).toBe('boolean');
-      });
+      it('should report one pending write per node waiting on its save, until they are flushed', async () => {
+        expect(store.hasPendingWrites()).toBe(false);
+        expect(store.getPendingOperationsCount()).toBe(0);
 
-      it('should get pending operations count', () => {
-        expect(store.getPendingOperationsCount()).toBeGreaterThanOrEqual(0);
+        store.setNode(mockNode, viewerSource);
+        store.setNode({ ...mockNode, id: 'test-node-2' }, viewerSource);
+
+        expect(store.hasPendingWrites()).toBe(true);
+        expect(store.getPendingOperationsCount()).toBe(2);
+
+        await store.flushAllPendingSaves();
+
+        expect(store.hasPendingWrites()).toBe(false);
+        expect(store.getPendingOperationsCount()).toBe(0);
       });
     });
 
     describe('Flush Operations', () => {
-      it('should flush all pending saves', async () => {
-        store.setNode(mockNode, viewerSource);
-
-        // Should complete without error
-        await store.flushAllPendingSaves();
+      afterEach(() => {
+        vi.restoreAllMocks();
       });
 
-      it('should wait for specific node saves', async () => {
+      it('should send a node that is waiting on its debounce when all pending saves are flushed', async () => {
+        const createSpy = vi.spyOn(backendAdapter, 'createNode');
+        store.setNode(mockNode, viewerSource);
+        expect(store.hasPendingSave(mockNode.id)).toBe(true);
+        expect(createSpy).not.toHaveBeenCalled();
+
+        const failed = await store.flushAllPendingSaves();
+
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(createSpy.mock.calls[0][0]).toMatchObject({ id: mockNode.id });
+        expect(failed.size).toBe(0);
+        expect(store.hasPendingSave(mockNode.id)).toBe(false);
+      });
+
+      it('should report the node as failed when its save fails during a flush', async () => {
+        vi.spyOn(backendAdapter, 'createNode').mockRejectedValue(new Error('disk full'));
         store.setNode(mockNode, viewerSource);
 
-        // Should complete without error
-        await store.waitForNodeSaves([mockNode.id]);
+        const failed = await store.flushAllPendingSaves();
+
+        expect([...failed]).toEqual([mockNode.id]);
+      });
+
+      it('should wait until a specific node has been saved', async () => {
+        const createSpy = vi.spyOn(backendAdapter, 'createNode');
+        store.setNode(mockNode, viewerSource);
+        expect(createSpy).not.toHaveBeenCalled();
+
+        const failed = await store.waitForNodeSaves([mockNode.id]);
+
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(failed.size).toBe(0);
+        expect(store.hasPendingSave(mockNode.id)).toBe(false);
       });
     });
 
@@ -1910,6 +1970,10 @@ describe('SharedNodeStore', () => {
     });
 
     describe('Update Task Node', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
       it('should update task-specific properties', () => {
         const taskNode = {
           ...mockNode,
@@ -1929,21 +1993,44 @@ describe('SharedNodeStore', () => {
         expect((updated as unknown as Record<string, unknown>)['status']).toBe('completed');
       });
 
-      it('should handle update of non-existent task node', () => {
-        // Should not throw
+      it('should ignore an update of a task node that does not exist', () => {
+        const taskSpy = vi.spyOn(backendAdapter, 'updateTaskNode');
+
         store.updateTaskNode('non-existent', { status: 'completed' }, viewerSource);
+
+        expect(store.getNode('non-existent')).toBeUndefined();
+        expect(store.getNodeCount()).toBe(0);
+        expect(taskSpy).not.toHaveBeenCalled();
       });
 
-      it('should warn when updating non-task node', () => {
-        store.setNode(mockNode, viewerSource);
+      it('should not turn a text node into a task or write it when its task fields are updated', () => {
+        const taskSpy = vi.spyOn(backendAdapter, 'updateTaskNode');
+        store.setNode(mockNode, { type: 'database', reason: 'test' });
 
-        // Should not throw, just warn
         store.updateTaskNode(mockNode.id, { status: 'completed' }, viewerSource);
+
+        expect(store.getNode(mockNode.id)?.nodeType).toBe('text');
+        expect(
+          (store.getNode(mockNode.id) as unknown as Record<string, unknown>).status
+        ).toBeUndefined();
+        expect(taskSpy).not.toHaveBeenCalled();
       });
     });
 
     describe('Test Utilities', () => {
-      it('should track test errors', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      it('should keep the error of a failed write for tests to read, until it is cleared', async () => {
+        store.setNode(mockNode, { type: 'database', reason: 'test' });
+        vi.spyOn(backendAdapter, 'updateNode').mockRejectedValue(new Error('write rejected'));
+        store.clearTestErrors();
+
+        store.updateNode(mockNode.id, { content: 'edited', properties: {} }, viewerSource);
+        await store.flushAllPendingSaves();
+
+        expect(store.getTestErrors().map((e) => e.message)).toEqual(['write rejected']);
         store.clearTestErrors();
         expect(store.getTestErrors()).toEqual([]);
       });
@@ -2325,12 +2412,6 @@ describe('SharedNodeStore', () => {
 
         const flushed = await store.flushAllPendingSaves(100);
         expect(flushed).toBeDefined();
-      });
-
-      it('should report pending operations count', () => {
-        const count = store.getPendingOperationsCount();
-        expect(typeof count).toBe('number');
-        expect(count).toBeGreaterThanOrEqual(0);
       });
     });
 
