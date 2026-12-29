@@ -21,4 +21,5 @@ libsql = { workspace = true }
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
 tempfile = "3.0"
+tokio = { workspace = true }
 prost = { workspace = true }

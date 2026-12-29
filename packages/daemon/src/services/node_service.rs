@@ -6155,18 +6155,10 @@ mod tests {
         );
 
         // --- via node_ops directly (same NodeService, fresh second node) ---
-        let ops_input = node_ops::CreateNodeInput {
-            id: None,
-            node_type: "text".to_string(),
-            content: "parity-test".to_string(),
-            parent_id: None,
-            position: nodespace_core::services::InsertPositionOwned::End,
-            properties: serde_json::json!({}),
-            collections: vec!["test-collection".to_string()],
-            collection_ids: Vec::new(),
-            lifecycle_status: Some("archived".to_string()),
-            relationships: Vec::new(),
-        };
+        let ops_input = node_ops::CreateNodeInput::builder("text", "parity-test")
+            .collections(vec!["test-collection".to_string()])
+            .lifecycle_status("archived")
+            .build();
         let ops_output = node_ops::create_node(&svc.node_service, ops_input)
             .await
             .unwrap();

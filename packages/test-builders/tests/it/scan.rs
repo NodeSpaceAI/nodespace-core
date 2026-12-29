@@ -17,8 +17,11 @@
 //!
 //! Blind spots, each pinned by a test in `scan_test.rs`:
 //!
-//! - A builder is recognised by its name: an `impl` of a type whose name ends
-//!   in `Builder` is never counted, wherever it is.
+//! - A builder impl is exempt only where builders live: an `impl` of a type
+//!   whose name ends in `Builder`, in the test-builders crate, in a
+//!   `test-support` crate, or in core's `ops/node_ops.rs`. The same impl
+//!   anywhere else is counted, so a type named like a builder cannot hide a
+//!   literal.
 //! - It counts by type NAME (a path like `Enum::Node { .. }` is taken for an
 //!   enum variant and skipped), not by resolved type: another struct called
 //!   `Node` in a test counts, and a type renamed on import (`use ... as X`)
@@ -134,8 +137,22 @@ pub fn raw_node_inserts_in(text: &str) -> u64 {
     hits
 }
 
+/// Whether `rel` (a path under the scanned root) is a place where builders
+/// live: the test-builders crate, a `test-support` crate, or core's node ops.
+fn builder_home(rel: &Path) -> bool {
+    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    if parts.contains(&"test-support") {
+        return true;
+    }
+    if parts.starts_with(&["test-builders", "src"]) {
+        return true;
+    }
+    parts.ends_with(&["core", "src", "ops", "node_ops.rs"])
+}
+
 struct Scanner<'a> {
     file: &'a Path,
+    builder_home: bool,
     in_test: bool,
     in_builder: bool,
     inline_mods: Vec<String>,
@@ -239,8 +256,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
         // The builders are where the one allowed literal lives: an impl of a
-        // type named `*Builder` is not counted.
-        let is_builder = matches!(&*i.self_ty, syn::Type::Path(p)
+        // type named `*Builder`, in a place builders live, is not counted.
+        let is_builder = self.builder_home
+            && matches!(&*i.self_ty, syn::Type::Path(p)
             if p.path.segments.last().is_some_and(|s| s.ident.to_string().ends_with("Builder")));
         let before = self.in_builder;
         self.in_builder = before || is_builder;
@@ -298,10 +316,11 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 }
 
-fn scan_source(path: &Path, source: &str) -> Result<FileScan, syn::Error> {
+fn scan_source(path: &Path, rel: &Path, source: &str) -> Result<FileScan, syn::Error> {
     let file = syn::parse_file(source)?;
     let mut scanner = Scanner {
         file: path,
+        builder_home: builder_home(rel),
         in_test: false,
         in_builder: false,
         inline_mods: Vec::new(),
@@ -356,7 +375,7 @@ pub fn scan_tree(root: &Path, exclude: &[PathBuf]) -> ScanResult {
     let mut unparsed = Vec::new();
     for f in &files {
         let source = fs::read_to_string(f).unwrap_or_default();
-        match scan_source(f, &source) {
+        match scan_source(f, f.strip_prefix(root).unwrap_or(f), &source) {
             Ok(s) => {
                 scans.insert(f.clone(), s);
             }

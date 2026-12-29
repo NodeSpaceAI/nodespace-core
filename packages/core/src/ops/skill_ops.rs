@@ -1945,7 +1945,7 @@ fn guidance_schemas(found: &[Value], query: &str) -> Vec<GuidanceSchema> {
 mod tests {
     use super::*;
     use crate::models::{Node, SchemaNode};
-    use nodespace_test_builders::NodeBuilder;
+    use nodespace_test_builders::{NodeBuilder, RawNodeInsert};
     use serde_json::json;
     use std::collections::HashMap;
 
@@ -3199,22 +3199,20 @@ mod tests {
                                 "role": "tool",
                                 "tool_whitelist": ["get_node"],
                             }
-                        })
-                        .to_string();
-                        conn.execute(
-                            "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-                             VALUES (?1, 'skill', ?2, ?3, 'active', 1, ?4, ?4)",
-                            libsql::params![skill_id.clone(), format!("Skill {s:03}"), props, now.clone()],
-                        )
-                        .await?;
+                        });
+                        RawNodeInsert::new(skill_id.clone(), "skill")
+                            .content(format!("Skill {s:03}"))
+                            .properties(props)
+                            .timestamps(now.clone())
+                            .execute(conn)
+                            .await;
                         for p in 0..5 {
                             let child_id = format!("skill-{s:03}-p-{p}");
-                            conn.execute(
-                                "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-                                 VALUES (?1, 'text', ?2, '{}', 'active', 1, ?3, ?3)",
-                                libsql::params![child_id.clone(), format!("Step {p} for skill {s}"), now.clone()],
-                            )
-                            .await?;
+                            RawNodeInsert::new(child_id.clone(), "text")
+                                .content(format!("Step {p} for skill {s}"))
+                                .timestamps(now.clone())
+                                .execute(conn)
+                                .await;
                             conn.execute(
                                 "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
                                  VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",
@@ -3229,12 +3227,11 @@ mod tests {
                             if p == 0 {
                                 for b in 0..3 {
                                     let bullet_id = format!("skill-{s:03}-b-{b}");
-                                    conn.execute(
-                                        "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-                                         VALUES (?1, 'text', ?2, '{}', 'active', 1, ?3, ?3)",
-                                        libsql::params![bullet_id.clone(), format!("Detail {b}"), now.clone()],
-                                    )
-                                    .await?;
+                                    RawNodeInsert::new(bullet_id.clone(), "text")
+                                        .content(format!("Detail {b}"))
+                                        .timestamps(now.clone())
+                                        .execute(conn)
+                                        .await;
                                     conn.execute(
                                         "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
                                          VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",
@@ -3253,20 +3250,18 @@ mod tests {
 
                     if unrelated_edges > 0 {
                         let parent_id = "noise-root".to_string();
-                        conn.execute(
-                            "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-                             VALUES (?1, 'text', 'Noise root', '{}', 'active', 1, ?2, ?2)",
-                            libsql::params![parent_id.clone(), now.clone()],
-                        )
-                        .await?;
+                        RawNodeInsert::new(parent_id.clone(), "text")
+                            .content("Noise root")
+                            .timestamps(now.clone())
+                            .execute(conn)
+                            .await;
                         for i in 0..unrelated_edges {
                             let child_id = format!("noise-{i}");
-                            conn.execute(
-                                "INSERT INTO node (id, node_type, content, properties, lifecycle_status, version, created_at, modified_at) \
-                                 VALUES (?1, 'text', 'Noise', '{}', 'active', 1, ?2, ?2)",
-                                libsql::params![child_id.clone(), now.clone()],
-                            )
-                            .await?;
+                            RawNodeInsert::new(child_id.clone(), "text")
+                                .content("Noise")
+                                .timestamps(now.clone())
+                                .execute(conn)
+                                .await;
                             conn.execute(
                                 "INSERT INTO relationship (in_node, out_node, relationship_type, reverse_relationship_type, properties, version, created_at, modified_at) \
                                  VALUES (?1, ?2, 'has_child', 'child_of', ?3, 1, ?4, ?4)",

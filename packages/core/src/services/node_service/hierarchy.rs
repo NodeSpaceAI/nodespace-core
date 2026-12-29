@@ -1451,6 +1451,7 @@ mod tree_size_limit_tests {
     use crate::db::SqliteStore;
     use anyhow::{Context, Result};
     use chrono::Utc;
+    use nodespace_test_builders::RawNodeInsert;
     use tempfile::TempDir;
 
     /// Creates 30k+ nodes; slow. Skipped unless explicitly opted in, matching
@@ -1489,23 +1490,11 @@ mod tree_size_limit_tests {
         const SEED_CHUNK: usize = 5_000;
 
         for chunk in child_ids.chunks(SEED_CHUNK) {
-            let placeholders: Vec<String> = (1..=chunk.len())
-                .map(|i| format!("(?{i}, 'text', '', '{{}}', NULL, 'active', 1, '{now}', '{now}')"))
-                .collect();
-            let sql = format!(
-                "INSERT INTO node (id, node_type, content, properties, title, lifecycle_status, version, created_at, modified_at) VALUES {}",
-                placeholders.join(", ")
-            );
-            let params: Vec<libsql::Value> = chunk
+            let rows: Vec<RawNodeInsert> = chunk
                 .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
+                .map(|id| RawNodeInsert::new(id.clone(), "text").timestamps(now.clone()))
                 .collect();
-            store
-                .write()
-                .await
-                .execute(&sql, params)
-                .await
-                .context("Failed to seed child node chunk")?;
+            RawNodeInsert::execute_all(&*store.write().await, &rows).await;
         }
 
         for chunk in child_ids.chunks(SEED_CHUNK) {
