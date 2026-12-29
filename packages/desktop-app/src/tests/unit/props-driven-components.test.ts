@@ -2,9 +2,8 @@
  * Props-Driven Component Tests
  *
  * Verifies that refactored UI components are props-driven and Tauri-independent:
- * - BacklinksPanel: accepts backlinks as a prop (no sharedNodeStore import)
- * - Node components (TextNode, TaskNode, DateNode, ...): take NodeComponentProps, which is
- *   the node's id, autoFocus and the callback props; they read the node from the store by id
+ * - BacklinksPanel: renders the backlinks it is given (no store subscription)
+ * - Task rows: the state shown comes from the node's status or the content marker
  * - NavigationSidebar: no @tauri-apps/api/event import
  * - AppShell: reloads schemas and collections on the data-plane-ready event
  *
@@ -13,12 +12,18 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it, expect, expectTypeOf } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, cleanup, fireEvent } from '@testing-library/svelte';
+
+vi.mock('$lib/utils/logger', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() })
+}));
+
+import BacklinksPanel from '$lib/design/components/backlinks-panel.svelte';
 import type { NodeReference } from '$lib/types/node';
-import type { NodeComponentProps } from '$lib/types/node-viewers';
-import type { NodeCallbackProps } from '$lib/design/components/node-row-types';
 import { deriveTaskState, stripTaskMarker } from '$lib/design/components/task-state-syntax';
 import { DATA_PLANE_READY_EVENT } from '$lib/services/daemon-status';
+import { taskNodePlugin, issueNodePlugin } from '$lib/plugins/core-plugins';
 
 /** Read a file by its path under packages/desktop-app, resolved from this file so any runner cwd works. */
 function readDesktopAppFile(path: string): string {
@@ -30,86 +35,61 @@ function readDesktopAppFile(path: string): string {
 // ============================================================================
 
 describe('BacklinksPanel props contract', () => {
-  it('renders empty state with no backlinks prop', () => {
-    // BacklinksPanel now accepts `backlinks` as a prop; empty array = no links shown
-    const backlinks: NodeReference[] = [];
-    expect(backlinks.length).toBe(0);
+  afterEach(() => {
+    cleanup();
   });
 
-  it('accepts backlinks array as prop', () => {
-    const backlinks: NodeReference[] = [
+  /** The trigger's text with its line breaks and indentation collapsed. */
+  const triggerText = (view: ReturnType<typeof render>) =>
+    (view.getByLabelText('Toggle backlinks panel').textContent ?? '').replace(/\s+/g, ' ');
+
+  async function renderOpen(backlinks?: NodeReference[]) {
+    const view = render(BacklinksPanel, { props: backlinks ? { backlinks } : {} });
+    await fireEvent.click(view.getByLabelText('Toggle backlinks panel'));
+    return view;
+  }
+
+  it('counts zero nodes and lists nothing when it is given no backlinks', async () => {
+    const view = await renderOpen();
+
+    expect(triggerText(view)).toContain('(0 nodes)');
+    expect(view.container.querySelectorAll('a')).toHaveLength(0);
+  });
+
+  it.each([
+    [1, '(1 node)'],
+    [2, '(2 nodes)'],
+    [5, '(5 nodes)']
+  ])('shows the count of %i backlinks as %s', async (count, expected) => {
+    const backlinks: NodeReference[] = Array.from({ length: count }, (_, i) => ({
+      id: `node-${i}`,
+      title: `Note ${i}`,
+      nodeType: 'text'
+    }));
+
+    const view = await renderOpen(backlinks);
+
+    expect(triggerText(view)).toContain(expected);
+  });
+
+  it('lists each backlink by title with a link to its node, in the order given', async () => {
+    const view = await renderOpen([
       { id: 'node-1', title: 'First Note', nodeType: 'text' },
       { id: 'node-2', title: 'Second Note', nodeType: 'task' }
-    ];
-    expect(backlinks).toHaveLength(2);
-    expect(backlinks[0].title).toBe('First Note');
+    ]);
+
+    const links = Array.from(view.container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'nodespace://node-1',
+      'nodespace://node-2'
+    ]);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['First Note', 'Second Note']);
   });
 
-  it('icon mapping still works for standard node types', () => {
-    const iconMap: Record<string, string> = {
-      date: 'calendar',
-      task: 'circle',
-      text: 'text',
-      'ai-chat-native': 'aiSquare'
-    };
-    expect(iconMap['date']).toBe('calendar');
-    expect(iconMap['task']).toBe('circle');
-    expect(iconMap['text']).toBe('text');
-    expect(iconMap['ai-chat-native']).toBe('aiSquare');
-    expect(iconMap['unknown'] || 'text').toBe('text');
-  });
+  it('falls back to the node id when a backlink has no title', async () => {
+    const view = await renderOpen([{ id: 'abc-123', title: null, nodeType: 'text' }]);
 
-  it('pluralization logic for backlink count', () => {
-    function countText(n: number) {
-      return `(${n} ${n === 1 ? 'node' : 'nodes'})`;
-    }
-    expect(countText(0)).toBe('(0 nodes)');
-    expect(countText(1)).toBe('(1 node)');
-    expect(countText(5)).toBe('(5 nodes)');
-  });
-
-  it('title fallback to id when title is null', () => {
-    const ref: NodeReference = { id: 'abc-123', title: null, nodeType: 'text' };
-    const display = ref.title || ref.id;
-    expect(display).toBe('abc-123');
-  });
-});
-
-// ============================================================================
-// TextNode — Props Interface (no store reads)
-// ============================================================================
-
-describe('TextNode props contract', () => {
-  it('accepts nodeId, content, nodeType, children, autoFocus as props', () => {
-    const props = {
-      nodeId: 'node-abc',
-      content: 'Hello world',
-      nodeType: 'text',
-      children: ['child-1', 'child-2'],
-      autoFocus: false
-    };
-    expect(props.nodeId).toBe('node-abc');
-    expect(props.content).toBe('Hello world');
-    expect(props.nodeType).toBe('text');
-    expect(props.children).toHaveLength(2);
-    expect(props.autoFocus).toBe(false);
-  });
-
-  it('defaults for optional props', () => {
-    const defaults = {
-      content: '',
-      nodeType: 'text',
-      children: [] as string[],
-      autoFocus: false
-    };
-    expect(defaults.content).toBe('');
-    expect(defaults.nodeType).toBe('text');
-    expect(defaults.children).toHaveLength(0);
-  });
-
-  it('multiline editing is enabled by default for text nodes', () => {
-    const editableConfig = { allowMultiline: true };
-    expect(editableConfig.allowMultiline).toBe(true);
+    expect(view.container.querySelector('a')?.textContent?.trim()).toBe('abc-123');
   });
 });
 
@@ -118,19 +98,6 @@ describe('TextNode props contract', () => {
 // ============================================================================
 
 describe('TaskNode props contract', () => {
-  it('accepts standard node props', () => {
-    const props = {
-      nodeId: 'task-123',
-      nodeType: 'task',
-      content: 'Fix the bug',
-      children: [] as string[],
-      autoFocus: false,
-      metadata: {}
-    };
-    expect(props.nodeId).toBe('task-123');
-    expect(props.nodeType).toBe('task');
-  });
-
   it('derives taskState from metadata.taskState, falling back to content task syntax', () => {
     // metadata.taskState from extractNodeMetadata takes priority
     expect(deriveTaskState({ taskState: 'completed' }, 'Some content')).toBe('completed');
@@ -158,100 +125,38 @@ describe('TaskNode props contract', () => {
     expect(stripTaskMarker('Plain [o] text')).toBe('Plain [o] text');
   });
 
-  it('extractMetadata maps cancelled status to completed taskState', () => {
-    // Mirrors the logic in core-plugins.ts extractMetadata for task nodes
-    function extractTaskState(status: string | undefined): 'pending' | 'inProgress' | 'completed' {
-      let taskState: 'pending' | 'inProgress' | 'completed' = 'pending';
-      if (status === 'IN_PROGRESS' || status === 'in_progress') {
-        taskState = 'inProgress';
-      } else if (status === 'DONE' || status === 'done') {
-        taskState = 'completed';
-      } else if (status === 'OPEN' || status === 'open') {
-        taskState = 'pending';
-      } else if (status === 'CANCELLED' || status === 'cancelled') {
-        taskState = 'completed';
-      }
-      return taskState;
-    }
+  it('maps the status of a task to the state its row shows', () => {
+    const extract = taskNodePlugin.extractMetadata!;
+    const stateOf = (status?: string) => extract({ nodeType: 'task', status } as never).taskState;
 
-    expect(extractTaskState('cancelled')).toBe('completed');
-    expect(extractTaskState('CANCELLED')).toBe('completed');
-    // Ensure other statuses are unaffected
-    expect(extractTaskState('done')).toBe('completed');
-    expect(extractTaskState('DONE')).toBe('completed');
-    expect(extractTaskState('in_progress')).toBe('inProgress');
-    expect(extractTaskState('open')).toBe('pending');
-    expect(extractTaskState(undefined)).toBe('pending');
+    expect(stateOf('open')).toBe('pending');
+    expect(stateOf('OPEN')).toBe('pending');
+    expect(stateOf(undefined)).toBe('pending');
+    expect(stateOf('in_progress')).toBe('inProgress');
+    expect(stateOf('IN_PROGRESS')).toBe('inProgress');
+    expect(stateOf('done')).toBe('completed');
+    expect(stateOf('DONE')).toBe('completed');
+    // A cancelled task is finished work: its row shows completed.
+    expect(stateOf('cancelled')).toBe('completed');
+    expect(stateOf('CANCELLED')).toBe('completed');
   });
 
-  it('task state cycling order: pending → inProgress → completed → pending', () => {
-    function cycleState(current: string): string {
-      switch (current) {
-        case 'pending': return 'inProgress';
-        case 'inProgress': return 'completed';
-        case 'completed': return 'pending';
-        default: return 'pending';
-      }
-    }
-    expect(cycleState('pending')).toBe('inProgress');
-    expect(cycleState('inProgress')).toBe('completed');
-    expect(cycleState('completed')).toBe('pending');
-  });
-});
+  it('shows an issue in review as in progress and carries its status and priority along', () => {
+    const extract = issueNodePlugin.extractMetadata!;
 
-// ============================================================================
-// NodeComponentProps — the props every node component takes
-// ============================================================================
+    const metadata = extract({
+      nodeType: 'issue',
+      status: 'in_review',
+      priority: 'high',
+      properties: { custom: 'kept' }
+    } as never);
 
-describe('NodeComponentProps contract', () => {
-  it('is the node id, autoFocus and the callback props, nothing else', () => {
-    // Type assertions, checked by svelte-check: adding or removing a prop, or retyping
-    // nodeId or autoFocus, fails them (the callbacks' types belong to NodeCallbackProps).
-    // Extension node components take the same props.
-    expectTypeOf<keyof NodeComponentProps>().toEqualTypeOf<
-      'nodeId' | 'autoFocus' | keyof NodeCallbackProps
-    >();
-    expectTypeOf<NodeComponentProps['nodeId']>().toEqualTypeOf<string>();
-    expectTypeOf<NodeComponentProps['autoFocus']>().toEqualTypeOf<boolean | undefined>();
-  });
-});
-
-// ============================================================================
-// DateNode — Date Formatting
-// ============================================================================
-
-describe('DateNode props contract', () => {
-  it('date parsing from YYYY-MM-DD content', () => {
-    function parseDate(content: string): Date | null {
-      if (!content.trim()) return new Date();
-      const dateMatch = content.match(/^\d{4}-\d{2}-\d{2}/);
-      if (dateMatch) return new Date(dateMatch[0]);
-      const parsed = Date.parse(content.trim());
-      return isNaN(parsed) ? null : new Date(parsed);
-    }
-
-    const d = parseDate('2026-06-08');
-    expect(d).not.toBeNull();
-    expect(d!.getFullYear()).toBe(2026);
-
-    expect(parseDate('')).not.toBeNull(); // defaults to today
-    expect(parseDate('not-a-date')).toBeNull();
-  });
-
-  it('formats date content with calendar emoji prefix', () => {
-    function buildDisplayContent(content: string): string {
-      const dateMatch = content.match(/^\d{4}-\d{2}-\d{2}/);
-      if (!dateMatch) return content;
-      const date = new Date(dateMatch[0]);
-      const formatted = date.toLocaleDateString('en-US', {
-        year: 'numeric', month: 'long', day: 'numeric'
-      });
-      return `📅 ${formatted}`;
-    }
-
-    const display = buildDisplayContent('2026-06-08');
-    expect(display).toMatch(/^📅/);
-    expect(display).toContain('2026');
+    expect(metadata).toMatchObject({
+      taskState: 'inProgress',
+      status: 'in_review',
+      priority: 'high',
+      custom: 'kept'
+    });
   });
 });
 
