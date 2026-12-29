@@ -130,7 +130,9 @@ describe('IdentityCard', () => {
     await tick();
 
     expect(
-      Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save')
+      Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Save'
+      )
     ).toBeUndefined();
     expect(mockInvoke).not.toHaveBeenCalledWith('set_local_identity', expect.anything());
   });
@@ -221,7 +223,7 @@ describe('IdentityCard', () => {
     expect(ensureNodeSpy).toHaveBeenCalledWith('person-1');
   });
 
-  it("prefers the shared node store's live data over the initial get_local_identity snapshot", async () => {
+  it('prefers the shared node store\'s live data over the initial get_local_identity snapshot', async () => {
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd === 'get_local_identity') return Promise.resolve(FILLED);
       return Promise.resolve();

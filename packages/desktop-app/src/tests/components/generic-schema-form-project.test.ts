@@ -133,10 +133,10 @@ afterEach(() => {
 
 describe('GenericSchemaForm — real project schema', () => {
   it('renders all four project fields with their schema labels', async () => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(projectNode({ status: 'planning' }));
-    render(GenericSchemaForm, {
-      props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true }
-    });
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      projectNode({ status: 'planning' })
+    );
+    render(GenericSchemaForm, { props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true } });
 
     await waitFor(() => expect(screen.getByText('Status')).toBeTruthy());
     expect(screen.getByText('Priority')).toBeTruthy();
@@ -151,10 +151,10 @@ describe('GenericSchemaForm — real project schema', () => {
     // practice. This pins that the form displays whatever value it is given
     // (here, the backend-applied default) rather than needing its own
     // client-side default-application logic.
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(projectNode({ status: 'planning' }));
-    render(GenericSchemaForm, {
-      props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true }
-    });
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      projectNode({ status: 'planning' })
+    );
+    render(GenericSchemaForm, { props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true } });
 
     await waitFor(() => expect(screen.getByText('Planning')).toBeTruthy());
     // 1 of 4 fields filled: status only.
@@ -162,10 +162,10 @@ describe('GenericSchemaForm — real project schema', () => {
   });
 
   it('shows placeholders for unset priority/start_date/end_date and counts them unfilled', async () => {
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(projectNode({ status: 'active' }));
-    render(GenericSchemaForm, {
-      props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true }
-    });
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      projectNode({ status: 'active' })
+    );
+    render(GenericSchemaForm, { props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true } });
 
     await waitFor(() => expect(screen.getByText('1/4 fields')).toBeTruthy());
     expect(screen.getByText('Select Priority...')).toBeTruthy();
@@ -181,9 +181,7 @@ describe('GenericSchemaForm — real project schema', () => {
         endDate: '2026-03-31'
       })
     );
-    render(GenericSchemaForm, {
-      props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true }
-    });
+    render(GenericSchemaForm, { props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true } });
 
     await waitFor(() => expect(screen.getByText('4/4 fields')).toBeTruthy());
     expect(screen.getByText('Active')).toBeTruthy();
@@ -202,9 +200,7 @@ describe('GenericSchemaForm — real project schema', () => {
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
       projectNode({ status: 'planning', priority: 'low' })
     );
-    render(GenericSchemaForm, {
-      props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true }
-    });
+    render(GenericSchemaForm, { props: { nodeId: 'project-1', schema: PROJECT_SCHEMA, autoOpen: true } });
 
     await waitFor(() => expect(screen.getByText('Planning')).toBeTruthy());
     await fireEvent.click(screen.getByLabelText('Start date'));

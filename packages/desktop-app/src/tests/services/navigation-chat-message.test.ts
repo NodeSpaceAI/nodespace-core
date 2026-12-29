@@ -37,10 +37,7 @@ describe('opening a chat message', () => {
   beforeEach(() => {
     navigationStore.resetTabState();
     sharedNodeStore.setNode(node(CHAT_ID, 'ai-chat-native', 'Planning chat'), databaseSource);
-    sharedNodeStore.setNode(
-      node(MESSAGE_ID, 'ai-chat-message', 'Remember the deadline'),
-      databaseSource
-    );
+    sharedNodeStore.setNode(node(MESSAGE_ID, 'ai-chat-message', 'Remember the deadline'), databaseSource);
     vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
       cb();
       return 0;

@@ -119,7 +119,7 @@ describe('updateTaskNode failure-path rollback — queued-write regression', () 
 
   it(
     'shows the confirmed value again after an isolated non-OCC failure, by dropping ' +
-      "the failed write's patch",
+      'the failed write\'s patch',
     async () => {
       const nodeId = 'task-rollback-isolated-1';
       store.setNode(

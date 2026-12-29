@@ -58,9 +58,7 @@ describe('navigated-to root node — persisted tracking', () => {
       })
     );
     vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
-    const createNodeSpy = vi
-      .spyOn(backendAdapter, 'createNode')
-      .mockResolvedValue({ id: ROOT_ID, placement: null });
+    const createNodeSpy = vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: ROOT_ID, placement: null });
     const updateNodeSpy = vi
       .spyOn(backendAdapter, 'updateNode')
       .mockImplementation(async (_id, version, update) =>

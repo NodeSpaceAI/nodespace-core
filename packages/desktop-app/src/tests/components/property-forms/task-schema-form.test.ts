@@ -212,15 +212,7 @@ function taskRelationships(opts: { assignee?: string; blocks?: boolean } = {}) {
       reverseName: 'assignee',
       cardinality: 'one',
       related: opts.assignee
-        ? [
-            {
-              id: 'person-1',
-              nodeType: 'person',
-              title: opts.assignee,
-              contentPreview: '',
-              edgeProperties: {}
-            }
-          ]
+        ? [{ id: 'person-1', nodeType: 'person', title: opts.assignee, contentPreview: '', edgeProperties: {} }]
         : [],
       count: opts.assignee ? 1 : 0
     },
@@ -280,7 +272,7 @@ async function openForm(container: HTMLElement): Promise<void> {
 }
 
 describe('TaskSchemaForm — core fields render from the fetched schema, not a hardcoded list', () => {
-  it("shows the real task schema's status/priority options and date field labels", async () => {
+  it('shows the real task schema\'s status/priority options and date field labels', async () => {
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(taskNode());
     const { container } = render(TaskSchemaForm, { props: { nodeId: 'task-1' } });
     await openForm(container);
@@ -383,7 +375,7 @@ describe('TaskSchemaForm — a plain task has no delivery links', () => {
   });
 });
 
-describe("IssueSchemaForm — the task form with the issue's own fields", () => {
+describe('IssueSchemaForm — the task form with the issue\'s own fields', () => {
   let updateIssueNodeSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -439,7 +431,7 @@ describe("IssueSchemaForm — the task form with the issue's own fields", () => 
     expect(screen.queryByText('changes_requested')).toBeNull();
   });
 
-  it("writes an inherited field through updateIssueNode, never a task's update", async () => {
+  it('writes an inherited field through updateIssueNode, never a task\'s update', async () => {
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(issueNode());
     const { container } = render(IssueSchemaForm, { props: { nodeId: 'issue-1' } });
     await openForm(container);

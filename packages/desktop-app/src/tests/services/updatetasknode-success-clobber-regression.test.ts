@@ -74,7 +74,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
 
   it(
     "does not let write A's successful RPC response clobber write B's " +
-      'still-in-flight optimistic field for a DIFFERENT field via shared-' +
+      "still-in-flight optimistic field for a DIFFERENT field via shared-" +
       'reference Object.assign',
     async () => {
       const nodeId = 'success-clobber-1';
@@ -163,7 +163,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
   );
 
   it(
-    "still converges to both writes' correct fields once B's own real " +
+    'still converges to both writes\' correct fields once B\'s own real ' +
       'persist attempt completes (regression check: the fix does not break ' +
       'normal eventual consistency)',
     async () => {

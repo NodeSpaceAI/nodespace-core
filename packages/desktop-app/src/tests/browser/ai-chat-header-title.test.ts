@@ -108,9 +108,7 @@ describe('AiChatHeader — title layout (browser mode)', () => {
   });
 
   it('truncates a long title only where it reaches the actions', () => {
-    seedChat(
-      'A very long chat title that cannot possibly fit beside the model selector '.repeat(3)
-    );
+    seedChat('A very long chat title that cannot possibly fit beside the model selector '.repeat(3));
     host = renderHeader();
 
     const button = titleButton(host);
@@ -156,6 +154,8 @@ describe('AiChatHeader — title layout (browser mode)', () => {
     // The input fills the left side and stays clear of the actions.
     const actionsEl = host.querySelector<HTMLElement>('[data-testid="actions"]');
     if (!actionsEl) throw new Error('Actions not rendered');
-    expect(inputRect.right).toBeLessThanOrEqual(actionsEl.getBoundingClientRect().left);
+    expect(inputRect.right).toBeLessThanOrEqual(
+      actionsEl.getBoundingClientRect().left
+    );
   });
 });

@@ -16,10 +16,7 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import RelationshipViewerModal from '$lib/components/relationships/relationship-viewer-modal.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
-import type {
-  RawNodeRelationships,
-  RawRelationshipGroup
-} from '$lib/services/relationship-grouping';
+import type { RawNodeRelationships, RawRelationshipGroup } from '$lib/services/relationship-grouping';
 import type { Node } from '$lib/types';
 import { buildNode } from '../helpers/builders';
 
@@ -84,7 +81,9 @@ afterEach(() => {
 
 describe('RelationshipViewerModal: inbound many-to-many', () => {
   it('offers an empty inbound group under + Add and writes the edge transposed', async () => {
-    getNodeRelationships.mockResolvedValue(payload([group({}), group({ direction: 'in' })]));
+    getNodeRelationships.mockResolvedValue(
+      payload([group({}), group({ direction: 'in' })])
+    );
     searchNodesByTitle.mockResolvedValue([taskNode('task-b', 'Ship API')]);
     render(RelationshipViewerModal, { props: { open: true, nodeId: 'task-a' } });
 
@@ -248,9 +247,7 @@ describe('RelationshipViewerModal: rail selection', () => {
     expect(active()[0]).toMatch(/Depends/i);
 
     // Its last edge goes away: the selection falls back to the remaining entry.
-    getNodeRelationships.mockResolvedValue(
-      payload([blocks, { ...dependsOn, related: [], count: 0 }])
-    );
+    getNodeRelationships.mockResolvedValue(payload([blocks, { ...dependsOn, related: [], count: 0 }]));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove Write docs' }));
     await waitFor(() => expect(active()[0]).toMatch(/Blocks/i));
   });

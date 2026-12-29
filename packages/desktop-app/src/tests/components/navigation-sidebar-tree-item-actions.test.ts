@@ -78,11 +78,7 @@ describe('NavigationSidebar — tree-item actions', () => {
   beforeEach(() => {
     vi.spyOn(databaseStore, 'load').mockResolvedValue();
     vi.spyOn(collectionService, 'getAllCollections').mockResolvedValue(COLLECTIONS);
-    layoutStore.state = {
-      ...layoutStore.state,
-      sidebarCollapsed: false,
-      collectionsExpanded: true
-    };
+    layoutStore.state = { ...layoutStore.state, sidebarCollapsed: false, collectionsExpanded: true };
     collectionsState.toggleCollectionExpanded('engineering');
     collectionsState.toggleCollectionExpanded('platform');
   });
@@ -157,9 +153,7 @@ describe('NavigationSidebar — tree-item actions', () => {
     await waitFor(() => expect(actions(container)).toHaveLength(4));
 
     const created = collectionsData.createCollection('Research');
-    await waitFor(() =>
-      expect(row(container, 'Research').classList.contains('pending')).toBe(true)
-    );
+    await waitFor(() => expect(row(container, 'Research').classList.contains('pending')).toBe(true));
     // Give a (wrongly) mounted action time to load.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(row(container, 'Research').querySelector('.tree-item-actions')).toBeNull();

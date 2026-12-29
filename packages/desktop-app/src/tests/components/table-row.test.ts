@@ -172,10 +172,7 @@ describe('TableRow — field columns are read by their stored name', () => {
     const link = { title: 'Core', url: 'https://example.com/core' };
     const node = baseNode({
       nodeType: 'repo',
-      properties: {
-        repository: link,
-        commits: [link, { title: '', url: 'https://example.com/c/1' }]
-      }
+      properties: { repository: link, commits: [link, { title: '', url: 'https://example.com/c/1' }] }
     });
     sharedNodeStore.setNode(node, { type: 'database', reason: 'seed' });
     const linkField = (name: string, extra: Partial<SchemaField> = {}): SchemaField =>

@@ -95,7 +95,11 @@ afterEach(() => {
 
 describe('GenericSchemaForm — title_template client-side preview (ADR-077), non-person type', () => {
   it('computes and displays the title as the user types, with no dependency on the backend round trip', async () => {
-    sharedNodeStore.setNode(ticketNode(), { type: 'database', reason: 'test-seed' }, true);
+    sharedNodeStore.setNode(
+      ticketNode(),
+      { type: 'database', reason: 'test-seed' },
+      true
+    );
     // Never resolves — proves the preview does not wait on this at all.
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(() => new Promise(() => {}));
 

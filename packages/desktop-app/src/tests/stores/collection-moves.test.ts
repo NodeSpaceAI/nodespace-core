@@ -56,7 +56,11 @@ describe('ancestorIds and descendantIds', () => {
   });
 
   it('follow every parent of a collection that sits in several', () => {
-    const graph = [collection('x', 'X'), collection('y', 'Y'), collection('z', 'Z', ['x', 'y'])];
+    const graph = [
+      collection('x', 'X'),
+      collection('y', 'Y'),
+      collection('z', 'Z', ['x', 'y'])
+    ];
     expect([...ancestorIds(graph, 'z')].sort()).toEqual(['x', 'y']);
   });
 });
@@ -98,11 +102,7 @@ describe('moveTargets', () => {
   });
 
   it('leaves out root collections and collections still being created', () => {
-    const withExtras = [
-      ...COLLECTIONS,
-      collection('ext-root', 'Extension root'),
-      collection('pending-collection-1', 'New')
-    ];
+    const withExtras = [...COLLECTIONS, collection('ext-root', 'Extension root'), collection('pending-collection-1', 'New')];
     const ids = moveTargets(withExtras, 'design', new Set(['ext-root'])).map((c) => c.id);
     expect(ids).not.toContain('ext-root');
     expect(ids).not.toContain('pending-collection-1');
@@ -112,12 +112,12 @@ describe('moveTargets', () => {
 describe('messages', () => {
   it('name both collections in a refused move', () => {
     expect(describeRefusal('cycle', 'DeutNet', 'Company Policies')).toBe(
-      "“DeutNet” can't go into “Company Policies” because “Company Policies” is already inside “DeutNet”."
+      '“DeutNet” can\'t go into “Company Policies” because “Company Policies” is already inside “DeutNet”.'
     );
     expect(describeRefusal('already-inside', 'HR', 'Company Policies')).toBe(
       '“HR” is already in “Company Policies”.'
     );
-    expect(describeRefusal('self', 'HR', 'HR')).toBe("“HR” can't be moved into itself.");
+    expect(describeRefusal('self', 'HR', 'HR')).toBe('“HR” can\'t be moved into itself.');
   });
 
   it("turn the backend's cycle refusal into the same cycle message", () => {
@@ -137,22 +137,18 @@ describe('messages', () => {
       code: 'COLLECTION_ERROR'
     };
     expect(moveFailureMessage(refused, 'HR', 'Company Policies')).toBe(
-      "Couldn't move “HR” into “Company Policies”: You do not have access to “Company Policies”"
+      'Couldn\'t move “HR” into “Company Policies”: You do not have access to “Company Policies”'
     );
     expect(moveFailureMessage(new Error('boom'), 'HR', 'Design')).toBe(
-      "Couldn't move “HR” into “Design”: boom"
+      'Couldn\'t move “HR” into “Design”: boom'
     );
-    expect(moveFailureMessage(undefined, 'HR', 'Design')).toBe("Couldn't move “HR” into “Design”.");
+    expect(moveFailureMessage(undefined, 'HR', 'Design')).toBe('Couldn\'t move “HR” into “Design”.');
   });
 
   it('say which parent an un-nest failed on', () => {
     expect(
-      removeFailureMessage(
-        { message: 'Failed to remove node from collection: nope' },
-        'HR',
-        'DeutNet'
-      )
-    ).toBe("Couldn't remove “HR” from “DeutNet”: nope");
+      removeFailureMessage({ message: 'Failed to remove node from collection: nope' }, 'HR', 'DeutNet')
+    ).toBe('Couldn\'t remove “HR” from “DeutNet”: nope');
   });
 
   it('say a name is taken when a rename is refused for that', () => {
@@ -177,11 +173,7 @@ describe('messages', () => {
     ).toBe(`“HR” was changed somewhere else. ${stale}`);
     // By the status alone, and by the message alone.
     expect(
-      renameFailureMessage(
-        { message: 'x', code: 'UPDATE_ERROR', details: 'Aborted' },
-        'HR',
-        'People'
-      )
+      renameFailureMessage({ message: 'x', code: 'UPDATE_ERROR', details: 'Aborted' }, 'HR', 'People')
     ).toBe(`“HR” was changed somewhere else. ${stale}`);
     expect(
       renameFailureMessage(new Error('Version conflict on hr: expected 7, got 8'), 'HR', 'People')
@@ -191,16 +183,14 @@ describe('messages', () => {
   it('carry the reason for any other failed rename', () => {
     expect(
       renameFailureMessage({ message: 'Failed to rename collection: disk full' }, 'HR', 'People')
-    ).toBe("Couldn't rename “HR”: disk full");
-    expect(renameFailureMessage(undefined, 'HR', 'People')).toBe("Couldn't rename “HR”.");
+    ).toBe('Couldn\'t rename “HR”: disk full');
+    expect(renameFailureMessage(undefined, 'HR', 'People')).toBe('Couldn\'t rename “HR”.');
   });
 
   it('say whether a collection can go anywhere without building the list', () => {
     expect(hasMoveTarget(COLLECTIONS, 'design')).toBe(true);
     expect(hasMoveTarget([collection('only', 'Only')], 'only')).toBe(false);
-    expect(
-      hasMoveTarget(COLLECTIONS, 'design', new Set(['company-policies', 'deutnet', 'hr']))
-    ).toBe(false);
+    expect(hasMoveTarget(COLLECTIONS, 'design', new Set(['company-policies', 'deutnet', 'hr']))).toBe(false);
   });
 
   it('compare names without letter case or surrounding space', () => {

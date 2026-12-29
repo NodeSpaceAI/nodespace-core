@@ -35,17 +35,7 @@ describe('NodeRefPreview placement', () => {
     vi.spyOn(sharedNodeStore, 'isPossiblyStale').mockReturnValue(false);
     const anchor = document.createElement('a');
     anchor.setAttribute('href', 'nodespace://n1');
-    anchor.getBoundingClientRect = () => ({
-      top: 100,
-      bottom: 120,
-      left: 50,
-      right: 90,
-      width: 40,
-      height: 20,
-      x: 50,
-      y: 100,
-      toJSON() {}
-    });
+    anchor.getBoundingClientRect = () => ({ top: 100, bottom: 120, left: 50, right: 90, width: 40, height: 20, x: 50, y: 100, toJSON() {} });
     document.body.appendChild(anchor);
     render(NodeRefPreview);
 

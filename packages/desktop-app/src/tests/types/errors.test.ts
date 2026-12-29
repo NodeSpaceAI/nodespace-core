@@ -330,7 +330,11 @@ describe('NodeOperationError', () => {
   });
 
   it('creates error with message, nodeId, and operation', () => {
-    const error = new NodeOperationError('Failed to delete node', 'node-456', 'delete');
+    const error = new NodeOperationError(
+      'Failed to delete node',
+      'node-456',
+      'delete'
+    );
 
     expect(error.message).toBe('Failed to delete node');
     expect(error.nodeId).toBe('node-456');
@@ -418,9 +422,7 @@ describe('isVersionConflict Type Guard (gRPC shape)', () => {
   });
 
   it('rejects error with wrong code string', () => {
-    expect(
-      isVersionConflict({ message: 'err', code: 'NODE_NOT_FOUND', conflictData: { node_id: 'x' } })
-    ).toBe(false);
+    expect(isVersionConflict({ message: 'err', code: 'NODE_NOT_FOUND', conflictData: { node_id: 'x' } })).toBe(false);
   });
 
   it('rejects error without conflictData', () => {
@@ -428,19 +430,11 @@ describe('isVersionConflict Type Guard (gRPC shape)', () => {
   });
 
   it('rejects error with null conflictData', () => {
-    expect(
-      isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: null })
-    ).toBe(false);
+    expect(isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: null })).toBe(false);
   });
 
   it('rejects error with conflictData missing node_id', () => {
-    expect(
-      isVersionConflict({
-        message: 'err',
-        code: 'VERSION_CONFLICT',
-        conflictData: { expected: 1, actual: 2 }
-      })
-    ).toBe(false);
+    expect(isVersionConflict({ message: 'err', code: 'VERSION_CONFLICT', conflictData: { expected: 1, actual: 2 } })).toBe(false);
   });
 
   it('rejects string values', () => {

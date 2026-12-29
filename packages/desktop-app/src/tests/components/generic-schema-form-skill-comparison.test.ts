@@ -36,11 +36,7 @@ const SKILL_SCHEMA: SchemaNode = {
   version: 1,
   isCore: true,
   schemaVersion: 1,
-  fields: [
-    textField('use_for', 'Use For'),
-    textField('not_for', 'Not For'),
-    textField('notes', 'Notes')
-  ]
+  fields: [textField('use_for', 'Use For'), textField('not_for', 'Not For'), textField('notes', 'Notes')]
 } as SchemaNode;
 
 const skill = buildNode({
@@ -62,9 +58,7 @@ beforeEach(() => {
   vi.spyOn(sharedNodeStore, 'updateNode').mockImplementation(() => {});
   loadNodeRelationshipsView.mockResolvedValue({ nodeType: 'skill', groups: [] });
   skillComparisons.record('skill-1', 'Expense reports', {
-    closest: [
-      { id: 'other', name: 'Travel claims', similarity: 0.8, useFor: 'File a claim', notFor: null }
-    ],
+    closest: [{ id: 'other', name: 'Travel claims', similarity: 0.8, useFor: 'File a claim', notFor: null }],
     unavailable: null
   });
 });
@@ -78,9 +72,7 @@ afterEach(() => {
 describe('GenericSchemaForm close-skills toast', () => {
   it('hides it while use_for or not_for is being edited, and shows it after', async () => {
     render(SkillComparisonToast);
-    render(GenericSchemaForm, {
-      props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true }
-    });
+    render(GenericSchemaForm, { props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true } });
     expect(screen.queryByTestId('skill-comparison-toast')).not.toBeNull();
 
     for (const field of ['use_for', 'not_for']) {
@@ -96,9 +88,7 @@ describe('GenericSchemaForm close-skills toast', () => {
 
   it('leaves it shown while another field is edited', async () => {
     render(SkillComparisonToast);
-    render(GenericSchemaForm, {
-      props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true }
-    });
+    render(GenericSchemaForm, { props: { nodeId: 'skill-1', schema: SKILL_SCHEMA, autoOpen: true } });
 
     await fireEvent.focusIn(input('notes'));
     await tick();

@@ -102,7 +102,11 @@ describe('ai-chat OCC conflict during an active turn', () => {
     );
 
     // The viewer's optimistic write that loses the race with the daemon.
-    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
+    store.updateNode(
+      CHAT_ID,
+      { properties: { turnStatus: 'processing' } },
+      viewerSource
+    );
 
     // Wait for the conflict payload to be hydrated rather than for a duration
     // assumed to cover debounce + rejection + hydration.
@@ -147,7 +151,11 @@ describe('ai-chat OCC conflict during an active turn', () => {
       makeVersionConflictError(nestedPayload)
     );
 
-    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
+    store.updateNode(
+      CHAT_ID,
+      { properties: { turnStatus: 'processing' } },
+      viewerSource
+    );
 
     // Wait for hydration to REPLACE the optimistic 'processing' value. Waiting
     // merely for turnStatus to be defined would return immediately — the
@@ -216,7 +224,11 @@ describe('ai-chat OCC conflict during an active turn', () => {
       makeVersionConflictError(completedTurn)
     );
 
-    store.updateNode(CHAT_ID, { properties: { turnStatus: 'processing' } }, viewerSource);
+    store.updateNode(
+      CHAT_ID,
+      { properties: { turnStatus: 'processing' } },
+      viewerSource
+    );
 
     // Wait on the notification being surfaced — the behaviour under test.
     await vi.waitFor(

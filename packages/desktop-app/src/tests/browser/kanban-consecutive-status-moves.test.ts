@@ -214,12 +214,8 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
       target.dispatchEvent(
         new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer })
       );
-      target.dispatchEvent(
-        new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer })
-      );
-      source.dispatchEvent(
-        new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer })
-      );
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+      source.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer }));
     }
 
     await dragAndDrop(cardFor(container, 'Ship it'), columnFor(container, 'In Progress'));
@@ -262,8 +258,8 @@ describe('KanbanView — consecutive status moves on a task node (browser mode)'
     // No Unassigned column at all — `status` can never be cleared, so there
     // is nothing to bucket into it.
     expect(
-      Array.from(container.querySelectorAll('.kanban-column-title')).map((el) =>
-        el.textContent?.trim()
+      Array.from(container.querySelectorAll('.kanban-column-title')).map(
+        (el) => el.textContent?.trim()
       )
     ).toEqual(['Open', 'In Progress', 'Done']);
 

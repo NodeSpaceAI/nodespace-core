@@ -466,7 +466,7 @@ describe('KanbanView — cross-board drag isolation (browser mode)', () => {
     conflictNotifications.dismissAll();
   });
 
-  it("rejects a drop whose dataTransfer id belongs to a different board's nodeIds (split view)", async () => {
+  it('rejects a drop whose dataTransfer id belongs to a different board\'s nodeIds (split view)', async () => {
     // Board A: tasks grouped by 'status'. Board B: an unrelated type grouped
     // by a field the task type doesn't even have ('payment_state') — the
     // exact split-view scenario from the issue. kanban-view is the only

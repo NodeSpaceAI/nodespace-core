@@ -70,7 +70,7 @@ describe('collectionsData — moving and renaming collections', () => {
       expect(result).toEqual({
         ok: false,
         message:
-          "“DeutNet” can't go into “Company Policies” because “Company Policies” is already inside “DeutNet”."
+          '“DeutNet” can\'t go into “Company Policies” because “Company Policies” is already inside “DeutNet”.'
       });
       expect(add).not.toHaveBeenCalled();
       expect(load).not.toHaveBeenCalled();
@@ -97,7 +97,7 @@ describe('collectionsData — moving and renaming collections', () => {
 
       expect(result).toEqual({
         ok: false,
-        message: "Couldn't move “Design” into “DeutNet”: You do not have access to “DeutNet”"
+        message: 'Couldn\'t move “Design” into “DeutNet”: You do not have access to “DeutNet”'
       });
       expect(load).not.toHaveBeenCalled();
     });
@@ -105,7 +105,10 @@ describe('collectionsData — moving and renaming collections', () => {
     it('reads the backend cycle refusal as the same cycle message', async () => {
       // The list the store holds is stale (it does not yet know the cycle), so the
       // backend is what catches it.
-      collectionsData._setTestData([collection('a', 'A'), collection('b', 'B')], new Map());
+      collectionsData._setTestData(
+        [collection('a', 'A'), collection('b', 'B')],
+        new Map()
+      );
       add.mockRejectedValueOnce({
         message: 'Failed to add node to collection: collection_cycle: x',
         code: 'COLLECTION_ERROR'
@@ -115,7 +118,7 @@ describe('collectionsData — moving and renaming collections', () => {
 
       expect(result).toEqual({
         ok: false,
-        message: "“A” can't go into “B” because “B” is already inside “A”."
+        message: '“A” can\'t go into “B” because “B” is already inside “A”.'
       });
     });
 
@@ -155,7 +158,7 @@ describe('collectionsData — moving and renaming collections', () => {
 
       expect(await collectionsData.removeCollectionFrom('company-policies', 'deutnet')).toEqual({
         ok: false,
-        message: "Couldn't remove “Company Policies” from “DeutNet”: nope"
+        message: 'Couldn\'t remove “Company Policies” from “DeutNet”: nope'
       });
       expect(load).not.toHaveBeenCalled();
     });

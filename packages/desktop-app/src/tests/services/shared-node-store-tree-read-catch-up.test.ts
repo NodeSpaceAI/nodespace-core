@@ -156,9 +156,7 @@ describe('SharedNodeStore tree read', () => {
 
     // A mention of the page written while this window missed the event.
     const mentions = vi.spyOn(backendAdapter, 'getMentioningContainers');
-    mentions.mockResolvedValue([
-      { id: 'elsewhere', title: 'Elsewhere', nodeType: 'text' }
-    ] as never);
+    mentions.mockResolvedValue([{ id: 'elsewhere', title: 'Elsewhere', nodeType: 'text' }] as never);
     await store.loadChildrenTree('page');
 
     expect(store.getNode('page')?.mentionedIn?.map((ref) => ref.id)).toEqual(['elsewhere']);

@@ -58,10 +58,7 @@ async function mountRow(content: string): Promise<{ host: HTMLElement; ta: HTMLT
   host.style.width = '640px';
   host.style.height = '400px';
   document.body.appendChild(host);
-  render(BaseNodeViewerInPane, {
-    target: host,
-    props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID }
-  });
+  render(BaseNodeViewerInPane, { target: host, props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID } });
   await waitFor(() => expect(host.querySelector('.node-container')).toBeTruthy());
 
   focusManager.focusNode(A, DEFAULT_PANE_ID);
@@ -97,9 +94,7 @@ describe('a row keeps its textarea across a type change (browser mode)', () => {
     mockInvoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
       if (command !== 'update_node') return null;
       const stored = sharedNodeStore.getNode(args.id as string);
-      return {
-        node: { ...stored, ...(args.update as object), version: (args.version as number) + 1 }
-      };
+      return { node: { ...stored, ...(args.update as object), version: (args.version as number) + 1 } };
     });
   });
 
@@ -167,9 +162,7 @@ describe('a row keeps its textarea across a type change (browser mode)', () => {
       // No input method can be driven in WebKit: dispatch the composition as events.
       row.ta.dispatchEvent(new window.CompositionEvent('compositionstart', { bubbles: true }));
       row.ta.value = 'に';
-      row.ta.dispatchEvent(
-        new window.CompositionEvent('compositionupdate', { bubbles: true, data: 'に' })
-      );
+      row.ta.dispatchEvent(new window.CompositionEvent('compositionupdate', { bubbles: true, data: 'に' }));
     }
     expect(events).toContain('compositionstart');
 
@@ -189,9 +182,7 @@ describe('a row keeps its textarea across a type change (browser mode)', () => {
       await cdp().send('Input.insertText', { text: '日本' });
     } else {
       row.ta.value = '日本';
-      row.ta.dispatchEvent(
-        new window.CompositionEvent('compositionend', { bubbles: true, data: '日本' })
-      );
+      row.ta.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
     }
 
     expect(events.filter((name) => name === 'compositionend')).toHaveLength(1);

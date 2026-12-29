@@ -222,10 +222,7 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
     // Start the CREATE and hold it mid-RPC: it has already read the OLD parent.
     let releaseCreate!: () => void;
     createNodeSpy.mockImplementation(
-      (input) =>
-        new Promise(
-          (resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null }))
-        )
+      (input) => new Promise((resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null })))
     );
     const firstFlush = sharedNodeStore.flushAllPendingSaves();
     await vi.waitFor(() => expect(sharedNodeStore.isNodePersistenceExecuting('child')).toBe(true));
@@ -335,10 +332,7 @@ describe('outdentNode propagates root reparenting and sibling transfer', () => {
 
     let releaseCreate!: () => void;
     createNodeSpy.mockImplementation(
-      (input) =>
-        new Promise(
-          (resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null }))
-        )
+      (input) => new Promise((resolve) => (releaseCreate = () => resolve({ id: input.id ?? '', placement: null })))
     );
     const firstFlush = sharedNodeStore.flushAllPendingSaves();
     await vi.waitFor(() => expect(sharedNodeStore.isNodePersistenceExecuting('child')).toBe(true));

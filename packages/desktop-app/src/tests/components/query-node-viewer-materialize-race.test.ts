@@ -248,9 +248,7 @@ describe('QueryNodeViewer — materialize race', () => {
       id: input.id,
       placement: null
     }));
-    mockGetNode.mockImplementation(async (id: string) =>
-      id === SCHEMA_ID ? null : materializedQueryNode(id)
-    );
+    mockGetNode.mockImplementation(async (id: string) => (id === SCHEMA_ID ? null : materializedQueryNode(id)));
     const { getByLabelText, getByRole } = render(QueryNodeViewer, {
       props: { nodeId: SCHEMA_ID, onNodeIdChange: () => {} }
     });
@@ -345,21 +343,24 @@ describe('QueryNodeViewer — materialize race', () => {
 
       // Group by the other field: its own stored order applies.
       await fireEvent.change(getByLabelText('Group by'), { target: { value: 'size' } });
-      await waitFor(() => expect(columnTitles(container)).toEqual(['Small', 'Big', 'Unassigned']));
+      await waitFor(() =>
+        expect(columnTitles(container)).toEqual(['Small', 'Big', 'Unassigned'])
+      );
 
       // Leave the board and come back.
       await fireEvent.click(getByRole('button', { name: 'List' }));
       await fireEvent.click(getByRole('button', { name: 'Kanban' }));
-      await waitFor(() => expect(columnTitles(container)).toEqual(['Small', 'Big', 'Unassigned']));
+      await waitFor(() =>
+        expect(columnTitles(container)).toEqual(['Small', 'Big', 'Unassigned'])
+      );
 
       await waitFor(() => expect(mockUpdateQueryNode).toHaveBeenCalled());
       for (const viewConfig of writtenViewConfigs()) {
         expect((viewConfig.kanban as Record<string, unknown>).columnOrder).toEqual(columnOrder);
       }
-      expect((sharedNodeStore.getNode(QUERY_ID) as unknown as QueryNode).viewConfig).toEqual({
-        lastView: 'kanban',
-        kanban: { groupBy: 'size', columnOrder }
-      });
+      expect(
+        (sharedNodeStore.getNode(QUERY_ID) as unknown as QueryNode).viewConfig
+      ).toEqual({ lastView: 'kanban', kanban: { groupBy: 'size', columnOrder } });
     });
 
     it('carries a default view stored order into its per-type preferences and the node it materializes', async () => {
@@ -425,9 +426,7 @@ describe('QueryNodeViewer — materialize race', () => {
         props: { nodeId: SCHEMA_ID, onNodeIdChange: () => {} }
       });
       await waitFor(() => expect(getByRole('button', { name: '+ New' })).toBeTruthy());
-      expect(
-        (getByRole('button', { name: 'Kanban' }) as unknown as { disabled: boolean }).disabled
-      ).toBe(false);
+      expect((getByRole('button', { name: 'Kanban' }) as unknown as { disabled: boolean }).disabled).toBe(false);
     });
 
     it('a saved query with lastView kanban on a type with no enum field opens in List', async () => {

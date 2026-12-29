@@ -13,7 +13,11 @@ import {
 } from '$lib/services/reactive-node-service.svelte';
 import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
-import { canHaveChild, setTypeResolver, type TypeDeclaration } from '$lib/types/core-node-types';
+import {
+  canHaveChild,
+  setTypeResolver,
+  type TypeDeclaration
+} from '$lib/types/core-node-types';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import type { Node } from '$lib/types';
 import { buildNode } from '../helpers/builders';

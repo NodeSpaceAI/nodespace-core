@@ -149,7 +149,12 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
     );
 
     const beforeWrite = store.getNode(nodeId);
-    store.updateNode(nodeId, { properties: { color: 'red' } } as Partial<Node>, viewerSource, {});
+    store.updateNode(
+      nodeId,
+      { properties: { color: 'red' } } as Partial<Node>,
+      viewerSource,
+      {}
+    );
     const afterOptimistic = store.getNode(nodeId);
     expect(afterOptimistic).not.toBe(beforeWrite);
 

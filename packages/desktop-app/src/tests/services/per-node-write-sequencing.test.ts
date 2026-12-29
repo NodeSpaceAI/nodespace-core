@@ -149,9 +149,7 @@ describe('per-node write sequencing', () => {
       });
       const typedSpy = vi
         .spyOn(backendAdapter, 'updateTaskNode')
-        .mockImplementation(async (id, version, payload) =>
-          typedResponse(id, version + 1, payload)
-        );
+        .mockImplementation(async (id, version, payload) => typedResponse(id, version + 1, payload));
       const moveSpy = vi
         .spyOn(backendAdapter, 'moveNode')
         .mockImplementation(async (id, version) => ({
@@ -182,9 +180,7 @@ describe('per-node write sequencing', () => {
       await vi.waitFor(() => expect(moveSpy).toHaveBeenCalledTimes(1), { timeout: NO_STALL_MS });
       expect(typedSpy).toHaveBeenCalledTimes(1);
       expect(typedSpy.mock.calls[0][2]).toEqual({ status: 'done' });
-      expect(typedSpy.mock.invocationCallOrder[0]).toBeLessThan(
-        moveSpy.mock.invocationCallOrder[0]
-      );
+      expect(typedSpy.mock.invocationCallOrder[0]).toBeLessThan(moveSpy.mock.invocationCallOrder[0]);
     });
 
     it('sends a typed write made between two quick indents after the first move and before the second', async () => {
@@ -213,9 +209,7 @@ describe('per-node write sequencing', () => {
         });
       const typedSpy = vi
         .spyOn(backendAdapter, 'updateTaskNode')
-        .mockImplementation(async (id, version, payload) =>
-          typedResponse(id, version + 1, payload)
-        );
+        .mockImplementation(async (id, version, payload) => typedResponse(id, version + 1, payload));
 
       // Tab, Tab: under x, then under y.
       expect(await service.indentNode('task-2')).toBe(true);
@@ -302,14 +296,18 @@ describe('per-node write sequencing', () => {
     await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
 
     // A property change via a shortcut, then more typing — both queue behind it.
-    store.updateNode('text-2', { properties: { flag: true } }, viewerSource);
+    store.updateNode('text-2', { properties: { 'flag': true } }, viewerSource);
     store.updateNode('text-2', { content: 'ab' }, viewerSource);
 
     firstWriteGate.resolve();
     await store.flushAllPendingSaves();
 
     const payloads = updateSpy.mock.calls.map(([, , payload]) => payload);
-    expect(payloads).toEqual([{ content: 'a' }, { properties: { flag: true } }, { content: 'ab' }]);
+    expect(payloads).toEqual([
+      { content: 'a' },
+      { properties: { 'flag': true } },
+      { content: 'ab' }
+    ]);
   });
 
   it('keeps a queued batch when a later keystroke write for the same node queues behind it', async () => {
@@ -335,7 +333,7 @@ describe('per-node write sequencing', () => {
 
     // A batch commits behind the in-flight write, then typing resumes.
     store.startBatch('text-3');
-    store.addToBatch('text-3', { properties: { kind: 'quote' } });
+    store.addToBatch('text-3', { properties: { 'kind': 'quote' } });
     store.commitBatch('text-3');
     store.updateNode('text-3', { content: 'ab' }, viewerSource);
 
@@ -345,7 +343,7 @@ describe('per-node write sequencing', () => {
     const payloads = updateSpy.mock.calls.map(([, , payload]) => payload);
     expect(payloads).toEqual([
       { content: 'a' },
-      { properties: { kind: 'quote' } },
+      { properties: { 'kind': 'quote' } },
       { content: 'ab' }
     ]);
   });
@@ -395,7 +393,7 @@ describe('per-node write sequencing', () => {
       onPersistError: sentFieldError
     });
     const skippedWriteError = vi.fn();
-    store.updateNode('task-3', { properties: { flag: true } }, viewerSource, {
+    store.updateNode('task-3', { properties: { 'flag': true } }, viewerSource, {
       onPersistError: skippedWriteError
     });
 

@@ -309,9 +309,7 @@ describe('CommentsStore', () => {
       await settle();
 
       let answer: (value: NodeHighlights) => void = () => {};
-      mockGetHighlights.mockReturnValue(
-        new Promise<NodeHighlights>((resolve) => (answer = resolve))
-      );
+      mockGetHighlights.mockReturnValue(new Promise<NodeHighlights>((resolve) => (answer = resolve)));
       await store.refresh('root');
       expect(store.highlightsOn('child')?.displayedText).toBe('the quick fox');
 

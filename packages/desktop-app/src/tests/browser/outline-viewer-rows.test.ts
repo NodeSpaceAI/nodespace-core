@@ -77,10 +77,7 @@ async function mountViewer(): Promise<HTMLElement> {
   host.style.width = '640px';
   host.style.height = '800px';
   document.body.appendChild(host);
-  render(BaseNodeViewerInPane, {
-    target: host,
-    props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID }
-  });
+  render(BaseNodeViewerInPane, { target: host, props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID } });
   await waitFor(() => expect(host.querySelector('.node-container')).toBeTruthy());
   return host;
 }
@@ -368,10 +365,7 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       document.body.appendChild(pane);
     }
     render(BaseNodeViewerInPane, { target: left, props: { nodeId: VIEWED, paneId: 'pane-left' } });
-    render(BaseNodeViewerInPane, {
-      target: right,
-      props: { nodeId: VIEWED, paneId: 'pane-right' }
-    });
+    render(BaseNodeViewerInPane, { target: right, props: { nodeId: VIEWED, paneId: 'pane-right' } });
     await waitFor(() => {
       expect(left.querySelector('.node-container')).toBeTruthy();
       expect(right.querySelector('.node-container')).toBeTruthy();
@@ -462,13 +456,10 @@ describe('BaseNodeViewer rows (browser mode)', () => {
 
   describe('the edit session', () => {
     const remote = (id: string, content: string, version: number, nodeType = 'text') =>
-      sharedNodeStore.setNode(
-        { ...node(id, content, nodeType), version },
-        {
-          type: 'database',
-          reason: 'domain-event'
-        }
-      );
+      sharedNodeStore.setNode({ ...node(id, content, nodeType), version }, {
+        type: 'database',
+        reason: 'domain-event'
+      });
 
     afterEach(() => {
       conflictNotifications.dismissAll();
@@ -632,14 +623,8 @@ describe('BaseNodeViewer rows (browser mode)', () => {
         pane.style.height = '400px';
         document.body.appendChild(pane);
       }
-      render(BaseNodeViewerInPane, {
-        target: left,
-        props: { nodeId: VIEWED, paneId: 'pane-left' }
-      });
-      render(BaseNodeViewerInPane, {
-        target: right,
-        props: { nodeId: VIEWED, paneId: 'pane-right' }
-      });
+      render(BaseNodeViewerInPane, { target: left, props: { nodeId: VIEWED, paneId: 'pane-left' } });
+      render(BaseNodeViewerInPane, { target: right, props: { nodeId: VIEWED, paneId: 'pane-right' } });
       host = left;
       try {
         await waitFor(() => expect(right.textContent).toContain('alpha'));
@@ -712,10 +697,7 @@ describe('BaseNodeViewer rows (browser mode)', () => {
       document.body.appendChild(pane);
     }
     render(BaseNodeViewerInPane, { target: left, props: { nodeId: VIEWED, paneId: 'pane-left' } });
-    render(BaseNodeViewerInPane, {
-      target: right,
-      props: { nodeId: VIEWED, paneId: 'pane-right' }
-    });
+    render(BaseNodeViewerInPane, { target: right, props: { nodeId: VIEWED, paneId: 'pane-right' } });
     host = left;
 
     try {

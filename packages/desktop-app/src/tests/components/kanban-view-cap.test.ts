@@ -103,9 +103,7 @@ describe('KanbanView — per-column cap', () => {
     });
 
     const initiallyShown = new Set(
-      Array.from(container.querySelectorAll('.kanban-card-title')).map((el) =>
-        el.textContent?.trim()
-      )
+      Array.from(container.querySelectorAll('.kanban-card-title')).map((el) => el.textContent?.trim())
     );
 
     await fireEvent.click(getByText('+15 more'));

@@ -48,7 +48,7 @@ function textNode(id: string, content: string, mentions: string[], version = 1):
 // confirmed state instead of a local write).
 const writeSource = { type: 'mcp-server' as const, serverId: 'test-server' };
 
-describe('SharedNodeStore.setNode() update-recovery success handler — field clobber regression', () => {
+describe("SharedNodeStore.setNode() update-recovery success handler — field clobber regression", () => {
   let store: SharedNodeStore;
 
   beforeEach(() => {

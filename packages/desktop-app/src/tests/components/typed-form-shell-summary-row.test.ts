@@ -44,7 +44,11 @@ function schema(): SchemaNode {
 }
 
 /** An outbound group holding `related` edges. */
-function group(name: string, cardinality: 'one' | 'many', related: number): RawRelationshipGroup {
+function group(
+  name: string,
+  cardinality: 'one' | 'many',
+  related: number
+): RawRelationshipGroup {
   return {
     relationshipName: name,
     direction: 'out',
@@ -136,7 +140,9 @@ describe('TypedFormShell — summary row and Relationships entry point', () => {
     expect(trigger(container).contains(button)).toBe(false);
 
     const field = getByLabelText('Owner');
-    expect(button.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      button.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('opens the modal without expanding or collapsing the form', async () => {

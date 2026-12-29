@@ -20,13 +20,7 @@ const PAGE_ID = 'outline-page';
 const CHAT_ID = 'outline-chat';
 const databaseSource = { type: 'database' as const, reason: 'test' };
 
-function seed(
-  id: string,
-  nodeType: string,
-  content: string,
-  parentId: string,
-  order: number
-): void {
+function seed(id: string, nodeType: string, content: string, parentId: string, order: number): void {
   sharedNodeStore.setNode(
     buildNode({
       id,

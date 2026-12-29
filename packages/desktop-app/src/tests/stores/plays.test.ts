@@ -127,13 +127,7 @@ describe('playsData', () => {
     });
 
     expect(playsData.plays).toEqual([
-      {
-        id: 'p',
-        nodeType: 'play',
-        title: 'Play renamed',
-        state: 'off',
-        suspendedMessage: undefined
-      }
+      { id: 'p', nodeType: 'play', title: 'Play renamed', state: 'off', suspendedMessage: undefined }
     ]);
     expect(mockQueryNodes).toHaveBeenCalledTimes(1);
   });

@@ -139,7 +139,7 @@ describe('edge fields', () => {
     ]
   };
 
-  it("returns an edge field's declared values in order", () => {
+  it('returns an edge field\'s declared values in order', () => {
     expect(getEnumValues(roleEdgeField)).toEqual([
       { value: 'owner', label: 'Owner' },
       { value: 'editor', label: 'Editor' },

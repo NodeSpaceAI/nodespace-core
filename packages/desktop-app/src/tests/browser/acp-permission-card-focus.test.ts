@@ -42,8 +42,8 @@ async function showCard(session: FixtureAcpSession): Promise<HTMLElement> {
   return card as HTMLElement;
 }
 
-function choice(card: HTMLElement, id: string): HTMLElement & { disabled: boolean } {
-  return card.querySelector(`[data-option-id="${id}"]`) as HTMLElement & { disabled: boolean };
+function choice(card: HTMLElement, id: string): (HTMLElement & { disabled: boolean }) {
+  return card.querySelector(`[data-option-id="${id}"]`) as (HTMLElement & { disabled: boolean });
 }
 
 /** Wait for the viewer to hand focus on after an answer. */

@@ -27,13 +27,7 @@ import { buildNode } from '../helpers/builders';
 const chat = buildNode({ id: 'chat-1', nodeType: 'ai-chat-acp' });
 
 const AGENTS = [
-  {
-    agent: 'antigravity',
-    name: 'Antigravity',
-    programFound: false,
-    loginFound: false,
-    notReady: 'not installed'
-  },
+  { agent: 'antigravity', name: 'Antigravity', programFound: false, loginFound: false, notReady: 'not installed' },
   { agent: 'opencode', name: 'OpenCode', programFound: true, loginFound: true, notReady: null }
 ];
 
@@ -65,9 +59,7 @@ describe('TaskAcpChatButton', () => {
     mockCheckAgents.mockResolvedValue(AGENTS);
     const { findByRole } = render(TaskAcpChatButton, { nodeId: 'task-1' });
 
-    const select = (await findByRole('combobox', {
-      name: 'Agent for the chat'
-    })) as HTMLSelectElement;
+    const select = (await findByRole('combobox', { name: 'Agent for the chat' })) as HTMLSelectElement;
     const options = Array.from(select.options);
     expect(options.find((o) => o.value === 'antigravity')?.disabled).toBe(true);
     expect(select.value).toBe('opencode');

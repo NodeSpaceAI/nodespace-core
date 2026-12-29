@@ -52,7 +52,7 @@ describe('resyncNodeFromServer direct call — queued-write regression', () => {
   });
 
   it(
-    "shows the confirmed state, and reports the conflict, when the first write's OCC " +
+    'shows the confirmed state, and reports the conflict, when the first write\'s OCC ' +
       'conflict falls back to resyncNodeFromServer with a second write queued',
     async () => {
       const nodeId = 'queued-write-1';

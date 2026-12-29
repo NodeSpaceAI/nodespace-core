@@ -94,7 +94,9 @@ describe('persistence timing constants stay in sync with SharedNodeStore', () =>
 
   it('flushAllPending gives up after FLUSH_PENDING_TIMEOUT_MS when an operation never settles', async () => {
     // Never settles: only the internal timeout can resolve the flush.
-    vi.spyOn(backendAdapter, 'updateNode').mockImplementation(() => new Promise<Node>(() => {}));
+    vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
+      () => new Promise<Node>(() => {})
+    );
 
     vi.useFakeTimers();
     store.setNode(mockNode, databaseSource);

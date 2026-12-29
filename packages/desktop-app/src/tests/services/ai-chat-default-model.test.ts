@@ -80,11 +80,7 @@ describe('getDefaultAiChatModelProperties', () => {
 
   it('qualifies a legacy bare-config-id openai-compat default', () => {
     seedConfigs([CONFIG_ID]);
-    saveDefaultModelSelection({
-      provider: 'openai-compat',
-      modelId: CONFIG_ID,
-      configId: CONFIG_ID
-    });
+    saveDefaultModelSelection({ provider: 'openai-compat', modelId: CONFIG_ID, configId: CONFIG_ID });
     expect(getDefaultAiChatModelProperties()).toEqual({
       provider: 'openai-compat',
       model: `openai-compat:${CONFIG_ID}`

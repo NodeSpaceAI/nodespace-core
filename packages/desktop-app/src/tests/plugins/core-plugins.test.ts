@@ -233,7 +233,10 @@ describe('Core Plugins Integration', () => {
     // under load. The 30s hook timeout is generous on purpose: this warm-up
     // is explicitly the place that absorbs the compile cost, not the test.
     beforeAll(async () => {
-      await Promise.all([dateNodePlugin.viewer?.lazyLoad?.(), taskNodePlugin.viewer?.lazyLoad?.()]);
+      await Promise.all([
+        dateNodePlugin.viewer?.lazyLoad?.(),
+        taskNodePlugin.viewer?.lazyLoad?.()
+      ]);
     }, 30000);
 
     it('should resolve viewer components for plugins with viewers', async () => {
@@ -331,7 +334,7 @@ describe('Core Plugins Integration', () => {
               description: 'Create an interactive whiteboard',
               contentTemplate: ''
             }
-          ]
+          ],
         },
         viewer: {
           lazyLoad: () => Promise.resolve({ default: vi.fn() as unknown as NodeViewerComponent })
@@ -553,7 +556,7 @@ describe('Core Plugins Integration', () => {
         const metadata = issueNodePlugin.extractMetadata!({
           nodeType: 'issue',
           status,
-          properties: { estimate: 3 }
+          properties: { 'estimate': 3 }
         });
         expect(metadata.taskState, status).toBe(expected);
         expect(metadata.status).toBe(status);
@@ -572,9 +575,7 @@ describe('Core Plugins Integration', () => {
       ).toBe('pending');
       // Created from the type's view or by an agent, never typed mid-outline.
       expect(issueNodePlugin.config.slashCommands).toHaveLength(0);
-      expect(
-        issueNodePlugin.node && issueNodePlugin.viewer && issueNodePlugin.schemaForm
-      ).toBeTruthy();
+      expect(issueNodePlugin.node && issueNodePlugin.viewer && issueNodePlugin.schemaForm).toBeTruthy();
     });
 
     it('should handle missing properties gracefully', () => {

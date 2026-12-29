@@ -361,6 +361,7 @@ describe('createDefaultUIState', () => {
   });
 
   describe('overrides', () => {
+
     it('overrides expanded', () => {
       const uiState = createDefaultUIState('node-3', { expanded: true });
       expect(uiState.expanded).toBe(true);
@@ -416,15 +417,16 @@ describe('createDefaultUIState', () => {
 
     it('does not override nodeId through overrides', () => {
       // TypeScript won't allow this, but test the behavior
-      const uiState = createDefaultUIState('node-9', {
-        nodeId: 'different-id'
-      } as unknown as Partial<{
-        depth: number;
-        expanded: boolean;
-        autoFocus: boolean;
-        inheritHeaderLevel: number;
-        isPlaceholder: boolean;
-      }>);
+      const uiState = createDefaultUIState(
+        'node-9',
+        { nodeId: 'different-id' } as unknown as Partial<{
+          depth: number;
+          expanded: boolean;
+          autoFocus: boolean;
+          inheritHeaderLevel: number;
+          isPlaceholder: boolean;
+        }>
+      );
 
       // Should use the original nodeId, then apply overrides (which includes nodeId last)
       expect(uiState.nodeId).toBe('different-id');
@@ -488,6 +490,7 @@ describe('createDefaultUIState', () => {
   });
 
   describe('edge cases', () => {
+
     it('handles negative inheritHeaderLevel', () => {
       const uiState = createDefaultUIState('node-17', { inheritHeaderLevel: -1 });
       expect(uiState.inheritHeaderLevel).toBe(-1);

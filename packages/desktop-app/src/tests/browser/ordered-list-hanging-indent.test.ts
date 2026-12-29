@@ -38,18 +38,12 @@ function node(id: string, content: string, nodeType = 'text'): Node {
 
 async function mountList(content: string): Promise<HTMLElement> {
   sharedNodeStore.setNode(node(VIEWED, 'Viewed page'), { type: 'database', reason: 'seed' });
-  sharedNodeStore.setNode(node(LIST, content, 'ordered-list'), {
-    type: 'database',
-    reason: 'seed'
-  });
+  sharedNodeStore.setNode(node(LIST, content, 'ordered-list'), { type: 'database', reason: 'seed' });
   structureTree.__testOnly_addChild({ parentId: VIEWED, childId: LIST, order: 1 });
   const host = document.createElement('div');
   host.style.width = '320px';
   document.body.appendChild(host);
-  render(BaseNodeViewerInPane, {
-    target: host,
-    props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID }
-  });
+  render(BaseNodeViewerInPane, { target: host, props: { nodeId: VIEWED, paneId: DEFAULT_PANE_ID } });
   // The row is plain BaseNode until the ordered-list component has loaded
   await waitFor(() =>
     expect(

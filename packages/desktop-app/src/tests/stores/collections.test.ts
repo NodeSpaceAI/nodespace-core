@@ -668,14 +668,7 @@ describe('Collections Store', () => {
   describe('buildCollectionsTree node types', () => {
     it("carries each collection's node type, a subtype's included, at every level", () => {
       const tree = buildCollectionsTree([
-        {
-          ...createTestCollectionInfo({
-            id: 'top',
-            name: 'Top',
-            nodeType: 'collection',
-            memberCount: 1
-          })
-        },
+        { ...createTestCollectionInfo({ id: 'top', name: 'Top', nodeType: 'collection', memberCount: 1 }) },
         {
           ...createTestCollectionInfo(
             { id: 'mid', name: 'Mid', nodeType: 'team-collection', memberCount: 1 },
@@ -702,17 +695,17 @@ describe('Collections Store', () => {
     // the real parent, whatever order the parent ids arrive in.
     const mk = (id: string, name: string, parents: string[]): CollectionInfo => ({
       ...createTestCollectionInfo({ id, name, memberCount: 1 }),
-      parentCollectionIds: parents
+      parentCollectionIds: parents,
     });
 
     it.each([
       ['container first', ['default', 'smoke']],
-      ['real parent first', ['smoke', 'default']]
+      ['real parent first', ['smoke', 'default']],
     ])('nests under the most specific parent (%s)', (_label, parents) => {
       const tree = buildCollectionsTree([
         mk('default', 'Default Collection', []),
         mk('smoke', 'Docs Sync Smoke', ['default']),
-        mk('arch', 'Architecture', parents)
+        mk('arch', 'Architecture', parents),
       ]);
 
       expect(tree.map((c) => c.id)).toEqual(['default']);
@@ -725,7 +718,7 @@ describe('Collections Store', () => {
       const tree = buildCollectionsTree([
         mk('a', 'Alpha', []),
         mk('b', 'Beta', []),
-        mk('shared', 'Shared', ['b', 'a'])
+        mk('shared', 'Shared', ['b', 'a']),
       ]);
 
       expect(tree.map((c) => c.id)).toEqual(['a', 'b']);
@@ -738,7 +731,7 @@ describe('Collections Store', () => {
         mk('top', 'Top', []),
         mk('a', 'Alpha', ['top']),
         mk('b', 'Beta', []),
-        mk('shared', 'Shared', ['top', 'a', 'b'])
+        mk('shared', 'Shared', ['top', 'a', 'b']),
       ]);
 
       // Not under Top: Alpha, which is inside Top, is more specific.
@@ -753,7 +746,7 @@ describe('Collections Store', () => {
         mk('a', 'Alpha', ['b']),
         mk('b', 'Beta', ['a']),
         mk('self', 'Self', ['self']),
-        mk('ok', 'Ok', ['a'])
+        mk('ok', 'Ok', ['a']),
       ]);
 
       // The cycle edges are dropped: no recursion, every collection still shown.
@@ -808,7 +801,7 @@ describe('Collections Store', () => {
       const tree = buildCollectionsTree([
         mk('x', 'X', ['y']),
         mk('y', 'Y', ['x']),
-        mk('z', 'Z', ['x', 'y'])
+        mk('z', 'Z', ['x', 'y']),
       ]);
 
       // No top-level row in a pure cycle; the point is that this returns.

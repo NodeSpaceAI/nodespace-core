@@ -59,7 +59,7 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
   });
 
   describe('updateNode()', () => {
-    it("surfaces exactly one play-rule-rejected notification carrying the rule's own message, and drops the rejected patch", async () => {
+    it('surfaces exactly one play-rule-rejected notification carrying the rule\'s own message, and drops the rejected patch', async () => {
       const nodeId = 'u-rej-1';
       store.setNode(buildNode({ id: nodeId, content: 'seed' }), databaseSource);
 
@@ -72,7 +72,9 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       store.updateNode(nodeId, { content: 'user-edit', properties: {} }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const notifications = conflictNotifications.notifications.filter((n) => n.nodeId === nodeId);
+      const notifications = conflictNotifications.notifications.filter(
+        (n) => n.nodeId === nodeId
+      );
       // Exactly one — not doubled with the outer catch's generic
       // write-failure fallback (occConflictAlreadyNotified must be set).
       expect(notifications).toHaveLength(1);
@@ -96,7 +98,9 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       store.updateNode(nodeId, { content: 'user-edit', properties: {} }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const notifications = conflictNotifications.notifications.filter((n) => n.nodeId === nodeId);
+      const notifications = conflictNotifications.notifications.filter(
+        (n) => n.nodeId === nodeId
+      );
       expect(notifications).toHaveLength(1);
       expect(notifications.some((n) => n.conflictType === 'write-failure')).toBe(false);
     });
@@ -120,7 +124,9 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       store.updateTaskNode(nodeId, { status: 'done' }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const notifications = conflictNotifications.notifications.filter((n) => n.nodeId === nodeId);
+      const notifications = conflictNotifications.notifications.filter(
+        (n) => n.nodeId === nodeId
+      );
       expect(notifications).toHaveLength(1);
       expect(notifications[0].conflictType).toBe('play-rule-rejected');
       expect(notifications[0].message).toBe("Can't move to done with open sub-issues");
@@ -143,12 +149,14 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
       store.updateTaskNode(nodeId, { status: 'in_progress' }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const notifications = conflictNotifications.notifications.filter((n) => n.nodeId === nodeId);
+      const notifications = conflictNotifications.notifications.filter(
+        (n) => n.nodeId === nodeId
+      );
       expect(notifications).toHaveLength(1);
       expect(notifications.some((n) => n.conflictType === 'write-failure')).toBe(false);
     });
 
-    it("reconciles the store to its current state (no crash, no stuck pending state) after the rejection, mirroring this method's non-rollback recovery pattern", async () => {
+    it('reconciles the store to its current state (no crash, no stuck pending state) after the rejection, mirroring this method\'s non-rollback recovery pattern', async () => {
       const nodeId = 't-rej-3';
       store.setNode(
         buildTaskNode({

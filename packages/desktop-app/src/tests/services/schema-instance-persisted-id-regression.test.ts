@@ -85,10 +85,10 @@ describe('createSchemaInstance + SharedNodeStore.setNode() — persisted-id regr
     //    viewer's first write once the tab opens (model selection / first
     //    message hydration echo). This must not attempt a second CREATE for
     //    an id the daemon already has a row for.
-    store.setNode(aiChatNode(created.id, { content: 'updated by viewer' }), {
-      type: 'viewer',
-      viewerId: 'ai-chat-viewer'
-    });
+    store.setNode(
+      aiChatNode(created.id, { content: 'updated by viewer' }),
+      { type: 'viewer', viewerId: 'ai-chat-viewer' }
+    );
 
     // Drain any queued persistence microtasks.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -106,10 +106,10 @@ describe('createSchemaInstance + SharedNodeStore.setNode() — persisted-id regr
     expect(createNodeSpy).toHaveBeenCalledTimes(1);
     expect(store.isNodePersisted(created.id)).toBe(false);
 
-    store.setNode(aiChatNode(created.id, { content: 'updated by viewer' }), {
-      type: 'viewer',
-      viewerId: 'ai-chat-viewer'
-    });
+    store.setNode(
+      aiChatNode(created.id, { content: 'updated by viewer' }),
+      { type: 'viewer', viewerId: 'ai-chat-viewer' }
+    );
 
     // `isNewNode` wrongly reads `true` for an id the backend already has a
     // row for, so a second CREATE is issued for the same id — the exact
@@ -117,6 +117,8 @@ describe('createSchemaInstance + SharedNodeStore.setNode() — persisted-id regr
     await vi.waitFor(() => {
       expect(createNodeSpy).toHaveBeenCalledTimes(2);
     });
-    expect(createNodeSpy.mock.calls[1][0]).toEqual(expect.objectContaining({ id: created.id }));
+    expect(createNodeSpy.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ id: created.id })
+    );
   });
 });

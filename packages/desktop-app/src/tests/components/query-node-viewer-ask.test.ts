@@ -88,9 +88,7 @@ describe('QueryNodeViewer — Ask', () => {
     const { getByRole } = render(QueryNodeViewer, {
       props: { nodeId: 'task', onNodeIdChange: () => {} }
     });
-    await waitFor(() =>
-      expect(getByRole('button', { name: 'Ask about Task type...' })).toBeTruthy()
-    );
+    await waitFor(() => expect(getByRole('button', { name: 'Ask about Task type...' })).toBeTruthy());
 
     await fireEvent.click(getByRole('button', { name: 'Ask about Task type...' }));
 

@@ -282,10 +282,7 @@ describe('conflicts store', () => {
 
     it('applies the renamed node to the store and refreshes the collections sidebar', async () => {
       const renamed = { id: 'coll-1', content: 'Work (EU)', version: 4 } as Node;
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValueOnce({
-        id: 'coll-1',
-        version: 3
-      } as Node);
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValueOnce({ id: 'coll-1', version: 3 } as Node);
       vi.spyOn(backendAdapter, 'updateNode').mockResolvedValueOnce(renamed);
       const setNode = vi.spyOn(sharedNodeStore, 'setNode').mockReturnValue(true);
       const refresh = vi
@@ -295,11 +292,7 @@ describe('conflicts store', () => {
 
       await conflictsStore.rename('c1', 'coll-1', 'Work', 'Work (EU)');
 
-      expect(setNode).toHaveBeenCalledWith(
-        renamed,
-        expect.objectContaining({ type: 'database' }),
-        true
-      );
+      expect(setNode).toHaveBeenCalledWith(renamed, expect.objectContaining({ type: 'database' }), true);
       expect(refresh).toHaveBeenCalled();
     });
 
@@ -345,9 +338,7 @@ describe('conflicts store', () => {
 
   describe('merge()', () => {
     it('calls merge_nodes with the survivor/loser/conflictId and refreshes the record', async () => {
-      conflictsStore.records = [
-        record({ id: 'c1', status: 'open', nodeIds: ['survivor', 'loser'] })
-      ];
+      conflictsStore.records = [record({ id: 'c1', status: 'open', nodeIds: ['survivor', 'loser'] })];
       const outcome = {
         survivorId: 'survivor',
         loserId: 'loser',
@@ -459,7 +450,9 @@ describe('conflict kinds', () => {
         detail: { name: 'people' }
       })
     ];
-    mockInvoke.mockImplementation(async (cmd: string) => (cmd === 'list_conflicts' ? records : []));
+    mockInvoke.mockImplementation(async (cmd: string) =>
+      cmd === 'list_conflicts' ? records : []
+    );
 
     const view = render(ConflictsPane);
 

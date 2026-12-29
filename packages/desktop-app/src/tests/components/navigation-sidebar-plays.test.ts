@@ -78,9 +78,9 @@ function rows(container: HTMLElement): Array<[string, string]> {
 }
 
 function row(container: HTMLElement, title: string): HTMLElement {
-  const found = Array.from(
-    container.querySelectorAll<HTMLElement>('[data-testid="play-item"]')
-  ).find((el) => el.querySelector('.play-name')?.textContent?.trim() === title);
+  const found = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="play-item"]')).find(
+    (el) => el.querySelector('.play-name')?.textContent?.trim() === title
+  );
   if (!found) throw new Error(`No play row titled "${title}"`);
   return found;
 }
@@ -212,9 +212,7 @@ describe('NavigationSidebar — Plays section', () => {
       ])
     );
     expect(row(container, 'A').querySelector('.play-state')?.getAttribute('data-state')).toBe('on');
-    expect(row(container, 'B').querySelector('.play-state')?.getAttribute('data-state')).toBe(
-      'off'
-    );
+    expect(row(container, 'B').querySelector('.play-state')?.getAttribute('data-state')).toBe('off');
     expect(row(container, 'C').querySelector('.play-state')?.getAttribute('data-state')).toBe(
       'suspended'
     );

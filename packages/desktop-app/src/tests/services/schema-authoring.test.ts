@@ -56,7 +56,7 @@ describe('createSchemaInstance', () => {
       // A remote tool's name must be an identifier: hyphenated, no spaces.
       ['tool-mcp', 'untitled-tool-mcp'],
       ['tool-rest', 'untitled-tool-rest'],
-      ['tool-cli', 'untitled-tool-cli']
+      ['tool-cli', 'untitled-tool-cli'],
     ];
     for (const [typeId, expected] of cases) {
       createNodeMock.mockClear();

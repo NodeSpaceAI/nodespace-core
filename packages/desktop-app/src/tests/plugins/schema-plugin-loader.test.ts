@@ -84,7 +84,7 @@ describe('Schema Plugin Loader - createPluginFromSchema()', () => {
       config: {
         // Entity types are not slash-creatable — no slash command is generated for
         // user-defined schema types. Instances are created via the sidenav's type view.
-        slashCommands: []
+        slashCommands: [],
       }
     });
   });
@@ -273,7 +273,9 @@ describe('Schema Plugin Loader - registerSchemaPlugin()', () => {
 
   it('refreshes an already-registered plugin instead of leaving it stale', async () => {
     // First registration: no title_template yet.
-    vi.mocked(backendAdapter.getSchema).mockResolvedValue(createMockSchemaNode('customer'));
+    vi.mocked(backendAdapter.getSchema).mockResolvedValue(
+      createMockSchemaNode('customer')
+    );
     await registerSchemaPlugin('customer');
     expect(pluginRegistry.hasTitleTemplate('customer')).toBe(false);
 
@@ -404,15 +406,17 @@ describe('Schema Plugin Loader - resyncSchemaPluginsForDatabaseSwitch()', () => 
 
   it('unregisters a custom type absent from the newly-active database and registers a new one', async () => {
     // Simulate database A: 'invoice' was registered while A was active.
-    vi.mocked(backendAdapter.getSchema).mockResolvedValue(createMockSchemaNode('invoice'));
+    vi.mocked(backendAdapter.getSchema).mockResolvedValue(
+      createMockSchemaNode('invoice')
+    );
     await registerSchemaPlugin('invoice');
     expect(pluginRegistry.hasPlugin('invoice')).toBe(true);
 
     // Switch to database B, whose custom schemas are just 'customer'.
     const dbBSchemas = [createMockSchemaNode('customer')];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(dbBSchemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
-      dbBSchemas.find((s) => s.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(
+      async (id) => dbBSchemas.find((s) => s.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();
@@ -438,8 +442,8 @@ describe('Schema Plugin Loader - resyncSchemaPluginsForDatabaseSwitch()', () => 
       }
     ];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(dbBSchemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
-      dbBSchemas.find((s) => s.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(
+      async (id) => dbBSchemas.find((s) => s.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();
@@ -530,8 +534,8 @@ describe('Schema Plugin Loader - a type an extension registered', () => {
     const extensionPlugin = registerFixture();
     const schemas = [createMockSchemaNode(TEST_NODE_TYPE), createMockSchemaNode('invoice')];
     vi.mocked(backendAdapter.getAllSchemas).mockResolvedValue(schemas);
-    vi.mocked(backendAdapter.getSchema).mockImplementation(async (id) =>
-      schemas.find((schema) => schema.id === id)!
+    vi.mocked(backendAdapter.getSchema).mockImplementation(
+      async (id) => schemas.find((schema) => schema.id === id)!
     );
 
     await resyncSchemaPluginsForDatabaseSwitch();

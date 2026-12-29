@@ -100,7 +100,9 @@ describe('deleteNode subtree-access-denied restore', () => {
   it('leaves the node deleted for a non-refusal backend error, and surfaces a write-failure notification', async () => {
     seedPersistedNode(store);
 
-    vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValueOnce(new Error('network unreachable'));
+    vi.spyOn(backendAdapter, 'deleteNode').mockRejectedValueOnce(
+      new Error('network unreachable')
+    );
 
     store.deleteNode(NODE_ID, viewerSource);
 

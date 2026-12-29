@@ -24,9 +24,7 @@ describe('createMentionTargetNode', () => {
       expect.objectContaining({ id, content: 'Fresh idea', nodeType: 'text' })
     );
     expect(ensureSpy).toHaveBeenCalledWith(id);
-    expect(createSpy.mock.invocationCallOrder[0]).toBeLessThan(
-      ensureSpy.mock.invocationCallOrder[0]
-    );
+    expect(createSpy.mock.invocationCallOrder[0]).toBeLessThan(ensureSpy.mock.invocationCallOrder[0]);
   });
 
   it('does not touch the store when the backend create fails', async () => {

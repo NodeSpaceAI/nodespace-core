@@ -81,9 +81,7 @@ describe('SharedNodeStore', () => {
       expect(store.getNodeType(mockNode.id)).toBe('text');
       agreesWithGetNode(mockNode.id);
 
-      store.updateNode(mockNode.id, { nodeType: 'header' }, viewerSource, {
-        skipPersistence: true
-      });
+      store.updateNode(mockNode.id, { nodeType: 'header' }, viewerSource, { skipPersistence: true });
       expect(store.getNodeType(mockNode.id)).toBe('header');
       agreesWithGetNode(mockNode.id);
 
@@ -188,7 +186,10 @@ describe('SharedNodeStore', () => {
     });
 
     it('deep-merges properties so a partial write keeps sibling keys', () => {
-      store.setNode({ ...aiChatNode, properties: { x: 'keep', provider: 'native' } }, viewerSource);
+      store.setNode(
+        { ...aiChatNode, properties: { 'x': 'keep', provider: 'native' } },
+        viewerSource
+      );
 
       store.updateNode(
         aiChatNode.id,
@@ -205,7 +206,12 @@ describe('SharedNodeStore', () => {
     it('does not promote a task properties write — task core fields are typed', () => {
       store.setNode(taskNode, viewerSource);
 
-      store.updateNode(taskNode.id, { properties: { store: 'Costco' } }, viewerSource, skip);
+      store.updateNode(
+        taskNode.id,
+        { properties: { 'store': 'Costco' } },
+        viewerSource,
+        skip
+      );
 
       const node = store.getNode(taskNode.id) as unknown as Record<string, unknown>;
       expect((node.properties as Record<string, unknown>)['store']).toBe('Costco');
@@ -465,7 +471,7 @@ describe('SharedNodeStore', () => {
   // ========================================================================
 
   describe('Version Tracking', () => {
-    it("keeps the confirmed version through local edits and takes the daemon's newer one", () => {
+    it('keeps the confirmed version through local edits and takes the daemon\'s newer one', () => {
       store.setNode(mockNode, { type: 'database', reason: 'seed' });
       expect(store.getVersion(mockNode.id)).toBe(1);
 
@@ -477,10 +483,7 @@ describe('SharedNodeStore', () => {
       });
       expect(store.getVersion(mockNode.id)).toBe(1);
 
-      store.setNode(
-        { ...mockNode, version: 2, content: 'Remote' },
-        { type: 'database', reason: 'e' }
-      );
+      store.setNode({ ...mockNode, version: 2, content: 'Remote' }, { type: 'database', reason: 'e' });
       expect(store.getVersion(mockNode.id)).toBe(2);
     });
 
@@ -1363,7 +1366,10 @@ describe('SharedNodeStore', () => {
 
       store.clearAll();
 
-      expect(wildcard.mock.calls.map(([node]) => node.id).sort()).toEqual(['node-2', mockNode.id]);
+      expect(wildcard.mock.calls.map(([node]) => node.id).sort()).toEqual([
+        'node-2',
+        mockNode.id
+      ]);
       expect(wildcard.mock.calls.every(([, source]) => isStoreEviction(source))).toBe(true);
     });
 
@@ -2548,7 +2554,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       // wait for it would observe it unfinished.
       let depExecuted = false;
       const dependency = async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await new Promise(resolve => setTimeout(resolve, 10));
         depExecuted = true;
       };
 
@@ -2561,9 +2567,12 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       store.setNode(mockNode, databaseSource);
 
       // Update with function dependency
-      store.updateNode(mockNode.id, { content: 'Update with dep' }, viewerSource, {
-        persistenceDependencies: [dependency]
-      });
+      store.updateNode(
+        mockNode.id,
+        { content: 'Update with dep' },
+        viewerSource,
+        { persistenceDependencies: [dependency] }
+      );
 
       // Await the write itself rather than sleeping past the debounce: a fixed
       // sleep of debounce + margin raced the debounce timer and the
@@ -2573,6 +2582,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       expect(updateSpy).toHaveBeenCalledTimes(1);
       expect(depFinishedAtWrite).toBe(true);
     });
+
   });
 
   // ========================================================================
@@ -2660,7 +2670,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       store.addToBatch('batch-version', { content: '> Updated' });
       store.commitBatch('batch-version');
 
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise(resolve => setTimeout(resolve, 200));
 
       const updated = store.getNode('batch-version');
       expect(updated?.version).toBe(5);
@@ -2690,7 +2700,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       store.addToBatch('race-version', { content: '> Updated' });
       store.commitBatch('race-version');
 
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise(resolve => setTimeout(resolve, 200));
 
       const updated = store.getNode('race-version');
       expect(updated?.version).toBe(7);
@@ -2751,6 +2761,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       expect(store.getVersion(mockNode.id)).toBe(mockNode.version);
       expect(store.getNode(mockNode.id)?.content).toBe('Update 2');
     });
+
   });
 
   // ========================================================================
@@ -2763,7 +2774,9 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       // internal timeout rather than hang. A never-resolving promise states that
       // intent directly — a sleep merely longer than the timeout implied the
       // duration mattered, and cost real seconds to express.
-      vi.spyOn(backendAdapter, 'updateNode').mockImplementation(() => new Promise<Node>(() => {}));
+      vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
+        () => new Promise<Node>(() => {})
+      );
 
       store.setNode(mockNode, databaseSource);
       store.updateNode(mockNode.id, { content: 'Long operation' }, viewerSource);
@@ -2785,12 +2798,11 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       // A controllable in-flight persist: the backend call hangs until we
       // resolve it manually, so we can flush WHILE the op is still executing.
       let resolveUpdate!: (v: Node) => void;
-      const updateSpy = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
-        () =>
-          new Promise<Node>((res) => {
-            resolveUpdate = res;
-          })
-      );
+      const updateSpy = vi
+        .spyOn(backendAdapter, 'updateNode')
+        .mockImplementation(
+          () => new Promise<Node>((res) => { resolveUpdate = res; })
+        );
 
       store.setNode(mockNode, databaseSource);
       store.updateNode(mockNode.id, { content: 'in-flight' }, viewerSource);
@@ -2857,7 +2869,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
 
     it('should handle concurrent flush requests for same node', async () => {
       let resolveUpdate: (() => void) | undefined;
-      const updatePromise = new Promise<void>((resolve) => {
+      const updatePromise = new Promise<void>(resolve => {
         resolveUpdate = resolve;
       });
 
@@ -3110,14 +3122,10 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       store.commitBatch('batch-typing-race');
 
       // Step 2: User types more content while batch is processing
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      store.updateNode(
-        'batch-typing-race',
-        {
-          content: '> User typed this after batch'
-        },
-        viewerSource
-      );
+      await new Promise(resolve => setTimeout(resolve, 10));
+      store.updateNode('batch-typing-race', {
+        content: '> User typed this after batch'
+      }, viewerSource);
 
       // Verify store has user's typed content
       const beforeComplete = store.getNode('batch-typing-race');
@@ -3127,7 +3135,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       createNodeResolve!('batch-typing-race');
 
       // Wait for persistence to complete
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise(resolve => setTimeout(resolve, 100));
 
       // Step 4: CRITICAL CHECK - User's content MUST be preserved!
       const afterComplete = store.getNode('batch-typing-race');
@@ -3172,7 +3180,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       });
       for (const content of ['AB', 'ABC', 'ABCD', 'ABCDE']) {
         store.updateNode('rapid-typing', { content }, viewerSource);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise(resolve => setTimeout(resolve, 5));
       }
 
       // Verify latest content
@@ -3198,7 +3206,7 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
       let callCount = 0;
       vi.spyOn(backendAdapter, 'getNode').mockImplementation(async () => {
         callCount++;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise(resolve => setTimeout(resolve, 100));
         return { ...mockNode, version: 5 };
       });
 
@@ -3276,6 +3284,7 @@ describe('SharedNodeStore - task fields, deletes and backlinks', () => {
       expect(store.getNode(mockNode.id)?.content).toBe('Updated');
       expect(store.isNodePersisted(mockNode.id)).toBe(true);
     });
+
   });
 
   // ========================================================================
@@ -3504,6 +3513,7 @@ describe('SharedNodeStore - task fields, deletes and backlinks', () => {
 
       expect(store.getNode(mockNode.id)?.mentions).toEqual(['node-1']);
     });
+
   });
 
   // ========================================================================
