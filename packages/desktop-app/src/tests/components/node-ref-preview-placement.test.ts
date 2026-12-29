@@ -12,6 +12,7 @@ import {
   PREVIEW_CARD_ID
 } from '../../lib/services/node-ref-preview.svelte';
 import { sharedNodeStore } from '../../lib/services/shared-node-store.svelte';
+import { buildNode } from '../helpers/builders';
 
 describe('NodeRefPreview placement', () => {
   afterEach(() => {
@@ -24,18 +25,13 @@ describe('NodeRefPreview placement', () => {
 
   it('positions and reveals the card next to its anchor and not before', async () => {
     vi.useFakeTimers();
-    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue({
-      lifecycleStatus: 'active',
-      id: 'n1',
-      nodeType: 'text',
-      content: 'Body',
-      title: 'Target',
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      properties: {},
-      mentions: []
-    } as never);
+    vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
+      buildNode({
+        id: 'n1',
+        content: 'Body',
+        title: 'Target'
+      })
+    );
     vi.spyOn(sharedNodeStore, 'isPossiblyStale').mockReturnValue(false);
     const anchor = document.createElement('a');
     anchor.setAttribute('href', 'nodespace://n1');

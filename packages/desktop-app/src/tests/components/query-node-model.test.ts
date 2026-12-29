@@ -19,7 +19,7 @@ import {
   nodeToQueryNode,
   type QueryDefinition,
   type QueryFilter,
-  type QueryNode,
+  type QueryNode
 } from '$lib/types/query';
 import {
   DEFAULT_QUERY_TITLE,
@@ -34,11 +34,12 @@ import {
   matchesFilter,
   resolveRelativeDate,
   shouldShowCreatedNode,
-  type QueryViewConfigState,
+  type QueryViewConfigState
 } from '$lib/components/query/query-node-model';
+import { buildNode } from '../helpers/builders';
 
 function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'invoice',
     content: '',
@@ -46,8 +47,8 @@ function node(id: string, overrides: Partial<Node> & Record<string, unknown> = {
     modifiedAt: '2026-01-01T00:00:00.000Z',
     version: 1,
     properties: {},
-    ...overrides,
-  } as Node;
+    ...overrides
+  });
 }
 
 describe('resolveViewerMode', () => {
@@ -72,21 +73,21 @@ function queryNode(overrides: Partial<QueryNode> = {}): QueryNode {
 describe('parseQueryDefinition', () => {
   it('reads the definition off the typed fields', () => {
     const filters: QueryFilter[] = [
-      { type: 'property', operator: 'equals', property: 'status', value: 'open' },
+      { type: 'property', operator: 'equals', property: 'status', value: 'open' }
     ];
     const def = parseQueryDefinition(
       queryNode({
         targetType: 'task',
         filters,
         sorting: [{ field: 'due_date', direction: 'asc' }],
-        limit: 25,
+        limit: 25
       })
     );
     expect(def).toEqual({
       targetType: 'task',
       filters,
       sorting: [{ field: 'due_date', direction: 'asc' }],
-      limit: 25,
+      limit: 25
     });
   });
 
@@ -95,7 +96,7 @@ describe('parseQueryDefinition', () => {
       targetType: '*',
       filters: [],
       sorting: undefined,
-      limit: undefined,
+      limit: undefined
     });
   });
 
@@ -155,9 +156,12 @@ describe('parseViewConfig', () => {
 
 describe('mergeViewConfig', () => {
   it('overrides lastView while preserving kanban', () => {
-    const merged = mergeViewConfig({ lastView: 'kanban', kanban: { groupBy: 'status' } }, {
-      lastView: 'table',
-    });
+    const merged = mergeViewConfig(
+      { lastView: 'kanban', kanban: { groupBy: 'status' } },
+      {
+        lastView: 'table'
+      }
+    );
     expect(merged).toEqual({ lastView: 'table', kanban: { groupBy: 'status' } });
   });
 
@@ -186,11 +190,11 @@ describe('buildMaterializedProperties', () => {
     targetType: 'task', // overridden by the inherited type
     filters: [{ type: 'property', operator: 'equals', property: 'status', value: 'open' }],
     sorting: [{ field: 'due_date', direction: 'desc' }],
-    limit: 50,
+    limit: 50
   };
   const viewConfig: QueryViewConfigState = { lastView: 'kanban', kanban: { groupBy: 'status' } };
 
-  it('writes only the schema\'s snake_case storage keys, with one target holding the inherited type', () => {
+  it("writes only the schema's snake_case storage keys, with one target holding the inherited type", () => {
     const props = buildMaterializedProperties({ targetType: 'invoice', definition, viewConfig });
     expect(Object.keys(props).sort()).toEqual([
       'filters',
@@ -198,7 +202,7 @@ describe('buildMaterializedProperties', () => {
       'limit',
       'sorting',
       'target_type',
-      'view_config',
+      'view_config'
     ]);
     expect(props.target_type).toBe('invoice');
     expect(props.generated_by).toBe('user');
@@ -209,7 +213,7 @@ describe('buildMaterializedProperties', () => {
     const props = buildMaterializedProperties({
       targetType: 'invoice',
       definition: { targetType: 'invoice', filters: [] },
-      viewConfig: { lastView: 'table' },
+      viewConfig: { lastView: 'table' }
     });
     expect('sorting' in props).toBe(false);
     expect('limit' in props).toBe(false);
@@ -219,11 +223,11 @@ describe('buildMaterializedProperties', () => {
 describe('matchesFilter', () => {
   const invoice = node('n1', {
     content: 'Acme Corp invoice',
-    properties: { status: 'open', amount: 500 },
+    properties: { status: 'open', amount: 500 }
   });
 
   it('declines a related-node filter, which is a condition on other nodes', () => {
-    const anyNode = { id: 'n', nodeType: 'task', content: '', properties: {} } as unknown as Node;
+    const anyNode = buildNode({ id: 'n', nodeType: 'task', content: '' });
     // No `value`, the shape an `equals` on an absent subject would otherwise pass.
     expect(
       matchesFilter(anyNode, {
@@ -239,12 +243,12 @@ describe('matchesFilter', () => {
     expect(resolveRelativeDate({ anchor: 'today' }, new Date(2026, 2, 30, 23, 59))).toBe(
       '2026-03-30'
     );
-    expect(
-      resolveRelativeDate({ anchor: 'today', offset_days: 7 }, new Date(2026, 2, 30))
-    ).toBe('2026-04-06');
-    expect(
-      resolveRelativeDate({ anchor: 'today', offset_days: -30 }, new Date(2026, 2, 30))
-    ).toBe('2026-02-28');
+    expect(resolveRelativeDate({ anchor: 'today', offset_days: 7 }, new Date(2026, 2, 30))).toBe(
+      '2026-04-06'
+    );
+    expect(resolveRelativeDate({ anchor: 'today', offset_days: -30 }, new Date(2026, 2, 30))).toBe(
+      '2026-02-28'
+    );
 
     // One fixed moment for both resolutions: the node's date and the filter's.
     vi.useFakeTimers();
@@ -271,7 +275,12 @@ describe('matchesFilter', () => {
 
   it('matches property equals exactly, as the backend does', () => {
     expect(
-      matchesFilter(invoice, { type: 'property', operator: 'equals', property: 'status', value: 'open' })
+      matchesFilter(invoice, {
+        type: 'property',
+        operator: 'equals',
+        property: 'status',
+        value: 'open'
+      })
     ).toBe(true);
     // The backend compares with SQL `=`; `case_sensitive` does not loosen it.
     for (const case_sensitive of [undefined, true, false]) {
@@ -307,12 +316,22 @@ describe('matchesFilter', () => {
       ).toBe(false);
     }
     expect(
-      matchesFilter(invoice, { type: 'metadata', operator: 'equals', property: 'nope', value: 'undefined' })
+      matchesFilter(invoice, {
+        type: 'metadata',
+        operator: 'equals',
+        property: 'nope',
+        value: 'undefined'
+      })
     ).toBe(false);
   });
 
   it('treats contains as case-sensitive unless case_sensitive is false', () => {
-    const upper = { type: 'property', operator: 'contains', property: 'status', value: 'OP' } as const;
+    const upper = {
+      type: 'property',
+      operator: 'contains',
+      property: 'status',
+      value: 'OP'
+    } as const;
     expect(matchesFilter(invoice, upper)).toBe(false);
     expect(matchesFilter(invoice, { ...upper, case_sensitive: true })).toBe(false);
     expect(matchesFilter(invoice, { ...upper, case_sensitive: false })).toBe(true);
@@ -339,7 +358,7 @@ describe('matchesFilter', () => {
         type: 'property',
         operator: 'in',
         property: 'status',
-        value: ['open', 'in_progress'],
+        value: ['open', 'in_progress']
       })
     ).toBe(true);
   });
@@ -354,7 +373,12 @@ describe('matchesFilter', () => {
   });
 
   it('inverts a negated filter, keeping a node with no value for the field', () => {
-    const open = { type: 'property', operator: 'equals', property: 'status', value: 'open' } as const;
+    const open = {
+      type: 'property',
+      operator: 'equals',
+      property: 'status',
+      value: 'open'
+    } as const;
     expect(matchesFilter(invoice, { ...open, negate: true })).toBe(false);
     expect(matchesFilter(invoice, { ...open, value: 'paid', negate: true })).toBe(true);
     expect(matchesFilter(invoice, { ...open, negate: false })).toBe(true);
@@ -433,7 +457,9 @@ describe('matchesFilter', () => {
     ).toBe(true);
     // A path through a missing or scalar value has no subject.
     for (const property of ['repository.branch', 'mirror.url', 'repository.url.scheme']) {
-      expect(matchesFilter(project, { type: 'property', operator: 'exists', property })).toBe(false);
+      expect(matchesFilter(project, { type: 'property', operator: 'exists', property })).toBe(
+        false
+      );
     }
     expect(matchesFilter(invoice, { ...url, value: 'x' })).toBe(false);
   });
@@ -443,7 +469,7 @@ describe('matchesFilter', () => {
       type: 'property',
       operator: 'equals',
       property: 'billing_contact',
-      value: 'Avery',
+      value: 'Avery'
     } as const;
     expect(matchesFilter(node('n2', { properties: { billing_contact: 'Avery' } }), filter)).toBe(
       true
@@ -464,7 +490,7 @@ describe('matchesFilter', () => {
         type: 'property',
         operator: 'equals',
         property: 'due_date',
-        value: '2026-03-01',
+        value: '2026-03-01'
       })
     ).toBe(true);
   });
@@ -478,7 +504,7 @@ describe('matchesFilter', () => {
         type: 'property',
         operator: 'equals',
         property: 'due_date',
-        value: '2026-03-01',
+        value: '2026-03-01'
       })
     ).toBe(true);
   });
@@ -489,7 +515,7 @@ describe('matchesFilter', () => {
       content: 'Acme Corp invoice',
       title: 'Acme invoice',
       createdAt: '2026-10-01T09:00:00.000Z',
-      modifiedAt: '2026-10-02T09:00:00.000Z',
+      modifiedAt: '2026-10-02T09:00:00.000Z'
     });
 
     it('matches node_type', () => {
@@ -498,7 +524,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'equals',
           property: 'node_type',
-          value: 'invoice',
+          value: 'invoice'
         })
       ).toBe(true);
       expect(
@@ -506,7 +532,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'equals',
           property: 'node_type',
-          value: 'task',
+          value: 'task'
         })
       ).toBe(false);
     });
@@ -517,7 +543,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'gte',
           property: 'created_at',
-          value: '2026-01-01',
+          value: '2026-01-01'
         })
       ).toBe(true);
       expect(
@@ -525,7 +551,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'lt',
           property: 'created_at',
-          value: '2026-01-01',
+          value: '2026-01-01'
         })
       ).toBe(false);
     });
@@ -536,7 +562,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'gt',
           property: 'modified_at',
-          value: '2026-10-01T12:00:00.000Z',
+          value: '2026-10-01T12:00:00.000Z'
         })
       ).toBe(true);
     });
@@ -547,7 +573,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'contains',
           property: 'title',
-          value: 'Acme inv',
+          value: 'Acme inv'
         })
       ).toBe(true);
       expect(
@@ -555,7 +581,7 @@ describe('matchesFilter', () => {
           type: 'metadata',
           operator: 'contains',
           property: 'content',
-          value: 'Corp',
+          value: 'Corp'
         })
       ).toBe(true);
     });
@@ -572,21 +598,44 @@ describe('matchesFilter', () => {
   });
 
   it('evaluates node-local relationship filters and declines graph ones', () => {
-    const withRels = node('n2', { mentions: ['m1'], mentionedIn: [{ id: 'src', title: null, nodeType: 'text' }] });
+    const withRels = node('n2', {
+      mentions: ['m1'],
+      mentionedIn: [{ id: 'src', title: null, nodeType: 'text' }]
+    });
     expect(
-      matchesFilter(withRels, { type: 'relationship', operator: 'exists', path: ['mentions'], node_id: 'm1' })
+      matchesFilter(withRels, {
+        type: 'relationship',
+        operator: 'exists',
+        path: ['mentions'],
+        node_id: 'm1'
+      })
     ).toBe(true);
     expect(
-      matchesFilter(withRels, { type: 'relationship', operator: 'exists', path: ['mentioned_by'], node_id: 'src' })
+      matchesFilter(withRels, {
+        type: 'relationship',
+        operator: 'exists',
+        path: ['mentioned_by'],
+        node_id: 'src'
+      })
     ).toBe(true);
     // Parent/children need graph traversal the node doesn't carry. Unverifiable
     // is not matching: declining keeps a node the query may exclude out of the
     // view until the next load, where the backend evaluates it in SQL.
     expect(
-      matchesFilter(withRels, { type: 'relationship', operator: 'exists', path: ['child_of'], node_id: 'x' })
+      matchesFilter(withRels, {
+        type: 'relationship',
+        operator: 'exists',
+        path: ['child_of'],
+        node_id: 'x'
+      })
     ).toBe(false);
     expect(
-      matchesFilter(withRels, { type: 'relationship', operator: 'exists', path: ['has_child'], node_id: 'x' })
+      matchesFilter(withRels, {
+        type: 'relationship',
+        operator: 'exists',
+        path: ['has_child'],
+        node_id: 'x'
+      })
     ).toBe(false);
   });
 
@@ -618,11 +667,15 @@ describe('isResultTruncated', () => {
   const MAX = 500;
 
   it('flags a full page when the query named no limit', () => {
-    expect(isResultTruncated({ rowCount: MAX, requestedLimit: undefined, maxRows: MAX })).toBe(true);
+    expect(isResultTruncated({ rowCount: MAX, requestedLimit: undefined, maxRows: MAX })).toBe(
+      true
+    );
   });
 
   it('does not flag a short page', () => {
-    expect(isResultTruncated({ rowCount: 42, requestedLimit: undefined, maxRows: MAX })).toBe(false);
+    expect(isResultTruncated({ rowCount: 42, requestedLimit: undefined, maxRows: MAX })).toBe(
+      false
+    );
   });
 
   it('does not flag a query that asked for N and got N', () => {
@@ -655,7 +708,7 @@ describe('shouldShowCreatedNode', () => {
     targetType: 'task',
     loadedNodeIds: [] as string[],
     definition: { targetType: 'task', filters: [] } as QueryDefinition,
-    ...overrides,
+    ...overrides
   });
 
   it('integrates a settled, matching, not-yet-shown node', () => {
@@ -673,13 +726,15 @@ describe('shouldShowCreatedNode', () => {
   });
 
   it('rejects while the view is still loading (staleness)', () => {
-    expect(shouldShowCreatedNode(node('t1', { nodeType: 'task' }), gate({ queryState: 'loading' }))).toBe(
-      false
-    );
+    expect(
+      shouldShowCreatedNode(node('t1', { nodeType: 'task' }), gate({ queryState: 'loading' }))
+    ).toBe(false);
   });
 
   it('rejects when there is no resolved target type', () => {
-    expect(shouldShowCreatedNode(node('t1', { nodeType: 'task' }), gate({ targetType: '' }))).toBe(false);
+    expect(shouldShowCreatedNode(node('t1', { nodeType: 'task' }), gate({ targetType: '' }))).toBe(
+      false
+    );
   });
 
   it('accepts any type for an all-types (*) saved query', () => {
@@ -694,7 +749,7 @@ describe('shouldShowCreatedNode', () => {
   it("honors the saved query's client-side filters", () => {
     const withFilter: QueryDefinition = {
       targetType: 'task',
-      filters: [{ type: 'property', operator: 'equals', property: 'status', value: 'open' }],
+      filters: [{ type: 'property', operator: 'equals', property: 'status', value: 'open' }]
     };
     expect(
       shouldShowCreatedNode(

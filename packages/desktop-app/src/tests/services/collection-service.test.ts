@@ -14,6 +14,7 @@ import { mockTauriCore } from '../helpers/mock-tauri-core';
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import { collectionService } from '$lib/services/collection-service';
+import { buildNode } from '../helpers/builders';
 
 describe('Collection Service', () => {
   describe('MockCollectionService methods', () => {
@@ -243,15 +244,14 @@ describe('TauriCollectionService', () => {
 
   it('renameCollection invokes rename_collection with collectionId, version, newName', async () => {
     const { svc, invokeMock } = await loadTauriService();
-    const collectionNode = {
+    const collectionNode = buildNode({
       id: 'c1',
       nodeType: 'collection',
       content: 'New Name',
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString(),
-      version: 2,
-      properties: {}
-    };
+      version: 2
+    });
     invokeMock.mockResolvedValueOnce(collectionNode);
 
     const result = await svc.renameCollection('c1', 1, 'New Name');

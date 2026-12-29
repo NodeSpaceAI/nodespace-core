@@ -18,6 +18,7 @@ import RelationshipViewerModal from '$lib/components/relationships/relationship-
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { RawNodeRelationships, RawRelationshipGroup } from '$lib/services/relationship-grouping';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function group(overrides: Partial<RawRelationshipGroup>): RawRelationshipGroup {
   return {
@@ -42,7 +43,7 @@ function related(id: string, title: string) {
 }
 
 function taskNode(id: string, title: string): Node {
-  return { id, nodeType: 'task', title, content: '', properties: {} } as unknown as Node;
+  return buildNode({ id, nodeType: 'task', title, content: '' });
 }
 
 function payload(groups: RawRelationshipGroup[]): RawNodeRelationships {

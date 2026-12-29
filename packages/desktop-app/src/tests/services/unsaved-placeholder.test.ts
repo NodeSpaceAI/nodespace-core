@@ -11,22 +11,19 @@ import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordinator';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 const TYPE = 'widget';
 const VIEWER = { type: 'viewer' as const, viewerId: 'test' };
 
 function placeholder(id: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: TYPE,
     content: '',
     createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {},
-    mentions: []
-  } as Node;
+    modifiedAt: '2026-01-01T00:00:00.000Z'
+  });
 }
 
 const hasDescription = (n: Node) => {

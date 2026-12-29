@@ -10,37 +10,79 @@ import {
   nodeToAiChatNativeNode,
   nodeToAiChatPtyNode
 } from '$lib/types/ai-chat-node';
-import type { Node } from '$lib/types/node';
-
-function makeNode(overrides: Record<string, unknown> = {}): Node {
-  return {
-    id: 'n1',
-    nodeType: 'text',
-    content: 'hello',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: {},
-    ...overrides
-  } as unknown as Node;
-}
+import { buildNode } from '../helpers/builders';
 
 describe('chat node guards', () => {
   it('isAiChatNode is true for both subtypes and false for anything else', () => {
-    expect(isAiChatNode(makeNode({ nodeType: 'ai-chat-native' }))).toBe(true);
-    expect(isAiChatNode(makeNode({ nodeType: 'ai-chat-pty' }))).toBe(true);
-    expect(isAiChatNode(makeNode({ nodeType: 'text' }))).toBe(false);
-    expect(isAiChatNode(makeNode({ nodeType: 'task' }))).toBe(false);
+    expect(
+      isAiChatNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat-native'
+        })
+      )
+    ).toBe(true);
+    expect(
+      isAiChatNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat-pty'
+        })
+      )
+    ).toBe(true);
+    expect(
+      isAiChatNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello'
+        })
+      )
+    ).toBe(false);
+    expect(
+      isAiChatNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'task'
+        })
+      )
+    ).toBe(false);
   });
 
   it('the subtype guards are false for the abstract base, which no node ever is', () => {
-    expect(isAiChatNativeNode(makeNode({ nodeType: 'ai-chat' }))).toBe(false);
-    expect(isAiChatPtyNode(makeNode({ nodeType: 'ai-chat' }))).toBe(false);
+    expect(
+      isAiChatNativeNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat'
+        })
+      )
+    ).toBe(false);
+    expect(
+      isAiChatPtyNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat'
+        })
+      )
+    ).toBe(false);
   });
 
   it('the subtype guards each match only their own type', () => {
-    const native = makeNode({ nodeType: 'ai-chat-native' });
-    const pty = makeNode({ nodeType: 'ai-chat-pty' });
+    const native = buildNode({
+      id: 'n1',
+      content: 'hello',
+      nodeType: 'ai-chat-native'
+    });
+    const pty = buildNode({
+      id: 'n1',
+      content: 'hello',
+      nodeType: 'ai-chat-pty'
+    });
     expect(isAiChatNativeNode(native)).toBe(true);
     expect(isAiChatNativeNode(pty)).toBe(false);
     expect(isAiChatPtyNode(pty)).toBe(true);
@@ -50,14 +92,41 @@ describe('chat node guards', () => {
 
 describe('chat message node', () => {
   it('isAiChatMessageNode matches only the message type', () => {
-    expect(isAiChatMessageNode(makeNode({ nodeType: 'ai-chat-message' }))).toBe(true);
-    expect(isAiChatMessageNode(makeNode({ nodeType: 'ai-chat-native' }))).toBe(false);
-    expect(isAiChatMessageNode(makeNode({ nodeType: 'text' }))).toBe(false);
+    expect(
+      isAiChatMessageNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat-message'
+        })
+      )
+    ).toBe(true);
+    expect(
+      isAiChatMessageNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat-native'
+        })
+      )
+    ).toBe(false);
+    expect(
+      isAiChatMessageNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello'
+        })
+      )
+    ).toBe(false);
   });
 
   it('nodeToAiChatMessageNode fills the role default and leaves optional fields unset', () => {
     const message = nodeToAiChatMessageNode(
-      makeNode({ id: 'm1', nodeType: 'ai-chat-message', content: 'hi there' })
+      buildNode({
+        id: 'm1',
+        nodeType: 'ai-chat-message',
+        content: 'hi there'
+      })
     );
     expect(message.id).toBe('m1');
     expect(message.content).toBe('hi there');
@@ -70,7 +139,9 @@ describe('chat message node', () => {
 
   it('nodeToAiChatMessageNode carries the declared fields when present', () => {
     const message = nodeToAiChatMessageNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         nodeType: 'ai-chat-message',
         role: 'assistant',
         timestamp: '2026-01-01T00:00:05Z',
@@ -90,7 +161,9 @@ describe('chat message node', () => {
 
   it('nodeToAiChatMessageNode carries the ACP part and tool fields', () => {
     const message = nodeToAiChatMessageNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         nodeType: 'ai-chat-message',
         role: 'assistant',
         partKind: 'tool_call',
@@ -109,7 +182,9 @@ describe('chat message node', () => {
 
   it('nodeToAiChatMessageNode carries the confirmation fields', () => {
     const message = nodeToAiChatMessageNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         nodeType: 'ai-chat-message',
         role: 'assistant',
         partKind: 'confirmation',
@@ -126,12 +201,24 @@ describe('chat message node', () => {
     expect(message.confirmationStatus).toBe('pending');
     expect(message.confirmationArguments).toBe('{"q":"x"}');
     expect(message.confirmationCredentials).toEqual(['T from keychain:t']);
-    const plain = nodeToAiChatMessageNode(makeNode({ nodeType: 'ai-chat-message' }));
+    const plain = nodeToAiChatMessageNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        nodeType: 'ai-chat-message'
+      })
+    );
     expect(plain.confirmationCredentials).toBeUndefined();
   });
 
   it('nodeToAiChatMessageNode leaves the part and tool fields unset on a native message', () => {
-    const message = nodeToAiChatMessageNode(makeNode({ nodeType: 'ai-chat-message' }));
+    const message = nodeToAiChatMessageNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        nodeType: 'ai-chat-message'
+      })
+    );
     for (const key of ['partKind', 'toolCallId', 'toolTitle', 'toolKind', 'toolStatus'] as const) {
       expect(message[key]).toBeUndefined();
     }
@@ -139,7 +226,14 @@ describe('chat message node', () => {
 
   it('nodeToAiChatMessageNode drops an options value that is not an array', () => {
     expect(
-      nodeToAiChatMessageNode(makeNode({ nodeType: 'ai-chat-message', options: 'a' })).options
+      nodeToAiChatMessageNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          nodeType: 'ai-chat-message',
+          options: 'a'
+        })
+      ).options
     ).toBeUndefined();
   });
 });
@@ -147,11 +241,10 @@ describe('chat message node', () => {
 describe('nodeToAiChatNativeNode', () => {
   it('passes through id, content, version, createdAt, modifiedAt verbatim', () => {
     const chat = nodeToAiChatNativeNode(
-      makeNode({
+      buildNode({
         id: 'chat-1',
         content: 'some content',
         version: 7,
-        createdAt: '2026-01-01T00:00:00Z',
         modifiedAt: '2026-01-02T00:00:00Z',
         nodeType: 'ai-chat-native'
       })
@@ -166,21 +259,34 @@ describe('nodeToAiChatNativeNode', () => {
   });
 
   it('fills the schema defaults when the wire shape omits a field', () => {
-    const chat = nodeToAiChatNativeNode(makeNode());
+    const chat = nodeToAiChatNativeNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello'
+      })
+    );
     expect(chat.agent).toBe('');
     expect(chat.provider).toBe('native');
     expect(chat.turnStatus).toBe('idle');
     expect(chat.contextTokens).toBe(0);
   });
 
-  it('carries no messages field: a chat\'s messages are its child nodes', () => {
-    const chat = nodeToAiChatNativeNode(makeNode({ messages: [{ role: 'user', content: 'hi' }] }));
+  it("carries no messages field: a chat's messages are its child nodes", () => {
+    const chat = nodeToAiChatNativeNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    );
     expect('messages' in chat).toBe(false);
   });
 
   it('carries through the declared fields when present', () => {
     const chat = nodeToAiChatNativeNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         lifecycleStatus: 'archived',
         agent: 'nodespace',
         provider: 'openai-compat',
@@ -202,7 +308,14 @@ describe('nodeToAiChatNativeNode', () => {
   });
 
   it('leaves the optional fields undefined when absent', () => {
-    const chat = nodeToAiChatNativeNode(makeNode());
+    const chat = nodeToAiChatNativeNode(
+      // The builder defaults lifecycleStatus to active; this case needs it absent.
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        lifecycleStatus: undefined
+      })
+    );
     expect(chat.lifecycleStatus).toBeUndefined();
     expect(chat.model).toBeUndefined();
     expect(chat.summary).toBeUndefined();
@@ -213,7 +326,9 @@ describe('nodeToAiChatNativeNode', () => {
 describe('nodeToAiChatPtyNode', () => {
   it('reads the typed session fields', () => {
     const chat = nodeToAiChatPtyNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         nodeType: 'ai-chat-pty',
         agent: 'claude-code',
         sessionStatus: 'ended',
@@ -233,7 +348,12 @@ describe('nodeToAiChatPtyNode', () => {
   });
 
   it('defaults sessionStatus to "active" and leaves unset session fields undefined', () => {
-    const chat = nodeToAiChatPtyNode(makeNode());
+    const chat = nodeToAiChatPtyNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello'
+      })
+    );
     expect(chat.sessionStatus).toBe('active');
     expect(chat.sessionId).toBeUndefined();
     expect(chat.transcript).toBeUndefined();
@@ -241,7 +361,13 @@ describe('nodeToAiChatPtyNode', () => {
   });
 
   it('carries no native fields', () => {
-    const chat = nodeToAiChatPtyNode(makeNode({ messages: [{ role: 'user', content: 'x' }] }));
+    const chat = nodeToAiChatPtyNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        messages: [{ role: 'user', content: 'x' }]
+      })
+    );
     expect('messages' in chat).toBe(false);
     expect('turnStatus' in chat).toBe(false);
   });
@@ -250,7 +376,9 @@ describe('nodeToAiChatPtyNode', () => {
 describe('nodeToAiChatAcpNode', () => {
   it('reads the typed session fields', () => {
     const chat = nodeToAiChatAcpNode(
-      makeNode({
+      buildNode({
+        id: 'n1',
+        content: 'hello',
         nodeType: 'ai-chat-acp',
         agent: 'opencode',
         sessionStatus: 'ended',
@@ -269,7 +397,14 @@ describe('nodeToAiChatAcpNode', () => {
   });
 
   it('defaults sessionStatus to "active" and carries no terminal or native fields', () => {
-    const chat = nodeToAiChatAcpNode(makeNode({ transcript: 'x', turnStatus: 'idle' }));
+    const chat = nodeToAiChatAcpNode(
+      buildNode({
+        id: 'n1',
+        content: 'hello',
+        transcript: 'x',
+        turnStatus: 'idle'
+      })
+    );
     expect(chat.sessionStatus).toBe('active');
     expect(chat.sessionId).toBeUndefined();
     expect('transcript' in chat).toBe(false);

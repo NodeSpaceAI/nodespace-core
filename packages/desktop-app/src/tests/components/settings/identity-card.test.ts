@@ -28,6 +28,7 @@ vi.mock('$lib/services/navigation-service', () => ({
 
 import IdentityCard from '$lib/components/settings/sections/identity-card.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from '../../helpers/builders';
 
 const BLANK = { nodeId: 'person-1', firstName: '', lastName: '', email: '', isBlank: true };
 const FILLED = {
@@ -40,7 +41,7 @@ const FILLED = {
 
 /** A person node in wire shape: core fields top-level, `properties` extension-only. */
 function personNode(overrides: Partial<Node> & Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id: 'person-1',
     nodeType: 'person',
     content: '',
@@ -53,7 +54,7 @@ function personNode(overrides: Partial<Node> & Record<string, unknown> = {}): No
     lastName: 'Example',
     email: 'alice@example.com',
     ...overrides
-  } as Node;
+  });
 }
 
 function editButton(container: HTMLElement): HTMLButtonElement | undefined {

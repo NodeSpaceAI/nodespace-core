@@ -12,23 +12,10 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { SkillComparison } from '../../lib/services/adapter-core';
 import { skillComparisons } from '../../lib/stores/skill-comparisons.svelte';
 import type { Node, SkillNode } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
-
-function makeNode(id: string, nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return {
-    id,
-    nodeType,
-    content: 'Expense reports',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {},
-    mentions: [],
-    ...typed
-  } as unknown as Node;
-}
 
 const comparison: SkillComparison = {
   closest: [
@@ -54,11 +41,27 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('asks once for a rename typed a keystroke at a time, after it is persisted', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const comparing = vi
       .spyOn(backendAdapter, 'updateNodeComparingSkills')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as Node,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as Node,
         skillComparison: comparison
       }));
     const plain = vi.spyOn(backendAdapter, 'updateNode');
@@ -72,20 +75,33 @@ describe('saving a skill asks for its closest skills', () => {
     await vi.waitFor(() => expect(comparing).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(comparing).toHaveBeenCalledWith('s1', 1, { content: 'Exp' });
     expect(plain).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
+    await vi.waitFor(() =>
+      expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison)
+    );
     // The toast names the skill as the save wrote it.
     expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.skillName).toBe('Exp');
   });
 
   it('does not ask when the node renamed is not a skill', async () => {
-    store.setNode(makeNode('t1', 'text'), dbSource);
+    store.setNode(
+      buildNode({
+        id: 't1',
+        content: 'Expense reports'
+      }),
+      dbSource
+    );
     const comparing = vi.spyOn(backendAdapter, 'updateNodeComparingSkills');
-    const plain = vi
-      .spyOn(backendAdapter, 'updateNode')
-      .mockImplementation(
-        async (id, version, update) =>
-          ({ ...makeNode(id, 'text'), ...update, version: version + 1 }) as Node
-      );
+    const plain = vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
+      async (id, version, update) =>
+        ({
+          ...buildNode({
+            id,
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        }) as Node
+    );
 
     store.updateNode('t1', { content: 'Hello' }, viewerSource);
 
@@ -94,11 +110,27 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('asks once for a useFor typed a keystroke at a time, after the debounce', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const typed = vi
       .spyOn(backendAdapter, 'updateSkillNode')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as SkillNode,
         skillComparison: comparison
       }));
 
@@ -109,15 +141,33 @@ describe('saving a skill asks for its closest skills', () => {
 
     await vi.waitFor(() => expect(typed).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(typed).toHaveBeenCalledWith('s1', 1, { useFor: 'Fil' }, true);
-    await vi.waitFor(() => expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison));
+    await vi.waitFor(() =>
+      expect(skillComparisons.shown.find((s) => s.nodeId === 's1')?.comparison).toEqual(comparison)
+    );
   });
 
   it('sends a change to the tools at once and does not ask', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
+    );
     const typed = vi
       .spyOn(backendAdapter, 'updateSkillNode')
       .mockImplementation(async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
+        node: {
+          ...buildNode({
+            id,
+            nodeType: 'skill',
+            content: 'Expense reports'
+          }),
+          ...update,
+          version: version + 1
+        } as SkillNode,
         skillComparison: null
       }));
 
@@ -128,14 +178,28 @@ describe('saving a skill asks for its closest skills', () => {
   });
 
   it('keeps the list a later save without a comparison returns, until it is dismissed', async () => {
-    store.setNode(makeNode('s1', 'skill', { useFor: 'File expenses' }), dbSource);
-    skillComparisons.record('s1', 'Expense reports', comparison);
-    vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(
-      async (id, version, update) => ({
-        node: { ...makeNode(id, 'skill'), ...update, version: version + 1 } as SkillNode,
-        skillComparison: null
-      })
+    store.setNode(
+      buildNode({
+        id: 's1',
+        nodeType: 'skill',
+        content: 'Expense reports',
+        useFor: 'File expenses'
+      }),
+      dbSource
     );
+    skillComparisons.record('s1', 'Expense reports', comparison);
+    vi.spyOn(backendAdapter, 'updateSkillNode').mockImplementation(async (id, version, update) => ({
+      node: {
+        ...buildNode({
+          id,
+          nodeType: 'skill',
+          content: 'Expense reports'
+        }),
+        ...update,
+        version: version + 1
+      } as SkillNode,
+      skillComparison: null
+    }));
 
     store.updateSkillNode('s1', { maxIterations: 3 }, viewerSource);
     await vi.waitFor(() => expect(store.getNode('s1')?.version).toBe(2));

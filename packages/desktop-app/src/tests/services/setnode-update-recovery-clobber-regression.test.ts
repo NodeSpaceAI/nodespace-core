@@ -27,18 +27,17 @@ import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coo
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { UpdateNodeInput } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 function textNode(id: string, content: string, mentions: string[], version = 1): Node {
-  return {
+  return buildNode({
     id,
-    nodeType: 'text',
     content,
     createdAt: '2026-01-01T00:00:00.000Z',
     modifiedAt: '2026-01-01T00:00:00.000Z',
     version,
-    properties: {},
     mentions
-  } as unknown as Node;
+  });
 }
 
 // `setNode()` only persists an already-persisted node for a non-'viewer'

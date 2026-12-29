@@ -41,10 +41,16 @@ function envelope(id: string, nodeType: string, content: string) {
   };
 }
 
-/** A generic node. */
-export function buildNode(overrides: Partial<Node> & Extra = {}): Node {
+/**
+ * A generic node. A test that needs a node a type refines (a date node, a
+ * collection, a query node) names that type as the type argument
+ * (`buildNode<DateNode>({ ... })`), and the overrides are then checked against it.
+ */
+export function buildNode<T extends Node = Node>(
+  overrides: NoInfer<Partial<T>> & Extra = {}
+): NoInfer<T> {
   const base: Node = envelope('node-1', 'text', 'Test content');
-  return { ...base, ...overrides };
+  return { ...base, ...overrides } as T;
 }
 
 /** A task node, with the task's own top-level fields. */

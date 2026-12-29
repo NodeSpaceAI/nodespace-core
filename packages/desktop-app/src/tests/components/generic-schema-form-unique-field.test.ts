@@ -28,9 +28,22 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode, buildSchemaField } from '../helpers/builders';
 
-function stringField(name: string, friendlyName: string, opts: Partial<SchemaField> = {}): SchemaField {
-  return { name, friendlyName, type: 'text', protection: 'user', indexed: false, required: false, ...opts };
+function stringField(
+  name: string,
+  friendlyName: string,
+  opts: Partial<SchemaField> = {}
+): SchemaField {
+  return buildSchemaField({
+    name,
+    friendlyName,
+    type: 'text',
+    protection: 'user',
+    indexed: false,
+    required: false,
+    ...opts
+  });
 }
 
 /** A user-defined type whose `sku` is unique and whose `notes` is not. */
@@ -49,7 +62,7 @@ const PRODUCT_SCHEMA: SchemaNode = {
 } as SchemaNode;
 
 function productNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     id: 'product-1',
     nodeType: 'product',
     content: 'Widget',
@@ -59,7 +72,7 @@ function productNode(overrides: Partial<Node> = {}): Node {
     version: 1,
     properties: {},
     ...overrides
-  } as Node;
+  });
 }
 
 let updateNodeSpy: ReturnType<typeof vi.fn>;
@@ -99,7 +112,9 @@ async function commit(label: string, value: string) {
 
 describe('GenericSchemaForm — unique field suggestion', () => {
   it('suggests the existing node when a unique field collides on blur', async () => {
-    findDuplicateForSpy.mockResolvedValue(productNode({ id: 'product-existing', title: 'Old Widget' }));
+    findDuplicateForSpy.mockResolvedValue(
+      productNode({ id: 'product-existing', title: 'Old Widget' })
+    );
     renderForm();
 
     await commit('SKU', 'W-100');
@@ -115,7 +130,9 @@ describe('GenericSchemaForm — unique field suggestion', () => {
   });
 
   it('"Use existing" opens the match; "Keep as new" just dismisses', async () => {
-    findDuplicateForSpy.mockResolvedValue(productNode({ id: 'product-existing', title: 'Old Widget' }));
+    findDuplicateForSpy.mockResolvedValue(
+      productNode({ id: 'product-existing', title: 'Old Widget' })
+    );
     renderForm();
 
     await commit('SKU', 'W-100');
@@ -137,7 +154,9 @@ describe('GenericSchemaForm — unique field suggestion', () => {
     // @testing-library/svelte's rerender re-signals every prop (one shared
     // $state.raw), so this cannot isolate the `nodeId` dependency itself —
     // it guards the end-to-end behavior.
-    findDuplicateForSpy.mockResolvedValue(productNode({ id: 'product-existing', title: 'Old Widget' }));
+    findDuplicateForSpy.mockResolvedValue(
+      productNode({ id: 'product-existing', title: 'Old Widget' })
+    );
     const { rerender } = renderForm();
 
     await commit('SKU', 'W-100');

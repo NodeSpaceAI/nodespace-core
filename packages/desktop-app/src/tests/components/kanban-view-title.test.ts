@@ -18,36 +18,28 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import KanbanView from '$lib/components/query/kanban-view.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'widget',
     content: 'Widget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [{ value: 'open', label: 'Open' }],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 function baseNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     lifecycleStatus: 'active',
     id: 'n1',
     nodeType: 'task',
@@ -58,7 +50,7 @@ function baseNode(overrides: Partial<Node> = {}): Node {
     properties: { status: 'open' },
     mentions: [],
     ...overrides
-  };
+  });
 }
 
 describe('KanbanView — stale title regression', () => {

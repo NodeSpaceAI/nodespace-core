@@ -21,6 +21,7 @@ import {
   type RawRelationshipGroup
 } from '$lib/services/relationship-grouping';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function assigneeGroup(overrides: Partial<RawRelationshipGroup> = {}) {
   return buildRelationshipsView({
@@ -55,7 +56,7 @@ const sam = {
 };
 
 function personNode(id: string, title: string): Node {
-  return { id, nodeType: 'person', title, content: '', properties: {} } as unknown as Node;
+  return buildNode({ id, nodeType: 'person', title, content: '' });
 }
 
 let createRelationship: ReturnType<typeof vi.fn>;
@@ -264,7 +265,12 @@ describe('RelationshipField', () => {
     await fireEvent.mouseDown(await screen.findByRole('option', { name: 'Acme' }));
 
     await waitFor(() =>
-      expect(createRelationship).toHaveBeenCalledWith('invoice-1', 'billed_to', 'customer-1', undefined)
+      expect(createRelationship).toHaveBeenCalledWith(
+        'invoice-1',
+        'billed_to',
+        'customer-1',
+        undefined
+      )
     );
   });
 
@@ -374,14 +380,20 @@ describe('RelationshipField: one-to-one reassignment', () => {
           edgeFields: null,
           description: null,
           related: [
-            { id: 'person-2', nodeType: 'person', title: 'Carol', contentPreview: '', edgeProperties: {} }
+            {
+              id: 'person-2',
+              nodeType: 'person',
+              title: 'Carol',
+              contentPreview: '',
+              edgeProperties: {}
+            }
           ],
           count: 1
         }
       ]
     });
     searchNodesByTitle.mockResolvedValue([
-      { id: 'desk-7', nodeType: 'desk', title: 'Desk 7', content: '', properties: {} } as unknown as Node
+      buildNode({ id: 'desk-7', nodeType: 'desk', title: 'Desk 7', content: '' })
     ]);
   });
 

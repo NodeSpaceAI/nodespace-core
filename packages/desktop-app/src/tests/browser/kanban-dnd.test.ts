@@ -32,49 +32,36 @@ import KanbanView from '$lib/components/query/kanban-view.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'ticket',
     content: 'Ticket',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [
           { value: 'open', label: 'Open' },
           { value: 'closed', label: 'Closed' }
         ],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 function ticket(id: string, status: string, title: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: 'ticket',
     content: title,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: { status },
-    mentions: []
-  };
+    properties: { status }
+  });
 }
 
 /** Seed a node as already-persisted, so a subsequent edit takes the real
@@ -86,47 +73,33 @@ function seed(node: Node): void {
 /** A second, unrelated type — for cross-board isolation coverage below. Its
  *  group-by field ('payment_state') doesn't exist on the 'ticket' type at all. */
 function invoiceSchema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'invoice',
     content: 'Invoice',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'payment_state',
         friendlyName: 'Payment State',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [
           { value: 'pending', label: 'Pending' },
           { value: 'paid', label: 'Paid' }
         ],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 function invoice(id: string, paymentState: string, title: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType: 'invoice',
     content: title,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: { payment_state: paymentState },
-    mentions: []
-  };
+    properties: { payment_state: paymentState }
+  });
 }
 
 function cardFor(container: HTMLElement, title: string): HTMLElement {

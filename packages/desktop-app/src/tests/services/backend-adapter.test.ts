@@ -20,6 +20,7 @@ import type {
   NodeQuery
 } from '$lib/services/backend-adapter';
 import type { SchemaNode } from '$lib/types/schema-node';
+import { buildNode, buildSchemaNode, buildTaskNode } from '../helpers/builders';
 
 describe('Backend Adapter - MockAdapter (Test Environment)', () => {
   let originalEnv: string | undefined;
@@ -162,18 +163,14 @@ describe('Backend Adapter - MockAdapter (Test Environment)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      await expect(
-        adapter.createMention('source', 'target')
-      ).resolves.toBeUndefined();
+      await expect(adapter.createMention('source', 'target')).resolves.toBeUndefined();
     });
 
     it('should handle deleteMention without error', async () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      await expect(
-        adapter.deleteMention('source', 'target')
-      ).resolves.toBeUndefined();
+      await expect(adapter.deleteMention('source', 'target')).resolves.toBeUndefined();
     });
 
     it('should return empty array from getOutgoingMentions', async () => {
@@ -354,16 +351,11 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockNode: Node = {
-        lifecycleStatus: 'active',
-        id: 'node-1',
-        nodeType: 'text',
+      const mockNode: Node = buildNode({
         content: 'Content',
-        version: 1,
         createdAt: '2025-01-01T00:00:00Z',
-        modifiedAt: '2025-01-01T00:00:00Z',
-        properties: {}
-      };
+        modifiedAt: '2025-01-01T00:00:00Z'
+      });
 
       mockInvoke.mockResolvedValueOnce(mockNode);
 
@@ -377,16 +369,12 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockNode: Node = {
-        lifecycleStatus: 'active',
-        id: 'node-1',
-        nodeType: 'text',
+      const mockNode: Node = buildNode({
         content: 'Updated',
         version: 2,
         createdAt: '2025-01-01T00:00:00Z',
-        modifiedAt: '2025-01-02T00:00:00Z',
-        properties: {}
-      };
+        modifiedAt: '2025-01-02T00:00:00Z'
+      });
 
       mockInvoke.mockResolvedValueOnce({ node: mockNode, skillComparison: null });
 
@@ -454,18 +442,14 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockTaskNode: TaskNode = {
-        lifecycleStatus: 'active',
-        properties: {},
-        id: 'task-1',
-        nodeType: 'task',
+      const mockTaskNode: TaskNode = buildTaskNode({
         content: 'Task',
         version: 2,
         createdAt: '2025-01-01T00:00:00Z',
         modifiedAt: '2025-01-02T00:00:00Z',
         status: 'done',
         priority: 'high'
-      };
+      });
 
       mockInvoke.mockResolvedValueOnce(mockTaskNode);
 
@@ -507,7 +491,12 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const adapter = getBackendAdapter();
 
       const mockChildren: Node[] = [
-        { lifecycleStatus: 'active', id: 'child-1', nodeType: 'text', content: 'Child', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} }
+        buildNode({
+          id: 'child-1',
+          content: 'Child',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        })
       ];
 
       mockInvoke.mockResolvedValueOnce(mockChildren);
@@ -522,51 +511,39 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockTree: NodeWithChildren = {
+      const mockTree: NodeWithChildren = buildNode({
         id: 'root-1',
-        nodeType: 'text',
         content: 'Root',
-        version: 1,
         createdAt: '2025-01-01T00:00:00Z',
         modifiedAt: '2025-01-01T00:00:00Z',
-        properties: {},
         children: [
-          {
+          buildNode({
             id: 'child-1',
             siblingOrder: 1,
-            nodeType: 'text',
             content: 'Child 1',
-            version: 1,
             createdAt: '2025-01-01T00:00:00Z',
             modifiedAt: '2025-01-01T00:00:00Z',
-            properties: {},
             children: [
-              {
+              buildNode({
                 id: 'grandchild-1',
                 siblingOrder: 1,
-                nodeType: 'text',
                 content: 'Grandchild',
-                version: 1,
                 createdAt: '2025-01-01T00:00:00Z',
                 modifiedAt: '2025-01-01T00:00:00Z',
-                properties: {},
                 children: []
-              }
+              })
             ]
-          },
-          {
+          }),
+          buildNode({
             id: 'child-2',
             siblingOrder: 2,
-            nodeType: 'text',
             content: 'Child 2',
-            version: 1,
             createdAt: '2025-01-01T00:00:00Z',
             modifiedAt: '2025-01-01T00:00:00Z',
-            properties: {},
             children: []
-          }
+          })
         ]
-      };
+      });
 
       mockInvoke.mockResolvedValueOnce(mockTree);
 
@@ -584,11 +561,26 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const adapter = getBackendAdapter();
 
       const level1: Node[] = [
-        { lifecycleStatus: 'active', id: 'child-1', nodeType: 'text', content: 'Child 1', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} },
-        { lifecycleStatus: 'active', id: 'child-2', nodeType: 'text', content: 'Child 2', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} }
+        buildNode({
+          id: 'child-1',
+          content: 'Child 1',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        }),
+        buildNode({
+          id: 'child-2',
+          content: 'Child 2',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        })
       ];
       const level2: Node[] = [
-        { lifecycleStatus: 'active', id: 'grandchild-1', nodeType: 'text', content: 'Grandchild', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} }
+        buildNode({
+          id: 'grandchild-1',
+          content: 'Grandchild',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        })
       ];
 
       mockInvoke
@@ -611,16 +603,13 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockTree: NodeWithChildren = {
+      const mockTree: NodeWithChildren = buildNode({
         id: 'parent-1',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
         createdAt: '2025-01-01T00:00:00Z',
         modifiedAt: '2025-01-01T00:00:00Z',
-        properties: {},
         children: []
-      };
+      });
 
       mockInvoke.mockResolvedValueOnce(mockTree);
 
@@ -746,7 +735,12 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const adapter = getBackendAdapter();
 
       const mockResults: Node[] = [
-        { lifecycleStatus: 'active', id: 'result-1', nodeType: 'text', content: 'Result', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} }
+        buildNode({
+          id: 'result-1',
+          content: 'Result',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        })
       ];
 
       mockInvoke.mockResolvedValueOnce(mockResults);
@@ -763,7 +757,12 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const adapter = getBackendAdapter();
 
       const mockResults: Node[] = [
-        { lifecycleStatus: 'active', id: 'match-1', nodeType: 'text', content: 'Match', version: 1, createdAt: '2025-01-01T00:00:00Z', modifiedAt: '2025-01-01T00:00:00Z', properties: {} }
+        buildNode({
+          id: 'match-1',
+          content: 'Match',
+          createdAt: '2025-01-01T00:00:00Z',
+          modifiedAt: '2025-01-01T00:00:00Z'
+        })
       ];
 
       mockInvoke.mockResolvedValueOnce(mockResults);
@@ -784,20 +783,14 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const adapter = getBackendAdapter();
 
       const mockSchemas: SchemaNode[] = [
-        {
+        buildSchemaNode({
           lifecycleStatus: 'active' as const,
-          properties: {},
           id: 'schema-1',
-          nodeType: 'schema',
           content: 'Schema',
-          version: 1,
           createdAt: '2025-01-01T00:00:00Z',
           modifiedAt: '2025-01-01T00:00:00Z',
-          isCore: true,
-          schemaVersion: 1,
-          relationships: [],
-          fields: []
-        }
+          isCore: true
+        })
       ];
 
       mockInvoke.mockResolvedValueOnce(mockSchemas);
@@ -812,17 +805,12 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
       const { getBackendAdapter } = await import('$lib/services/backend-adapter');
       const adapter = getBackendAdapter();
 
-      const mockSchema: SchemaNode = {
+      const mockSchema: SchemaNode = buildSchemaNode({
         lifecycleStatus: 'active' as const,
-        properties: {},
         id: 'schema-1',
-        nodeType: 'schema',
         content: 'Schema',
-        version: 1,
         createdAt: '2025-01-01T00:00:00Z',
         modifiedAt: '2025-01-01T00:00:00Z',
-        isCore: false,
-        schemaVersion: 1,
         relationships: [
           {
             name: 'owned_by',
@@ -834,9 +822,8 @@ describe('Backend Adapter - TauriAdapter (Tauri IPC Mode)', () => {
           }
         ],
         extends: 'ticket',
-        titleTemplate: '{severity}',
-        fields: []
-      };
+        titleTemplate: '{severity}'
+      });
 
       mockInvoke.mockResolvedValueOnce(mockSchema);
 

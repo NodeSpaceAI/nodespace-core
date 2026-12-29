@@ -21,19 +21,16 @@ import { createReactiveNodeService } from '$lib/services/reactive-node-service.s
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 // Helper to create test nodes
 function createTestNode(id: string, content: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     content,
-    nodeType: 'text',
-    version: 1,
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    properties: {}
-  };
+    modifiedAt: new Date().toISOString()
+  });
 }
 
 // Helper to create mock events for ReactiveNodeService

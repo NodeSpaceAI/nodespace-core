@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { evaluateTitleTemplate, evaluateSummaryTemplate } from '$lib/utils/title-template';
 import type { SchemaField } from '$lib/types/schema-node';
+import { buildSchemaField } from '../helpers/builders';
 
 describe('evaluateTitleTemplate', () => {
   it('interpolates a basic two-token template', () => {
-    expect(evaluateTitleTemplate('{first_name} {last_name}', { first_name: 'Alice', last_name: 'Smith' })).toBe('Alice Smith');
+    expect(
+      evaluateTitleTemplate('{first_name} {last_name}', { first_name: 'Alice', last_name: 'Smith' })
+    ).toBe('Alice Smith');
   });
 
   it('returns empty string when all tokens are missing', () => {
@@ -12,20 +15,34 @@ describe('evaluateTitleTemplate', () => {
   });
 
   it('returns empty string when all tokens are null', () => {
-    expect(evaluateTitleTemplate('{first_name} {last_name}', { first_name: null, last_name: null })).toBe('');
+    expect(
+      evaluateTitleTemplate('{first_name} {last_name}', { first_name: null, last_name: null })
+    ).toBe('');
   });
 
   it('returns empty string when all tokens are undefined', () => {
-    expect(evaluateTitleTemplate('{first_name} {last_name}', { first_name: undefined, last_name: undefined })).toBe('');
+    expect(
+      evaluateTitleTemplate('{first_name} {last_name}', {
+        first_name: undefined,
+        last_name: undefined
+      })
+    ).toBe('');
   });
 
   it('handles a partially filled template (one token present)', () => {
-    expect(evaluateTitleTemplate('{first_name} {last_name}', { first_name: 'Alice' })).toBe('Alice');
+    expect(evaluateTitleTemplate('{first_name} {last_name}', { first_name: 'Alice' })).toBe(
+      'Alice'
+    );
   });
 
   it('collapses whitespace when a middle token is empty', () => {
     // "Alice  Smith" → trimmed/collapsed to "Alice Smith"
-    expect(evaluateTitleTemplate('{first_name} {middle} {last_name}', { first_name: 'Alice', last_name: 'Smith' })).toBe('Alice Smith');
+    expect(
+      evaluateTitleTemplate('{first_name} {middle} {last_name}', {
+        first_name: 'Alice',
+        last_name: 'Smith'
+      })
+    ).toBe('Alice Smith');
   });
 
   it('trims leading and trailing whitespace', () => {
@@ -70,18 +87,16 @@ describe('evaluateTitleTemplate', () => {
   // or it flashes the raw value ("p1") before the backend's round trip
   // replaces it with the label ("P1 - Critical").
   describe('enum resolution (fields argument)', () => {
-    const severityField: SchemaField = {
+    const severityField: SchemaField = buildSchemaField({
       name: 'severity',
       friendlyName: 'Severity',
       type: 'enum',
-      protection: 'user',
-      indexed: false,
       coreValues: [
         { value: 'p1', label: 'P1 - Critical' },
         { value: 'p2', label: 'P2 - High' }
       ],
       userValues: [{ value: 'custom', label: 'Custom Severity' }]
-    };
+    });
 
     it('resolves an enum core value to its label when fields is given', () => {
       expect(
@@ -90,9 +105,9 @@ describe('evaluateTitleTemplate', () => {
     });
 
     it('resolves an enum user value to its label', () => {
-      expect(
-        evaluateTitleTemplate('{severity}', { severity: 'custom' }, [severityField])
-      ).toBe('Custom Severity');
+      expect(evaluateTitleTemplate('{severity}', { severity: 'custom' }, [severityField])).toBe(
+        'Custom Severity'
+      );
     });
 
     it('falls back to the raw value for an enum entry not in coreValues/userValues', () => {
@@ -102,16 +117,14 @@ describe('evaluateTitleTemplate', () => {
     });
 
     it('leaves a non-enum field raw even when fields is given', () => {
-      const subjectField: SchemaField = {
+      const subjectField: SchemaField = buildSchemaField({
         name: 'subject',
         friendlyName: 'Subject',
-        type: 'text',
-        protection: 'user',
-        indexed: false
-      };
-      expect(
-        evaluateTitleTemplate('{subject}', { subject: 'Disk full' }, [subjectField])
-      ).toBe('Disk full');
+        type: 'text'
+      });
+      expect(evaluateTitleTemplate('{subject}', { subject: 'Disk full' }, [subjectField])).toBe(
+        'Disk full'
+      );
     });
 
     it('falls back to the raw value when fields is omitted (backward compatible)', () => {
@@ -122,76 +135,68 @@ describe('evaluateTitleTemplate', () => {
     // date — the backend's title computation doesn't either, so doing so
     // here would make the client preview disagree with the persisted title.
     it('does not reformat a date field, unlike evaluateSummaryTemplate', () => {
-      const dueDateField: SchemaField = {
+      const dueDateField: SchemaField = buildSchemaField({
         name: 'due_date',
         friendlyName: 'Due date',
-        type: 'date',
-        protection: 'user',
-        indexed: false
-      };
-      expect(
-        evaluateTitleTemplate('{due_date}', { due_date: '2026-06-30' }, [dueDateField])
-      ).toBe('2026-06-30');
+        type: 'date'
+      });
+      expect(evaluateTitleTemplate('{due_date}', { due_date: '2026-06-30' }, [dueDateField])).toBe(
+        '2026-06-30'
+      );
     });
   });
 });
 
 describe('evaluateSummaryTemplate', () => {
-  const statusField: SchemaField = {
+  const statusField: SchemaField = buildSchemaField({
     name: 'status',
     friendlyName: 'Status',
     type: 'enum',
-    protection: 'user',
-    indexed: false,
     coreValues: [
       { value: 'active', label: 'Active' },
-      { value: 'on_hold', label: 'On Hold' },
+      { value: 'on_hold', label: 'On Hold' }
     ],
-    userValues: [{ value: 'custom', label: 'Custom Status' }],
-  };
+    userValues: [{ value: 'custom', label: 'Custom Status' }]
+  });
 
-  const companyField: SchemaField = {
+  const companyField: SchemaField = buildSchemaField({
     name: 'company',
     friendlyName: 'Company',
-    type: 'text',
-    protection: 'user',
-    indexed: false,
-  };
+    type: 'text'
+  });
 
-  const dueDateField: SchemaField = {
+  const dueDateField: SchemaField = buildSchemaField({
     name: 'due_date',
     friendlyName: 'Due date',
-    type: 'date',
-    protection: 'user',
-    indexed: false,
-  };
+    type: 'date'
+  });
 
   it('interpolates plain text fields without modification', () => {
-    expect(
-      evaluateSummaryTemplate('{company}', { company: 'Acme Corp' }, [companyField])
-    ).toBe('Acme Corp');
+    expect(evaluateSummaryTemplate('{company}', { company: 'Acme Corp' }, [companyField])).toBe(
+      'Acme Corp'
+    );
   });
 
   it('resolves enum core values to labels', () => {
-    expect(
-      evaluateSummaryTemplate('{status}', { status: 'active' }, [statusField])
-    ).toBe('Active');
+    expect(evaluateSummaryTemplate('{status}', { status: 'active' }, [statusField])).toBe('Active');
   });
 
   it('resolves enum user values to labels', () => {
-    expect(
-      evaluateSummaryTemplate('{status}', { status: 'custom' }, [statusField])
-    ).toBe('Custom Status');
+    expect(evaluateSummaryTemplate('{status}', { status: 'custom' }, [statusField])).toBe(
+      'Custom Status'
+    );
   });
 
   it('falls back to raw value for unknown enum entries', () => {
-    expect(
-      evaluateSummaryTemplate('{status}', { status: 'unknown_val' }, [statusField])
-    ).toBe('unknown_val');
+    expect(evaluateSummaryTemplate('{status}', { status: 'unknown_val' }, [statusField])).toBe(
+      'unknown_val'
+    );
   });
 
   it('formats date fields as human-readable strings', () => {
-    const result = evaluateSummaryTemplate('{due_date}', { due_date: '2026-06-30' }, [dueDateField]);
+    const result = evaluateSummaryTemplate('{due_date}', { due_date: '2026-06-30' }, [
+      dueDateField
+    ]);
     expect(result).toMatch(/Jun/); // locale-formatted month name
     expect(result).toMatch(/2026/);
   });
@@ -200,14 +205,16 @@ describe('evaluateSummaryTemplate', () => {
     expect(
       evaluateSummaryTemplate('{status} · {company}', { status: 'on_hold', company: 'Acme Corp' }, [
         statusField,
-        companyField,
+        companyField
       ])
     ).toBe('On Hold · Acme Corp');
   });
 
   it('returns only literal separators when all tokens are missing', () => {
     // Tokens resolve to empty string, but literal separator characters remain
-    expect(evaluateSummaryTemplate('{status} · {company}', {}, [statusField, companyField])).toBe('·');
+    expect(evaluateSummaryTemplate('{status} · {company}', {}, [statusField, companyField])).toBe(
+      '·'
+    );
   });
 
   it('returns empty string when template has only tokens and all are missing', () => {
@@ -216,7 +223,10 @@ describe('evaluateSummaryTemplate', () => {
 
   it('collapses whitespace when a token is missing', () => {
     expect(
-      evaluateSummaryTemplate('{status} · {company}', { status: 'active' }, [statusField, companyField])
+      evaluateSummaryTemplate('{status} · {company}', { status: 'active' }, [
+        statusField,
+        companyField
+      ])
     ).toBe('Active ·');
   });
 
@@ -225,39 +235,33 @@ describe('evaluateSummaryTemplate', () => {
   });
 
   it('leaves non-date string values on unknown fields as-is', () => {
-    const textField: SchemaField = {
+    const textField: SchemaField = buildSchemaField({
       name: 'note',
       friendlyName: 'Note',
-      type: 'text',
-      protection: 'user',
-      indexed: false
-    };
+      type: 'text'
+    });
     expect(evaluateSummaryTemplate('{note}', { note: 'hello' }, [textField])).toBe('hello');
   });
 
   it('resolves a custom enum field by its bare name, including its label', () => {
-    const namespacedEnum: SchemaField = {
+    const namespacedEnum: SchemaField = buildSchemaField({
       name: 'status',
       friendlyName: 'Status',
       type: 'enum',
-      protection: 'user',
-      indexed: false,
       userValues: [{ value: 'on_hold', label: 'On Hold' }]
-    };
-    expect(
-      evaluateSummaryTemplate('{status}', { status: 'on_hold' }, [namespacedEnum])
-    ).toBe('On Hold');
+    });
+    expect(evaluateSummaryTemplate('{status}', { status: 'on_hold' }, [namespacedEnum])).toBe(
+      'On Hold'
+    );
   });
 });
 
 describe('link fields in templates', () => {
-  const linkField: SchemaField = {
+  const linkField: SchemaField = buildSchemaField({
     name: 'target',
     friendlyName: 'Target',
-    type: 'link',
-    protection: 'user',
-    indexed: false
-  };
+    type: 'link'
+  });
   const values = { target: { title: 'Docs', url: 'https://example.com/docs' } };
 
   it('names a link by its title in a title, as the backend does', () => {

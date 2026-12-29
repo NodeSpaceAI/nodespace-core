@@ -14,12 +14,13 @@ import RemoteToolConfirmationCard from '$lib/components/chat/remote-tool-confirm
 import type { AiChatMessageNode } from '$lib/types/ai-chat-node';
 import { confirmationDigest } from '$lib/utils/confirmation-card';
 import { ENABLE_DELAY_MS } from '$lib/components/chat/remote-tool-confirmation-card.svelte';
+import { buildNode } from '../helpers/builders';
 
 const SUMMARY = 'run `git`; credentials in the environment: TOKEN from keychain:tok';
 const ARGS = '{"q":"status"}';
 
 async function cardMessage(overrides: Partial<AiChatMessageNode> = {}): Promise<AiChatMessageNode> {
-  return {
+  return buildNode({
     id: 'card-1',
     nodeType: 'ai-chat-message',
     content: SUMMARY,
@@ -36,7 +37,7 @@ async function cardMessage(overrides: Partial<AiChatMessageNode> = {}): Promise<
     confirmationArguments: ARGS,
     confirmationCredentials: ['TOKEN from keychain:tok'],
     ...overrides
-  } as unknown as AiChatMessageNode;
+  }) as unknown as AiChatMessageNode;
 }
 
 function mount(message: AiChatMessageNode, onAnswer?: (...a: unknown[]) => Promise<boolean>) {

@@ -34,9 +34,10 @@ vi.mock('$lib/services/daemon-status', () => ({
 }));
 
 import { schemasStore } from '$lib/stores/schemas.svelte';
+import { buildSchemaNode } from '../helpers/builders';
 
 function makeSchema(id: string, isCore: boolean, extendsType?: string): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
     properties: {},
@@ -50,7 +51,7 @@ function makeSchema(id: string, isCore: boolean, extendsType?: string): SchemaNo
     relationships: [],
     fields: [],
     ...(extendsType === undefined ? {} : { extends: extendsType })
-  };
+  });
 }
 
 describe('schemasStore.builtInSchemas — sidenav core types', () => {

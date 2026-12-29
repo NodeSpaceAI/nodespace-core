@@ -29,6 +29,7 @@ import { pluginRegistry } from '$lib/plugins/index';
 import { registerCorePlugins } from '$lib/plugins/core-plugins';
 import { DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 if (!pluginRegistry.hasPlugin('text')) {
   registerCorePlugins(pluginRegistry);
@@ -46,17 +47,11 @@ const F = '11111111-0000-4000-8000-00000000000f';
 const G = '11111111-0000-4000-8000-000000000010';
 
 function node(id: string, content: string, nodeType = 'text'): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
-    content,
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active',
-    mentions: []
-  } as unknown as Node;
+    content
+  });
 }
 
 function seed(children: Array<[string, string, string?]>): void {

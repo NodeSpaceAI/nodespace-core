@@ -15,23 +15,18 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'nav-chat';
 const MESSAGE_ID = 'nav-chat-message';
 const databaseSource = { type: 'database' as const, reason: 'test' };
 
 function node(id: string, nodeType: string, content: string): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
-    content,
-    version: 1,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active',
-    mentions: []
-  } as unknown as Node;
+    content
+  });
 }
 
 function tabNodeIds(): (string | undefined)[] {

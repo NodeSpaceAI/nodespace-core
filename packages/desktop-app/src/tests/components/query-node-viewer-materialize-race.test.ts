@@ -59,54 +59,39 @@ vi.mock('$lib/services/backend-adapter', () => ({
 
 import QueryNodeViewer from '$lib/components/viewers/query-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 const SCHEMA_ID = 'widget';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: SCHEMA_ID,
-    nodeType: 'schema',
     content: 'Widget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [{ value: 'open', label: 'Open' }],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 /** A query node as the backend returns it: typed top-level fields. */
 function materializedQueryNode(id: string): QueryNode & Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<QueryNode & Node>({
     id,
     nodeType: 'query',
     content: 'Untitled Query',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: {},
     targetType: SCHEMA_ID,
     filters: [],
     generatedBy: 'user',
     executionCount: 0,
-    viewConfig: { lastView: 'kanban' },
-    mentions: []
-  };
+    viewConfig: { lastView: 'kanban' }
+  });
 }
 
 describe('QueryNodeViewer — materialize race', () => {
@@ -136,16 +121,13 @@ describe('QueryNodeViewer — materialize race', () => {
     vi.restoreAllMocks();
   });
 
-  const widgetRow = (id: string) => ({
-    id,
-    nodeType: SCHEMA_ID,
-    content: 'Widget One',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: { status: 'open' },
-    mentions: []
-  });
+  const widgetRow = (id: string) =>
+    buildNode({
+      id,
+      nodeType: SCHEMA_ID,
+      content: 'Widget One',
+      properties: { status: 'open' }
+    });
 
   it('renaming the default view materializes a query node and reroutes the tab', async () => {
     mockGetNode.mockResolvedValue(null); // fresh default-view load: no query node exists yet

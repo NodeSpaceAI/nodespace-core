@@ -24,6 +24,7 @@ import { Button } from '$lib/components/ui/button';
 import * as Dialog from '$lib/components/ui/dialog';
 import { focusTrap } from '$lib/actions/focus-trap';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
@@ -40,17 +41,12 @@ function database(id: string): DatabaseInfo {
 }
 
 function node(id: string, content: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content,
-    properties: {},
-    mentions: [],
     createdAt: '',
-    modifiedAt: '',
-    version: 1
-  };
+    modifiedAt: ''
+  });
 }
 
 /** Runs `read` inside a derivation and records each value it settles on. */

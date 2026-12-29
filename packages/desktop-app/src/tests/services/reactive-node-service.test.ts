@@ -21,56 +21,55 @@ import {
 import { SharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { Node } from '$lib/types';
 import { DEFAULT_PANE_ID as _DEFAULT_PANE_ID } from '$lib/stores/navigation.svelte';
-import {
-  waitForPendingMoveOperations,
-  movesAheadOfWrite
-} from '$lib/services/pending-operations';
+import { waitForPendingMoveOperations, movesAheadOfWrite } from '$lib/services/pending-operations';
 import { conflictNotifications } from '$lib/stores/conflict-notifications.svelte';
+import { buildNode } from '../helpers/builders';
 
 // Mock backend-adapter to avoid backend calls in tests
-vi.mock('$lib/services/backend-adapter', () => ({
-  backendAdapter: {
-    moveNode: vi.fn().mockResolvedValue({
-      node: {
-        id: 'mock-node',
-        nodeType: 'text',
-        content: '',
-        version: 2,
-        properties: {},
-        createdAt: '2026-01-01T00:00:00.000Z',
-        modifiedAt: '2026-01-01T00:00:00.000Z'
-      },
-      placement: null
-    }),
-    moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
-    getNode: vi.fn().mockResolvedValue(null),
-    createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
-    updateNode: vi.fn().mockResolvedValue(null),
-    deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
-    deleteMergedNode: vi.fn().mockResolvedValue({ existed: true, deleted_count: 1 }),
-    getChildren: vi.fn().mockResolvedValue([]),
-    getChildrenTree: vi.fn().mockResolvedValue(null),
-    getDescendants: vi.fn().mockResolvedValue([]),
-    createMention: vi.fn().mockResolvedValue(undefined),
-    deleteMention: vi.fn().mockResolvedValue(undefined),
-    getOutgoingMentions: vi.fn().mockResolvedValue([]),
-    getIncomingMentions: vi.fn().mockResolvedValue([]),
-    getMentioningContainers: vi.fn().mockResolvedValue([]),
-    queryNodes: vi.fn().mockResolvedValue([]),
-    mentionAutocomplete: vi.fn().mockResolvedValue([]),
-    updateTaskNode: vi.fn().mockResolvedValue(null),
-  },
-  insertPosition: {
-    beginning: () => ({ type: 'beginning' }),
-    end: () => ({ type: 'end' }),
-    after: (siblingId: string) => ({ type: 'after', siblingId }),
-  },
-}));
+vi.mock('$lib/services/backend-adapter', async () => {
+  const { buildNode } = await import('../helpers/builders');
+  return {
+    backendAdapter: {
+      moveNode: vi.fn().mockResolvedValue({
+        node: buildNode({
+          id: 'mock-node',
+          content: '',
+          version: 2,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          modifiedAt: '2026-01-01T00:00:00.000Z'
+        }),
+        placement: null
+      }),
+      moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
+      getNode: vi.fn().mockResolvedValue(null),
+      createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
+      updateNode: vi.fn().mockResolvedValue(null),
+      deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
+      deleteMergedNode: vi.fn().mockResolvedValue({ existed: true, deleted_count: 1 }),
+      getChildren: vi.fn().mockResolvedValue([]),
+      getChildrenTree: vi.fn().mockResolvedValue(null),
+      getDescendants: vi.fn().mockResolvedValue([]),
+      createMention: vi.fn().mockResolvedValue(undefined),
+      deleteMention: vi.fn().mockResolvedValue(undefined),
+      getOutgoingMentions: vi.fn().mockResolvedValue([]),
+      getIncomingMentions: vi.fn().mockResolvedValue([]),
+      getMentioningContainers: vi.fn().mockResolvedValue([]),
+      queryNodes: vi.fn().mockResolvedValue([]),
+      mentionAutocomplete: vi.fn().mockResolvedValue([]),
+      updateTaskNode: vi.fn().mockResolvedValue(null)
+    },
+    insertPosition: {
+      beginning: () => ({ type: 'beginning' }),
+      end: () => ({ type: 'end' }),
+      after: (siblingId: string) => ({ type: 'after', siblingId })
+    }
+  };
+});
 
 // Mock delete-confirmation service — default: auto-confirm (no dialog)
 const mockConfirmNodeDeletion = vi.fn().mockResolvedValue(true);
 vi.mock('$lib/services/delete-confirmation.svelte', () => ({
-  confirmNodeDeletion: (...args: unknown[]) => mockConfirmNodeDeletion(...args),
+  confirmNodeDeletion: (...args: unknown[]) => mockConfirmNodeDeletion(...args)
 }));
 
 // Mock reactive-structure-tree to avoid complex dependency setup
@@ -129,21 +128,21 @@ describe('ReactiveNodeService - Service Lifecycle', () => {
   });
 
   it('reflects SharedNodeStore changes via findNode (no subscription needed)', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'test-1',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     _sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
     expect(service.findNode('test-1')?.content).toBe('Test');
 
-    _sharedNodeStore.updateNode('test-1', { content: 'Updated' }, { type: 'database', reason: 'test' });
+    _sharedNodeStore.updateNode(
+      'test-1',
+      { content: 'Updated' },
+      { type: 'database', reason: 'test' }
+    );
     expect(service.findNode('test-1')?.content).toBe('Updated');
   });
 
@@ -180,16 +179,12 @@ describe('ReactiveNodeService - Node Finding', () => {
   });
 
   it('findNode returns node from SharedNodeStore', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'find-test-1',
-      nodeType: 'text',
       content: 'Find me',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     _sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 
@@ -230,26 +225,18 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
 
   it('initializes with root nodes', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'root-1',
-        nodeType: 'text',
         content: 'Root 1',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'root-2',
-        nodeType: 'text',
         content: 'Root 2',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -260,36 +247,23 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
 
   it('initializes with multiple nodes and sets UI state', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'node-1',
-        nodeType: 'text',
+      buildNode({
         content: 'Node 1',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'node-2',
-        nodeType: 'text',
         content: 'Node 2',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'node-3',
-        nodeType: 'text',
         content: 'Node 3',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -312,16 +286,12 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
 
   it('initializes with custom options', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'test-1',
-        nodeType: 'text',
         content: '',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes, {
@@ -339,16 +309,12 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
 
   it('initializes nodes with the expanded and header-level options', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'test-node',
-        nodeType: 'text',
         content: 'Test',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes, {
@@ -362,16 +328,13 @@ describe('ReactiveNodeService - Initialize Nodes', () => {
   });
 
   it('keeps what the person collapsed when a refresh re-initializes the page', () => {
-    const node = (id: string): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content: id,
-      version: 1,
-      properties: {},
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString()
-    });
+    const node = (id: string): Node =>
+      buildNode({
+        id,
+        content: id,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      });
     service.initializeNodes([node('kept')], { expanded: true });
     service.setExpanded('kept', false);
 
@@ -401,16 +364,12 @@ describe('ReactiveNodeService - Update Node Content', () => {
     service = createReactiveNodeService(events);
 
     // Initialize with test node
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'update-test',
-      nodeType: 'text',
       content: 'Original',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     service.initializeNodes([node]);
   });
@@ -490,16 +449,11 @@ describe('ReactiveNodeService - Update Node Type', () => {
 
     service = createReactiveNodeService(events);
 
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'type-test',
-      nodeType: 'text',
-      content: 'Test content',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     service.initializeNodes([node]);
   });
@@ -547,17 +501,12 @@ describe('ReactiveNodeService - Update Node Mentions', () => {
 
     service = createReactiveNodeService(events);
 
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'mentions-test',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      mentions: []
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([node]);
   });
@@ -606,16 +555,13 @@ describe('ReactiveNodeService - Update Node Properties', () => {
 
     service = createReactiveNodeService(events);
 
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'props-test',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
       properties: { existingKey: 'existingValue' },
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     service.initializeNodes([node]);
   });
@@ -667,16 +613,12 @@ describe('ReactiveNodeService - Expansion State', () => {
     service = createReactiveNodeService(events);
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'expand-test',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      }
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -733,16 +675,12 @@ describe('ReactiveNodeService - Expansion State', () => {
     // Create a new service instance
     const newService = createReactiveNodeService(events);
 
-    const newNode: Node = {
-      lifecycleStatus: 'active',
+    const newNode: Node = buildNode({
       id: 'new-node',
-      nodeType: 'text',
       content: 'New',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     // Add directly to SharedNodeStore
     _sharedNodeStore.setNode(newNode, { type: 'database', reason: 'test' }, true);
@@ -761,36 +699,24 @@ describe('ReactiveNodeService - Expansion State', () => {
 
   it('batchSetExpanded updates multiple nodes efficiently', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'batch-1',
-        nodeType: 'text',
         content: 'Node 1',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      },
-      {
-        lifecycleStatus: 'active',
+      }),
+      buildNode({
         id: 'batch-2',
-        nodeType: 'text',
         content: 'Node 2',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      },
-      {
-        lifecycleStatus: 'active',
+      }),
+      buildNode({
         id: 'batch-3',
-        nodeType: 'text',
         content: 'Node 3',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      }
+      })
     ];
 
     service.initializeNodes(nodes, { expanded: true });
@@ -818,16 +744,12 @@ describe('ReactiveNodeService - Expansion State', () => {
 
   it('batchSetExpanded skips nodes with no change', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'batch-1',
-        nodeType: 'text',
         content: 'Node 1',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      }
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -867,16 +789,12 @@ describe('ReactiveNodeService - Delete Node', () => {
     service = createReactiveNodeService(events);
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'delete-test',
-        nodeType: 'text',
         content: 'To delete',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      }
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -900,7 +818,6 @@ describe('ReactiveNodeService - Delete Node', () => {
 
     expect(service.rootNodeIds).not.toContain('delete-test');
   });
-
 
   it('fires nodeDeleted event', async () => {
     await service.deleteNode('delete-test');
@@ -927,16 +844,12 @@ describe('ReactiveNodeService - Delete Node', () => {
 
   it('shows confirmation when node has descendants', async () => {
     const { backendAdapter } = await import('$lib/services/backend-adapter');
-    const mockDescendant: Node = {
-      lifecycleStatus: 'active',
+    const mockDescendant: Node = buildNode({
       id: 'child-1',
-      nodeType: 'text',
       content: 'child',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
     vi.mocked(backendAdapter.getDescendants).mockResolvedValue([mockDescendant]);
 
     await service.deleteNode('delete-test');
@@ -948,16 +861,12 @@ describe('ReactiveNodeService - Delete Node', () => {
 
   it('aborts deletion when user cancels confirmation', async () => {
     const { backendAdapter } = await import('$lib/services/backend-adapter');
-    const mockDescendant: Node = {
-      lifecycleStatus: 'active',
+    const mockDescendant: Node = buildNode({
       id: 'child-1',
-      nodeType: 'text',
       content: 'child',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
     vi.mocked(backendAdapter.getDescendants).mockResolvedValue([mockDescendant]);
     mockConfirmNodeDeletion.mockResolvedValue(false);
 
@@ -996,16 +905,12 @@ describe('ReactiveNodeService - Header Level', () => {
 
     service = createReactiveNodeService(events);
 
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'content-test',
-      nodeType: 'text',
       content: 'Plain text',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     service.initializeNodes([node]);
   });
@@ -1047,16 +952,12 @@ describe('ReactiveNodeService - Reactive Updates', () => {
   });
 
   it('findNode reflects SharedNodeStore changes with no manual trigger needed', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'reactive-test',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     _sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 
@@ -1064,16 +965,12 @@ describe('ReactiveNodeService - Reactive Updates', () => {
   });
 
   it('initializes UI state for new nodes added to SharedNodeStore', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'new-reactive-node',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     _sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 
@@ -1083,16 +980,12 @@ describe('ReactiveNodeService - Reactive Updates', () => {
   });
 
   it('initializes UI state for new nodes added to SharedNodeStore', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'new-reactive-node',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     _sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 
@@ -1121,16 +1014,12 @@ describe('ReactiveNodeService - Create Node', () => {
     service = createReactiveNodeService(events);
 
     // Initialize with a reference node
-    const referenceNode: Node = {
-      lifecycleStatus: 'active',
+    const referenceNode: Node = buildNode({
       id: 'reference-node',
-      nodeType: 'text',
       content: 'Reference',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([referenceNode]);
   });
@@ -1217,26 +1106,17 @@ describe('ReactiveNodeService - Combine Nodes', () => {
     service = createReactiveNodeService(events);
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
-        id: 'node-1',
-        nodeType: 'text',
+      buildNode({
         content: 'First node',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'node-2',
-        nodeType: 'text',
         content: 'Second node',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -1274,7 +1154,12 @@ describe('ReactiveNodeService - Combine Nodes', () => {
     service.combineNodes('node-2', 'node-1');
 
     expect(merged).toHaveBeenCalledWith('node-2', 'node-1', expect.anything(), ['node-1']);
-    expect(plain).not.toHaveBeenCalledWith('node-2', expect.anything(), expect.anything(), expect.anything());
+    expect(plain).not.toHaveBeenCalledWith(
+      'node-2',
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    );
     merged.mockRestore();
     plain.mockRestore();
   });
@@ -1365,26 +1250,18 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
     service = createReactiveNodeService(events);
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'parent',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'sibling',
-        nodeType: 'text',
         content: 'Sibling',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -1419,26 +1296,19 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
     service = createReactiveNodeService(events);
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'leaf-parent',
         nodeType: 'query', // query nodes cannot have children
         content: 'A query',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'target-node',
-        nodeType: 'text',
         content: 'Want to indent',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
     service.initializeNodes(nodes);
 
@@ -1456,9 +1326,7 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
     moveInMemory.mockClear();
 
     // Simulate the daemon refusing the move
-    moveNodeMock.mockRejectedValueOnce(
-      new Error('Validation failed: Node cannot have children')
-    );
+    moveNodeMock.mockRejectedValueOnce(new Error('Validation failed: Node cannot have children'));
 
     // indentNode fires optimistic update then returns; the move runs as a background promise
     await service.indentNode('sibling');
@@ -1501,25 +1369,22 @@ describe('ReactiveNodeService - Indent/Outdent Node', () => {
   it('outdentNode returns the siblings to their old parent when the node is deleted remotely mid-move', async () => {
     const { backendAdapter } = await import('$lib/services/backend-adapter');
     const { structureTree } = await import('$lib/stores/reactive-structure-tree.svelte');
-    const mk = (id: string): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content: id,
-      version: 1,
-      properties: {},
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString()
-    });
+    const mk = (id: string): Node =>
+      buildNode({
+        id,
+        content: id,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      });
     const [oldParent, moving, below] = [mk('op'), mk('mv'), mk('below')];
     service.initializeNodes([oldParent, moving, below]);
     const spies = [
-      vi.spyOn(_sharedNodeStore, 'getParentsForNode').mockImplementation((id) =>
-        id === 'mv' ? [oldParent] : []
-      ),
-      vi.spyOn(_sharedNodeStore, 'getNodesForParent').mockImplementation((id) =>
-        id === 'op' ? [moving, below] : []
-      ),
+      vi
+        .spyOn(_sharedNodeStore, 'getParentsForNode')
+        .mockImplementation((id) => (id === 'mv' ? [oldParent] : [])),
+      vi
+        .spyOn(_sharedNodeStore, 'getNodesForParent')
+        .mockImplementation((id) => (id === 'op' ? [moving, below] : []))
     ];
     vi.mocked(structureTree.getParent).mockImplementation((id) => (id === 'below' ? 'mv' : null));
     vi.mocked(structureTree.moveInMemoryRelationship).mockClear();
@@ -1607,16 +1472,12 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
 
     service = createReactiveNodeService(events);
 
-    const referenceNode: Node = {
-      lifecycleStatus: 'active',
+    const referenceNode: Node = buildNode({
       id: 'reference',
-      nodeType: 'text',
       content: 'Reference',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([referenceNode]);
   });
@@ -1635,7 +1496,14 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
   });
 
   it('createNode inherits header from originalNodeContent parameter', () => {
-    const newNodeId = service.createNode('reference', 'Content', 'text', undefined, false, '### Original Header');
+    const newNodeId = service.createNode(
+      'reference',
+      'Content',
+      'text',
+      undefined,
+      false,
+      '### Original Header'
+    );
 
     const node = service.findNode(newNodeId);
     expect(node?.content).toMatch(/^###\s+/);
@@ -1667,7 +1535,18 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
 
   it('createNode with parentId parameter uses explicit parent', () => {
     const parentId = service.createNode('reference', 'Parent');
-    const childId = service.createNode('reference', 'Child', 'text', undefined, false, undefined, true, _DEFAULT_PANE_ID, false, parentId);
+    const childId = service.createNode(
+      'reference',
+      'Child',
+      'text',
+      undefined,
+      false,
+      undefined,
+      true,
+      _DEFAULT_PANE_ID,
+      false,
+      parentId
+    );
 
     expect(childId).toBeTruthy();
     // Node should be created with specified parent
@@ -1730,9 +1609,9 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
     if (!childNode) throw new Error('childId not in store');
 
     // Spy on getNodesForParent so the transfer branch sees a child
-    const getNodesForParentSpy = vi.spyOn(store, 'getNodesForParent').mockImplementation(
-      (id) => (id === parentId ? [childNode] : [])
-    );
+    const getNodesForParentSpy = vi
+      .spyOn(store, 'getNodesForParent')
+      .mockImplementation((id) => (id === parentId ? [childNode] : []));
 
     // Capture call count before triggering the background transfer
     const callsBefore = moveChildrenMock.mock.calls.length;
@@ -1743,14 +1622,20 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
 
     // Verify moveChildrenToParent was called exactly once — single atomic RPC, not per-child
     // (waitForNodeSaves has a 500ms debounce before the persistence operation fires)
-    await vi.waitFor(() => {
-      expect(moveChildrenMock.mock.calls.length).toBe(callsBefore + 1);
-    }, { timeout: 3000 });
+    await vi.waitFor(
+      () => {
+        expect(moveChildrenMock.mock.calls.length).toBe(callsBefore + 1);
+      },
+      { timeout: 3000 }
+    );
 
     // After moveChildrenToParent rejects, the catch block should emit the rollback notification
-    await vi.waitFor(() => {
-      expect(conflictNotifications.notifications.length).toBeGreaterThan(0);
-    }, { timeout: 1000 });
+    await vi.waitFor(
+      () => {
+        expect(conflictNotifications.notifications.length).toBeGreaterThan(0);
+      },
+      { timeout: 1000 }
+    );
 
     getNodesForParentSpy.mockRestore();
 
@@ -1774,9 +1659,9 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
     const childNode = store.getNode(childId);
     if (!childNode) throw new Error('childId not in store');
 
-    const getNodesForParentSpy = vi.spyOn(store, 'getNodesForParent').mockImplementation(
-      (id) => (id === parentId ? [childNode] : [])
-    );
+    const getNodesForParentSpy = vi
+      .spyOn(store, 'getNodesForParent')
+      .mockImplementation((id) => (id === parentId ? [childNode] : []));
     // waitForNodeSaves reports failures rather than throwing: every awaited node failed
     const waitSpy = vi
       .spyOn(store, 'waitForNodeSaves')
@@ -1790,9 +1675,12 @@ describe('ReactiveNodeService - CreateNode Edge Cases', () => {
       newNodeId = service.createNode(parentId, 'New node');
 
       // The rollback reverses the optimistic move: child goes from the new node back to parent
-      await vi.waitFor(() => {
-        expect(moveInMemoryMock).toHaveBeenCalledWith(newNodeId, parentId, childId);
-      }, { timeout: 1000 });
+      await vi.waitFor(
+        () => {
+          expect(moveInMemoryMock).toHaveBeenCalledWith(newNodeId, parentId, childId);
+        },
+        { timeout: 1000 }
+      );
     } finally {
       waitSpy.mockRestore();
       getNodesForParentSpy.mockRestore();
@@ -1833,26 +1721,18 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
     // which requires backend support in production
 
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'target',
-        nodeType: 'text',
         content: 'Target',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'current',
-        nodeType: 'text',
         content: 'Current',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -1874,16 +1754,13 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
   });
 
   describe('child promotion ordering and failure', () => {
-    const mkNode = (id: string, content: string): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content,
-      version: 1,
-      properties: {},
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString()
-    });
+    const mkNode = (id: string, content: string): Node =>
+      buildNode({
+        id,
+        content,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      });
 
     const spies: { mockRestore: () => void }[] = [];
     afterEach(() => {
@@ -1935,7 +1812,9 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
       return { deleteSpy, childrenOf };
     }
 
-    type MoveReply = Awaited<ReturnType<typeof import('$lib/services/backend-adapter').backendAdapter.moveNode>>;
+    type MoveReply = Awaited<
+      ReturnType<typeof import('$lib/services/backend-adapter').backendAdapter.moveNode>
+    >;
     const moveReply = (id: string): MoveReply =>
       ({ node: { ...mkNode(id, id), version: 2 }, placement: null }) as MoveReply;
 
@@ -1963,9 +1842,7 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
     describe('where promoted children land follows the depth the structure tree reports', () => {
       async function depthsFromTree(depths: Record<string, number>) {
         const { structureTree } = await import('$lib/stores/reactive-structure-tree.svelte');
-        const spy = vi
-          .spyOn(structureTree, 'getDepth')
-          .mockImplementation((id) => depths[id] ?? 0);
+        const spy = vi.spyOn(structureTree, 'getDepth').mockImplementation((id) => depths[id] ?? 0);
         spies.push(spy);
       }
 
@@ -2279,26 +2156,18 @@ describe('ReactiveNodeService - CombineNodes with Children', () => {
 
   it('combineNodes strips quote-block prefixes when combining', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'node1',
-        nodeType: 'text',
         content: 'First',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'node2',
-        nodeType: 'text',
         content: '> Quote line 1\n> Quote line 2',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -2335,26 +2204,18 @@ describe('ReactiveNodeService - InitializeNodes Edge Cases', () => {
 
   it('initializeNodes initializes all provided nodes', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'parent',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      },
-      {
-        lifecycleStatus: 'active',
+      }),
+      buildNode({
         id: 'child',
-        nodeType: 'text',
         content: 'Child',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString()
-      }
+      })
     ];
 
     service.initializeNodes(nodes);
@@ -2372,26 +2233,18 @@ describe('ReactiveNodeService - InitializeNodes Edge Cases', () => {
 
   it('initializeNodes with mixed placeholder and non-placeholder nodes', () => {
     const nodes: Node[] = [
-      {
-        lifecycleStatus: 'active',
+      buildNode({
         id: 'placeholder',
-        nodeType: 'text',
         content: '',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      },
-      {
-        lifecycleStatus: 'active',
+        modifiedAt: new Date().toISOString()
+      }),
+      buildNode({
         id: 'real',
-        nodeType: 'text',
         content: 'Real content',
-        version: 1,
-        properties: {},
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-      }
+        modifiedAt: new Date().toISOString()
+      })
     ];
 
     service.initializeNodes(nodes, { isInitialPlaceholder: true });
@@ -2422,16 +2275,12 @@ describe('ReactiveNodeService - Content Processing Debouncing', () => {
 
     service = createReactiveNodeService(events);
 
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'debounce-test',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
 
     service.initializeNodes([node]);
   });
@@ -2531,16 +2380,12 @@ describe('ReactiveNodeService - Debounced Operations Cleanup', () => {
   });
 
   it('deleteNode cleans up debounced operations with fastTimer', async () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'cleanup-test',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([node]);
 
@@ -2556,16 +2401,12 @@ describe('ReactiveNodeService - Debounced Operations Cleanup', () => {
   });
 
   it('deleteNode cleans up debounced operations with both timers', async () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'cleanup-both',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([node]);
 
@@ -2580,16 +2421,12 @@ describe('ReactiveNodeService - Debounced Operations Cleanup', () => {
   });
 
   it('deleteNode handles nodes without debounced operations', async () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'no-debounce',
-      nodeType: 'text',
       content: 'Test',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-    };
+      modifiedAt: new Date().toISOString()
+    });
 
     service.initializeNodes([node]);
 
@@ -2614,16 +2451,12 @@ describe('ReactiveNodeService - header syntax inheritance on node creation', () 
     };
     service = createReactiveNodeService(events);
 
-    const rootNode: Node = {
-      lifecycleStatus: 'active',
+    const rootNode: Node = buildNode({
       id: 'root-node',
-      nodeType: 'text',
       content: 'Root node',
-      version: 1,
-      properties: {},
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString()
-    };
+    });
     service.initializeNodes([rootNode], {
       expanded: true,
       autoFocus: false,

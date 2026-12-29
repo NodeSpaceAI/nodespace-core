@@ -22,11 +22,8 @@ import {
   nestedFieldSummary,
   shiftItemOpenStateOnDelete
 } from '$lib/utils/nested-property-ops';
-import type { SchemaField } from '$lib/types/schema-node';
 
-function field(partial: Partial<SchemaField> & { name: string; type: string }): SchemaField {
-  return { protection: 'user', indexed: false, friendlyName: partial.name, ...partial };
-}
+import { buildSchemaField } from '../helpers/builders';
 
 describe('setObjectKey', () => {
   it('sets a key on an object without mutating the input', () => {
@@ -131,14 +128,14 @@ describe('addArrayItem', () => {
 
 describe('makeEmptyValueForField', () => {
   it('returns type-appropriate empties', () => {
-    expect(makeEmptyValueForField(field({ name: 'o', type: 'object' }))).toEqual({});
-    expect(makeEmptyValueForField(field({ name: 'a', type: 'array' }))).toEqual([]);
-    expect(makeEmptyValueForField(field({ name: 'b', type: 'boolean' }))).toBe(false);
-    expect(makeEmptyValueForField(field({ name: 'n', type: 'number' }))).toBe(0);
-    expect(makeEmptyValueForField(field({ name: 's', type: 'text' }))).toBe('');
-    expect(makeEmptyValueForField(field({ name: 't', type: 'text' }))).toBe('');
-    expect(makeEmptyValueForField(field({ name: 'e', type: 'enum' }))).toBe('');
-    expect(makeEmptyValueForField(field({ name: 'd', type: 'date' }))).toBeNull();
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'o', type: 'object' }))).toEqual({});
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'a', type: 'array' }))).toEqual([]);
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'b', type: 'boolean' }))).toBe(false);
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'n', type: 'number' }))).toBe(0);
+    expect(makeEmptyValueForField(buildSchemaField({ name: 's', type: 'text' }))).toBe('');
+    expect(makeEmptyValueForField(buildSchemaField({ name: 't', type: 'text' }))).toBe('');
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'e', type: 'enum' }))).toBe('');
+    expect(makeEmptyValueForField(buildSchemaField({ name: 'd', type: 'date' }))).toBeNull();
   });
 });
 
@@ -163,22 +160,32 @@ describe('editArrayItem', () => {
 
 describe('makeEmptyArrayItem', () => {
   it('returns an empty object for an array of objects', () => {
-    expect(makeEmptyArrayItem(field({ name: 'contacts', type: 'array', itemType: 'object' }))).toEqual({});
+    expect(
+      makeEmptyArrayItem(buildSchemaField({ name: 'contacts', type: 'array', itemType: 'object' }))
+    ).toEqual({});
   });
 
   it('returns the scalar empty for an array of scalars', () => {
-    expect(makeEmptyArrayItem(field({ name: 'tags', type: 'array', itemType: 'text' }))).toBe('');
-    expect(makeEmptyArrayItem(field({ name: 'counts', type: 'array', itemType: 'number' }))).toBe(0);
+    expect(
+      makeEmptyArrayItem(buildSchemaField({ name: 'tags', type: 'array', itemType: 'text' }))
+    ).toBe('');
+    expect(
+      makeEmptyArrayItem(buildSchemaField({ name: 'counts', type: 'array', itemType: 'number' }))
+    ).toBe(0);
   });
 
   it('starts a date or datetime item from the current moment, never null', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 9, 5, 14, 30, 0));
-      expect(makeEmptyArrayItem(field({ name: 'days', type: 'array', itemType: 'date' }))).toBe('2026-10-05');
-      expect(makeEmptyArrayItem(field({ name: 'visits', type: 'array', itemType: 'datetime' }))).toBe(
-        new Date(2026, 9, 5, 14, 30, 0).toISOString()
-      );
+      expect(
+        makeEmptyArrayItem(buildSchemaField({ name: 'days', type: 'array', itemType: 'date' }))
+      ).toBe('2026-10-05');
+      expect(
+        makeEmptyArrayItem(
+          buildSchemaField({ name: 'visits', type: 'array', itemType: 'datetime' })
+        )
+      ).toBe(new Date(2026, 9, 5, 14, 30, 0).toISOString());
     } finally {
       vi.useRealTimers();
     }
@@ -188,34 +195,38 @@ describe('makeEmptyArrayItem', () => {
     const tiers = { name: 'tiers', type: 'array', itemType: 'enum' } as const;
     expect(
       makeEmptyArrayItem(
-        field({
+        buildSchemaField({
           ...tiers,
           coreValues: [{ value: 'gold', label: 'Gold' }],
           userValues: [{ value: 'tin', label: 'Tin' }]
         })
       )
     ).toBe('gold');
-    expect(makeEmptyArrayItem(field({ ...tiers, userValues: [{ value: 'tin', label: 'Tin' }] }))).toBe('tin');
-    expect(makeEmptyArrayItem(field(tiers))).toBe('');
+    expect(
+      makeEmptyArrayItem(
+        buildSchemaField({ ...tiers, userValues: [{ value: 'tin', label: 'Tin' }] })
+      )
+    ).toBe('tin');
+    expect(makeEmptyArrayItem(buildSchemaField(tiers))).toBe('');
   });
 
   it('defaults a missing itemType to an empty string', () => {
-    expect(makeEmptyArrayItem(field({ name: 'x', type: 'array' }))).toBe('');
+    expect(makeEmptyArrayItem(buildSchemaField({ name: 'x', type: 'array' }))).toBe('');
   });
 });
 
 describe('isNestedField', () => {
   it('is true only for object and array fields', () => {
-    expect(isNestedField(field({ name: 'o', type: 'object' }))).toBe(true);
-    expect(isNestedField(field({ name: 'a', type: 'array' }))).toBe(true);
-    expect(isNestedField(field({ name: 's', type: 'text' }))).toBe(false);
-    expect(isNestedField(field({ name: 'e', type: 'enum' }))).toBe(false);
+    expect(isNestedField(buildSchemaField({ name: 'o', type: 'object' }))).toBe(true);
+    expect(isNestedField(buildSchemaField({ name: 'a', type: 'array' }))).toBe(true);
+    expect(isNestedField(buildSchemaField({ name: 's', type: 'text' }))).toBe(false);
+    expect(isNestedField(buildSchemaField({ name: 'e', type: 'enum' }))).toBe(false);
   });
 });
 
 describe('nestedFieldSummary', () => {
-  const objectField = field({ name: 'address', type: 'object' });
-  const arrayField = field({ name: 'contacts', type: 'array' });
+  const objectField = buildSchemaField({ name: 'address', type: 'object' });
+  const arrayField = buildSchemaField({ name: 'contacts', type: 'array' });
 
   it('counts populated keys for an object field, singular at one', () => {
     expect(nestedFieldSummary(objectField, {})).toBe('0 fields');

@@ -52,10 +52,11 @@ import AiChatPtySession from '$lib/components/viewers/ai-chat-pty-session.svelte
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import type { PtyOutputMessage } from '$lib/services/tauri-commands';
 import { notifyRelationshipChanged } from '$lib/services/relationship-changes';
-import type { Node } from '$lib/types/node';
+
+import { buildChatNode } from '../helpers/builders';
 
 function seedPtyChat(id: string, fields: Record<string, unknown>): void {
-  const node = {
+  const node = buildChatNode({
     id,
     nodeType: 'ai-chat-pty',
     content: 'Terminal chat',
@@ -67,7 +68,7 @@ function seedPtyChat(id: string, fields: Record<string, unknown>): void {
     agent: 'claude-code',
     sessionStatus: 'active',
     ...fields
-  } as unknown as Node;
+  });
   sharedNodeStore.setNode(node, { type: 'database', reason: 'test' });
 }
 

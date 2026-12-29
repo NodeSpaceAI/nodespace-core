@@ -15,11 +15,12 @@ import { getNavigationService } from '$lib/services/navigation-service';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 const ROOT_ID = 'navigated-root-person';
 
 function personNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     id: ROOT_ID,
     nodeType: 'person',
     content: '',
@@ -28,7 +29,7 @@ function personNode(overrides: Partial<Node> = {}): Node {
     version: 1,
     properties: { first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.com' },
     ...overrides
-  } as Node;
+  });
 }
 
 describe('navigated-to root node — persisted tracking', () => {
@@ -44,16 +45,18 @@ describe('navigated-to root node — persisted tracking', () => {
   it('marks the root persisted, so an edit takes the update path', async () => {
     vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(personNode());
     const { id, nodeType, content, version, createdAt, modifiedAt, properties } = personNode();
-    vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue({
-      id,
-      nodeType,
-      content,
-      version,
-      createdAt,
-      modifiedAt,
-      properties,
-      children: []
-    });
+    vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue(
+      buildNode({
+        id,
+        nodeType,
+        content,
+        version,
+        createdAt,
+        modifiedAt,
+        properties,
+        children: []
+      })
+    );
     vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
     const createNodeSpy = vi.spyOn(backendAdapter, 'createNode').mockResolvedValue({ id: ROOT_ID, placement: null });
     const updateNodeSpy = vi

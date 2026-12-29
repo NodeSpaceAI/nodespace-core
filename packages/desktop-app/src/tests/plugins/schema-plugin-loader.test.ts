@@ -26,6 +26,7 @@ import {
   createTestExtension,
   resetTestExtension
 } from '../fixtures/test-extension';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 // Mock backend adapter
 vi.mock('$lib/services/backend-adapter', () => ({
@@ -48,7 +49,7 @@ function createMockSchemaNode(
     titleTemplate?: string;
   } = {}
 ): SchemaNode {
-  return {
+  return buildSchemaNode({
     lifecycleStatus: 'active' as const,
     properties: {},
     id,
@@ -63,7 +64,7 @@ function createMockSchemaNode(
     relationships: [],
     fields: [],
     ...(options.titleTemplate ? { titleTemplate: options.titleTemplate } : {})
-  };
+  });
 }
 
 describe('Schema Plugin Loader - createPluginFromSchema()', () => {
@@ -254,15 +255,14 @@ describe('Schema Plugin Loader - registerSchemaPlugin()', () => {
   it('should skip non-schema nodes gracefully', async () => {
     // Mock returns a value that fails isSchemaNode() check
     // (missing required typed fields like isCore, schemaVersion, fields)
-    const nonSchemaNode = {
+    const nonSchemaNode = buildNode({
       id: 'task-123',
       nodeType: 'task', // Not a schema node - isSchemaNode will return false
       content: 'Some task',
       createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1
+      modifiedAt: new Date().toISOString()
       // Missing: isCore, schemaVersion, description, fields
-    } as unknown as SchemaNode;
+    }) as unknown as SchemaNode;
 
     vi.mocked(backendAdapter.getSchema).mockResolvedValue(nonSchemaNode);
 

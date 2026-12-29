@@ -27,24 +27,22 @@ import {
   resetTestExtension,
   testExtensionFlags
 } from '../fixtures/test-extension';
+import { buildNode } from '../helpers/builders';
 
 // Convert mock data to CollectionInfo format for testing
 function createTestCollectionInfo(
   item: Omit<CollectionItem, 'nodeType'> & { nodeType?: string },
   parentId?: string
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id: item.id,
     content: item.name,
     memberCount: item.memberCount,
     nodeType: item.nodeType ?? 'collection',
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
     parentCollectionIds: parentId ? [parentId] : []
-  };
+  });
 }
 
 // Flatten collections tree to list for the data store
@@ -65,17 +63,17 @@ function createTestMembers(): Map<string, Node[]> {
   for (const [collectionId, members] of Object.entries(mockMembers)) {
     result.set(
       collectionId,
-      members.map((m) => ({
-        id: m.id,
-        content: m.name,
-        title: m.name,
-        lifecycleStatus: 'active' as const,
-        nodeType: m.nodeType,
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {}
-      }))
+      members.map((m) =>
+        buildNode({
+          id: m.id,
+          content: m.name,
+          title: m.name,
+          lifecycleStatus: 'active' as const,
+          nodeType: m.nodeType,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      )
     );
   }
   return result;
@@ -148,17 +146,14 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
+            buildNode({
               id: 'imported-root',
               content: '# ACP Integration Architecture',
               title: '',
               nodeType: 'header',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -479,17 +474,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'Another Task',
               title: '/',
               nodeType: 'task',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -517,17 +508,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'raw',
               title: 'Jane Doe',
               nodeType: 'widget-entity',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -559,17 +546,13 @@ describe('Collections Store', () => {
         [
           'col-1',
           [
-            {
-              lifecycleStatus: 'active',
-              id: 'node-1',
+            buildNode({
               content: 'raw',
               title: 'Jane_Doe',
               nodeType: 'widget-entity',
               createdAt: new Date().toISOString(),
-              modifiedAt: new Date().toISOString(),
-              version: 1,
-              properties: {}
-            }
+              modifiedAt: new Date().toISOString()
+            })
           ]
         ]
       ]);
@@ -1047,17 +1030,14 @@ describe('Collections Store', () => {
   describe('non-content node type member filter', () => {
     // Build a full Node for a given type (only the fields the filter/mapper read).
     function mkNode(id: string, nodeType: string, name: string): Node {
-      return {
-        lifecycleStatus: 'active',
+      return buildNode({
         id,
         content: name,
         title: name,
         nodeType,
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: new Date().toISOString()
+      });
     }
 
     it('exports the expected non-content node types', () => {

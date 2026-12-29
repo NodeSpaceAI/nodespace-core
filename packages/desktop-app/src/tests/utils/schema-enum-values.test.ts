@@ -15,16 +15,17 @@ import {
   enumValueLabel,
   enumValueAtScope
 } from '$lib/utils/schema-enum-values';
+import { buildSchemaField } from '../helpers/builders';
 
 function enumField(overrides: Partial<SchemaField> = {}): SchemaField {
-  return {
+  return buildSchemaField({
     name: 'status',
     friendlyName: 'Status',
     type: 'enum',
     protection: 'user',
     indexed: true,
     ...overrides
-  };
+  });
 }
 
 describe('getEnumValues', () => {

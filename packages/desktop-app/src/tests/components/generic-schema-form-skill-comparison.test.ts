@@ -8,7 +8,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { SchemaField, SchemaNode } from '$lib/types/schema-node';
-import type { Node } from '$lib/types';
 
 import { mockTauriCore } from '../helpers/mock-tauri-core';
 
@@ -23,9 +22,10 @@ import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte
 import SkillComparisonToast from '$lib/components/skill-comparison-toast.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
+import { buildNode, buildSchemaField } from '../helpers/builders';
 
 function textField(name: string, friendlyName: string): SchemaField {
-  return { name, friendlyName, type: 'text', protection: 'user', indexed: false, required: false };
+  return buildSchemaField({ name, friendlyName, type: 'text', required: false });
 }
 
 const SKILL_SCHEMA: SchemaNode = {
@@ -39,16 +39,13 @@ const SKILL_SCHEMA: SchemaNode = {
   fields: [textField('use_for', 'Use For'), textField('not_for', 'Not For'), textField('notes', 'Notes')]
 } as SchemaNode;
 
-const skill = {
+const skill = buildNode({
   id: 'skill-1',
   nodeType: 'skill',
   content: 'Expense reports',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
   version: 2,
-  properties: {},
   useFor: 'File an expense report'
-} as unknown as Node;
+});
 
 function input(id: string): HTMLInputElement {
   const el = document.getElementById(`generic-skill-1-${id}`) as HTMLInputElement | null;

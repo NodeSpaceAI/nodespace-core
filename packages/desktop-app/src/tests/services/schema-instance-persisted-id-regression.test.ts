@@ -25,9 +25,10 @@ import { SimplePersistenceCoordinator } from '$lib/services/persistence-coordina
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createSchemaInstance } from '$lib/services/schema-authoring';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function aiChatNode(id: string, overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     id,
     nodeType: 'ai-chat',
     content: 'Untitled',
@@ -36,7 +37,7 @@ function aiChatNode(id: string, overrides: Partial<Node> = {}): Node {
     version: 1,
     properties: {},
     ...overrides
-  } as Node;
+  });
 }
 
 describe('createSchemaInstance + SharedNodeStore.setNode() — persisted-id regression', () => {

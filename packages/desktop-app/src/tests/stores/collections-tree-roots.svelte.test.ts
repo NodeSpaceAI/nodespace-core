@@ -16,20 +16,18 @@ import {
   resetTestExtension,
   testExtensionFlags
 } from '../fixtures/test-extension';
+import { buildNode } from '../helpers/builders';
 
 function collection(id: string, name: string, parentCollectionIds: string[]): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: '',
     modifiedAt: '',
-    version: 1,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 describe('collectionsTree inside a derivation', () => {

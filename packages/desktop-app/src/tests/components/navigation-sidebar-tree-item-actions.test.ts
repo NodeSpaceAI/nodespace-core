@@ -24,6 +24,7 @@ import {
   resetTestExtension,
   testExtensionFlags
 } from '../fixtures/test-extension';
+import { buildNode } from '../helpers/builders';
 
 function collection(
   id: string,
@@ -31,18 +32,15 @@ function collection(
   parentCollectionIds: string[] = [],
   nodeType = 'collection'
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType,
     createdAt: '',
     modifiedAt: '',
-    version: 1,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 // Three levels, with a subtype in the middle.

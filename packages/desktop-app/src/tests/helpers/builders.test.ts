@@ -38,6 +38,13 @@ describe('fixture builders', () => {
     });
   });
 
+  it('builds a node as active unless the test says otherwise', () => {
+    // Tests that read lifecycleStatus (archived nodes, the chat list) depend on this default.
+    expect(buildNode().lifecycleStatus).toBe('active');
+    expect(buildNode({ lifecycleStatus: 'archived' }).lifecycleStatus).toBe('archived');
+    expect(buildNode({ lifecycleStatus: undefined }).lifecycleStatus).toBeUndefined();
+  });
+
   it('keeps extra top-level fields a test sets', () => {
     expect(buildNode({ nodeType: 'invoice', total: 5 })).toMatchObject({ total: 5 });
   });

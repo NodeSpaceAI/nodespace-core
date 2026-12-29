@@ -15,7 +15,7 @@ import BaseNodeViewerInContext from '../fixtures/base-node-viewer-in-context.sve
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import { skillComparisons } from '$lib/stores/skill-comparisons.svelte';
-import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 const SKILL_ID = 'name-editing-skill';
 
@@ -29,18 +29,12 @@ describe('BaseNodeViewer header editing a skill name', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     sharedNodeStore.setNode(
-      {
+      buildNode({
         id: SKILL_ID,
         nodeType: 'skill',
         content: 'Expense reports',
-        version: 1,
-        createdAt: '2026-01-01T00:00:00Z',
-        modifiedAt: '2026-01-01T00:00:00Z',
-        properties: {},
-        lifecycleStatus: 'active',
-        mentions: [],
         useFor: 'File an expense report'
-      } as unknown as Node,
+      }),
       { type: 'database', reason: 'test' }
     );
   });

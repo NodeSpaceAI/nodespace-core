@@ -23,6 +23,7 @@ import {
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 // Full isolation from sibling test files: navigation-service resolves targets by
 // reading BOTH the singleton sharedNodeStore (getNode) and the singleton
@@ -63,16 +64,12 @@ describe('NavigationService - resolveNodeTarget', () => {
   });
 
   it('resolves node from store (synchronous path)', async () => {
-    const testNode: Node = {
-      lifecycleStatus: 'active',
+    const testNode: Node = buildNode({
       id: 'test-node-1',
-      nodeType: 'text',
       content: 'Test Content',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(testNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('test-node-1');
@@ -85,15 +82,14 @@ describe('NavigationService - resolveNodeTarget', () => {
   });
 
   it('fetches node from backend when not in store', async () => {
-    const mockGetNode = vi.fn().mockResolvedValue({
-      id: 'backend-node',
-      nodeType: 'text',
-      content: 'Backend Content',
-      version: 1,
-      properties: {},
-      createdAt: Date.now().toString(),
-      modifiedAt: Date.now().toString()
-    });
+    const mockGetNode = vi.fn().mockResolvedValue(
+      buildNode({
+        id: 'backend-node',
+        content: 'Backend Content',
+        createdAt: Date.now().toString(),
+        modifiedAt: Date.now().toString()
+      })
+    );
 
     vi.doMock('$lib/services/backend-adapter', () => ({
       backendAdapter: { getNode: mockGetNode }
@@ -158,16 +154,14 @@ describe('NavigationService - resolveNodeTarget', () => {
   });
 
   it('handles date nodes correctly', async () => {
-    const dateNode: Node = {
-      lifecycleStatus: 'active',
+    const dateNode: Node = buildNode({
       id: '2025-12-25',
       nodeType: 'date',
       content: '2025-12-25',
-      version: 1,
       properties: { date: '2025-12-25' },
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('2025-12-25');
@@ -189,16 +183,12 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates title from text node content', async () => {
-    const textNode: Node = {
-      lifecycleStatus: 'active',
+    const textNode: Node = buildNode({
       id: 'text-1',
-      nodeType: 'text',
       content: 'This is a long piece of content that should be truncated if too long',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('text-1');
@@ -208,16 +198,14 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates title from date node properties', async () => {
-    const dateNode: Node = {
-      lifecycleStatus: 'active',
+    const dateNode: Node = buildNode({
       id: 'date-1',
       nodeType: 'date',
       content: '2025-01-15',
-      version: 1,
       properties: { date: '2025-01-15' },
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('date-1');
@@ -228,16 +216,14 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates title for date node with numeric timestamp', async () => {
-    const dateNode: Node = {
-      lifecycleStatus: 'active',
+    const dateNode: Node = buildNode({
       id: 'date-2',
       nodeType: 'date',
       content: '2025-01-15',
-      version: 1,
       properties: { date: Date.now() },
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('date-2');
@@ -247,16 +233,13 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates title for date node without date property', async () => {
-    const dateNode: Node = {
-      lifecycleStatus: 'active',
+    const dateNode: Node = buildNode({
       id: 'date-3',
       nodeType: 'date',
       content: '2025-01-15',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('date-3');
@@ -267,16 +250,13 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates fallback title for node without content', async () => {
-    const taskNode: Node = {
-      lifecycleStatus: 'active',
+    const taskNode: Node = buildNode({
       id: 'task-1',
       nodeType: 'task',
       content: '',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('task-1');
@@ -287,16 +267,13 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates fallback title for node with non-string content', async () => {
-    const taskNode: Node = {
-      lifecycleStatus: 'active',
+    const taskNode: Node = buildNode({
       id: 'task-2',
       nodeType: 'task',
       content: null as unknown as string,
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('task-2');
@@ -309,16 +286,12 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   it('generates fallback title for an untitled text node (still the raw <type> Node form)', async () => {
     // Pins the original reason node-type-predicates' gate exists: `text`'s plugin name
     // ("Text Node") is a registry label, not a title — must not regress to showing it.
-    const textNode: Node = {
-      lifecycleStatus: 'active',
+    const textNode: Node = buildNode({
       id: 'text-untitled',
-      nodeType: 'text',
       content: '',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('text-untitled');
@@ -327,16 +300,13 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
   });
 
   it('generates fallback title for an untitled header node (still the raw <type> Node form)', async () => {
-    const headerNode: Node = {
-      lifecycleStatus: 'active',
+    const headerNode: Node = buildNode({
       id: 'header-untitled',
       nodeType: 'header',
       content: '',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(headerNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('header-untitled');
@@ -348,17 +318,15 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
     // The bug this fixes: person has an inline node component (rendersAsEntityRow is
     // false) but its plugin name "Person" is a real entity noun — the gate used to
     // exclude it from the plugin-name branch purely because it renders inline.
-    const personNode: Node = {
-      lifecycleStatus: 'active',
+    const personNode: Node = buildNode({
       id: 'person-untitled',
       nodeType: 'person',
       content: '',
       title: '', // unresolved title_template ("{first_name} {last_name}" with both empty)
-      version: 1,
       properties: { first_name: '', last_name: '' },
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(personNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('person-untitled');
@@ -370,17 +338,14 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
     // person is title_template-driven: an unresolved title must not fall back to `content`
     // (e.g. leftover content from before a type conversion) — it must reach the
     // "Untitled Person" fallback instead, matching resolveTitleOrContent's rule.
-    const personNode: Node = {
-      lifecycleStatus: 'active',
+    const personNode: Node = buildNode({
       id: 'person-stale-content',
       nodeType: 'person',
       content: 'leftover text from before conversion',
       title: ' ', // template resolved to whitespace only — still unresolved
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(personNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('person-stale-content');
@@ -392,16 +357,13 @@ describe('NavigationService - generateTabTitle (via resolveNodeTarget)', () => {
     // a chat is already an entity row (no inline component), so it already reached the
     // plugin-name branch before this fix — this pins that the "Untitled " prefix now
     // generically applies there too, not just to person.
-    const chatNode: Node = {
-      lifecycleStatus: 'active',
+    const chatNode: Node = buildNode({
       id: 'chat-untitled',
       nodeType: 'ai-chat-native',
       content: '',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(chatNode, { type: 'database', reason: 'test-setup' }, true);
 
     const target = await navService.resolveNodeTarget('chat-untitled');
@@ -418,16 +380,12 @@ describe('NavigationService - navigateToNode', () => {
     navService = getNavigationService();
 
     // Setup test node
-    const testNode: Node = {
-      lifecycleStatus: 'active',
+    const testNode: Node = buildNode({
       id: 'nav-node-1',
-      nodeType: 'text',
       content: 'Navigation Test Node',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(testNode, { type: 'database', reason: 'test-setup' }, true);
   });
 
@@ -551,16 +509,12 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
     navService = getNavigationService();
 
     // Mock a test node in the store
-    const testNode: Node = {
-      lifecycleStatus: 'active',
+    const testNode: Node = buildNode({
       id: 'test-node-1',
-      nodeType: 'text',
       content: 'Test Node Content',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     sharedNodeStore.setNode(testNode, { type: 'database', reason: 'test-setup' }, true);
   });
 
@@ -607,16 +561,13 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
 
     it('handles date nodes correctly', async () => {
       // Mock a date node in the store (backend would return this for YYYY-MM-DD IDs)
-      const dateNode: Node = {
-        lifecycleStatus: 'active',
+      const dateNode: Node = buildNode({
         id: '2025-12-25',
         nodeType: 'date',
         content: '2025-12-25', // Date nodes have content matching ID
-        version: 1,
-          properties: {},
         createdAt: Date.now().toString(),
         modifiedAt: Date.now().toString()
-      };
+      });
       sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test-setup' }, true);
 
       await navService.navigateToNodeInOtherPane('2025-12-25');
@@ -648,16 +599,12 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
       setActivePane(firstPaneId);
 
       // Mock another test node
-      const testNode2: Node = {
-        lifecycleStatus: 'active',
+      const testNode2: Node = buildNode({
         id: 'test-node-2',
-        nodeType: 'text',
         content: 'Test Node 2 Content',
-        version: 1,
-          properties: {},
         createdAt: Date.now().toString(),
         modifiedAt: Date.now().toString()
-      };
+      });
       sharedNodeStore.setNode(testNode2, { type: 'database', reason: 'test-setup' }, true);
     });
 
@@ -757,16 +704,12 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
       const secondPaneId = beforeState.panes[1].id;
 
       // Add another node for testing
-      const testNode2: Node = {
-        lifecycleStatus: 'active',
+      const testNode2: Node = buildNode({
         id: 'test-node-3',
-        nodeType: 'text',
         content: 'Test Node 3',
-        version: 1,
-        properties: {},
         createdAt: Date.now().toString(),
         modifiedAt: Date.now().toString()
-      };
+      });
       sharedNodeStore.setNode(testNode2, { type: 'database', reason: 'test-setup' }, true);
 
       // Navigate from first pane (explicit source)
@@ -814,19 +757,6 @@ describe('NavigationService - navigateToNodeInOtherPane', () => {
 describe('NavigationService - Entity node navigation', () => {
   let navService: ReturnType<typeof getNavigationService>;
 
-  function makeNode(id: string, nodeType: string, content: string = ''): Node {
-    return {
-      lifecycleStatus: 'active',
-      id,
-      nodeType,
-      content,
-      version: 1,
-      properties: {},
-      createdAt: Date.now().toString(),
-      modifiedAt: Date.now().toString()
-    };
-  }
-
   beforeEach(() => {
     resetTabState();
     structureTree.clear();
@@ -835,8 +765,20 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('task node nested under date node opens as task (not parent date)', async () => {
     // Setup: date node -> task node (task has its own viewer)
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const taskNode = makeNode('task-under-date', 'task', 'Buy groceries');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const taskNode = buildNode({
+      id: 'task-under-date',
+      nodeType: 'task',
+      content: 'Buy groceries',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test' }, true);
@@ -857,8 +799,20 @@ describe('NavigationService - Entity node navigation', () => {
   });
 
   it('task node nested under date opens correctly in other pane', async () => {
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const taskNode = makeNode('task-other-pane', 'task', 'Write report');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const taskNode = buildNode({
+      id: 'task-other-pane',
+      nodeType: 'task',
+      content: 'Write report',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(taskNode, { type: 'database', reason: 'test' }, true);
@@ -879,8 +833,20 @@ describe('NavigationService - Entity node navigation', () => {
   it('project node under date opens as project (not parent date)', async () => {
     // `project` is a core type with no registered viewer or node component — it renders as
     // a read-only entity row, so it must open directly rather than resolving to its parent.
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const projectNode = makeNode('project-under-date', 'project', 'Website redesign');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const projectNode = buildNode({
+      id: 'project-under-date',
+      nodeType: 'project',
+      content: 'Website redesign',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(projectNode, { type: 'database', reason: 'test' }, true);
@@ -897,8 +863,19 @@ describe('NavigationService - Entity node navigation', () => {
   });
 
   it('primitive text node under date still resolves to date ancestor', async () => {
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const textNode = makeNode('text-child', 'text', 'Some note text');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const textNode = buildNode({
+      id: 'text-child',
+      content: 'Some note text',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test' }, true);
@@ -917,8 +894,19 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('date node nested under another node still opens as date', async () => {
     // date nodes have their own viewer, so they should not walk up
-    const parentText = makeNode('parent-text', 'text', 'Parent');
-    const dateNode = makeNode('2025-07-01', 'date', '2025-07-01');
+    const parentText = buildNode({
+      id: 'parent-text',
+      content: 'Parent',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const dateNode = buildNode({
+      id: '2025-07-01',
+      nodeType: 'date',
+      content: '2025-07-01',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(parentText, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
@@ -936,9 +924,26 @@ describe('NavigationService - Entity node navigation', () => {
 
   it('deeply nested primitive walks up to nearest viewer-owning ancestor', async () => {
     // Structure: date -> text -> header (both text and header are primitives)
-    const dateNode = makeNode('2025-06-15', 'date', '2025-06-15');
-    const textNode = makeNode('mid-text', 'text', 'Middle text');
-    const headerNode = makeNode('deep-header', 'header', '# Title');
+    const dateNode = buildNode({
+      id: '2025-06-15',
+      nodeType: 'date',
+      content: '2025-06-15',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const textNode = buildNode({
+      id: 'mid-text',
+      content: 'Middle text',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
+    const headerNode = buildNode({
+      id: 'deep-header',
+      nodeType: 'header',
+      content: '# Title',
+      createdAt: Date.now().toString(),
+      modifiedAt: Date.now().toString()
+    });
 
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(textNode, { type: 'database', reason: 'test' }, true);
@@ -1055,16 +1060,13 @@ describe('NavigationService - focusOrOpenNode', () => {
   it('does not resolve to a navigation ancestor — it opens the node given', () => {
     // navigateToNode would walk a primitive up to its viewer-owning ancestor;
     // focusOrOpenNode deliberately does not.
-    const dateNode: Node = {
-      lifecycleStatus: 'active',
+    const dateNode: Node = buildNode({
       id: '2026-01-05',
       nodeType: 'date',
       content: '',
-      version: 1,
-      properties: {},
       createdAt: Date.now().toString(),
       modifiedAt: Date.now().toString()
-    };
+    });
     const child: Node = { ...dateNode, id: 'child-text', nodeType: 'text', content: 'Child' };
     sharedNodeStore.setNode(dateNode, { type: 'database', reason: 'test' }, true);
     sharedNodeStore.setNode(child, { type: 'database', reason: 'test' }, true);

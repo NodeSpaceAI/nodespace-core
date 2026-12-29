@@ -20,6 +20,7 @@ import {
   clearSavedQueryRefreshTimer,
   clearSchemaRefreshTimer
 } from '$lib/utils/collection-refresh';
+import { buildNode, buildSchemaNode } from '../helpers/builders';
 
 /**
  * Tests for Tauri Domain Event Listener
@@ -51,17 +52,12 @@ import {
  * Helper to create test nodes with proper schema
  */
 function createTestNode(id: string, content = 'Test node'): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
-    nodeType: 'text',
     content,
-    properties: {},
-    mentions: [],
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1
-  };
+    modifiedAt: new Date().toISOString()
+  });
 }
 
 /**
@@ -304,21 +300,17 @@ describe('TauriSyncListener', () => {
     });
 
     function mockSchema(id: string, titleTemplate?: string): SchemaNode {
-      return {
+      return buildSchemaNode({
         nodeType: 'schema' as const,
         lifecycleStatus: 'active' as const,
-        properties: {},
         id,
         content: 'Test Schema',
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
         version: 2,
-        isCore: false,
         schemaVersion: 2,
-        relationships: [],
-        fields: [],
         titleTemplate
-      };
+      });
     }
 
     it('refreshes an existing schema plugin`s title template', async () => {
@@ -327,17 +319,16 @@ describe('TauriSyncListener', () => {
       // node:updated's payload carries only an id (no nodeType — see
       // NodeEventData) — the *fetched* node's type is what must gate the
       // refresh, so give it nodeType: 'schema'.
-      registerMockNode({
-        id: schemaId,
-        nodeType: 'schema',
-        lifecycleStatus: 'active',
-        content: 'Test Schema',
-        properties: {},
-        mentions: [],
-        createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 2
-      });
+      registerMockNode(
+        buildNode({
+          id: schemaId,
+          nodeType: 'schema',
+          content: 'Test Schema',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        })
+      );
       vi.spyOn(backendAdapterModule.backendAdapter, 'getSchema').mockResolvedValue(
         mockSchema(schemaId, '{first_name} {last_name}')
       );
@@ -376,17 +367,13 @@ describe('TauriSyncListener', () => {
     });
 
     function mockAiChatNode(id: string, content: string): Node {
-      return {
-        lifecycleStatus: 'active',
+      return buildNode({
         id,
         nodeType: 'ai-chat',
         content,
-        properties: {},
-        mentions: [],
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1
-      };
+        modifiedAt: new Date().toISOString()
+      });
     }
 
     it('refreshes the AI chats list when an ai-chat node is created externally', async () => {
@@ -467,17 +454,14 @@ describe('TauriSyncListener', () => {
     });
 
     function mockQueryNode(id: string, name: string, targetType: string): Node {
-      return {
+      return buildNode({
         id,
         nodeType: 'query',
         content: name,
         targetType,
-        properties: {},
-        mentions: [],
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1
-      } as unknown as Node;
+        modifiedAt: new Date().toISOString()
+      });
     }
 
     it('lists a query created externally under its target type', async () => {
@@ -544,7 +528,7 @@ describe('TauriSyncListener', () => {
     });
 
     function mockPlayNode(id: string, title: string, fields: Record<string, unknown> = {}): Node {
-      return {
+      return buildNode({
         id,
         nodeType: 'play',
         content: title,
@@ -557,7 +541,7 @@ describe('TauriSyncListener', () => {
         rules: [],
         enabled: true,
         ...fields
-      } as unknown as Node;
+      });
     }
 
     /** The plays the backend holds: what a reload of the list returns. */
@@ -1428,20 +1412,14 @@ describe('TauriSyncListener', () => {
     });
 
     it('node:created for a schema adds it to the sidebar type list', async () => {
-      const spec: SchemaNode = {
+      const spec: SchemaNode = buildSchemaNode({
         nodeType: 'schema' as const,
         lifecycleStatus: 'active' as const,
-        properties: {},
         id: 'spec',
         content: 'Spec',
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1,
-        isCore: false,
-        schemaVersion: 1,
-        relationships: [],
-        fields: []
-      };
+        modifiedAt: new Date().toISOString()
+      });
       vi.spyOn(backendAdapterModule.backendAdapter, 'getAllSchemas').mockResolvedValue([spec]);
       vi.spyOn(backendAdapterModule.backendAdapter, 'getSchema').mockResolvedValue(spec);
       expect(schemasStore.customSchemas).toEqual([]);
@@ -1577,8 +1555,7 @@ describe('TauriSyncListener', () => {
     });
 
     it('should normalize task nodes with flat status field', async () => {
-      const taskNode: Node = {
-        lifecycleStatus: 'active',
+      const taskNode: Node = buildNode({
         id: 'task1',
         nodeType: 'task',
         content: 'Test task',
@@ -1586,11 +1563,9 @@ describe('TauriSyncListener', () => {
           status: 'open',
           priority: 'high'
         },
-        mentions: [],
         createdAt: new Date().toISOString(),
-        modifiedAt: new Date().toISOString(),
-        version: 1
-      };
+        modifiedAt: new Date().toISOString()
+      });
 
       registerMockNode(taskNode);
       emitTauriEvent('node:created', { id: 'task1' });

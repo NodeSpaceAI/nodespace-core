@@ -15,6 +15,7 @@ import { collectionService, type CollectionInfo } from '$lib/services/collection
 import { collectionsData, collectionsState } from '$lib/stores/collections.svelte';
 import { databaseStore } from '$lib/stores/database.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
+import { buildNode } from '../helpers/builders';
 
 function collection(
   id: string,
@@ -22,18 +23,16 @@ function collection(
   parentCollectionIds: string[] = [],
   version = 1
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: '',
     modifiedAt: '',
     version,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 // DeutNet > Company Policies > HR > Onboarding (four levels), and Design on its own.

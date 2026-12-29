@@ -26,6 +26,7 @@ import type { NodeViewerComponent, NodeReferenceComponent } from '$lib/plugins/t
 import { patternSplitter } from '$lib/patterns/splitter';
 import { setTypeResolver } from '$lib/types/core-node-types';
 import type { SchemaField } from '$lib/types/schema-node';
+import { buildSchemaField } from '../helpers/builders';
 
 describe('Core Plugins Integration', () => {
   let registry: PluginRegistry;
@@ -509,7 +510,7 @@ describe('Core Plugins Integration', () => {
       // statuses reads as on a task, and a status a user adds is covered too.
       const status = (extra: Array<{ value: string; label: string; mapsTo: string }>) =>
         [
-          {
+          buildSchemaField({
             name: 'status',
             friendlyName: 'Status',
             type: 'enum',
@@ -524,7 +525,7 @@ describe('Core Plugins Integration', () => {
               { value: 'cancelled', label: 'Cancelled' },
               ...extra
             ]
-          }
+          })
         ] satisfies SchemaField[];
       const declared: Record<string, { extends?: string; fields: SchemaField[] }> = {
         task: { fields: status([]) },

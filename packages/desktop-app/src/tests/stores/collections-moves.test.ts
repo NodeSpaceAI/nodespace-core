@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { collectionsData, collectionsState } from '$lib/stores/collections.svelte';
 import { collectionService, type CollectionInfo } from '$lib/services/collection-service';
+import { buildNode } from '../helpers/builders';
 
 function collection(
   id: string,
@@ -13,18 +14,16 @@ function collection(
   parentCollectionIds: string[] = [],
   version = 1
 ): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: '',
     modifiedAt: '',
     version,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 const COLLECTIONS = [

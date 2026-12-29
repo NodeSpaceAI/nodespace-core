@@ -13,28 +13,18 @@ vi.mock('$lib/services/backend-adapter', () => ({
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { createSchemaInstance, shouldIntegrateInstance } from '$lib/services/schema-authoring';
 import { UNTITLED_CHAT_TITLE } from '$lib/utils/ai-chat-title';
+import { buildNode } from '../helpers/builders';
 
 const createNodeMock = vi.mocked(backendAdapter.createNode);
 const getNodeMock = vi.mocked(backendAdapter.getNode);
-
-function makeNode(id: string, nodeType: string): Node {
-  return {
-    lifecycleStatus: 'active',
-    id,
-    nodeType,
-    content: '',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-01T00:00:00.000Z',
-    version: 1,
-    properties: {}
-  };
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
   // createNode returns the id and its placement; default getNode echoes a node for it.
   createNodeMock.mockImplementation(async (input) => ({ id: (input as Node).id, placement: null }));
-  getNodeMock.mockImplementation(async (id: string) => makeNode(id, 'invoice'));
+  getNodeMock.mockImplementation(async (id: string) =>
+    buildNode({ id, nodeType: 'invoice', content: '' })
+  );
 });
 
 describe('createSchemaInstance', () => {

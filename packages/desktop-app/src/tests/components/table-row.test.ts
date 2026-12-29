@@ -19,9 +19,10 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import TableRow from '$lib/components/query/table-row.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { pluginRegistry } from '$lib/plugins/index';
+import { buildNode, buildSchemaField } from '../helpers/builders';
 
 function baseNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     lifecycleStatus: 'active',
     id: 'n1',
     nodeType: 'task',
@@ -32,7 +33,7 @@ function baseNode(overrides: Partial<Node> = {}): Node {
     properties: {},
     mentions: [],
     ...overrides
-  };
+  });
 }
 
 const columns = [{ field: 'content', label: 'Content' }];
@@ -174,14 +175,15 @@ describe('TableRow — field columns are read by their stored name', () => {
       properties: { repository: link, commits: [link, { title: '', url: 'https://example.com/c/1' }] }
     });
     sharedNodeStore.setNode(node, { type: 'database', reason: 'seed' });
-    const linkField = (name: string, extra: Partial<SchemaField> = {}): SchemaField => ({
-      name,
-      friendlyName: name,
-      type: 'link',
-      protection: 'user',
-      indexed: false,
-      ...extra
-    });
+    const linkField = (name: string, extra: Partial<SchemaField> = {}): SchemaField =>
+      buildSchemaField({
+        name,
+        friendlyName: name,
+        type: 'link',
+        protection: 'user',
+        indexed: false,
+        ...extra
+      });
 
     const { container } = render(TableRow, {
       props: {

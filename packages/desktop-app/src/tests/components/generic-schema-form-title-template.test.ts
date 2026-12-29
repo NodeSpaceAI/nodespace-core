@@ -25,9 +25,10 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function stringField(name: string, friendlyName: string): SchemaField {
-  return { name, friendlyName, type: 'text', protection: 'user', indexed: false, required: false };
+  return buildSchemaField({ name, friendlyName, type: 'text', required: false });
 }
 
 function enumField(
@@ -35,33 +36,24 @@ function enumField(
   friendlyName: string,
   coreValues: Array<{ value: string; label: string }>
 ): SchemaField {
-  return {
+  return buildSchemaField({
     name,
     friendlyName,
     type: 'enum',
-    protection: 'user',
-    indexed: false,
     required: false,
     coreValues,
     userValues: []
-  };
+  });
 }
 
-const TICKET_SCHEMA: SchemaNode = {
+const TICKET_SCHEMA: SchemaNode = buildSchemaNode({
   nodeType: 'schema' as const,
   lifecycleStatus: 'active' as const,
-  properties: {},
   id: 'ticket',
   content: 'Ticket',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
-  isCore: false,
-  schemaVersion: 1,
-  relationships: [],
   fields: [stringField('severity', 'Severity'), stringField('subject', 'Subject')],
   titleTemplate: '{severity}: {subject}'
-};
+});
 
 // A variant with `severity` as an enum instead of a plain string, for the
 // enum-label-resolution test below. Kept separate from TICKET_SCHEMA so the
@@ -79,7 +71,7 @@ const TICKET_SCHEMA_ENUM_SEVERITY: SchemaNode = {
 };
 
 function ticketNode(overrides: Partial<Node> = {}): Node {
-  return {
+  return buildNode({
     id: 'ticket-1',
     nodeType: 'ticket',
     content: '',
@@ -89,7 +81,7 @@ function ticketNode(overrides: Partial<Node> = {}): Node {
     title: '',
     properties: { severity: '', subject: '' },
     ...overrides
-  } as Node;
+  });
 }
 
 beforeEach(() => {

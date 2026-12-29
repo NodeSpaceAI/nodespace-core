@@ -39,12 +39,13 @@ import PersonSchemaForm from '$lib/components/property-forms/person-schema-form.
 import { buildRelationshipsView } from '$lib/services/relationship-grouping';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildNode } from '../../helpers/builders';
 
 type PersonOverrides = Partial<Node> & Partial<Pick<PersonNode, 'firstName' | 'lastName' | 'email'>>;
 
 /** A person node in wire shape: core fields top-level, `properties` extension-only. */
 function personNode(overrides: PersonOverrides = {}): Node {
-  return {
+  return buildNode({
     id: 'person-1',
     nodeType: 'person',
     content: '',
@@ -55,11 +56,11 @@ function personNode(overrides: PersonOverrides = {}): Node {
     properties: {},
     firstName: 'Alice',
     ...overrides
-  } as Node;
+  });
 }
 
 function existingMatch(overrides: PersonOverrides = {}): Node {
-  return {
+  return buildNode({
     id: 'person-existing',
     nodeType: 'person',
     content: '',
@@ -72,7 +73,7 @@ function existingMatch(overrides: PersonOverrides = {}): Node {
     lastName: 'Existing',
     email: 'bob@example.com',
     ...overrides
-  } as Node;
+  });
 }
 
 /** The person schema as getSchema returns it: email flagged `unique`, case-insensitive. */

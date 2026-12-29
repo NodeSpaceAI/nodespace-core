@@ -17,26 +17,30 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
-import type { Node, NodeWithChildren } from '../../lib/types';
+import type { NodeWithChildren } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore - ADR-053 database epoch guard', () => {
   let store: SharedNodeStore;
 
-  const makeNode = (id: string): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content: `content-${id}`,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  });
-
   const treeOf = (parentId: string, childId: string): NodeWithChildren => ({
-    ...makeNode(parentId),
-    children: [{ ...makeNode(childId), siblingOrder: 1 }]
+    ...buildNode({
+      id: parentId,
+      content: `content-${parentId}`,
+      createdAt: new Date().toISOString(),
+      modifiedAt: new Date().toISOString()
+    }),
+    children: [
+      {
+        ...buildNode({
+          id: childId,
+          content: `content-${childId}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        siblingOrder: 1
+      }
+    ]
   });
 
   beforeEach(() => {
@@ -65,7 +69,15 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
     vi.spyOn(backendAdapter, 'getChildrenTree').mockReturnValue(treePromise);
     vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
 
-    store.setNode(makeNode('parent'), { type: 'database', reason: 'seed' });
+    store.setNode(
+      buildNode({
+        id: 'parent',
+        content: `content-${'parent'}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'database', reason: 'seed' }
+    );
     const epochBefore = store.currentEpoch();
 
     // Read dispatched under epoch N (against "database A").
@@ -90,7 +102,15 @@ describe('SharedNodeStore - ADR-053 database epoch guard', () => {
     vi.spyOn(backendAdapter, 'getChildrenTree').mockResolvedValue(treeOf('parent', 'fresh-child'));
     vi.spyOn(backendAdapter, 'getMentioningContainers').mockResolvedValue([]);
 
-    store.setNode(makeNode('parent'), { type: 'database', reason: 'seed' });
+    store.setNode(
+      buildNode({
+        id: 'parent',
+        content: `content-${'parent'}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'database', reason: 'seed' }
+    );
 
     // No intervening switch: the read applies exactly as before.
     const result = await store.loadChildrenTree('parent');

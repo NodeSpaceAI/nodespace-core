@@ -30,20 +30,15 @@ import {
   CASCADE_SETTLE_TIMEOUT_MS,
   FLUSH_PENDING_TIMEOUT_MS
 } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore', () => {
   let store: SharedNodeStore;
-  const mockNode: Node = {
-    lifecycleStatus: 'active',
+  const mockNode: Node = buildNode({
     id: 'test-node-1',
-    nodeType: 'text',
-    content: 'Test content',
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 
   const viewerSource: UpdateSource = {
     type: 'viewer',
@@ -203,7 +198,7 @@ describe('SharedNodeStore', () => {
         skip
       );
 
-      const node = store.getNode(aiChatNode.id) as unknown as Node;
+      const node = store.getNode(aiChatNode.id)!;
       expect(node.properties['x']).toBe('keep');
       expect(node.properties.provider).toBe('native');
     });
@@ -1080,49 +1075,37 @@ describe('SharedNodeStore', () => {
   describe('loadChildrenTree', () => {
     it('should load and flatten nested children tree', async () => {
       // Mock getChildrenTree to return nested structure
-      const mockTree: import('$lib/types').NodeWithChildren = {
+      const mockTree: import('$lib/types').NodeWithChildren = buildNode({
         id: 'parent-1',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        properties: {},
         children: [
-          {
+          buildNode({
             id: 'child-1',
             siblingOrder: 1,
-            nodeType: 'text',
             content: 'Child 1',
-            version: 1,
             createdAt: new Date().toISOString(),
             modifiedAt: new Date().toISOString(),
-            properties: {},
             children: [
-              {
+              buildNode({
                 id: 'grandchild-1',
                 siblingOrder: 1,
-                nodeType: 'text',
                 content: 'Grandchild 1',
-                version: 1,
                 createdAt: new Date().toISOString(),
-                modifiedAt: new Date().toISOString(),
-                properties: {}
-              }
+                modifiedAt: new Date().toISOString()
+              })
             ]
-          },
-          {
+          }),
+          buildNode({
             id: 'child-2',
             siblingOrder: 2,
-            nodeType: 'text',
             content: 'Child 2',
-            version: 1,
             createdAt: new Date().toISOString(),
-            modifiedAt: new Date().toISOString(),
-            properties: {}
-          }
+            modifiedAt: new Date().toISOString()
+          })
         ]
-      };
+      });
 
       const getChildrenTreeSpy = vi
         .spyOn(backendAdapter, 'getChildrenTree')
@@ -1143,16 +1126,13 @@ describe('SharedNodeStore', () => {
     });
 
     it('should handle empty children tree', async () => {
-      const mockTree: import('$lib/types').NodeWithChildren = {
+      const mockTree: import('$lib/types').NodeWithChildren = buildNode({
         id: 'parent-1',
-        nodeType: 'text',
         content: 'Parent with no children',
-        version: 1,
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        properties: {},
         children: []
-      };
+      });
 
       const getChildrenTreeSpy = vi
         .spyOn(backendAdapter, 'getChildrenTree')
@@ -1207,16 +1187,13 @@ describe('SharedNodeStore', () => {
     });
 
     it('should prevent duplicate concurrent loads for same parent', async () => {
-      const mockTree: import('$lib/types').NodeWithChildren = {
+      const mockTree: import('$lib/types').NodeWithChildren = buildNode({
         id: 'parent-1',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        properties: {},
         children: []
-      };
+      });
 
       let callCount = 0;
       const getChildrenTreeSpy = vi
@@ -1246,27 +1223,21 @@ describe('SharedNodeStore', () => {
     });
 
     it('should mark all loaded nodes as persisted', async () => {
-      const mockTree: import('$lib/types').NodeWithChildren = {
+      const mockTree: import('$lib/types').NodeWithChildren = buildNode({
         id: 'parent-1',
-        nodeType: 'text',
         content: 'Parent',
-        version: 1,
         createdAt: new Date().toISOString(),
         modifiedAt: new Date().toISOString(),
-        properties: {},
         children: [
-          {
+          buildNode({
             id: 'child-1',
             siblingOrder: 1,
-            nodeType: 'text',
             content: 'Child 1',
-            version: 1,
             createdAt: new Date().toISOString(),
-            modifiedAt: new Date().toISOString(),
-            properties: {}
-          }
+            modifiedAt: new Date().toISOString()
+          })
         ]
-      };
+      });
 
       const getChildrenTreeSpy = vi
         .spyOn(backendAdapter, 'getChildrenTree')
@@ -1651,17 +1622,13 @@ describe('SharedNodeStore', () => {
   // ========================================================================
 
   describe('OCC Error Recovery', () => {
-    const mockServerNode: Node = {
-      lifecycleStatus: 'active',
+    const mockServerNode: Node = buildNode({
       id: 'test-node-occ',
-      nodeType: 'text',
       content: 'Server content (version 5)',
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString(),
-      version: 5,
-      properties: {},
-      mentions: []
-    };
+      version: 5
+    });
 
     it('should resync node from server after OCC error', async () => {
       // Setup: Create a node with version 1
@@ -2018,17 +1985,13 @@ describe('SharedNodeStore', () => {
 
   describe('Extended Coverage', () => {
     // Helper to create test nodes
-    const createTestNode = (id: string, content: string = 'Test content'): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {},
-      mentions: []
-    });
+    const createTestNode = (id: string, content: string = 'Test content'): Node =>
+      buildNode({
+        id,
+        content,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      });
 
     describe('write-failure recovery (non-OCC)', () => {
       // A rejected write drops its own patch, so readers see the confirmed value again
@@ -2464,18 +2427,6 @@ describe('SharedNodeStore', () => {
   });
 
   describe('ensureNode in-flight de-duplication', () => {
-    const makeNode = (id: string): Node => ({
-      lifecycleStatus: 'active',
-      id,
-      nodeType: 'text',
-      content: `content-${id}`,
-      createdAt: new Date().toISOString(),
-      modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {},
-      mentions: []
-    });
-
     it('issues a single backend fetch for concurrent ensureNode calls on the same id', async () => {
       let resolveGet: (n: Node | null) => void = () => {};
       const getPromise = new Promise<Node | null>((r) => (resolveGet = r));
@@ -2486,7 +2437,14 @@ describe('SharedNodeStore', () => {
       const p2 = store.ensureNode('n1');
       const p3 = store.ensureNode('n1');
 
-      resolveGet(makeNode('n1'));
+      resolveGet(
+        buildNode({
+          id: 'n1',
+          content: `content-${'n1'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      );
       const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
 
       expect(spy).toHaveBeenCalledTimes(1); // one fetch, not three
@@ -2496,7 +2454,14 @@ describe('SharedNodeStore', () => {
     });
 
     it('fetches again only on a later cache miss (in-flight entry cleared once settled)', async () => {
-      const spy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('n2'));
+      const spy = vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: 'n2',
+          content: `content-${'n2'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        })
+      );
 
       await store.ensureNode('n2'); // fetch → caches n2
       await store.ensureNode('n2'); // cache hit → no fetch
@@ -2509,7 +2474,14 @@ describe('SharedNodeStore', () => {
       const spy = vi
         .spyOn(backendAdapter, 'getNode')
         .mockRejectedValueOnce(new Error('boom'))
-        .mockResolvedValueOnce(makeNode('n3'));
+        .mockResolvedValueOnce(
+          buildNode({
+            id: 'n3',
+            content: `content-${'n3'}`,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        );
 
       await expect(store.ensureNode('n3')).rejects.toThrow('boom');
       // The in-flight entry was cleared on rejection, so a retry issues a fresh fetch.
@@ -2522,17 +2494,11 @@ describe('SharedNodeStore', () => {
 
 describe('SharedNodeStore - persistence edge cases and write races', () => {
   let store: SharedNodeStore;
-  const mockNode: Node = {
-    lifecycleStatus: 'active',
+  const mockNode: Node = buildNode({
     id: 'test-node-1',
-    nodeType: 'text',
-    content: 'Test content',
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 
   const viewerSource: UpdateSource = {
     type: 'viewer',
@@ -3267,17 +3233,11 @@ describe('SharedNodeStore - persistence edge cases and write races', () => {
 
 describe('SharedNodeStore - task fields, deletes and backlinks', () => {
   let store: SharedNodeStore;
-  const mockNode: Node = {
-    lifecycleStatus: 'active',
+  const mockNode: Node = buildNode({
     id: 'test-node-1',
-    nodeType: 'text',
-    content: 'Test content',
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 
   const viewerSource: UpdateSource = {
     type: 'viewer',
@@ -3561,17 +3521,13 @@ describe('SharedNodeStore - task fields, deletes and backlinks', () => {
   // ========================================================================
 
   describe('Backlinks as a separate, independently-refreshed resource', () => {
-    const targetNode: Node = {
-      lifecycleStatus: 'active',
+    const targetNode: Node = buildNode({
       id: 'target-node-1',
-      nodeType: 'text',
       content: 'Target node content',
       createdAt: new Date().toISOString(),
       modifiedAt: new Date().toISOString(),
-      version: 1,
-      properties: {},
       mentionedIn: []
-    };
+    });
 
     afterEach(() => {
       vi.restoreAllMocks();

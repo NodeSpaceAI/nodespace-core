@@ -42,6 +42,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & {
   status: string;
@@ -50,20 +51,6 @@ type TaskLikeNode = Node & {
   startedAt?: string | null;
   completedAt?: string | null;
 };
-
-const makeTaskNode = (id: string, status: string, priority: string, version = 1): TaskLikeNode =>
-  ({
-    id,
-    nodeType: 'task',
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    properties: {},
-    mentions: [],
-    status,
-    priority
-  }) as unknown as TaskLikeNode;
 
 const dbSource = { type: 'database' as const, reason: 'initial-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'pane-1' };
@@ -91,7 +78,16 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
       'reference Object.assign',
     async () => {
       const nodeId = 'success-clobber-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       const coord = SimplePersistenceCoordinator.getInstance();
 
@@ -106,21 +102,19 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
             // A's response reflects the server's view of A's OWN request:
             // priority changed to 'high' (A's edit), status still 'open'
             // (A never touched it — this is the field B is about to change).
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
               createdAt: '2024-01-01T00:00:00.000Z',
               modifiedAt: new Date().toISOString(),
               version: version + 1,
-              status: 'open',
               priority: 'high',
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's own real (queued, promoted) persist attempt —
           // deliberately never resolves within this test. The assertion
@@ -174,7 +168,16 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
       'normal eventual consistency)',
     async () => {
       const nodeId = 'success-clobber-2';
-      store.setNode(makeTaskNode(nodeId, 'open', 'low', 1), dbSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          modifiedAt: '2024-01-01T00:00:00.000Z',
+          priority: 'low'
+        }) as unknown as TaskLikeNode,
+        dbSource
+      );
 
       let updateCallCount = 0;
       vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
@@ -182,28 +185,25 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
           updateCallCount++;
           if (updateCallCount === 1) {
             await new Promise((resolve) => setTimeout(resolve, 300));
-            return {
+            return buildTaskNode({
               lifecycleStatus: 'active' as const,
-              properties: {},
               id: nodeId,
               nodeType: 'task' as const,
               content: '- [ ] seed task',
               createdAt: '2024-01-01T00:00:00.000Z',
               modifiedAt: new Date().toISOString(),
               version: version + 1,
-              status: 'open',
               priority: 'high',
               dueDate: undefined,
               startedAt: undefined,
               completedAt: undefined
-            };
+            });
           }
           // Write B's real persist, once promoted: succeeds normally,
           // reflecting the server's merged state (A's priority + B's own
           // status change).
-          return {
+          return buildTaskNode({
             lifecycleStatus: 'active' as const,
-            properties: {},
             id: nodeId,
             nodeType: 'task' as const,
             content: '- [ ] seed task',
@@ -215,7 +215,7 @@ describe('updateTaskNode success-path clobber — queued-write regression', () =
             dueDate: undefined,
             startedAt: undefined,
             completedAt: undefined
-          };
+          });
         }
       );
 

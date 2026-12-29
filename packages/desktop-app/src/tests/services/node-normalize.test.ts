@@ -4,31 +4,28 @@ import {
   mergeProperties,
   promoteTypedFields
 } from '$lib/services/node-normalize';
-import type { Node } from '$lib/types/node';
 
-function makeNode(overrides: Partial<Node> = {}): Node {
-  return {
-    id: 'test-id',
-    nodeType: 'text',
-    content: 'test content',
-    version: 1,
-    createdAt: '2024-01-01T00:00:00Z',
-    modifiedAt: '2024-01-01T00:00:00Z',
-    ...overrides
-  } as Node;
-}
+import { buildNode } from '../helpers/builders';
 
 describe('normalizeNodeData', () => {
   it('converts an ACP chat to its typed shape, defaulting the session status', () => {
     const result = normalizeNodeData(
-      makeNode({ nodeType: 'ai-chat-acp', agent: 'opencode' } as Partial<Node>)
+      buildNode({
+        id: 'test-id',
+        content: 'test content',
+        nodeType: 'ai-chat-acp',
+        agent: 'opencode'
+      })
     );
     expect(result).toMatchObject({ nodeType: 'ai-chat-acp', agent: 'opencode' });
     expect((result as unknown as { sessionStatus: string }).sessionStatus).toBe('active');
   });
 
   it('returns non-task nodes unchanged', () => {
-    const node = makeNode({ nodeType: 'text' });
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content'
+    });
     expect(normalizeNodeData(node)).toBe(node);
   });
 
@@ -38,11 +35,13 @@ describe('normalizeNodeData', () => {
   // side; the converters intentionally no longer accept the nested `properties.task`
   // shape, which no live producer emits.
   it('passes through a flat task node, preserving promoted fields', () => {
-    const node = makeNode({
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content',
       nodeType: 'task',
       status: 'done',
       priority: 'high'
-    } as Partial<Node>);
+    });
     const result = normalizeNodeData(node);
     expect(result.nodeType).toBe('task');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,7 +51,11 @@ describe('normalizeNodeData', () => {
   });
 
   it('task node with no status gets default "open"', () => {
-    const node = makeNode({ nodeType: 'task' });
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content',
+      nodeType: 'task'
+    });
     const result = normalizeNodeData(node);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((result as any).status).toBe('open');
@@ -62,12 +65,14 @@ describe('normalizeNodeData', () => {
   // transformation contract below applies identically to both runtime modes. Adding a
   // future type branch here is the one-place change that covers both paths.
   it('normalizes a full flat task node with status, priority, and dueDate', () => {
-    const node = makeNode({
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content',
       nodeType: 'task',
       status: 'in_progress',
       priority: 'low',
       dueDate: '2024-12-31'
-    } as Partial<Node>);
+    });
     const result = normalizeNodeData(node);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = result as any;
@@ -81,26 +86,33 @@ describe('normalizeNodeData', () => {
 });
 
 describe('normalizeNodeData for the core subtypes of task and project', () => {
-  it('converts an issue to its own typed shape, never a task\'s', () => {
-    const node = makeNode({ nodeType: 'issue' }) as unknown as Record<string, unknown>;
-    node.status = 'ready_to_merge';
-    node.pullRequest = { title: 'PR 7', url: 'https://example.com/pr/7' };
-    const typed = normalizeNodeData(node as unknown as Node) as unknown as Record<string, unknown>;
+  it("converts an issue to its own typed shape, never a task's", () => {
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content',
+      nodeType: 'issue',
+      status: 'ready_to_merge',
+      pullRequest: { title: 'PR 7', url: 'https://example.com/pr/7' }
+    });
+    const typed = normalizeNodeData(node) as unknown as Record<string, unknown>;
     expect(typed.nodeType).toBe('issue');
     expect(typed.status).toBe('ready_to_merge');
     expect(typed.pullRequest).toEqual({ title: 'PR 7', url: 'https://example.com/pr/7' });
 
-    const bare = normalizeNodeData(makeNode({ nodeType: 'issue' })) as unknown as Record<
-      string,
-      unknown
-    >;
+    const bare = normalizeNodeData(
+      buildNode({ id: 'test-id', content: 'test content', nodeType: 'issue' })
+    ) as unknown as Record<string, unknown>;
     expect(bare.status).toBe('open');
   });
 
   it('converts a software project to its own typed shape, defaulting the status', () => {
-    const node = makeNode({ nodeType: 'software-project' }) as unknown as Record<string, unknown>;
-    node.checkoutPath = '/work/core';
-    const typed = normalizeNodeData(node as unknown as Node) as unknown as Record<string, unknown>;
+    const node = buildNode({
+      id: 'test-id',
+      content: 'test content',
+      nodeType: 'software-project',
+      checkoutPath: '/work/core'
+    });
+    const typed = normalizeNodeData(node) as unknown as Record<string, unknown>;
     expect(typed.nodeType).toBe('software-project');
     expect(typed.status).toBe('planning');
     expect(typed.checkoutPath).toBe('/work/core');
@@ -109,8 +121,8 @@ describe('normalizeNodeData for the core subtypes of task and project', () => {
 
 describe('mergeProperties', () => {
   it('merges one level and keeps sibling keys', () => {
-    const merged = mergeProperties({ 'x': 'keep', provider: 'native' }, { model: 'm1' });
-    expect(merged).toEqual({ 'x': 'keep', provider: 'native', model: 'm1' });
+    const merged = mergeProperties({ x: 'keep', provider: 'native' }, { model: 'm1' });
+    expect(merged).toEqual({ x: 'keep', provider: 'native', model: 'm1' });
   });
 
   it('treats a missing existing bag as empty', () => {
@@ -128,14 +140,14 @@ describe('promoteTypedFields', () => {
     expect('model' in promoted).toBe(false);
   });
 
-  it('promotes a PTY chat\'s session fields and not the native ones', () => {
+  it("promotes a PTY chat's session fields and not the native ones", () => {
     const changes = { session_status: 'ended', session_id: 's-1' };
     const promoted = promoteTypedFields('ai-chat-pty', changes, changes);
     expect(promoted).toEqual({ sessionStatus: 'ended', sessionId: 's-1' });
     expect(promoteTypedFields('ai-chat-native', changes, changes)).toEqual({});
   });
 
-  it('promotes an ACP chat\'s session fields and not the terminal ones', () => {
+  it("promotes an ACP chat's session fields and not the terminal ones", () => {
     const changes = { session_status: 'ended', session_id: 's-1', transcript: 'x' };
     expect(promoteTypedFields('ai-chat-acp', changes, changes)).toEqual({
       sessionStatus: 'ended',

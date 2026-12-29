@@ -22,27 +22,12 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
 import type { AiChatNativeNode } from '../../lib/types/ai-chat-node';
 import { CASCADE_SETTLE_TIMEOUT_MS } from '../utils/test-constants';
+import { buildChatNode, buildNode } from '../helpers/builders';
 
 const CHAT_ID = 'bf2c1788-76ff-4d79-9c6f-7755d13b0c21';
 
 const dbSource = { type: 'database' as const, reason: 'test-load' };
 const viewerSource = { type: 'viewer' as const, viewerId: 'ai-chat-viewer' };
-
-/** An ai-chat node in the flat wire shape the daemon actually sends. */
-const makeChatNode = (overrides: Partial<AiChatNativeNode> = {}): Node =>
-  ({
-    id: CHAT_ID,
-    nodeType: 'ai-chat-native',
-    content: '',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version: 3,
-    turnStatus: 'processing',
-    agent: 'nodespace',
-    provider: 'native',
-    model: 'e4b',
-    ...overrides
-  }) as unknown as Node;
 
 const makeVersionConflictError = (currentNode: Node | null) => ({
   message: `Version conflict on ${CHAT_ID}: expected 3, got 4`,
@@ -80,12 +65,13 @@ describe('ai-chat OCC conflict during an active turn', () => {
    * The turn-completion state the daemon has already persisted by the time the
    * frontend's racing write is rejected: status back to idle.
    */
-  const completedTurn = makeChatNode({
-    // `idle` is what the daemon actually writes on turn completion
-    // (`append_assistant_message` / `write_ai_chat_turn_status`), so the
-    // fixture mirrors production rather than a value it never sends.
-    version: 4,
-    turnStatus: 'idle'
+  const completedTurn = buildChatNode({
+    id: CHAT_ID,
+    content: '',
+    createdAt: '2024-01-01T00:00:00.000Z',
+    modifiedAt: '2024-01-01T00:00:00.000Z',
+    model: 'e4b',
+    version: 4
   });
 
   /**
@@ -95,7 +81,15 @@ describe('ai-chat OCC conflict during an active turn', () => {
    * the mocked `updateNode` rejection never fires.
    */
   function seedProcessingNode(): void {
-    const initial = makeChatNode();
+    const initial = buildChatNode({
+      id: CHAT_ID,
+      content: '',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z',
+      version: 3,
+      turnStatus: 'processing',
+      model: 'e4b'
+    });
     store.setNode(initial, dbSource);
     store.setNode(initial, dbSource);
   }
@@ -139,7 +133,7 @@ describe('ai-chat OCC conflict during an active turn', () => {
     // Defense in depth: even if a conflict payload reaches the client in the
     // raw storage shape, hydration must not strand the viewer with an
     // undefined top-level `turnStatus`.
-    const nestedPayload = {
+    const nestedPayload = buildNode({
       id: CHAT_ID,
       nodeType: 'ai-chat-native',
       content: '',
@@ -151,7 +145,7 @@ describe('ai-chat OCC conflict during an active turn', () => {
           turn_status: 'idle'
         }
       }
-    } as unknown as Node;
+    });
 
     vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
       makeVersionConflictError(nestedPayload)
@@ -185,7 +179,12 @@ describe('ai-chat OCC conflict during an active turn', () => {
     seedProcessingNode();
     store.setNode(completedTurn, dbSource);
 
-    const stalePayload = makeChatNode({
+    const stalePayload = buildChatNode({
+      id: CHAT_ID,
+      content: '',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      modifiedAt: '2024-01-01T00:00:00.000Z',
+      model: 'e4b',
       version: 2,
       turnStatus: 'processing'
     });

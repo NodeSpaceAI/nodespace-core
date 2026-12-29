@@ -20,56 +20,55 @@ import {
 } from '$lib/types/core-node-types';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
-vi.mock('$lib/services/backend-adapter', () => ({
-  backendAdapter: {
-    moveNode: vi.fn().mockResolvedValue({
-      node: {
-        id: 'mock-node',
-        nodeType: 'text',
-        content: '',
-        version: 2,
-        properties: {},
-        createdAt: '2026-01-01T00:00:00.000Z',
-        modifiedAt: '2026-01-01T00:00:00.000Z'
-      },
-      placement: null
-    }),
-    moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
-    getNode: vi.fn().mockResolvedValue(null),
-    createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
-    updateNode: vi.fn().mockResolvedValue(null),
-    deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
-    getChildren: vi.fn().mockResolvedValue([]),
-    getChildrenTree: vi.fn().mockResolvedValue(null),
-    getDescendants: vi.fn().mockResolvedValue([]),
-    createMention: vi.fn().mockResolvedValue(undefined),
-    deleteMention: vi.fn().mockResolvedValue(undefined),
-    getOutgoingMentions: vi.fn().mockResolvedValue([]),
-    getIncomingMentions: vi.fn().mockResolvedValue([]),
-    getMentioningContainers: vi.fn().mockResolvedValue([]),
-    queryNodes: vi.fn().mockResolvedValue([]),
-    mentionAutocomplete: vi.fn().mockResolvedValue([]),
-    updateTaskNode: vi.fn().mockResolvedValue(null)
-  },
-  insertPosition: {
-    beginning: () => ({ type: 'beginning' }),
-    end: () => ({ type: 'end' }),
-    after: (siblingId: string) => ({ type: 'after', siblingId })
-  }
-}));
+vi.mock('$lib/services/backend-adapter', async () => {
+  const { buildNode } = await import('../helpers/builders');
+  return {
+    backendAdapter: {
+      moveNode: vi.fn().mockResolvedValue({
+        node: buildNode({
+          id: 'mock-node',
+          content: '',
+          version: 2,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          modifiedAt: '2026-01-01T00:00:00.000Z'
+        }),
+        placement: null
+      }),
+      moveChildrenToParent: vi.fn().mockResolvedValue({ nodes: [], orders: [] }),
+      getNode: vi.fn().mockResolvedValue(null),
+      createNode: vi.fn().mockResolvedValue({ id: 'mock-id', placement: null }),
+      updateNode: vi.fn().mockResolvedValue(null),
+      deleteNode: vi.fn().mockResolvedValue({ deleted: true }),
+      getChildren: vi.fn().mockResolvedValue([]),
+      getChildrenTree: vi.fn().mockResolvedValue(null),
+      getDescendants: vi.fn().mockResolvedValue([]),
+      createMention: vi.fn().mockResolvedValue(undefined),
+      deleteMention: vi.fn().mockResolvedValue(undefined),
+      getOutgoingMentions: vi.fn().mockResolvedValue([]),
+      getIncomingMentions: vi.fn().mockResolvedValue([]),
+      getMentioningContainers: vi.fn().mockResolvedValue([]),
+      queryNodes: vi.fn().mockResolvedValue([]),
+      mentionAutocomplete: vi.fn().mockResolvedValue([]),
+      updateTaskNode: vi.fn().mockResolvedValue(null)
+    },
+    insertPosition: {
+      beginning: () => ({ type: 'beginning' }),
+      end: () => ({ type: 'end' }),
+      after: (siblingId: string) => ({ type: 'after', siblingId })
+    }
+  };
+});
 
 function node(id: string, nodeType: string): Node {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode({
     id,
     nodeType,
     content: `Content of ${id}`,
-    version: 1,
-    properties: {},
     createdAt: '2026-01-01T00:00:00.000Z',
     modifiedAt: '2026-01-01T00:00:00.000Z'
-  };
+  });
 }
 
 describe('the editor follows the structural rules', () => {

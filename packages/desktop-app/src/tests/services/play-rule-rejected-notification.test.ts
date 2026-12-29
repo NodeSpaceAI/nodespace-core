@@ -20,39 +20,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
-import type { Node } from '../../lib/types';
+
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () => {
   let store: SharedNodeStore;
 
   const viewerSource: UpdateSource = { type: 'viewer', viewerId: 'viewer-1' };
   const databaseSource: UpdateSource = { type: 'database', reason: 'seed' };
-
-  const makeNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    properties: {},
-    mentions: []
-  });
-
-  const makeTaskNode = (id: string, status: string, version = 1): Node =>
-    ({
-      id,
-      nodeType: 'task',
-      content: '- [ ] seed task',
-      createdAt: '2024-01-01T00:00:00.000Z',
-      modifiedAt: '2024-01-01T00:00:00.000Z',
-      version,
-      properties: {},
-      mentions: [],
-      status
-    }) as unknown as Node;
 
   // Real daemon error shape (plain object, NOT instanceof Error) — same
   // convention every other coded-error test in this suite uses (see
@@ -85,7 +61,7 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
   describe('updateNode()', () => {
     it('surfaces exactly one play-rule-rejected notification carrying the rule\'s own message, and drops the rejected patch', async () => {
       const nodeId = 'u-rej-1';
-      store.setNode(makeNode(nodeId, 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: nodeId, content: 'seed' }), databaseSource);
 
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
         makePlayRuleRejectedError(nodeId, "Can't close a task with open sub-issues")
@@ -113,7 +89,7 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
 
     it('does not surface a second, generic write-failure notification alongside the play-rule-rejected one', async () => {
       const nodeId = 'u-rej-2';
-      store.setNode(makeNode(nodeId, 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: nodeId, content: 'seed' }), databaseSource);
 
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
         makePlayRuleRejectedError(nodeId, 'Rejected: field is locked')
@@ -133,7 +109,13 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
   describe('updateTaskNode()', () => {
     it("surfaces exactly one play-rule-rejected notification carrying the rule's own message", async () => {
       const nodeId = 't-rej-1';
-      store.setNode(makeTaskNode(nodeId, 'open', 1), databaseSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task'
+        }),
+        databaseSource
+      );
 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
         makePlayRuleRejectedError(nodeId, "Can't move to done with open sub-issues")
@@ -152,7 +134,13 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
 
     it('does not surface a second, generic write-failure notification alongside the play-rule-rejected one', async () => {
       const nodeId = 't-rej-2';
-      store.setNode(makeTaskNode(nodeId, 'open', 1), databaseSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task'
+        }),
+        databaseSource
+      );
 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
         makePlayRuleRejectedError(nodeId, 'Rejected: status is locked')
@@ -170,7 +158,13 @@ describe('SharedNodeStore → conflictNotifications (PLAY_RULE_REJECTED)', () =>
 
     it('reconciles the store to its current state (no crash, no stuck pending state) after the rejection, mirroring this method\'s non-rollback recovery pattern', async () => {
       const nodeId = 't-rej-3';
-      store.setNode(makeTaskNode(nodeId, 'open', 1), databaseSource);
+      store.setNode(
+        buildTaskNode({
+          id: nodeId,
+          content: '- [ ] seed task'
+        }),
+        databaseSource
+      );
 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
         makePlayRuleRejectedError(nodeId, 'Rejected')

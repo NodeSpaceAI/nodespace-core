@@ -21,6 +21,7 @@ import {
   insertPosition,
   MAX_QUERY_ROWS
 } from '$lib/services/adapter-core';
+import { buildNode } from '../helpers/builders';
 
 describe('MAX_QUERY_ROWS', () => {
   it('matches the row ceiling the daemon actually clamps to', () => {
@@ -153,7 +154,7 @@ describe('adapter-core: buildCreateNodeFields', () => {
       mentions: [],
       parentId: null,
       insertPosition: null,
-      compareSkills: false,
+      compareSkills: false
     });
     expect('collectionId' in fields).toBe(false);
   });
@@ -163,7 +164,7 @@ describe('adapter-core: buildCreateNodeFields', () => {
       id: 's1',
       nodeType: 'skill',
       content: 'A skill',
-      compareSkills: true,
+      compareSkills: true
     });
     expect(fields.compareSkills).toBe(true);
   });
@@ -173,7 +174,7 @@ describe('adapter-core: buildCreateNodeFields', () => {
       id: 'n1',
       nodeType: 'text',
       content: '',
-      collectionId: 'col-1',
+      collectionId: 'col-1'
     });
     expect(fields.collectionId).toBe('col-1');
   });
@@ -184,7 +185,7 @@ describe('adapter-core: buildCreateNodeFields', () => {
       nodeType: 'text',
       content: 'hi',
       parentId: 'parent-1',
-      insertPosition: insertPosition.after('sibling-1'),
+      insertPosition: insertPosition.after('sibling-1')
     });
     expect(fields.parentId).toBe('parent-1');
     expect(fields.insertPosition).toEqual({ type: 'after', siblingId: 'sibling-1' });
@@ -199,7 +200,7 @@ describe('adapter-core: normalizeChildrenTree', () => {
   });
 
   it('passes through a populated tree unchanged', () => {
-    const tree = { id: 'n1', nodeType: 'text', content: '', version: 1, createdAt: '', modifiedAt: '', children: [] };
+    const tree = buildNode({ id: 'n1', content: '', createdAt: '', modifiedAt: '', children: [] });
     expect(normalizeChildrenTree(tree)).toBe(tree);
   });
 });

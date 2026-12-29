@@ -37,22 +37,10 @@ import { SharedNodeStore } from '../../lib/services/shared-node-store.svelte';
 import { SimplePersistenceCoordinator } from '../../lib/services/persistence-coordinator';
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { UpdateNodeInput } from '../../lib/services/backend-adapter';
-import type { Node, TaskNode, TaskNodeUpdate } from '../../lib/types';
+import type { Node, TaskNodeUpdate } from '../../lib/types';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 type TaskLikeNode = Node & { status: string };
-
-const makeTaskNode = (id: string, status: string, version = 1): TaskLikeNode =>
-  ({
-    id,
-    nodeType: 'task',
-    content: '- [ ] seed task',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    properties: {},
-    mentions: [],
-    status
-  }) as unknown as TaskLikeNode;
 
 const viewerSource = { type: 'viewer' as const, viewerId: 'kanban-view' };
 
@@ -82,19 +70,26 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
     // localNode)`), so asserting on its outcome proves the fix without
     // reaching into store internals.
     const nodeId = 'reactivity-1';
-    store.setNode(makeTaskNode(nodeId, 'open', 1), { type: 'database', reason: 'seed' });
+    store.setNode(
+      buildTaskNode({
+        id: nodeId,
+        content: '- [ ] seed task',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        modifiedAt: '2024-01-01T00:00:00.000Z'
+      }) as unknown as TaskLikeNode,
+      { type: 'database', reason: 'seed' }
+    );
 
     vi.spyOn(backendAdapter, 'updateTaskNode').mockImplementation(
       async (id: string, version: number, update: TaskNodeUpdate) => {
-        return {
+        return buildTaskNode({
           id,
-          nodeType: 'task',
           content: '- [ ] seed task',
           createdAt: '2024-01-01T00:00:00.000Z',
           modifiedAt: new Date().toISOString(),
           version: version + 1,
           status: update.status ?? 'open'
-        } as unknown as TaskNode;
+        });
       }
     );
 
@@ -126,22 +121,18 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
     // this file), never reaching `backendAdapter.updateNode` at all.
     const nodeId = 'reactivity-2';
     store.setNode(
-      {
+      buildNode({
         id: nodeId,
-        nodeType: 'text',
         content: 'hello',
         createdAt: '2024-01-01T00:00:00.000Z',
-        modifiedAt: '2024-01-01T00:00:00.000Z',
-        version: 1,
-        properties: {},
-        mentions: []
-      } as unknown as Node,
+        modifiedAt: '2024-01-01T00:00:00.000Z'
+      }),
       { type: 'database', reason: 'seed' }
     );
 
     vi.spyOn(backendAdapter, 'updateNode').mockImplementation(
       async (id: string, version: number, update: UpdateNodeInput) => {
-        return {
+        return buildNode({
           id,
           nodeType: 'text',
           content: 'hello',
@@ -153,7 +144,7 @@ describe('SharedNodeStore.nodesSet() — reference-identity reactivity regressio
           // win, not be silently overwritten by an echoed field.
           ...update,
           version: version + 1
-        } as unknown as Node;
+        });
       }
     );
 

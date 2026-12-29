@@ -50,20 +50,19 @@ import { playsData } from '$lib/stores/plays.svelte';
 import { labsFlags } from '$lib/stores/labs-flags.svelte';
 import { layoutStore } from '$lib/stores/layout.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
-import type { Node } from '$lib/types';
+
+import { buildNode } from '../helpers/builders';
 
 function play(id: string, content: string, fields: Record<string, unknown> = {}) {
-  return {
+  return buildNode({
     id,
     nodeType: 'play',
     content,
-    properties: {},
-    version: 1,
     isSeeded: false,
     rules: [],
     enabled: true,
     ...fields
-  };
+  });
 }
 
 function setLayout(sidebarCollapsed: boolean, playsExpanded = true) {
@@ -241,7 +240,7 @@ describe('NavigationSidebar — Plays section', () => {
     await waitFor(() => expect(rows(container)).toEqual([['Task status', 'On']]));
 
     // The viewer writes through the node store.
-    sharedNodeStore.setNode(play('p', 'Task status', { enabled: false }) as unknown as Node, {
+    sharedNodeStore.setNode(play('p', 'Task status', { enabled: false }), {
       type: 'database',
       reason: 'test'
     });

@@ -34,6 +34,7 @@ vi.mock('$lib/services/relationship-viewer-service', () => ({
 
 import GenericSchemaForm from '$lib/components/schema/generic-schema-form.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function enumField(
   name: string,
@@ -41,7 +42,7 @@ function enumField(
   coreValues: Array<{ value: string; label: string }>,
   opts: Partial<SchemaField> = {}
 ): SchemaField {
-  return {
+  return buildSchemaField({
     name,
     friendlyName,
     type: 'enum',
@@ -51,26 +52,20 @@ function enumField(
     userValues: [],
     required: false,
     ...opts
-  };
+  });
 }
 
 function dateField(name: string, friendlyName: string): SchemaField {
-  return { name, friendlyName, type: 'date', protection: 'user', indexed: false, required: false };
+  return buildSchemaField({ name, friendlyName, type: 'date', required: false });
 }
 
 /** Mirrors the `project` SchemaNode exactly as declared in core_schemas.rs. */
-const PROJECT_SCHEMA: SchemaNode = {
+const PROJECT_SCHEMA: SchemaNode = buildSchemaNode({
   nodeType: 'schema' as const,
   lifecycleStatus: 'active' as const,
-  properties: {},
   id: 'project',
   content: 'Project',
-  createdAt: '2026-01-01T00:00:00Z',
-  modifiedAt: '2026-01-01T00:00:00Z',
-  version: 1,
   isCore: true,
-  schemaVersion: 1,
-  relationships: [],
   fields: [
     enumField(
       'status',
@@ -105,11 +100,11 @@ const PROJECT_SCHEMA: SchemaNode = {
   // GenericSchemaForm's Relationships gate resolves that via loadNodeRelationshipsView
   // (mocked above), not by reading a field on the SchemaNode object — omitted here as
   // out of scope for these field-rendering assertions.
-};
+});
 
 /** A project node in wire shape: core fields top-level, `properties` extension-only. */
 function projectNode(typed: Record<string, unknown>): Node {
-  return {
+  return buildNode({
     id: 'project-1',
     nodeType: 'project',
     content: 'Website redesign',
@@ -118,7 +113,7 @@ function projectNode(typed: Record<string, unknown>): Node {
     version: 1,
     properties: {},
     ...typed
-  } as Node;
+  });
 }
 
 let updateNodeSpy: ReturnType<typeof vi.fn>;

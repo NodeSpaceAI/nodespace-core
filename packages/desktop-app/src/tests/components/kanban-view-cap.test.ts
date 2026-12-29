@@ -24,46 +24,36 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import KanbanView from '$lib/components/query/kanban-view.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode, buildSchemaField, buildSchemaNode } from '../helpers/builders';
 
 function schema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'widget',
     content: 'Widget',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    isCore: false,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
-      {
+      buildSchemaField({
         name: 'status',
         friendlyName: 'Status',
         type: 'enum',
-        protection: 'user',
-        indexed: false,
         coreValues: [{ value: 'open', label: 'Open' }],
         userValues: []
-      }
+      })
     ]
-  };
+  });
 }
 
 function makeNodes(count: number): Node[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `n${i}`,
-    lifecycleStatus: 'active' as const,
-    nodeType: 'widget',
-    content: `Card ${i}`,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: { status: 'open' },
-    mentions: []
-  }));
+  return Array.from({ length: count }, (_, i) =>
+    buildNode({
+      id: `n${i}`,
+      lifecycleStatus: 'active' as const,
+      nodeType: 'widget',
+      content: `Card ${i}`,
+      properties: { status: 'open' }
+    })
+  );
 }
 
 function seed(nodes: Node[]): void {
@@ -149,17 +139,15 @@ describe('KanbanView — per-column cap', () => {
 
   it('caps independently per column', () => {
     const openNodes = makeNodes(30);
-    const closedNodes = Array.from({ length: 5 }, (_, i) => ({
-      id: `closed-${i}`,
-      nodeType: 'widget',
-      content: `Closed ${i}`,
-      lifecycleStatus: 'active' as const,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      properties: { status: 'unassigned-column-probe' },
-      mentions: []
-    }));
+    const closedNodes = Array.from({ length: 5 }, (_, i) =>
+      buildNode({
+        id: `closed-${i}`,
+        nodeType: 'widget',
+        content: `Closed ${i}`,
+        lifecycleStatus: 'active' as const,
+        properties: { status: 'unassigned-column-probe' }
+      })
+    );
     seed([...openNodes, ...closedNodes]);
 
     const { container, getByText } = render(KanbanView, {
@@ -186,17 +174,12 @@ describe('KanbanView — per-column cap', () => {
     // out — even though n25's own bucket membership never changed. The fix
     // must keep n25 visible and treat n0 (the actual new arrival) as hidden.
     const openNodes = makeNodes(25).map((n, i) => ({ ...n, id: `open-${i}` }));
-    const outsider: Node = {
-      lifecycleStatus: 'active',
+    const outsider: Node = buildNode({
       id: 'outsider',
       nodeType: 'widget',
       content: 'Outsider',
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      properties: { status: 'unassigned-column-probe' },
-      mentions: []
-    };
+      properties: { status: 'unassigned-column-probe' }
+    });
     seed([outsider, ...openNodes]);
 
     const { container, getByText } = render(KanbanView, {
@@ -237,47 +220,33 @@ describe('KanbanView — per-column cap', () => {
   });
 
   it('reveals a card moved (via the keyboard menu) into an already-oversized column immediately', async () => {
-    const schemaWithTwoColumns: SchemaNode = {
+    const schemaWithTwoColumns: SchemaNode = buildSchemaNode({
       nodeType: 'schema' as const,
       lifecycleStatus: 'active' as const,
-      properties: {},
       id: 'widget',
       content: 'Widget',
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      isCore: false,
-      schemaVersion: 1,
-      relationships: [],
       fields: [
-        {
+        buildSchemaField({
           name: 'status',
           friendlyName: 'Status',
           type: 'enum',
-          protection: 'user',
-          indexed: false,
           coreValues: [
             { value: 'open', label: 'Open' },
             { value: 'closed', label: 'Closed' }
           ],
           userValues: []
-        }
+        })
       ]
-    };
+    });
     // Open is already over the cap (30 members, 25 shown); mover starts
     // Closed, alone.
     const openNodes = makeNodes(30);
-    const mover: Node = {
-      lifecycleStatus: 'active',
+    const mover: Node = buildNode({
       id: 'mover',
       nodeType: 'widget',
       content: 'Mover',
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      version: 1,
-      properties: { status: 'closed' },
-      mentions: []
-    };
+      properties: { status: 'closed' }
+    });
     seed([...openNodes, mover]);
 
     const { getByText, getByRole } = render(KanbanView, {

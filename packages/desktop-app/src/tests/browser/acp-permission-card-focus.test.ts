@@ -16,26 +16,20 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 import AiChatAcpNodeViewer from '$lib/components/viewers/ai-chat-acp-node-viewer.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { labsFlags } from '$lib/stores/labs-flags.svelte';
-import type { Node } from '$lib/types/node';
+
 import { FixtureAcpSession, FOUR_OPTION_REQUEST } from '../helpers/acp-session-fixture.svelte';
+import { buildChatNode } from '../helpers/builders';
 
 const CHAT_ID = '6c1d1a52-2f4e-4b1e-9c56-0d6f3c1b7a99';
 
 function seedChat(): void {
   sharedNodeStore.setNode(
-    {
+    buildChatNode({
       id: CHAT_ID,
       nodeType: 'ai-chat-acp',
-      content: 'Chat',
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {},
-      lifecycleStatus: 'active',
-      mentions: [],
       agent: 'claude-code',
       sessionStatus: 'active'
-    } as unknown as Node,
+    }),
     { type: 'database', reason: 'seed' }
   );
 }

@@ -16,20 +16,18 @@ import {
   sameName
 } from '$lib/stores/collection-moves';
 import type { CollectionInfo } from '$lib/services/collection-service';
+import { buildNode } from '../helpers/builders';
 
 function collection(id: string, name: string, parentCollectionIds: string[] = []): CollectionInfo {
-  return {
-    lifecycleStatus: 'active',
+  return buildNode<CollectionInfo>({
     id,
     content: name,
     nodeType: 'collection',
     createdAt: '',
     modifiedAt: '',
-    version: 1,
-    properties: {},
     memberCount: 1,
     parentCollectionIds
-  };
+  });
 }
 
 // company-policies sits in deutnet; hr sits in company-policies; design is on its own.

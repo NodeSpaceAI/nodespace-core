@@ -35,6 +35,7 @@ import type {
   SpecNodeUpdate,
   TaskNodeUpdate
 } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 // Relative to this file, so it does not depend on where vitest is started from.
 const FIXTURE_PATH = resolve(__dirname, '../../../app-lib/tests/fixtures/frontend-wire.json');
@@ -46,7 +47,7 @@ const VERSION = 1;
 type Captured = { command: string; args: Record<string, unknown> };
 
 function nodeOf(nodeType: string, typed: Record<string, unknown> = {}): Node {
-  return {
+  return buildNode({
     id: ID,
     nodeType,
     content: 'content',
@@ -57,7 +58,7 @@ function nodeOf(nodeType: string, typed: Record<string, unknown> = {}): Node {
     mentions: [],
     lifecycleStatus: 'active',
     ...typed
-  } as unknown as Node;
+  });
 }
 
 describe('frontend wire fixtures for the Tauri seam tests', () => {

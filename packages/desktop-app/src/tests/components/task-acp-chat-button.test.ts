@@ -21,9 +21,10 @@ import TaskAcpChatButton from '$lib/components/chat/task-acp-chat-button.svelte'
 import { backendAdapter } from '$lib/services/backend-adapter';
 import { getNavigationService } from '$lib/services/navigation-service';
 import { aiChatsData } from '$lib/stores/ai-chats.svelte';
-import type { Node } from '$lib/types';
 
-const chat = { id: 'chat-1', nodeType: 'ai-chat-acp' } as unknown as Node;
+import { buildNode } from '../helpers/builders';
+
+const chat = buildNode({ id: 'chat-1', nodeType: 'ai-chat-acp' });
 
 const AGENTS = [
   { agent: 'antigravity', name: 'Antigravity', programFound: false, loginFound: false, notReady: 'not installed' },
@@ -40,7 +41,7 @@ describe('TaskAcpChatButton', () => {
 
   it('opens an ACP chat for the task with the ready agent, beside the task', async () => {
     mockCheckAgents.mockResolvedValue(AGENTS);
-    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({ content: 'Fix it' } as unknown as Node);
+    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(buildNode({ content: 'Fix it' }));
     const create = vi.spyOn(aiChatsData, 'createAcpChatForTask').mockResolvedValue(chat);
     const navigate = vi
       .spyOn(getNavigationService(), 'navigateToNodeInOtherPane')
@@ -66,7 +67,7 @@ describe('TaskAcpChatButton', () => {
 
   it('opens nothing when the chat could not be created', async () => {
     mockCheckAgents.mockResolvedValue(AGENTS);
-    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue({ content: 'Fix it' } as unknown as Node);
+    vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(buildNode({ content: 'Fix it' }));
     vi.spyOn(aiChatsData, 'createAcpChatForTask').mockImplementation(async () => {
       aiChatsData.createError = 'no such task';
       return null;

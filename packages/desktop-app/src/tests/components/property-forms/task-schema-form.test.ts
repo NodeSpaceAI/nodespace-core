@@ -53,6 +53,7 @@ import {
 } from '$lib/services/relationship-grouping';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { backendAdapter } from '$lib/services/backend-adapter';
+import { buildSchemaField, buildSchemaNode, buildTaskNode } from '../../helpers/builders';
 
 function enumField(
   name: string,
@@ -60,7 +61,7 @@ function enumField(
   coreValues: Array<{ value: string; label: string }>,
   opts: Partial<SchemaField> = {}
 ): SchemaField {
-  return {
+  return buildSchemaField({
     name,
     friendlyName,
     type: 'enum',
@@ -70,31 +71,25 @@ function enumField(
     userValues: [],
     required: false,
     ...opts
-  };
+  });
 }
 
 function dateField(name: string, friendlyName: string): SchemaField {
-  return { name, friendlyName, type: 'date', protection: 'user', indexed: false, required: false };
+  return buildSchemaField({ name, friendlyName, type: 'date', required: false });
 }
 
 function linkField(name: string, friendlyName: string): SchemaField {
-  return { name, friendlyName, type: 'link', protection: 'user', indexed: false, required: false };
+  return buildSchemaField({ name, friendlyName, type: 'link', required: false });
 }
 
 /** Mirrors the real `task` SchemaNode exactly as declared in core_schemas.rs. */
 function realTaskSchema(): SchemaNode {
-  return {
+  return buildSchemaNode({
     nodeType: 'schema' as const,
     lifecycleStatus: 'active' as const,
-    properties: {},
     id: 'task',
     content: 'Task',
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
     isCore: true,
-    schemaVersion: 1,
-    relationships: [],
     fields: [
       enumField(
         'status',
@@ -125,7 +120,7 @@ function realTaskSchema(): SchemaNode {
       dateField('started_at', 'Started at'),
       dateField('completed_at', 'Completed at')
     ]
-  };
+  });
 }
 
 /**
@@ -151,22 +146,20 @@ function realIssueSchema(): SchemaNode {
         ]
       },
       linkField('pull_request', 'Pull request'),
-      {
+      buildSchemaField({
         name: 'commits',
         friendlyName: 'Commits',
         type: 'array',
         itemType: 'link',
-        protection: 'user',
-        indexed: false,
         required: false
-      },
+      }),
       ...task.fields.filter((f) => f.name !== 'status')
     ]
   };
 }
 
 function issueNode(overrides: Record<string, unknown> = {}): Node {
-  return {
+  return buildTaskNode({
     id: 'issue-1',
     nodeType: 'issue',
     content: 'Ship the change',
@@ -176,11 +169,11 @@ function issueNode(overrides: Record<string, unknown> = {}): Node {
     properties: {},
     status: 'open',
     ...overrides
-  } as unknown as Node;
+  });
 }
 
 function taskNode(overrides: Record<string, unknown> = {}): Node {
-  return {
+  return buildTaskNode({
     id: 'task-1',
     nodeType: 'task',
     content: 'Ship the thing',
@@ -190,7 +183,7 @@ function taskNode(overrides: Record<string, unknown> = {}): Node {
     properties: {},
     status: 'open',
     ...overrides
-  } as unknown as Node;
+  });
 }
 
 /**
@@ -598,14 +591,14 @@ describe('TaskSchemaForm — field completion badge', () => {
 
   it('includes user-defined schema fields in the total', async () => {
     const schema = realTaskSchema();
-    schema.fields.push({
-      name: 'estimate',
-      friendlyName: 'Estimate',
-      type: 'number',
-      protection: 'user',
-      indexed: false,
-      required: false
-    });
+    schema.fields.push(
+      buildSchemaField({
+        name: 'estimate',
+        friendlyName: 'Estimate',
+        type: 'number',
+        required: false
+      })
+    );
     vi.spyOn(backendAdapter, 'getSchema').mockResolvedValue(schema as never);
     loadNodeRelationshipsView.mockResolvedValue({ nodeType: 'task', groups: [] });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(taskNode({ status: 'open' }));
@@ -619,14 +612,14 @@ describe('TaskSchemaForm — field completion badge', () => {
 describe('TaskSchemaForm — user-defined fields still render dynamically', () => {
   it('renders a non-core schema field through SchemaFieldLeaf, read and written flat', async () => {
     const schema = realTaskSchema();
-    schema.fields.push({
-      name: 'sprint',
-      friendlyName: 'Sprint',
-      type: 'text',
-      protection: 'user',
-      indexed: false,
-      required: false
-    });
+    schema.fields.push(
+      buildSchemaField({
+        name: 'sprint',
+        friendlyName: 'Sprint',
+        type: 'text',
+        required: false
+      })
+    );
     vi.spyOn(backendAdapter, 'getSchema').mockResolvedValue(schema as never);
     loadNodeRelationshipsView.mockResolvedValue({ nodeType: 'task', groups: [] });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(
@@ -648,22 +641,23 @@ describe('TaskSchemaForm — user-defined fields still render dynamically', () =
 
   it('does not render a system-protected field as an editable control', async () => {
     const schema = realTaskSchema();
-    schema.fields.push({
-      name: 'sprint',
-      friendlyName: 'Sprint',
-      type: 'text',
-      protection: 'user',
-      indexed: false,
-      required: false
-    });
-    schema.fields.push({
-      name: 'transcript',
-      friendlyName: 'Transcript',
-      type: 'text',
-      protection: 'system',
-      indexed: false,
-      required: false
-    });
+    schema.fields.push(
+      buildSchemaField({
+        name: 'sprint',
+        friendlyName: 'Sprint',
+        type: 'text',
+        required: false
+      })
+    );
+    schema.fields.push(
+      buildSchemaField({
+        name: 'transcript',
+        friendlyName: 'Transcript',
+        type: 'text',
+        protection: 'system',
+        required: false
+      })
+    );
     vi.spyOn(backendAdapter, 'getSchema').mockResolvedValue(schema as never);
     loadNodeRelationshipsView.mockResolvedValue({ nodeType: 'task', groups: [] });
     vi.spyOn(sharedNodeStore, 'getNode').mockReturnValue(taskNode({ status: 'open' }));

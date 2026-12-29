@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { type Node, isNode, createDefaultUIState } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 describe('isNode type guard', () => {
   describe('valid nodes', () => {
@@ -44,16 +45,12 @@ describe('isNode type guard', () => {
     });
 
     it('accepts root node (no parentId field)', () => {
-      const rootNode: Node = {
-        lifecycleStatus: 'active',
+      const rootNode: Node = buildNode({
         id: 'root-1',
-        nodeType: 'text',
         content: 'Root node',
         createdAt: '2025-12-05T10:00:00Z',
-        modifiedAt: '2025-12-05T10:00:00Z',
-        version: 1,
-        properties: {}
-      };
+        modifiedAt: '2025-12-05T10:00:00Z'
+      });
 
       expect(isNode(rootNode)).toBe(true);
     });
@@ -505,16 +502,12 @@ describe('createDefaultUIState', () => {
 
 describe('integration tests', () => {
   it('validates node and creates UI state', () => {
-    const node: Node = {
-      lifecycleStatus: 'active',
+    const node: Node = buildNode({
       id: 'integration-1',
-      nodeType: 'text',
       content: 'Test node',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
     expect(isNode(node)).toBe(true);
 
@@ -523,27 +516,19 @@ describe('integration tests', () => {
   });
 
   it('creates UI state for hierarchical nodes', () => {
-    const rootNode: Node = {
-      lifecycleStatus: 'active',
+    const rootNode: Node = buildNode({
       id: 'root',
-      nodeType: 'text',
       content: 'Root',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
-    const childNode: Node = {
-      lifecycleStatus: 'active',
+    const childNode: Node = buildNode({
       id: 'child',
-      nodeType: 'text',
       content: 'Child',
       createdAt: '2025-12-05T10:00:00Z',
-      modifiedAt: '2025-12-05T10:00:00Z',
-      version: 1,
-      properties: {}
-    };
+      modifiedAt: '2025-12-05T10:00:00Z'
+    });
 
     expect(isNode(rootNode)).toBe(true);
     expect(isNode(childNode)).toBe(true);

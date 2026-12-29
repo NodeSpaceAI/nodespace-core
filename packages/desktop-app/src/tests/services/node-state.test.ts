@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { NodeState } from '../../lib/services/node-state';
 import type { Node } from '../../lib/types';
+import { buildNode } from '../helpers/builders';
 
 const node = (over: Partial<Node> = {}): Node =>
-  ({
+  buildNode({
     id: 'n1',
     nodeType: 'text',
     content: 'base',
@@ -13,7 +14,7 @@ const node = (over: Partial<Node> = {}): Node =>
     createdAt: '2024-01-01T00:00:00.000Z',
     modifiedAt: '2024-01-01T00:00:00.000Z',
     ...over
-  }) as Node;
+  });
 
 describe('NodeState version rule', () => {
   it('drops a lower version and takes an equal or higher one', () => {

@@ -32,18 +32,16 @@ vi.mock('$lib/services/backend-adapter', () => ({
 }));
 
 import { CommentsStore, countThreads } from '$lib/stores/comments.svelte';
+import { buildNode } from '../helpers/builders';
 
 function node(id: string, nodeType = 'comment', content = id): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content,
-    version: 1,
     createdAt: '2026-12-01T10:00:00Z',
-    modifiedAt: '2026-12-01T10:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active'
-  };
+    modifiedAt: '2026-12-01T10:00:00Z'
+  });
 }
 
 function thread(id: string, targetId: string, replies: string[] = []): CommentThread {

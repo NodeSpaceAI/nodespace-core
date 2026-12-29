@@ -34,18 +34,17 @@ vi.mock('$lib/services/backend-adapter', () => ({
 
 import CommentsPanel from '$lib/components/comments/comments-panel.svelte';
 import { commentsStore } from '$lib/stores/comments.svelte';
+import { buildNode } from '../helpers/builders';
 
 function node(id: string, nodeType: string, content: string, version = 1): Node {
-  return {
+  return buildNode({
     id,
     nodeType,
     content,
     version,
     createdAt: '2026-12-01T10:00:00Z',
-    modifiedAt: '2026-12-01T10:00:00Z',
-    properties: {},
-    lifecycleStatus: 'active'
-  };
+    modifiedAt: '2026-12-01T10:00:00Z'
+  });
 }
 
 function thread(

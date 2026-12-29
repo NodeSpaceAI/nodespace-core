@@ -18,23 +18,18 @@ vi.mock('@tauri-apps/api/core', () => mockTauriCore());
 
 import AiChatHeader from '$lib/components/viewers/ai-chat-header.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
+import { buildNode } from '../helpers/builders';
 
 const CHAT_ID = '5f0c8a52-2f4e-4b1e-9c56-0d6f3c1b7a10';
 const HEADER_WIDTH = 400;
 const ACTIONS_WIDTH = 120;
 
 function seedChat(title: string): void {
-  const node: Node = {
-    lifecycleStatus: 'active',
+  const node: Node = buildNode({
     id: CHAT_ID,
     nodeType: 'ai-chat',
-    content: title,
-    createdAt: '2026-01-01T00:00:00Z',
-    modifiedAt: '2026-01-01T00:00:00Z',
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    content: title
+  });
   sharedNodeStore.setNode(node, { type: 'database', reason: 'seed' });
 }
 

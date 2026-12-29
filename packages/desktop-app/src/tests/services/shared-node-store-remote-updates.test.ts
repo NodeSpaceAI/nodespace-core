@@ -16,21 +16,10 @@ import { conflictNotifications } from '../../lib/stores/conflict-notifications.s
 import { backendAdapter } from '../../lib/services/backend-adapter';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
+import { buildNode } from '../helpers/builders';
 
 describe('SharedNodeStore — remote updates and pending edits', () => {
   let store: SharedNodeStore;
-
-  const makeNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content,
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version,
-    properties: {},
-    mentions: []
-  });
 
   const viewerSource: UpdateSource = { type: 'viewer', viewerId: 'viewer-1' };
   const databaseSource: UpdateSource = { type: 'database', reason: 'domain-event' };
@@ -64,10 +53,27 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
 
   describe('a node updated remotely while focused', () => {
     it('is current after blur with no further write', () => {
-      store.setNode(makeNode('n1', 'hello', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n1',
+          content: 'hello',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       editWithDraft('n1');
 
-      store.setNode(makeNode('n1', 'changed elsewhere', 2), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n1',
+          content: 'changed elsewhere',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
       focusManager.clearEditing(); // blur
 
       expect(store.getNode('n1')?.content).toBe('changed elsewhere');
@@ -75,11 +81,28 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     });
 
     it('is taken by the session while its draft equals its base', () => {
-      store.setNode(makeNode('n2', 'hello', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n2',
+          content: 'hello',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       focusManager.focusNode('n2', 'default');
       focusManager.attachSurface('n2', 'default', surface, 'hello');
 
-      store.setNode(makeNode('n2', 'remote text', 2), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n2',
+          content: 'remote text',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
 
       expect(store.getNode('n2')?.content).toBe('remote text');
       expect(focusManager.session?.draft).toBe('remote text');
@@ -87,10 +110,27 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     });
 
     it('leaves the draft of a session with unsaved text to the session', () => {
-      store.setNode(makeNode('n3', 'hello', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n3',
+          content: 'hello',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       editWithDraft('n3');
 
-      store.setNode(makeNode('n3', 'remote text', 2), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'n3',
+          content: 'remote text',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
 
       expect(focusManager.session?.draft).toBe('hello typed');
       expect(surface.showDraft).not.toHaveBeenCalled();
@@ -99,32 +139,95 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
 
   describe('a node with a pending edit', () => {
     it('applies the remote update to confirmed state and keeps showing the pending field', () => {
-      store.setNode(makeNode('p1', 'initial', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p1',
+          content: 'initial',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       store.updateNode('p1', { content: 'user-typing-this' }, viewerSource);
 
-      store.setNode(makeNode('p1', 'remote text', 2), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p1',
+          content: 'remote text',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
 
       expect(store.getNode('p1')?.content).toBe('user-typing-this');
       expect(store.getVersion('p1')).toBe(2);
     });
 
     it('raises one version-mismatch conflict for a field the patch and the remote update both changed', () => {
-      store.setNode(makeNode('p2', 'initial', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p2',
+          content: 'initial',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       store.updateNode('p2', { content: 'mine' }, viewerSource);
 
-      store.setNode(makeNode('p2', 'theirs', 2), databaseSource);
-      store.setNode(makeNode('p2', 'theirs again', 3), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p2',
+          content: 'theirs',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
+      store.setNode(
+        buildNode({
+          id: 'p2',
+          content: 'theirs again',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 3
+        }),
+        databaseSource
+      );
 
       expect(versionMismatches()).toHaveLength(1);
       expect(versionMismatches()[0].nodeId).toBe('p2');
     });
 
     it('shows a remote change to a field the patch does not set, with no conflict', () => {
-      store.setNode({ ...makeNode('p3', 'initial', 1), properties: { a: 1, b: 1 } }, databaseSource);
+      store.setNode(
+        {
+          ...buildNode({
+            id: 'p3',
+            content: 'initial',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          }),
+          properties: { a: 1, b: 1 }
+        },
+        databaseSource
+      );
       store.updateNode('p3', { properties: { a: 2 } }, viewerSource);
 
       store.setNode(
-        { ...makeNode('p3', 'initial', 2), properties: { a: 1, b: 9 } },
+        {
+          ...buildNode({
+            id: 'p3',
+            content: 'initial',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString(),
+            version: 2
+          }),
+          properties: { a: 1, b: 9 }
+        },
         databaseSource
       );
 
@@ -133,21 +236,64 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     });
 
     it('shows the remote value once the pending write fails and its patch is dropped', async () => {
-      store.setNode(makeNode('p4', 'initial', 1), databaseSource);
-      store.setNode(makeNode('p4', 'initial', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p4',
+          content: 'initial',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
+      store.setNode(
+        buildNode({
+          id: 'p4',
+          content: 'initial',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(new Error('offline'));
 
       store.updateNode('p4', { content: 'mine' }, viewerSource);
-      store.setNode(makeNode('p4', 'theirs', 2), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p4',
+          content: 'theirs',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
       expect(store.getNode('p4')?.content).toBe('mine');
 
       await vi.waitFor(() => expect(store.getNode('p4')?.content).toBe('theirs'));
     });
 
     it('drops an older snapshot and never lowers the confirmed version', () => {
-      store.setNode(makeNode('p5', 'newer', 3), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'p5',
+          content: 'newer',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 3
+        }),
+        databaseSource
+      );
 
-      const applied = store.setNode(makeNode('p5', 'older', 2), databaseSource);
+      const applied = store.setNode(
+        buildNode({
+          id: 'p5',
+          content: 'older',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 2
+        }),
+        databaseSource
+      );
 
       expect(applied).toBe(false);
       expect(store.getNode('p5')?.content).toBe('newer');
@@ -157,13 +303,50 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
 
   describe('batchSetNodes', () => {
     it('applies every node of a database batch, focused or pending or not', () => {
-      store.setNode(makeNode('b1', 'one', 1), databaseSource);
-      store.setNode(makeNode('b2', 'two', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'b1',
+          content: 'one',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
+      store.setNode(
+        buildNode({
+          id: 'b2',
+          content: 'two',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       editWithDraft('b1');
       store.updateNode('b2', { content: 'typing' }, viewerSource);
 
       store.batchSetNodes(
-        [makeNode('b1', 'one remote', 2), makeNode('b2', 'two remote', 2), makeNode('b3', 'new', 1)],
+        [
+          buildNode({
+            id: 'b1',
+            content: 'one remote',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString(),
+            version: 2
+          }),
+          buildNode({
+            id: 'b2',
+            content: 'two remote',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString(),
+            version: 2
+          }),
+          buildNode({
+            id: 'b3',
+            content: 'new',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        ],
         databaseSource
       );
 
@@ -188,15 +371,41 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     });
 
     const seedPersisted = (id: string, content: string, version = 1): void => {
-      store.setNode(makeNode(id, content, version), databaseSource);
-      store.setNode(makeNode(id, content, version), databaseSource);
+      store.setNode(
+        buildNode({
+          id,
+          content,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version
+        }),
+        databaseSource
+      );
+      store.setNode(
+        buildNode({
+          id,
+          content,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version
+        }),
+        databaseSource
+      );
     };
 
-    it('takes the daemon\'s current node into confirmed state and drops the failed write\'s patch', async () => {
+    it("takes the daemon's current node into confirmed state and drops the failed write's patch", async () => {
       seedPersisted('occ-1', 'server-old', 1);
       editWithDraft('occ-1');
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        conflict(makeNode('occ-1', 'daemon-content', 2))
+        conflict(
+          buildNode({
+            id: 'occ-1',
+            content: 'daemon-content',
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString(),
+            version: 2
+          })
+        )
       );
 
       store.updateNode('occ-1', { content: 'user is typing this' }, viewerSource);
@@ -211,7 +420,15 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
     it('falls back to fetching the node when the conflict does not embed it', async () => {
       seedPersisted('occ-2', 'server-old', 1);
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(conflict(null));
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('occ-2', 'fetched', 5));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: 'occ-2',
+          content: 'fetched',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 5
+        })
+      );
 
       store.updateNode('occ-2', { content: 'mine' }, viewerSource);
 
@@ -222,9 +439,25 @@ describe('SharedNodeStore — remote updates and pending edits', () => {
 
   describe('resyncNodeFromServer', () => {
     it('applies the fetched node to confirmed state whether or not the node is being edited', async () => {
-      store.setNode(makeNode('r1', 'local', 1), databaseSource);
+      store.setNode(
+        buildNode({
+          id: 'r1',
+          content: 'local',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        databaseSource
+      );
       editWithDraft('r1');
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('r1', 'server', 4));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({
+          id: 'r1',
+          content: 'server',
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString(),
+          version: 4
+        })
+      );
 
       await store.resyncNodeFromServer('r1');
 

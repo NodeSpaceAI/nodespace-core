@@ -21,21 +21,16 @@ import {
   DEBOUNCE_SETTLE_MS,
   FLUSH_PENDING_TIMEOUT_MS
 } from '../utils/test-constants';
+import { buildNode } from '../helpers/builders';
 
 describe('persistence timing constants stay in sync with SharedNodeStore', () => {
   let store: SharedNodeStore;
 
-  const mockNode: Node = {
-    lifecycleStatus: 'active',
+  const mockNode: Node = buildNode({
     id: 'timing-guard-node',
-    nodeType: 'text',
-    content: 'Test content',
     createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString(),
-    version: 1,
-    properties: {},
-    mentions: []
-  };
+    modifiedAt: new Date().toISOString()
+  });
 
   const viewerSource: UpdateSource = { type: 'viewer', viewerId: 'viewer-1' };
   const databaseSource: UpdateSource = { type: 'database', reason: 'test' };

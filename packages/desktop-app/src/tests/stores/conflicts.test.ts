@@ -39,6 +39,7 @@ import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { onWatchCatchUp } from '$lib/services/event-catch-up';
 import * as collectionRefresh from '$lib/utils/collection-refresh';
 import type { Node } from '$lib/types';
+import { buildNode } from '../helpers/builders';
 
 function record(overrides: Partial<ConflictRecord> = {}): ConflictRecord {
   return {
@@ -385,17 +386,11 @@ describe('conflicts store', () => {
       const collections = vi.spyOn(collectionRefresh, 'scheduleCollectionRefresh');
       const stop = onWatchCatchUp(reread);
       sharedNodeStore.setNode(
-        {
+        buildNode({
           id: 'survivor',
           nodeType: 'person',
-          content: '',
-          properties: {},
-          mentions: [],
-          lifecycleStatus: 'active',
-          createdAt: '2026-01-01T00:00:00Z',
-          modifiedAt: '2026-01-01T00:00:00Z',
-          version: 1
-        },
+          content: ''
+        }),
         { type: 'database', reason: 'test' },
         true
       );

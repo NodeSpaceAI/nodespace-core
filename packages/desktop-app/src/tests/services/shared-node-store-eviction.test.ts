@@ -30,6 +30,7 @@ import { createTestNode } from '../helpers';
 import type { UpdateSource } from '../../lib/types/update-protocol';
 import type { NodeWithChildren } from '../../lib/types';
 import { backendAdapter } from '../../lib/services/backend-adapter';
+import { buildNode } from '../helpers/builders';
 
 const databaseSource: UpdateSource = { type: 'database', reason: 'test-setup' };
 const TEST_INACTIVITY_MS = 30;
@@ -91,7 +92,12 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
 
   it('evicts an unreachable node, and all of its per-node bookkeeping, once the inactivity threshold elapses', async () => {
     store.setNode(createTestNode({ id: 'doc-root', content: 'v1' }), databaseSource);
-    store.updateNode('doc-root', { content: 'v2' }, { type: 'viewer', viewerId: 'v' }, { persist: false });
+    store.updateNode(
+      'doc-root',
+      { content: 'v2' },
+      { type: 'viewer', viewerId: 'v' },
+      { persist: false }
+    );
     expect(store.getNode('doc-root')?.content).toBe('v2');
     expect(store.getVersion('doc-root')).toBe(1);
 
@@ -166,11 +172,9 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
     const writeCompletes = new Promise<void>((resolve) => {
       resolveWrite = resolve;
     });
-    SimplePersistenceCoordinator.getInstance().persist(
-      'dirty-node',
-      () => writeCompletes,
-      { mode: 'immediate' }
-    );
+    SimplePersistenceCoordinator.getInstance().persist('dirty-node', () => writeCompletes, {
+      mode: 'immediate'
+    });
     expect(SimplePersistenceCoordinator.getInstance().hasPending('dirty-node')).toBe(true);
 
     // Threshold elapses while the write is still in flight — must not evict.
@@ -328,8 +332,16 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
     const cachedIds = (): Set<string> => new Set(store.getAllNodes().keys());
 
     const treeNode = (id: string, children: NodeWithChildren[] = []): NodeWithChildren => {
-      const { id: _id, nodeType, content, version, createdAt, modifiedAt, properties } = createTestNode({ id });
-      return {
+      const {
+        id: _id,
+        nodeType,
+        content,
+        version,
+        createdAt,
+        modifiedAt,
+        properties
+      } = createTestNode({ id });
+      return buildNode({
         id,
         nodeType,
         content,
@@ -338,7 +350,7 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
         modifiedAt,
         properties,
         children: children.map((child, index) => ({ ...child, siblingOrder: index + 1 }))
-      };
+      });
     };
 
     /** Seed a cached document: `root` with `child-1` (itself with a child)
@@ -484,7 +496,9 @@ describe('SharedNodeStore - reachability tracking & eviction', () => {
 
       await expect(store.loadChildrenTree('doc-b')).resolves.toHaveLength(1);
       // The whole-tree check still reports it.
-      expect(() => structureTree.assertInvariants(cachedIds())).toThrow(/orphan childId "uncached-child"/);
+      expect(() => structureTree.assertInvariants(cachedIds())).toThrow(
+        /orphan childId "uncached-child"/
+      );
     });
   });
 });

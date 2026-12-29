@@ -50,7 +50,7 @@ import { backendAdapter } from '../../lib/services/backend-adapter';
 import { conflictNotifications } from '../../lib/stores/conflict-notifications.svelte';
 import type { Node } from '../../lib/types';
 import type { UpdateSource } from '../../lib/types/update-protocol';
-import { buildTaskNode } from '../helpers/builders';
+import { buildNode, buildTaskNode } from '../helpers/builders';
 
 describe('SharedNodeStore — OCC notification dedup preserves error shape', () => {
   let store: SharedNodeStore;
@@ -67,28 +67,6 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
   // persist, so its OCC tests below need a non-viewer source to reach the
   // UPDATE branch at all.
   const mcpSource: UpdateSource = { type: 'mcp-server', serverId: 'test-mcp' };
-
-  const makeNode = (id: string, content: string, version = 1): Node => ({
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content,
-    createdAt: '2024-01-01T00:00:00.000Z',
-    modifiedAt: '2024-01-01T00:00:00.000Z',
-    version,
-    properties: {},
-    mentions: []
-  });
-
-  const makeTaskNode = (id: string, status: string, version = 1): Node =>
-    buildTaskNode({
-      id,
-      content: '- [ ] seed task',
-      createdAt: '2024-01-01T00:00:00.000Z',
-      modifiedAt: '2024-01-01T00:00:00.000Z',
-      version,
-      status
-    });
 
   // Real daemon error shape (plain object, NOT instanceof Error) — same
   // convention every other OCC test in this suite uses (e.g.
@@ -120,17 +98,17 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
 
   describe('updateNode()', () => {
     it('raises exactly one notification (version-mismatch) on an OCC conflict, not a duplicate write-failure', async () => {
-      store.setNode(makeNode('u-occ-1', 'seed', 1), databaseSource);
-      store.setNode(makeNode('u-occ-1', 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: 'u-occ-1', content: 'seed' }), databaseSource);
+      store.setNode(buildNode({ id: 'u-occ-1', content: 'seed' }), databaseSource);
 
       // Fallback path (no current_node embedded) — exercises
       // resyncNodeFromServer, not the direct-hydration branch, but the
       // notification-dedup bug is in the shared outer catch, not either
       // hydration branch.
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildNode({ id: 'u-occ-1', content: 'server-fresh', version: 2 })
       );
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeNode('u-occ-1', 'server-fresh', 2));
 
       store.updateNode('u-occ-1', { content: 'user-edit', properties: {} }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -143,8 +121,8 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
     });
 
     it('still raises the generic write-failure notification for a genuine non-OCC failure (regression check)', async () => {
-      store.setNode(makeNode('u-occ-2', 'seed', 1), databaseSource);
-      store.setNode(makeNode('u-occ-2', 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: 'u-occ-2', content: 'seed' }), databaseSource);
+      store.setNode(buildNode({ id: 'u-occ-2', content: 'seed' }), databaseSource);
 
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
         new Error('network error: connection refused')
@@ -165,14 +143,12 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
     it('raises exactly one (generic) notification for an OCC conflict — no specific notification exists here to duplicate', async () => {
       // mcp-server source so the UPDATE branch runs regardless of isNewNode
       // (see the class-level comment on mcpSource above).
-      store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
-      store.setNode(makeNode('s-occ-1', 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: 's-occ-1', content: 'seed' }), databaseSource);
+      store.setNode(buildNode({ id: 's-occ-1', content: 'seed' }), databaseSource);
 
-      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
-        makeVersionConflictError(null)
-      );
+      vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(makeVersionConflictError(null));
 
-      store.setNode(makeNode('s-occ-1', 'external-edit', 1), mcpSource);
+      store.setNode(buildNode({ id: 's-occ-1', content: 'external-edit' }), mcpSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
       const notifications = conflictNotifications.notifications.filter(
@@ -187,14 +163,14 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
     });
 
     it('still raises exactly one notification for a genuine non-OCC failure (regression check)', async () => {
-      store.setNode(makeNode('s-occ-2', 'seed', 1), databaseSource);
-      store.setNode(makeNode('s-occ-2', 'seed', 1), databaseSource);
+      store.setNode(buildNode({ id: 's-occ-2', content: 'seed' }), databaseSource);
+      store.setNode(buildNode({ id: 's-occ-2', content: 'seed' }), databaseSource);
 
       vi.spyOn(backendAdapter, 'updateNode').mockRejectedValueOnce(
         new Error('network error: connection refused')
       );
 
-      store.setNode(makeNode('s-occ-2', 'external-edit', 1), mcpSource);
+      store.setNode(buildNode({ id: 's-occ-2', content: 'external-edit' }), mcpSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
 
       const notifications = conflictNotifications.notifications.filter(
@@ -207,7 +183,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
 
   describe('updateTaskNode()', () => {
     it('raises exactly one notification (version-mismatch) on an OCC conflict, not a duplicate write-failure', async () => {
-      store.setNode(makeTaskNode('t-occ-1', 'open', 1), databaseSource);
+      store.setNode(buildTaskNode({ id: 't-occ-1', content: '- [ ] seed task' }), databaseSource);
 
       // Fallback path (no current_node embedded) — exercises
       // resyncNodeFromServer, not the direct-hydration branch, but the
@@ -216,7 +192,9 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
         makeVersionConflictError(null)
       );
-      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(makeTaskNode('t-occ-1', 'open', 2));
+      vi.spyOn(backendAdapter, 'getNode').mockResolvedValue(
+        buildTaskNode({ id: 't-occ-1', content: '- [ ] seed task', version: 2 })
+      );
 
       store.updateTaskNode('t-occ-1', { status: 'in_progress' }, viewerSource);
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -229,7 +207,7 @@ describe('SharedNodeStore — OCC notification dedup preserves error shape', () 
     });
 
     it('raises the generic write-failure notification for a genuine non-OCC failure (was previously silently swallowed — the bug this fix closes)', async () => {
-      store.setNode(makeTaskNode('t-occ-2', 'open', 1), databaseSource);
+      store.setNode(buildTaskNode({ id: 't-occ-2', content: '- [ ] seed task' }), databaseSource);
 
       vi.spyOn(backendAdapter, 'updateTaskNode').mockRejectedValueOnce(
         new Error('network error: connection refused')

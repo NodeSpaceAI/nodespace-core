@@ -21,19 +21,7 @@ import { focusManager } from '$lib/services/focus-manager.svelte';
 import { waitForPendingMoveOperations } from '$lib/services/pending-operations';
 import { backendAdapter, type ChildPlacement } from '$lib/services/backend-adapter';
 import type { Node } from '$lib/types';
-
-function makeNode(id: string, version = 1): Node {
-  return {
-    lifecycleStatus: 'active',
-    id,
-    nodeType: 'text',
-    content: `Content ${id}`,
-    version,
-    properties: {},
-    createdAt: new Date().toISOString(),
-    modifiedAt: new Date().toISOString()
-  };
-}
+import { buildNode } from '../helpers/builders';
 
 describe("a hierarchy write's reply carries the store's order keys to its caller", () => {
   let service: ReactiveNodeService;
@@ -63,7 +51,15 @@ describe("a hierarchy write's reply carries the store's order keys to its caller
   });
 
   function addPersistedNode(id: string, parentId: string, order: number) {
-    sharedNodeStore.setNode(makeNode(id), { type: 'database', reason: 'test' });
+    sharedNodeStore.setNode(
+      buildNode({
+        id,
+        content: `Content ${id}`,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      { type: 'database', reason: 'test' }
+    );
     structureTree.addInMemoryRelationship(parentId, id, order);
   }
 
@@ -86,9 +82,16 @@ describe("a hierarchy write's reply carries the store's order keys to its caller
         { nodeId: 'a2', order: 2 }
       ]
     };
-    const moveNodeSpy = vi
-      .spyOn(backendAdapter, 'moveNode')
-      .mockImplementation(async (id) => ({ node: makeNode(id, 2), placement }));
+    const moveNodeSpy = vi.spyOn(backendAdapter, 'moveNode').mockImplementation(async (id) => ({
+      node: buildNode({
+        id,
+        content: `Content ${id}`,
+        version: 2,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
+      placement
+    }));
 
     expect(await service.indentNode('b')).toBe(true);
     await waitForPendingMoveOperations();
@@ -110,13 +113,27 @@ describe("a hierarchy write's reply carries the store's order keys to its caller
     addPersistedNode('c', 'a', 2);
 
     vi.spyOn(backendAdapter, 'moveNode').mockImplementation(async (id) => ({
-      node: makeNode(id, 2),
+      node: buildNode({
+        id,
+        content: `Content ${id}`,
+        version: 2,
+        createdAt: new Date().toISOString(),
+        modifiedAt: new Date().toISOString()
+      }),
       placement: { parentId: 'root', order: 1.5, respread: [] }
     }));
     const moveChildrenSpy = vi
       .spyOn(backendAdapter, 'moveChildrenToParent')
       .mockImplementation(async (_parentId, children) => ({
-        nodes: children.map((c) => makeNode(c.id, 2)),
+        nodes: children.map((c) =>
+          buildNode({
+            id: c.id,
+            content: `Content ${c.id}`,
+            version: 2,
+            createdAt: new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+          })
+        ),
         orders: children.map((c) => ({ nodeId: c.id, order: 42 }))
       }));
 
@@ -138,7 +155,15 @@ describe("a hierarchy write's reply carries the store's order keys to its caller
     // Enter after `a`: the local tree places `x` at a midpoint of its own choosing.
     structureTree.addInMemoryRelationship('root', 'x', 1.00000005);
     sharedNodeStore.setNode(
-      { ...makeNode('x'), insertPosition: { type: 'after', siblingId: 'a' } } as Node,
+      {
+        ...buildNode({
+          id: 'x',
+          content: `Content ${'x'}`,
+          createdAt: new Date().toISOString(),
+          modifiedAt: new Date().toISOString()
+        }),
+        insertPosition: { type: 'after', siblingId: 'a' }
+      } as Node,
       { type: 'viewer', viewerId: 'test-viewer' }
     );
 

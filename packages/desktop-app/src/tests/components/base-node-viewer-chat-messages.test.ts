@@ -14,7 +14,7 @@ vi.mock('$lib/utils/logger', () => ({
 import BaseNodeViewerInContext from '../fixtures/base-node-viewer-in-context.svelte';
 import { sharedNodeStore } from '$lib/services/shared-node-store.svelte';
 import { structureTree } from '$lib/stores/reactive-structure-tree.svelte';
-import type { Node } from '$lib/types/node';
+import { buildNode } from '../helpers/builders';
 
 const PAGE_ID = 'outline-page';
 const CHAT_ID = 'outline-chat';
@@ -22,17 +22,11 @@ const databaseSource = { type: 'database' as const, reason: 'test' };
 
 function seed(id: string, nodeType: string, content: string, parentId: string, order: number): void {
   sharedNodeStore.setNode(
-    {
+    buildNode({
       id,
       nodeType,
-      content,
-      version: 1,
-      createdAt: '2026-01-01T00:00:00Z',
-      modifiedAt: '2026-01-01T00:00:00Z',
-      properties: {},
-      lifecycleStatus: 'active',
-      mentions: []
-    } as unknown as Node,
+      content
+    }),
     databaseSource
   );
   structureTree.addInMemoryRelationship(parentId, id, order);
@@ -42,17 +36,10 @@ describe('BaseNodeViewer outline and chat messages', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     sharedNodeStore.setNode(
-      {
+      buildNode({
         id: PAGE_ID,
-        nodeType: 'text',
-        content: 'A page',
-        version: 1,
-        createdAt: '2026-01-01T00:00:00Z',
-        modifiedAt: '2026-01-01T00:00:00Z',
-        properties: {},
-        lifecycleStatus: 'active',
-        mentions: []
-      } as unknown as Node,
+        content: 'A page'
+      }),
       databaseSource
     );
     seed(CHAT_ID, 'ai-chat-native', 'Planning chat', PAGE_ID, 1);
